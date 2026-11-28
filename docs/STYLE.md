@@ -6,13 +6,31 @@
 
 | 属性 | 含义 |
 |---|---|
-| `position` | `relative`（默认，参与 flex 流）/ `absolute`（脱离流） |
+| `position` | `relative`（默认，参与 flex 流）/ `absolute`（脱离流）/ `sticky`（参与流，滚动时吸附） |
 | `top`/`right`/`bottom`/`left` | inset 偏移（px 或 `"12px"`）；`auto`/缺省表示不设置 |
 
 - absolute 节点相对**直接父节点的 padding box** 定位（CSS 语义），不占用父容器空间、不影响兄弟布局。
 - Skia 用 Yoga `PositionTypeAbsolute` + `SetPosition(Edge)`；Rust 用 Taffy `Position::Absolute` + `inset`。
 - **浮层是 absolute 的高层封装**：`gx-role="popover"` 节点同样脱离流，但位置由 `gx-anchor`/`gx-placement` 二次计算贴锚点；`gx-role="modal"` 相对画布居中；`gx-role="portal"` 平移到画布原点并铺满（子树 absolute 自主定位）。两者不冲突：浮层优先走锚点逻辑。三种浮层角色 + scrim 的完整约定见 `backend/skia/overlay.go` 与 [docs/APPLE_DESIGN.md](APPLE_DESIGN.md)。
 - **注意**：`position:absolute` 不要放在 `For` / 组件包装产生的 `#frag`（display:contents）子节点上——display:contents 节点不产生布局盒，absolute 会失去定位参照（实测坐标塌成 0×0）。需要脱离流时用浮层机制，或把 absolute 节点直接挂在有尺寸的容器下。
+
+### 1.1 `position: sticky`（吸附 / 吸顶）
+
+sticky 节点**照常参与 flex 流、占据原始位置**，仅当滚动使其自然位置越过阈值时吸附到边缘（典型用途：滚动列表的吸顶表头、吸底操作栏）。
+
+| 组合 | 行为 |
+|---|---|
+| `position: sticky` + `top: N` | 滚动后自然位置高于视口顶 `+N` 时，钉在视口顶 `+N`（吸顶） |
+| `position: sticky` + `bottom: N` | 自然位置低于视口底 `-N-自身高` 时，钉在该处（吸底） |
+| `left` / `right` | 水平方向同理（横向滚动容器） |
+
+实现约定（两端一致）：
+
+- Yoga/Taffy 中 sticky 节点保持 **relative**，不脱离流、不影响兄弟布局与尺寸计算；吸附只在坐标回填阶段把滚动后的自然坐标 clamp 到**最近 overflow 祖先的视口矩形**内。
+- 视口即祖先 overflow 容器的裁剪矩形；`inset` 为 `auto`（NaN）的边不吸附；视口装不下且同时声明 `top`/`bottom` 时以 `bottom` 为准，避免抖动。
+- **必须有 overflow 祖先**才会吸附；没有滚动视口时退化为 relative（与 CSS 一致）。
+- Web 端：`position`/`top` 等属性原样透传给浏览器 CSS，由浏览器原生实现，无需后端参与。
+- 边界：sticky 节点若同时是浮层锚点（`gx-anchor-id`），浮层第二遍定位（`scan`）不读取吸附后坐标——避免此组合，或把锚点放在非 sticky 的子节点上。
 
 ## 2. 溢出与虚拟滚动
 
