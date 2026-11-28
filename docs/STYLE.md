@@ -27,7 +27,8 @@ sticky 节点**照常参与 flex 流、占据原始位置**，仅当滚动使其
 实现约定（两端一致）：
 
 - Yoga/Taffy 中 sticky 节点保持 **relative**，不脱离流、不影响兄弟布局与尺寸计算；吸附只在坐标回填阶段把滚动后的自然坐标 clamp 到**最近 overflow 祖先的视口矩形**内。
-- 视口即祖先 overflow 容器的裁剪矩形；`inset` 为 `auto`（NaN）的边不吸附；视口装不下且同时声明 `top`/`bottom` 时以 `bottom` 为准，避免抖动。
+- **父包含块约束**（CSS Positioned Layout）：sticky 不能超出直接父元素的内容盒。父块为 overflow 容器时取滚动内容底（随 `scroll-top`/`scroll-left` 移动），因此滚到父块末尾时 sticky 会随父块离开视口，而不是无限钉在视口边缘；父块为普通容器时用其自身矩形。两端都在坐标回填与绘制两条路径上应用同一约束（Skia `layout.go` / Rust `sticky_adjust_cb`），保证缓存签名与绘制坐标一致。
+- 视口即祖先 overflow 容器的裁剪矩形；`inset` 为 `auto`（NaN）的边不吸附；视口与父块约束冲突时以父块为硬边界，`top`/`bottom` 同时声明且视口装不下时以 `bottom` 为准，避免抖动。
 - **必须有 overflow 祖先**才会吸附；没有滚动视口时退化为 relative（与 CSS 一致）。
 - Web 端：`position`/`top` 等属性原样透传给浏览器 CSS，由浏览器原生实现，无需后端参与。
 - 边界：sticky 节点若同时是浮层锚点（`gx-anchor-id`），浮层第二遍定位（`scan`）不读取吸附后坐标——避免此组合，或把锚点放在非 sticky 的子节点上。
