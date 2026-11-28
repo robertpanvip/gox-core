@@ -154,22 +154,24 @@ func newEditorPalette() *editorPalette {
 }
 
 func defaultSyntaxColor(name string) string {
+    // 与 widgets.DarkTheme 的 Syntax* token 保持一致（整体提亮一档，
+    // 避免深底上细笔画发虚）。未注入 theme context 时走此处兜底。
     switch name {
-    case "keyword": return "#c586c0"
-    case "str": return "#ce9178"
-    case "number": return "#b5cea8"
-    case "comment": return "#6a9955"
-    case "tag": return "#569cd6"
-    case "attr": return "#9cdcfe"
-    case "punct": return "#808080"
-    case "gutter": return "#858585"
+    case "keyword": return "#d9a3df"
+    case "str": return "#e8a87c"
+    case "number": return "#c8e6b8"
+    case "comment": return "#8fbc7a"
+    case "tag": return "#6cb6ee"
+    case "attr": return "#b3e5fc"
+    case "punct": return "#b0b0b0"
+    case "gutter": return "#a8a8a8"
     case "active": return "#2a2d3a"
-    case "caret": return "#aeafad"
+    case "caret": return "#ffffff"
     case "select": return "#264f7899"
     case "selectSolid": return "#264f78"
     case "selectFg": return "#ffffff"
     case "bg": return "#1e1e1e"
-    default: return "#d4d4d4"
+    default: return "#e8e8e8"
     }
 }
 
@@ -1300,7 +1302,7 @@ func (s *EditorState) lineView(idx int) *gxscene.Instance {
             bg={s.lineGutterColor(idx)}
             color={s.color("gutter")}
             width="42"
-            font-size="12"
+            font-size="13"
             height="22"
             line-height="22px"
             margin-right="8"
@@ -1315,7 +1317,7 @@ func (s *EditorState) lineView(idx int) *gxscene.Instance {
             gradient-text="1"
             font-family={editorCodeFont}
             white-space="pre"
-            font-size="13"
+            font-size="14"
             height="22"
             line-height="22px"
             flex-shrink="0"

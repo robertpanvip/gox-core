@@ -74,7 +74,7 @@ func NewEditorState(source string) *EditorState {
     doc := Rope.Of(source) // 只构造一次：LineCount 与文本权威共用同一棵根
     lc := doc.LineCount()
     st := &EditorState{
-        sourceCode:    Signal.LockedGetterShared("sf:source:3506",func() string { return source },
+        sourceCode:    Signal.LockedGetterShared("sf:source:3451",func() string { return source },
 func(__v string) { source = __v },
 ),
         doc:           doc, // 单次构造：LineCount 与文本权威共用同一棵根
@@ -83,7 +83,7 @@ func(__v string) { source = __v },
         selAnchorLine: Signal.New(0),
         selAnchorCol:  Signal.New(0),
         focused:       Signal.New(false),
-        lineCount:     Signal.LockedGetterShared("sf:lc:3717",func() int { return lc },
+        lineCount:     Signal.LockedGetterShared("sf:lc:3658",func() int { return lc },
 func(__v int) { lc = __v },
 ),
         scrollTop:     Signal.New(0.0),
@@ -158,22 +158,24 @@ func newEditorPalette() *editorPalette {
 }
 
 func defaultSyntaxColor(name string) string {
+    // 与 widgets.DarkTheme 的 Syntax* token 保持一致（整体提亮一档，
+    // 避免深底上细笔画发虚）。未注入 theme context 时走此处兜底。
     switch name {
-    case "keyword": return "#c586c0"
-    case "str": return "#ce9178"
-    case "number": return "#b5cea8"
-    case "comment": return "#6a9955"
-    case "tag": return "#569cd6"
-    case "attr": return "#9cdcfe"
-    case "punct": return "#808080"
-    case "gutter": return "#858585"
+    case "keyword": return "#d9a3df"
+    case "str": return "#e8a87c"
+    case "number": return "#c8e6b8"
+    case "comment": return "#8fbc7a"
+    case "tag": return "#6cb6ee"
+    case "attr": return "#b3e5fc"
+    case "punct": return "#b0b0b0"
+    case "gutter": return "#a8a8a8"
     case "active": return "#2a2d3a"
-    case "caret": return "#aeafad"
+    case "caret": return "#ffffff"
     case "select": return "#264f7899"
     case "selectSolid": return "#264f78"
     case "selectFg": return "#ffffff"
     case "bg": return "#1e1e1e"
-    default: return "#d4d4d4"
+    default: return "#e8e8e8"
     }
 }
 
@@ -1290,7 +1292,7 @@ func (s *EditorState) rowHeight(idx int) int {
 var editorRowIDs = indices(24)
 
 func (s *EditorState) lineView(idx int) *gxscene.Instance {
-    return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-editor-row",Key:"class",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"data-line",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:2,},gxscene.Op{Code:gxscene.OpAttr,Arg:"hidden",Key:"overflow",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"flex-shrink",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"42",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"12",Key:"font-size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22",Key:"height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22px",Key:"line-height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"margin-right",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"flex-shrink",},gxscene.Op{Code:gxscene.OpAttr,Arg:"right",Key:"text-align",},gxscene.Op{Code:gxscene.OpDynChild,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-code-line",Key:"class",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"data-code",Slot:6,},gxscene.Op{Code:gxscene.OpAttr,Arg:"1",Key:"gradient-text",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-family",Slot:7,},gxscene.Op{Code:gxscene.OpAttr,Arg:"pre",Key:"white-space",},gxscene.Op{Code:gxscene.OpAttr,Arg:"13",Key:"font-size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22",Key:"height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22px",Key:"line-height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"flex-shrink",},gxscene.Op{Code:gxscene.OpAttr,Arg:"relative",Key:"position",},gxscene.Op{Code:gxscene.OpAttr,Arg:"2",Key:"z-index",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:8,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"rich-text",Slot:9,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"selection-range",Slot:10,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"style",Slot:11,},gxscene.Op{Code:gxscene.OpDynChild,Slot:12,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:13,}, func() any{ return strconv.Itoa(idx) }, func() any{ return s.lineRowBg(idx) }, func() any{ return s.rowHeight(idx) }, func() any{ return s.lineGutterColor(idx) }, func() any{ return s.color("gutter") }, func() any{ return s.lineNumber(idx) }, func() any{ return s.lineText(idx) }, func() any{ return editorCodeFont }, func() any{ return s.lineCodeGradient(idx) }, func() any{ return s.lineRichText(idx) }, func() any{ return s.lineSelRange(idx) }, func() any{ return gxscene.Style{Selection:&gxscene.Style{Bg:s.color("selectSolid"),Color:s.color("selectFg"),},} }, func() any{ return s.lineText(idx) })
+    return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-editor-row",Key:"class",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"data-line",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:2,},gxscene.Op{Code:gxscene.OpAttr,Arg:"hidden",Key:"overflow",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"flex-shrink",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"42",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"13",Key:"font-size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22",Key:"height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22px",Key:"line-height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"margin-right",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"flex-shrink",},gxscene.Op{Code:gxscene.OpAttr,Arg:"right",Key:"text-align",},gxscene.Op{Code:gxscene.OpDynChild,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-code-line",Key:"class",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"data-code",Slot:6,},gxscene.Op{Code:gxscene.OpAttr,Arg:"1",Key:"gradient-text",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-family",Slot:7,},gxscene.Op{Code:gxscene.OpAttr,Arg:"pre",Key:"white-space",},gxscene.Op{Code:gxscene.OpAttr,Arg:"14",Key:"font-size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22",Key:"height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22px",Key:"line-height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"flex-shrink",},gxscene.Op{Code:gxscene.OpAttr,Arg:"relative",Key:"position",},gxscene.Op{Code:gxscene.OpAttr,Arg:"2",Key:"z-index",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:8,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"rich-text",Slot:9,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"selection-range",Slot:10,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"style",Slot:11,},gxscene.Op{Code:gxscene.OpDynChild,Slot:12,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:13,}, func() any{ return strconv.Itoa(idx) }, func() any{ return s.lineRowBg(idx) }, func() any{ return s.rowHeight(idx) }, func() any{ return s.lineGutterColor(idx) }, func() any{ return s.color("gutter") }, func() any{ return s.lineNumber(idx) }, func() any{ return s.lineText(idx) }, func() any{ return editorCodeFont }, func() any{ return s.lineCodeGradient(idx) }, func() any{ return s.lineRichText(idx) }, func() any{ return s.lineSelRange(idx) }, func() any{ return gxscene.Style{Selection:&gxscene.Style{Bg:s.color("selectSolid"),Color:s.color("selectFg"),},} }, func() any{ return s.lineText(idx) })
 }
 
 func (s *EditorState) selectionView(idx int) *gxscene.Instance {

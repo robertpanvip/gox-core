@@ -142,12 +142,14 @@ var DarkTheme = Theme{
 	ShadowCard: ShadowCard, ShadowFloat: ShadowFloat, ShadowModal: ShadowModal,
 	Space1: Space1, Space2: Space2, Space3: Space3, Space4: Space4,
 	Space5: Space5, Space6: Space6, Space8: Space8,
-	// 代码编辑器（深色）：沿用 VS Code Dark+，与既有 playground 视觉一致。
-	SyntaxText: "#d4d4d4", SyntaxKeyword: "#c586c0", SyntaxString: "#ce9178",
-	SyntaxNumber: "#b5cea8", SyntaxComment: "#6a9955", SyntaxTag: "#569cd6",
-	SyntaxAttr: "#9cdcfe", SyntaxPunct: "#808080",
-	EditorBg: "#1e1e1e", EditorGutter: "#858585", EditorActive: "#2a2d3a",
-	EditorCaret: "#aeafad", EditorSelect: "#264f7899", EditorSelectSolid: "#264f78", EditorSelectFg: "#ffffff",
+	// 代码编辑器（深色）：基于 VS Code Dark+ 整体提亮一档。
+	// 原配色（comment #6a9955 / punct #808080 / gutter #858585）在 #1e1e1e
+	// 背景上对比度偏低，高分屏上观感发虚；此处统一提亮，保证细笔画清晰。
+	SyntaxText: "#e8e8e8", SyntaxKeyword: "#d9a3df", SyntaxString: "#e8a87c",
+	SyntaxNumber: "#c8e6b8", SyntaxComment: "#8fbc7a", SyntaxTag: "#6cb6ee",
+	SyntaxAttr: "#b3e5fc", SyntaxPunct: "#b0b0b0",
+	EditorBg: "#1e1e1e", EditorGutter: "#a8a8a8", EditorActive: "#2a2d3a",
+	EditorCaret: "#ffffff", EditorSelect: "#264f7899", EditorSelectSolid: "#264f78", EditorSelectFg: "#ffffff",
 }
 
 // LightTheme 是 Apple macOS HIG 浅色主题（系统色精确取值）。
