@@ -54,6 +54,15 @@ type Style struct {
 	FontFamily  StyleValue `gx:"font-family"`
 	Weight      StyleValue `gx:"weight"`
 	Padding     StyleValue `gx:"padding"`
+	// 逐边 padding 与 RN 水平/垂直简写（Shop-React-Native paddingHorizontal 等真实用法）。
+	// 级联顺序：padding 简写 → padding-horizontal/vertical → 逐边 padding-left/right/top/bottom
+	// （与 margin 的「简写 + 逐边覆盖」一致，最后写入者胜）。
+	PaddingLeft       StyleValue `gx:"padding-left"`
+	PaddingRight      StyleValue `gx:"padding-right"`
+	PaddingTop        StyleValue `gx:"padding-top"`
+	PaddingBottom     StyleValue `gx:"padding-bottom"`
+	PaddingHorizontal StyleValue `gx:"padding-horizontal"`
+	PaddingVertical   StyleValue `gx:"padding-vertical"`
 	BorderRadius StyleValue `gx:"border-radius"`
 	Border      StyleValue `gx:"border"`
 	BorderWidth StyleValue `gx:"border-width"`
