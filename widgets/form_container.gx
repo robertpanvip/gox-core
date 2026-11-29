@@ -150,6 +150,9 @@ func Form(props gxscene.Props) *gxscene.Instance {
 			attr("color", ThemeOnAccent), attr("border-radius", RadiusControl),
 			attr("height", ControlHeight), attr("font-size", FontBody),
 			attr("padding", "10"), attr("width", "100"),
+			// 与标准 widgets.Button 一致：button 内文字水平垂直居中。
+			// 缺这两项时按钮整体虽被 wrap 居中，但"提交"文字会贴左（padding 后紧邻左边）。
+			attr("flex-direction", "row"), attr("align-items", "center"), attr("justify-content", "center"),
 			gxscene.Op{Code: gxscene.opEvent, Key: "onClick", Slot: submitSlot},
 			gxscene.Op{Code: gxscene.opChildText, Arg: sl}, closeEl(),
 			closeEl(),

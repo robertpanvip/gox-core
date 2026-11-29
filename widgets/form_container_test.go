@@ -31,6 +31,16 @@ func TestFormStructure(t *testing.T) {
 	btn := findByGxRole(root, "form-submit")
 	if btn == nil || btn.Handler("onClick") == nil {
 		t.Error("缺少带 onClick 的提交按钮")
+	} else {
+		// 提交按钮内文字必须水平垂直居中（与标准 widgets.Button 一致）。
+		// 缺这些属性时按钮整体虽居中，但"提交"文字会贴按钮左侧。
+		for k, want := range map[string]string{
+			"flex-direction": "row", "align-items": "center", "justify-content": "center",
+		} {
+			if got, _ := btn.Props[k].(string); got != want {
+				t.Errorf("提交按钮 %s = %q，期望 %q（文字居中回归）", k, got, want)
+			}
+		}
 	}
 }
 
