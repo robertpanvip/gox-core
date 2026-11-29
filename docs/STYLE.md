@@ -114,6 +114,21 @@ box-shadow: "offsetX offsetY blur spread color"
 
 GX 侧用 `widgets.Canvas(props)` 构建（`ops` 传 `[]canvas.Op`）。两端绘制：Skia 用 `DrawPath`/`DrawCircle` 等原生 API；Rust 用 tiny-skia `fill_path`/`stroke_path`。
 
+### background-image（CSS 背景图，三端一致）
+
+`div` 支持完整 CSS 背景图链路，与 `<img>` 原语互补（前者作容器背景、后者作独立元素）。四个属性都走 Props 原生透传，后端各自解析、语义一致：
+
+| 属性 | 语义 |
+|---|---|
+| `background-image` | `url(...)` / 裸 `data:` URI / 本地路径；`none` 表示无。来源解析复用 `runtime/imgutil`（Go）与 `image.rs`（Rust），与 `<img>` 共用解码缓存 |
+| `background-size` | `auto`（默认，原图尺寸）/ `cover`（等比铺满裁剪）/ `contain`（等比完整放入）/ `W` 或 `W H`（px 或 %；单值高度按比例） |
+| `background-position` | `center` / `left`/`right`/`top`/`bottom` / `X Y`（px 或 %）；百分比语义 `(容器-单元)×百分比`，默认 `0% 0%` |
+| `background-repeat` | `repeat`（默认，双轴）/ `no-repeat` / `repeat-x` / `repeat-y` |
+
+绘制层次：纯色 `bg` → 背景图 → 渐变 → `<img>`/canvas/video 原语 → 描边 → 文本；圆角裁剪到元素盒，`opacity` 作用于整体。平铺单元数上限 512 防呆。Web 端这 4 个属性原样交给浏览器 CSS，无需后端绘制。
+
+runtime 的强类型 `Style` 已加 `BackgroundImage`/`BackgroundSize`/`BackgroundPosition`/`BackgroundRepeat` 四个字段（kebab 键 `background-*`），编译器按 kebab→PascalCase 自动映射。解析实现：Skia `background.go`、Rust `background.rs`；绘制：Skia `image.go::paintBackgroundImage`、Rust 解码进 `ShapeDraw.bg_image` 由 `render.rs` 绘制。
+
 ### 验证
 
 - `runtime/imgutil`、`runtime/canvas`：来源解析与指令编解码单测。
@@ -328,3 +343,33 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 1. **white-space 默认值**：未声明时 Rust（`white_space_collapses("")`=false）**逐字节保留**；Skia（`whiteSpaceCollapses("")`=true）与浏览器 CSS 默认均**折叠空白**。STYLE.md 第 14 节文本语义细节描述的是 Rust 语义；编辑器等依赖原样空格的组件三端均须**显式声明 pre/pre-wrap** 才安全。
 2. **flex-shrink 默认值**：Skia/Yoga 默认 0（不收缩），Rust/Taffy 与浏览器 CSS 默认 1（收缩）。内容超宽的容器三端行为不同；需要确定行为的容器应显式声明 flex-shrink。
 3. **flex 容器默认主轴**：Skia/Rust 约定 column（零值 / `unwrap_or("column")`）；Web 端浏览器初始值 row，已由 js 驱动在 flex 意图属性出现时补 `flex-direction:column` 对齐（`flexDefaultColumn`，native 单测覆盖）。
+
+## 15. 事件：统一合成事件与三端派发
+
+事件名走 `on*` 属性**无条件透传**（任何 `onFoo` 都进 `Node.Handlers`，前端不校验、不白名单）。三端把平台原生事件映射成统一的 `gxscene.SyntheticEvent` 后冒泡派发，业务 handler 只读合成对象即可跨后端复用，不碰原生对象。
+
+### 标准事件表与字段
+
+`scene.go` 的 `EvClick`/`EvInput`/`EvScroll`/`EvSubmit`/`EvResize`/`EvKeyDown` 等常量供 IDE 提示，`StandardEvents` 枚举；表外事件同样透传。`NormalizeEventName` 去 `on` 前缀、保留内部驼峰（`onMouseEnter`→`mouseEnter`）。合成事件的扩展字段按事件类型约定写入 `SyntheticEvent.Data`（`EventField*` 常量），读写用 `Value()`/`ScrollOffset()`/`ViewSize()`/`SetData()`：
+
+| 事件 | 字段 |
+|---|---|
+| `onInput` / `onChange` | `value`（控件当前值） |
+| `onScroll` | `scrollTop` / `scrollLeft` |
+| `onResize` | `width` / `height`（新视口） |
+| 鼠标/键盘 | `X`/`Y`/`Button`/`Key`/`Mods`（SyntheticEvent 直字段） |
+
+`StopPropagation()` / `PreventDefault()` 与 `DispatchBubble` / `DispatchCapture` 提供冒泡/捕获控制（runtime `scene/event.go`）。
+
+### 三端派发入口
+
+- **Skia**（离屏后端，无事件循环）：`Window` 提供 `Click(x,y)`（内部 HitTest）、`Mouse`、`Input(node,name,value)`、`Scroll`、`Submit`、`Key`、`Resize(root,w,h)` 与通用 `FireEvent`。集成层把平台事件转成这些调用即可。全局 `Resize` 遍历场景树派发到所有注册 `onResize` 的节点。
+- **Rust**：`protocol::InputEvent` 增加 `value`/`scroll_top`/`scroll_left`/`width`/`height` 字段，并给 `scroll` / `resize` / `submit` / `input` / `click` 提供构造器。Go 侧 `rustbackend.InputEvent.EventContext(target)` 一行把回投事件转成合成事件上下文（业务 `node.DispatchBubble(ev.Event, ctx)`）。wheel 与显式 scroll 均按滚动语义映射。
+- **Web**：js 驱动对所有 `Node.Handlers` 注册 DOM 监听，经 `FireEvent` 回投；`mapFiredEvent` 提取 value/scroll/size。window 级 `resize` / `document` 级 `scroll` 由 `ListenGlobal` 注册，`FireGlobalEvent` 遍历场景树派发；mem 驱动提供 `FireGlobal` 供 native 单测。
+
+### 验证
+
+- runtime：`scene/event_test.go` 新常量规范化、Data 字段读写、冒泡 StopPropagation。
+- Skia：`skia/event_test.go`（Click 命中/坐标、`Input`/`Change`/`Scroll`/`Submit`/`Resize` 字段、冒泡终止）。
+- Rust：`protocol.rs::tests`（事件构造器与 JSON 字段）、`rust/go/event_contract_test.go`（InputEvent→合成事件字段映射）。
+- Web：`web/event_global_test.go`（全局 resize/scroll 派发、FireEvent 字段）。

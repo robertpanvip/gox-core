@@ -41,6 +41,13 @@ type Style struct {
 	Color       StyleValue `gx:"color"`
 	Bg          StyleValue `gx:"bg"`
 	Background  StyleValue `gx:"background"`
+	// 背景图链路（三端一致，CSS 语义）：url(...) 或 data URI 由 imgutil/Rust image.rs
+	// 解析；size 取 cover/contain/长度/百分比；position 取关键字或长度/百分比；repeat
+	// 取 repeat/no-repeat/repeat-x/repeat-y。
+	BackgroundImage    StyleValue `gx:"background-image"`
+	BackgroundSize     StyleValue `gx:"background-size"`
+	BackgroundPosition StyleValue `gx:"background-position"`
+	BackgroundRepeat   StyleValue `gx:"background-repeat"`
 	Width       StyleValue `gx:"width"`
 	Height      StyleValue `gx:"height"`
 	FontSize    StyleValue `gx:"font-size"`

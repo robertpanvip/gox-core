@@ -41,8 +41,60 @@ type SyntheticEvent struct {
 	Raw           any            // 平台原生事件对象，原样保留
 	Data          map[string]any // 后端自定义扩展位，host 不解释
 
+	// 以下为按事件类型约定的高频字段，三端统一映射到 Data 的同名键。用方法读写
+	// 而非新增 struct 字段，保持 SyntheticEvent 结构稳定（additive）。
 	propagationStopped bool
 	defaultPrevented   bool
+}
+
+// SetData 惰性初始化 Data 并写入一个键值。
+func (e *SyntheticEvent) SetData(key string, value any) {
+	if e == nil {
+		return
+	}
+	if e.Data == nil {
+		e.Data = make(map[string]any)
+	}
+	e.Data[key] = value
+}
+
+// Value 返回控件的当前值（onInput/onChange），不存在返回空串。
+func (e *SyntheticEvent) Value() string {
+	if e == nil {
+		return ""
+	}
+	if v, ok := e.Data[EventFieldValue].(string); ok {
+		return v
+	}
+	return ""
+}
+
+// ScrollOffset 返回 onScroll 的滚动偏移；不存在返回 (0,0)。
+func (e *SyntheticEvent) ScrollOffset() (top, left float64) {
+	if e == nil {
+		return 0, 0
+	}
+	if v, ok := e.Data[EventFieldScrollTop].(float64); ok {
+		top = v
+	}
+	if v, ok := e.Data[EventFieldScrollLeft].(float64); ok {
+		left = v
+	}
+	return
+}
+
+// ViewSize 返回 onResize 的新视口尺寸；不存在返回 (0,0)。
+func (e *SyntheticEvent) ViewSize() (width, height float64) {
+	if e == nil {
+		return 0, 0
+	}
+	if v, ok := e.Data[EventFieldWidth].(float64); ok {
+		width = v
+	}
+	if v, ok := e.Data[EventFieldHeight].(float64); ok {
+		height = v
+	}
+	return
 }
 
 // StopPropagation 终止冒泡/捕获：DispatchBubble / DispatchCapture 在此节点处理后停止。

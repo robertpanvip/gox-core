@@ -96,17 +96,37 @@ const (
 	EvMouseUp    Event = "mouseUp"
 	EvKeyDown    Event = "keyDown"
 	EvKeyUp      Event = "keyUp"
+	EvKeyPress   Event = "keyPress"
 	EvInput      Event = "input"
 	EvChange     Event = "change"
+	EvSubmit     Event = "submit"
 	EvFocus      Event = "focus"
 	EvBlur       Event = "blur"
+	EvScroll     Event = "scroll"
+	EvResize     Event = "resize"
+	EvTouchStart Event = "touchStart"
+	EvTouchMove  Event = "touchMove"
+	EvTouchEnd   Event = "touchEnd"
 )
 
 // StandardEvents 是标准事件表的切片形式，供 LSP/文档枚举提示。表外事件同样可透传。
 var StandardEvents = []Event{
 	EvClick, EvMouseEnter, EvMouseLeave, EvMouseMove, EvMouseDown, EvMouseUp,
-	EvKeyDown, EvKeyUp, EvInput, EvChange, EvFocus, EvBlur,
+	EvKeyDown, EvKeyUp, EvKeyPress, EvInput, EvChange, EvSubmit, EvFocus, EvBlur,
+	EvScroll, EvResize, EvTouchStart, EvTouchMove, EvTouchEnd,
 }
+
+// EventFields 是合成事件里按事件类型约定的扩展字段键，后端填入 SyntheticEvent.Data，
+// 业务 handler 从 se.Data[key] 取（避免每种事件都加 struct 字段导致结构体膨胀）。
+// 取值统一为字符串或数值，三端口径一致。
+const (
+	EventFieldValue      = "value"       // onInput/onChange：控件当前值
+	EventFieldScrollTop  = "scrollTop"   // onScroll：滚动后垂直偏移
+	EventFieldScrollLeft = "scrollLeft"  // onScroll：滚动后水平偏移
+	EventFieldWidth      = "width"       // onResize：新视口宽
+	EventFieldHeight     = "height"      // onResize：新视口高
+	EventFieldTargetID   = "targetId"    // 目标节点稳定 ID（字符串形式）
+)
 
 // EventContext 是后端派发事件时构造的上下文。Raw 由后端填入平台原生事件对象，
 // 前端完全不碰——事件语义归后端。

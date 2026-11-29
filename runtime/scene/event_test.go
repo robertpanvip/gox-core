@@ -259,3 +259,46 @@ func TestDispatchBareFunctions(t *testing.T) {
 		}
 	})
 }
+
+func TestNewStandardEventConstants(t *testing.T) {
+	// 新补的标准事件常量应规范化到预期值，且都在 StandardEvents 表里。
+	cases := map[string]Event{
+		"onSubmit": EvSubmit, "onScroll": EvScroll, "onResize": EvResize,
+		"onKeyPress": EvKeyPress, "onTouchStart": EvTouchStart, "onTouchEnd": EvTouchEnd,
+	}
+	for name, want := range cases {
+		if got := NormalizeEventName(name); got != want {
+			t.Errorf("NormalizeEventName(%q)=%q want %q", name, got, want)
+		}
+		found := false
+		for _, e := range StandardEvents {
+			if e == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("StandardEvents 缺少 %q", want)
+		}
+	}
+}
+
+func TestSyntheticEventDataHelpers(t *testing.T) {
+	se := NewSyntheticEvent("onInput", nil, nil)
+	if se.Value() != "" {
+		t.Fatal("未设置 value 时应返回空串")
+	}
+	se.SetData(EventFieldValue, "hello")
+	if se.Value() != "hello" {
+		t.Fatalf("Value()=%q want hello", se.Value())
+	}
+	se.SetData(EventFieldScrollTop, 42.0)
+	se.SetData(EventFieldScrollLeft, 7.0)
+	if top, left := se.ScrollOffset(); top != 42.0 || left != 7.0 {
+		t.Fatalf("ScrollOffset()=(%v,%v) want (42,7)", top, left)
+	}
+	se.SetData(EventFieldWidth, 800.0)
+	se.SetData(EventFieldHeight, 600.0)
+	if w, h := se.ViewSize(); w != 800.0 || h != 600.0 {
+		t.Fatalf("ViewSize()=(%v,%v) want (800,600)", w, h)
+	}
+}
