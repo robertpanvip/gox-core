@@ -408,3 +408,4 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 - Skia：`skia/event_test.go`（Click/Wheel/Pointer/Touch/DblClick/BeforeInput/Focus 字段与命中、全量事件族 Drag/Animation/Transition/Composition/Clipboard/Media/Lifecycle/GlobalEvent、冒泡终止）。
 - Rust：`protocol.rs::tests`（构造器与 JSON 字段，含全量构造器）、`rust/go/event_contract_test.go`（InputEvent→合成事件全字段映射，含全量事件族）。
 - Web：`web/event_global_test.go`（全局 resize/scroll/visibilitychange/pageshow）、`web/event_fields_test.go`（wheel/keyboard/pointer/touch/input/change + 全量事件族字段 + 多词事件小写名注册）。
+- Web 浏览器 E2E：gox-backend `web/e2e/`（`bash web/e2e/run.sh`）——真实 Chromium 里跑 wasm，派发真实 DOM 事件验证 `mapFiredEvent`（`js && wasm`，native 单测覆盖不到）的全字段提取。26/26 通过。
