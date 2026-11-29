@@ -1,0 +1,67 @@
+// 路由 + 转场动画完整示例。
+// 构建：gox build examples/router-app.gx -o main.go && go run .
+//
+// 演示：
+//   1. 命令式路由：r.Navigate/Back/Forward + history 栈
+//   2. 声明式切页：app.render(() => r.View())，OpDynComp 按模板身份切页
+//   3. 转场动画：fade/slide/side 三端一致（fade 全端生效，transform Web 原生）
+//   4. 响应式参数：同一组件 /user/:id 参数变化保鲜（r.Param 返回 getter）
+package main
+
+import (
+    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    gxapp "github.com/robertpanvip/gox-core/runtime/app"
+    "github.com/robertpanvip/gox-core/runtime/router"
+)
+
+// Home 首页：两个按钮跳到不同路由。
+pub func Home(r *router.Router) *gxscene.Instance {
+    return <div class="page">
+        <h1>Home</h1>
+        <button onClick={() => r.Navigate("/about")}>Go About</button>
+        <button onClick={() => r.Navigate("/user/42?q=gx")}>Go User 42</button>
+    </div>
+}
+
+// About 关于页：演示返回。
+pub func About(r *router.Router) *gxscene.Instance {
+    return <div class="page">
+        <h1>About</h1>
+        <button onClick={() => r.Back()}>Back</button>
+    </div>
+}
+
+// User 用户页：从 r.Param 读响应式参数，/user/1 与 /user/2 共用同一模板。
+pub func User(r *router.Router) *gxscene.Instance {
+    id := r.Param("id")
+    q := r.Param("q")
+    return <div class="page">
+        <h1>User</h1>
+        <p>id = {id()}</p>
+        <p>q = {q()}</p>
+        <button onClick={() => r.Navigate("/user/2")}>Switch to 2</button>
+        <button onClick={() => r.Back()}>Back</button>
+    </div>
+}
+
+func main() {
+    // 200ms 淡入淡出转场；要滑入改 router.Slide(200*time.Millisecond, router.DirectionRight)
+    r := router.New(router.WithTransition(router.Fade(200 * 1e6)))
+    r.Register("/",       Home)
+    r.Register("/about",  About)
+    r.Register("/user/:id", User)
+
+    app, err := gxapp.open({
+        title:  "Gox Router Demo",
+        width:  800,
+        height: 600,
+    })
+    if err != nil { panic(err) }
+    defer app.close()
+
+    // 用平台帧时钟驱动转场（Web rAF / Rust 帧循环 / Skia 宿主重绘）。
+    app.render(() => r.View())
+    r.SetFrameScheduler(app.RouterFrames())
+
+    app.run()
+}

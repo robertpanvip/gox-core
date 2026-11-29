@@ -409,3 +409,16 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 - Rust：`protocol.rs::tests`（构造器与 JSON 字段，含全量构造器）、`rust/go/event_contract_test.go`（InputEvent→合成事件全字段映射，含全量事件族）。
 - Web：`web/event_global_test.go`（全局 resize/scroll/visibilitychange/pageshow）、`web/event_fields_test.go`（wheel/keyboard/pointer/touch/input/change + 全量事件族字段 + 多词事件小写名注册）。
 - Web 浏览器 E2E：gox-backend `web/e2e/`（`bash web/e2e/run.sh`）——真实 Chromium 里跑 wasm，派发真实 DOM 事件验证 `mapFiredEvent`（`js && wasm`，native 单测覆盖不到）的全字段提取。26/26 通过。
+
+---
+
+## 16. 路由与转场动画（gxrouter）
+
+`runtime/router` 提供三端统一的路由内核：命令式导航（`Navigate`/`Back`/`Forward`/`Replace`）
++ 声明式切页（`app.Render(() => r.View())`）。页切换用 `OpDynComp` 按模板身份复用/重建；
+命名参数（`:id`）与查询串用 `r.Param("id")()` 响应式读取，同模板切参时叶子保鲜。
+
+转场用稳定包装节点的 opacity + transition：fade 三端一致生效，slide 的 transform
+仅 Web 原生落地（Skia/Rust 自动降级 fade）。注入 `app.RouterFrames()` 后走平台帧时钟。
+
+完整 API、原理与示例见 [ROUTER.md](./ROUTER.md)，可运行示例 `examples/router-app.gx`。
