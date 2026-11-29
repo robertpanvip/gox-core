@@ -175,6 +175,41 @@ func (e *SyntheticEvent) InputData() string { return e.dataString(EventFieldInpu
 // IsChecked 返回复选框/单选项的选中态（change 事件）。
 func (e *SyntheticEvent) IsChecked() bool { return e.dataBool(EventFieldChecked) }
 
+// DataTransfer 返回拖放事件的序列化数据（drag/drop 族），不存在返回空串。
+func (e *SyntheticEvent) DataTransfer() string { return e.dataString(EventFieldDataTransfer) }
+
+// AnimationInfo 返回动画事件的名称、已运行秒数、伪元素（animation* 族）。
+func (e *SyntheticEvent) AnimationInfo() (name string, elapsed float64, pseudo string) {
+	return e.dataString(EventFieldAnimationName), e.dataFloat(EventFieldElapsedTime),
+		e.dataString(EventFieldPseudoElement)
+}
+
+// TransitionInfo 返回过渡事件的属性名、已运行秒数、伪元素（transition* 族）。
+func (e *SyntheticEvent) TransitionInfo() (property string, elapsed float64, pseudo string) {
+	return e.dataString(EventFieldPropertyName), e.dataFloat(EventFieldElapsedTime),
+		e.dataString(EventFieldPseudoElement)
+}
+
+// VisibilityState 返回页面可见性状态（visibilityChange），"visible"/"hidden"。
+func (e *SyntheticEvent) VisibilityState() string { return e.dataString(EventFieldVisibilityState) }
+
+// IsPersisted 返回页面是否来自往返缓存 bfcache（pageShow/pageHide）。
+func (e *SyntheticEvent) IsPersisted() bool { return e.dataBool(EventFieldPersisted) }
+
+// MediaState 返回媒体事件的当前时间、总时长、音量（媒体族）。
+func (e *SyntheticEvent) MediaState() (current, duration, volume float64) {
+	return e.dataFloat(EventFieldCurrentTime), e.dataFloat(EventFieldDuration), e.dataFloat(EventFieldVolume)
+}
+
+// IsMuted 返回媒体是否静音（媒体族）。
+func (e *SyntheticEvent) IsMuted() bool { return e.dataBool(EventFieldMuted) }
+
+// ClipboardData 返回剪贴板事件的文本内容（copy/cut/paste）。
+func (e *SyntheticEvent) ClipboardData() string { return e.dataString(EventFieldClipboardData) }
+
+// CompositionData 返回合成输入事件当前正在组合的文本（composition* 族）。
+func (e *SyntheticEvent) CompositionData() string { return e.dataString(EventFieldCompositionData) }
+
 // StopPropagation 终止冒泡/捕获：DispatchBubble / DispatchCapture 在此节点处理后停止。
 func (e *SyntheticEvent) StopPropagation() {
 	if e != nil {

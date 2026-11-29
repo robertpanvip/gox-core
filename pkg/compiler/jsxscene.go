@@ -1272,13 +1272,39 @@ func (ctx *jsxSceneCtx) reportAttrUnsupported(pos Pos, attr, msg string) {
 // gxStandardEvents 是标准事件名（去 on 前缀、首字母小写的驼峰值），仅用于 A5
 // 高置信拼写提示。它不是白名单：on* 事件始终无条件透传，表外事件合法。
 var gxStandardEvents = []string{
+	// 鼠标
 	"click", "dblClick", "auxClick", "contextMenu",
 	"mouseEnter", "mouseLeave", "mouseMove", "mouseOver", "mouseOut", "mouseDown", "mouseUp",
-	"keyDown", "keyUp", "keyPress", "wheel", "scroll",
-	"input", "beforeInput", "change", "submit", "reset", "invalid",
-	"focus", "blur", "focusIn", "focusOut", "resize",
+	// 键盘
+	"keyDown", "keyUp", "keyPress",
+	// 滚轮 / 滚动
+	"wheel", "scroll", "scrollEnd",
+	// 表单
+	"input", "beforeInput", "change", "submit", "reset", "invalid", "select", "search",
+	// 焦点
+	"focus", "blur", "focusIn", "focusOut",
+	// 窗口 / 文档生命周期
+	"resize", "load", "unload", "beforeUnload", "visibilityChange", "pageHide", "pageShow", "error",
+	// 触摸
 	"touchStart", "touchMove", "touchEnd", "touchCancel",
+	// 指针
 	"pointerDown", "pointerUp", "pointerMove", "pointerEnter", "pointerLeave", "pointerCancel",
+	"pointerOver", "pointerOut", "gotPointerCapture", "lostPointerCapture",
+	// 拖放
+	"dragStart", "drag", "dragEnd", "dragEnter", "dragLeave", "dragOver", "drop",
+	// 动画 / 过渡
+	"animationStart", "animationEnd", "animationIteration", "animationCancel",
+	"transitionRun", "transitionStart", "transitionEnd", "transitionCancel",
+	// 合成输入
+	"compositionStart", "compositionUpdate", "compositionEnd",
+	// 剪贴板
+	"copy", "cut", "paste",
+	// 媒体
+	"play", "playing", "pause", "ended", "timeUpdate", "volumeChange", "durationChange",
+	"loadedMetadata", "loadedData", "canPlay", "canPlayThrough", "rateChange",
+	"seeking", "seeked", "waiting", "progress", "emptied", "stalled", "loadStart", "suspend",
+	// 其他 UI
+	"show", "toggle", "cancel", "close",
 }
 
 // suspiciousAttr 对「高置信拼错」的属性名给出提示（A5）。

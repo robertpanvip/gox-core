@@ -2,6 +2,7 @@ package gxscene
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -388,5 +389,73 @@ func TestSyntheticEventV2Fields(t *testing.T) {
 	se.SetData(EventFieldChecked, true)
 	if se.InputType() != "insertText" || !se.IsChecked() {
 		t.Fatalf("InputType/IsChecked 错误: %q %v", se.InputType(), se.IsChecked())
+	}
+}
+
+// TestFullEventTable 验证全量事件表：每个标准事件都能被规范化识别、
+// DOM 名全小写映射正确、事件名唯一且数量达标。
+func TestFullEventTable(t *testing.T) {
+	if len(StandardEvents) < 90 {
+		t.Fatalf("StandardEvents 只有 %d 个，期望全量 ≥90", len(StandardEvents))
+	}
+	seen := make(map[Event]bool, len(StandardEvents))
+	for _, e := range StandardEvents {
+		if seen[e] {
+			t.Errorf("StandardEvents 含重复事件 %q", e)
+		}
+		seen[e] = true
+		// 规范化后应还原为自身（onXxx → xxx）
+		norm := NormalizeEventName("on" + strings.ToUpper(string(e)[:1]) + string(e)[1:])
+		if norm != e {
+			t.Errorf("NormalizeEventName(%q)=%q want %q", e, norm, e)
+		}
+		// DOM 名必须全小写（Web DOM 事件名约定）
+		if dom := e.DOMEventName(); dom != strings.ToLower(string(e)) {
+			t.Errorf("%q.DOMEventName()=%q 非全小写", e, dom)
+		}
+	}
+	// 表外事件仍原样透传
+	if got := Event("onWhatever").DOMEventName(); got != "onWhatever" {
+		t.Errorf("表外事件应原样透传, got %q", got)
+	}
+}
+
+// TestFullEventGetters 验证新增事件族的合成字段 getter。
+func TestFullEventGetters(t *testing.T) {
+	se := NewSyntheticEvent("onDragStart", nil, nil)
+	se.SetData(EventFieldDataTransfer, `{"text":"hello"}`)
+	if se.DataTransfer() != `{"text":"hello"}` {
+		t.Fatalf("DataTransfer=%q", se.DataTransfer())
+	}
+
+	se.SetData(EventFieldAnimationName, "fade")
+	se.SetData(EventFieldElapsedTime, 1.5)
+	se.SetData(EventFieldPseudoElement, "::before")
+	if n, el, p := se.AnimationInfo(); n != "fade" || el != 1.5 || p != "::before" {
+		t.Fatalf("AnimationInfo()=(%q,%v,%q)", n, el, p)
+	}
+	se.SetData(EventFieldPropertyName, "opacity")
+	if n, el, _ := se.TransitionInfo(); n != "opacity" || el != 1.5 {
+		t.Fatalf("TransitionInfo()=(%q,%v)", n, el)
+	}
+
+	se.SetData(EventFieldVisibilityState, "hidden")
+	se.SetData(EventFieldPersisted, true)
+	if se.VisibilityState() != "hidden" || !se.IsPersisted() {
+		t.Fatalf("VisibilityState/Persisted=%q %v", se.VisibilityState(), se.IsPersisted())
+	}
+
+	se.SetData(EventFieldCurrentTime, 12.0)
+	se.SetData(EventFieldDuration, 100.0)
+	se.SetData(EventFieldVolume, 0.7)
+	se.SetData(EventFieldMuted, true)
+	if cur, dur, vol := se.MediaState(); cur != 12 || dur != 100 || vol != 0.7 || !se.IsMuted() {
+		t.Fatalf("MediaState()=(%v,%v,%v) muted=%v", cur, dur, vol, se.IsMuted())
+	}
+
+	se.SetData(EventFieldClipboardData, "copy-me")
+	se.SetData(EventFieldCompositionData, "你好")
+	if se.ClipboardData() != "copy-me" || se.CompositionData() != "你好" {
+		t.Fatalf("ClipboardData/CompositionData=%q %q", se.ClipboardData(), se.CompositionData())
 	}
 }

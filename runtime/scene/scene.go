@@ -88,7 +88,7 @@ type Event string
 // 常量值用驼峰（与 NormalizeEventName 的产物一致），使业务可写 ev.Type == EvMouseEnter
 // 直接比较。需要兼容后端传入的小写写法时用 Event.Is（大小写不敏感）。
 const (
-	// 鼠标
+	// 鼠标（MouseEvent）
 	EvClick       Event = "click"
 	EvDblClick    Event = "dblClick"
 	EvAuxClick    Event = "auxClick"
@@ -100,85 +100,164 @@ const (
 	EvMouseOut    Event = "mouseOut"
 	EvMouseDown   Event = "mouseDown"
 	EvMouseUp     Event = "mouseUp"
-	// 键盘
+	// 键盘（KeyboardEvent）
 	EvKeyDown  Event = "keyDown"
 	EvKeyUp    Event = "keyUp"
 	EvKeyPress Event = "keyPress"
 	// 滚轮 / 滚动
-	EvWheel  Event = "wheel"
-	EvScroll Event = "scroll"
-	// 表单
+	EvWheel     Event = "wheel"
+	EvScroll    Event = "scroll"
+	EvScrollEnd Event = "scrollEnd"
+	// 表单（FormEvent / InputEvent）
 	EvInput       Event = "input"
 	EvBeforeInput Event = "beforeInput"
 	EvChange      Event = "change"
 	EvSubmit      Event = "submit"
 	EvReset       Event = "reset"
 	EvInvalid     Event = "invalid"
-	// 焦点
-	EvFocus   Event = "focus"
-	EvBlur    Event = "blur"
-	EvFocusIn Event = "focusIn"
+	EvSelect      Event = "select"
+	EvSearch      Event = "search"
+	// 焦点（FocusEvent）
+	EvFocus    Event = "focus"
+	EvBlur     Event = "blur"
+	EvFocusIn  Event = "focusIn"
 	EvFocusOut Event = "focusOut"
-	// 窗口 / 视图
-	EvResize Event = "resize"
-	// 触摸
+	// 窗口 / 文档生命周期（UIEvent / DocumentEvent）
+	EvResize           Event = "resize"
+	EvLoad             Event = "load"
+	EvUnload           Event = "unload"
+	EvBeforeUnload     Event = "beforeUnload"
+	EvVisibilityChange Event = "visibilityChange"
+	EvPageHide         Event = "pageHide"
+	EvPageShow         Event = "pageShow"
+	EvError            Event = "error"
+	// 触摸（TouchEvent）
 	EvTouchStart  Event = "touchStart"
 	EvTouchMove   Event = "touchMove"
 	EvTouchEnd    Event = "touchEnd"
 	EvTouchCancel Event = "touchCancel"
 	// 指针（PointerEvent）
-	EvPointerDown   Event = "pointerDown"
-	EvPointerUp     Event = "pointerUp"
-	EvPointerMove   Event = "pointerMove"
-	EvPointerEnter  Event = "pointerEnter"
-	EvPointerLeave  Event = "pointerLeave"
-	EvPointerCancel Event = "pointerCancel"
+	EvPointerDown         Event = "pointerDown"
+	EvPointerUp           Event = "pointerUp"
+	EvPointerMove         Event = "pointerMove"
+	EvPointerEnter        Event = "pointerEnter"
+	EvPointerLeave        Event = "pointerLeave"
+	EvPointerCancel       Event = "pointerCancel"
+	EvPointerOver         Event = "pointerOver"
+	EvPointerOut          Event = "pointerOut"
+	EvGotPointerCapture   Event = "gotPointerCapture"
+	EvLostPointerCapture  Event = "lostPointerCapture"
+	// 拖放（DragEvent）
+	EvDragStart Event = "dragStart"
+	EvDrag      Event = "drag"
+	EvDragEnd   Event = "dragEnd"
+	EvDragEnter Event = "dragEnter"
+	EvDragLeave Event = "dragLeave"
+	EvDragOver  Event = "dragOver"
+	EvDrop      Event = "drop"
+	// 动画 / 过渡（AnimationEvent / TransitionEvent）
+	EvAnimationStart     Event = "animationStart"
+	EvAnimationEnd       Event = "animationEnd"
+	EvAnimationIteration Event = "animationIteration"
+	EvAnimationCancel    Event = "animationCancel"
+	EvTransitionRun      Event = "transitionRun"
+	EvTransitionStart    Event = "transitionStart"
+	EvTransitionEnd      Event = "transitionEnd"
+	EvTransitionCancel   Event = "transitionCancel"
+	// 合成输入（CompositionEvent，输入法 IME）
+	EvCompositionStart  Event = "compositionStart"
+	EvCompositionUpdate Event = "compositionUpdate"
+	EvCompositionEnd    Event = "compositionEnd"
+	// 剪贴板（ClipboardEvent）
+	EvCopy Event = "copy"
+	EvCut  Event = "cut"
+	EvPaste Event = "paste"
+	// 媒体（HTMLMediaElement）
+	EvPlay            Event = "play"
+	EvPlaying         Event = "playing"
+	EvPause           Event = "pause"
+	EvEnded           Event = "ended"
+	EvTimeUpdate      Event = "timeUpdate"
+	EvVolumeChange    Event = "volumeChange"
+	EvDurationChange  Event = "durationChange"
+	EvLoadedMetadata  Event = "loadedMetadata"
+	EvLoadedData      Event = "loadedData"
+	EvCanPlay         Event = "canPlay"
+	EvCanPlayThrough  Event = "canPlayThrough"
+	EvRateChange      Event = "rateChange"
+	EvSeeking         Event = "seeking"
+	EvSeeked          Event = "seeked"
+	EvWaiting         Event = "waiting"
+	EvProgress        Event = "progress"
+	EvEmptied         Event = "emptied"
+	EvStalled         Event = "stalled"
+	EvLoadStart       Event = "loadStart"
+	EvSuspend         Event = "suspend"
+	// 其他 UI
+	EvShow   Event = "show"
+	EvToggle Event = "toggle"
+	EvCancel Event = "cancel"
+	EvClose  Event = "close"
 )
 
-// StandardEvents 是标准事件表的切片形式，供 LSP/文档枚举提示。表外事件同样可透传。
+// StandardEvents 是标准事件表的切片形式，供 LSP/文档枚举提示、DOMEventName 映射使用。
+// 表外事件同样可透传（不设白名单）：任何 on* 名称都会进 Node.Handlers，只是没有
+// 预置的常量与字段映射，业务仍可从 EventContext.Raw / SyntheticEvent.Data 自行读取。
 var StandardEvents = []Event{
+	// 鼠标
 	EvClick, EvDblClick, EvAuxClick, EvContextMenu,
 	EvMouseEnter, EvMouseLeave, EvMouseMove, EvMouseOver, EvMouseOut, EvMouseDown, EvMouseUp,
+	// 键盘
 	EvKeyDown, EvKeyUp, EvKeyPress,
-	EvWheel, EvScroll,
-	EvInput, EvBeforeInput, EvChange, EvSubmit, EvReset, EvInvalid,
+	// 滚轮 / 滚动
+	EvWheel, EvScroll, EvScrollEnd,
+	// 表单
+	EvInput, EvBeforeInput, EvChange, EvSubmit, EvReset, EvInvalid, EvSelect, EvSearch,
+	// 焦点
 	EvFocus, EvBlur, EvFocusIn, EvFocusOut,
-	EvResize,
+	// 窗口 / 文档生命周期
+	EvResize, EvLoad, EvUnload, EvBeforeUnload, EvVisibilityChange, EvPageHide, EvPageShow, EvError,
+	// 触摸
 	EvTouchStart, EvTouchMove, EvTouchEnd, EvTouchCancel,
+	// 指针
 	EvPointerDown, EvPointerUp, EvPointerMove, EvPointerEnter, EvPointerLeave, EvPointerCancel,
+	EvPointerOver, EvPointerOut, EvGotPointerCapture, EvLostPointerCapture,
+	// 拖放
+	EvDragStart, EvDrag, EvDragEnd, EvDragEnter, EvDragLeave, EvDragOver, EvDrop,
+	// 动画 / 过渡
+	EvAnimationStart, EvAnimationEnd, EvAnimationIteration, EvAnimationCancel,
+	EvTransitionRun, EvTransitionStart, EvTransitionEnd, EvTransitionCancel,
+	// 合成输入
+	EvCompositionStart, EvCompositionUpdate, EvCompositionEnd,
+	// 剪贴板
+	EvCopy, EvCut, EvPaste,
+	// 媒体
+	EvPlay, EvPlaying, EvPause, EvEnded, EvTimeUpdate, EvVolumeChange, EvDurationChange,
+	EvLoadedMetadata, EvLoadedData, EvCanPlay, EvCanPlayThrough, EvRateChange,
+	EvSeeking, EvSeeked, EvWaiting, EvProgress, EvEmptied, EvStalled, EvLoadStart, EvSuspend,
+	// 其他 UI
+	EvShow, EvToggle, EvCancel, EvClose,
 }
 
-// DOMEventName 把 GX 的驼峰事件名映射为浏览器真实 DOM 事件名（全小写）。
-// GX 的 Event 值保留内部驼峰（mouseEnter），但 addEventListener 需要 "mouseenter"；
-// 单小写词（click/input/wheel...）原样返回，表外自定义事件同样原样透传。
-func (e Event) DOMEventName() string {
-	s := string(e)
-	switch e {
-	case EvDblClick:
-		return "dblclick"
-	case EvAuxClick:
-		return "auxclick"
-	case EvContextMenu:
-		return "contextmenu"
-	case EvMouseEnter, EvMouseLeave, EvMouseMove, EvMouseOver, EvMouseOut, EvMouseDown, EvMouseUp:
-		return strings.ToLower(s)
-	case EvKeyDown, EvKeyUp, EvKeyPress:
-		return strings.ToLower(s)
-	case EvBeforeInput:
-		return "beforeinput"
-	case EvFocusIn:
-		return "focusin"
-	case EvFocusOut:
-		return "focusout"
-	case EvReset, EvInvalid, EvWheel:
-		return strings.ToLower(s)
-	case EvTouchStart, EvTouchMove, EvTouchEnd, EvTouchCancel:
-		return strings.ToLower(s)
-	case EvPointerDown, EvPointerUp, EvPointerMove, EvPointerEnter, EvPointerLeave, EvPointerCancel:
-		return strings.ToLower(s)
-	default:
-		return s
+// standardEventNames 是 StandardEvents 的小写 DOM 名集合，构建期一次性生成，
+// 供 DOMEventName 做 O(1) 判定；key 为 GX 驼峰值，value 为全小写 DOM 名。
+var standardEventNames = func() map[Event]string {
+	m := make(map[Event]string, len(StandardEvents))
+	for _, e := range StandardEvents {
+		m[e] = strings.ToLower(string(e))
 	}
+	return m
+}()
+
+// DOMEventName 把 GX 事件名映射为浏览器真实 DOM 事件名（全小写）。
+// 所有 Web DOM 事件名都是全小写，所以标准表内事件直接 ToLower 即可——新增事件
+// 只要进 StandardEvents 就自动获得正确映射，无需再改本函数。表外自定义事件
+// （onCustomThing）保留驼峰原样透传，遵守「on* 不拦截」黄金规则。
+func (e Event) DOMEventName() string {
+	if name, ok := standardEventNames[e]; ok {
+		return name
+	}
+	return string(e)
 }
 
 // EventFields 是合成事件里按事件类型约定的扩展字段键，后端填入 SyntheticEvent.Data，
@@ -220,6 +299,31 @@ const (
 	EventFieldInputType = "inputType" // "insertText"/"deleteContentBackward"…
 	EventFieldInputData = "data"      // 插入/删除的文本（InputEvent.data）
 	EventFieldChecked   = "checked"   // 复选框/单选选中态（bool）
+
+	// 拖放 DragEvent：dataTransfer 以 JSON 字符串传递（跨语言/跨后端统一）
+	EventFieldDataTransfer = "dataTransfer"
+
+	// 动画 / 过渡 AnimationEvent / TransitionEvent
+	EventFieldAnimationName = "animationName" // 动画名
+	EventFieldPropertyName  = "propertyName"  // 过渡属性名
+	EventFieldElapsedTime   = "elapsedTime"   // 已运行秒数（float64）
+	EventFieldPseudoElement = "pseudoElement" // 伪元素名（::before 等，可空）
+
+	// 文档 / 生命周期
+	EventFieldVisibilityState = "visibilityState" // "visible"/"hidden"
+	EventFieldPersisted       = "persisted"       // pageShow/pageHide：是否来自 bfcache（bool）
+
+	// 媒体 HTMLMediaElement：时间/时长/音量（float64）
+	EventFieldCurrentTime = "currentTime"
+	EventFieldDuration    = "duration"
+	EventFieldVolume      = "volume"
+	EventFieldMuted       = "muted" // bool
+
+	// 剪贴板 ClipboardEvent：clipboardData 以字符串传递
+	EventFieldClipboardData = "clipboardData"
+
+	// 合成输入 CompositionEvent：当前正在组合的文本
+	EventFieldCompositionData = "compositionData"
 )
 
 // TouchPoint 是统一的触摸点，三端把平台原生 Touch 映射进来。
