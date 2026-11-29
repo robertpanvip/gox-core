@@ -350,26 +350,45 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 
 ### 标准事件表与字段
 
-`scene.go` 的 `EvClick`/`EvInput`/`EvScroll`/`EvSubmit`/`EvResize`/`EvKeyDown` 等常量供 IDE 提示，`StandardEvents` 枚举；表外事件同样透传。`NormalizeEventName` 去 `on` 前缀、保留内部驼峰（`onMouseEnter`→`mouseEnter`）。合成事件的扩展字段按事件类型约定写入 `SyntheticEvent.Data`（`EventField*` 常量），读写用 `Value()`/`ScrollOffset()`/`ViewSize()`/`SetData()`：
+`scene.go` 的 `Ev*` 常量供 IDE 提示，`StandardEvents` 枚举；表外事件同样透传。`NormalizeEventName` 去 `on` 前缀、保留内部驼峰（`onMouseEnter`→`mouseEnter`）；`Event.DOMEventName()` 把驼峰名映射到浏览器真实 DOM 名（`mouseEnter`→`mouseenter`），Web 端据此注册监听。编译器 `jsxscene.go` 的 `gxStandardEvents` 用于高置信拼写提示，与标准表同步。
 
-| 事件 | 字段 |
+核心交互事件（36 个）：
+
+| 类别 | 事件 |
 |---|---|
-| `onInput` / `onChange` | `value`（控件当前值） |
-| `onScroll` | `scrollTop` / `scrollLeft` |
-| `onResize` | `width` / `height`（新视口） |
-| 鼠标/键盘 | `X`/`Y`/`Button`/`Key`/`Mods`（SyntheticEvent 直字段） |
+| 鼠标 | `click` `dblclick` `auxclick` `contextmenu` `mouseenter` `mouseleave` `mousemove` `mouseover` `mouseout` `mousedown` `mouseup` |
+| 键盘 | `keydown` `keyup` `keypress` |
+| 滚轮/滚动 | `wheel` `scroll` |
+| 表单 | `input` `beforeinput` `change` `submit` `reset` `invalid` |
+| 焦点 | `focus` `blur` `focusin` `focusout` |
+| 窗口 | `resize` |
+| 触摸 | `touchstart` `touchmove` `touchend` `touchcancel` |
+| 指针 PointerEvent | `pointerdown` `pointerup` `pointermove` `pointerenter` `pointerleave` `pointercancel` |
+
+合成事件扩展字段按事件类型写入 `SyntheticEvent.Data`（`EventField*` 常量），用配套 getter 读取（三端口径一致、数值统一 float64）：
+
+| 事件 | Data 字段 | getter |
+|---|---|---|
+| `onInput`/`onChange`/`onBeforeInput` | `value` `inputType` `data` `checked` | `Value()` `InputType()` `InputData()` `IsChecked()` |
+| `onScroll` | `scrollTop` `scrollLeft` | `ScrollOffset()` |
+| `onWheel` | `deltaX` `deltaY` `deltaMode` | `WheelDelta()` |
+| `onResize` | `width` `height` | `ViewSize()` |
+| 键盘 | `code` `repeat`（+ 直字段 `Key`/`Mods`） | `KeyCode()` `IsRepeat()` |
+| 鼠标 | `detail` `buttons` `relatedTarget`（+ 直字段 `X`/`Y`/`Button`） | `MouseInfo()` `RelatedTarget()` |
+| 指针 | `pointerId` `pointerType` `pressure` `isPrimary` | `PointerInfo()` |
+| 触摸 | `touches` `changedTouches`（`[]TouchPoint`） | `TouchPoints()` |
 
 `StopPropagation()` / `PreventDefault()` 与 `DispatchBubble` / `DispatchCapture` 提供冒泡/捕获控制（runtime `scene/event.go`）。
 
 ### 三端派发入口
 
-- **Skia**（离屏后端，无事件循环）：`Window` 提供 `Click(x,y)`（内部 HitTest）、`Mouse`、`Input(node,name,value)`、`Scroll`、`Submit`、`Key`、`Resize(root,w,h)` 与通用 `FireEvent`。集成层把平台事件转成这些调用即可。全局 `Resize` 遍历场景树派发到所有注册 `onResize` 的节点。
-- **Rust**：`protocol::InputEvent` 增加 `value`/`scroll_top`/`scroll_left`/`width`/`height` 字段，并给 `scroll` / `resize` / `submit` / `input` / `click` 提供构造器。Go 侧 `rustbackend.InputEvent.EventContext(target)` 一行把回投事件转成合成事件上下文（业务 `node.DispatchBubble(ev.Event, ctx)`）。wheel 与显式 scroll 均按滚动语义映射。
-- **Web**：js 驱动对所有 `Node.Handlers` 注册 DOM 监听，经 `FireEvent` 回投；`mapFiredEvent` 提取 value/scroll/size。window 级 `resize` / `document` 级 `scroll` 由 `ListenGlobal` 注册，`FireGlobalEvent` 遍历场景树派发；mem 驱动提供 `FireGlobal` 供 native 单测。
+- **Skia**（离屏后端，无事件循环）：`Window` 提供 `Click`/`DblClick`/`ContextMenu`/`Mouse`/`Wheel`/`Key`/`Pointer`/`Touch`/`FocusEvent`/`Input`/`BeforeInput`/`Scroll`/`Submit`/`Resize(root,w,h)` 与通用 `FireEvent`。集成层把平台事件转成这些调用即可。全局 `Resize` 遍历场景树派发到所有注册 `onResize` 的节点。
+- **Rust**：`protocol::InputEvent` 扩展全部字段（含 `delta_*`/`code`/`repeat`/`pointer_*`/`input_type`/`checked` 与触点 JSON），并提供 `scroll`/`resize`/`submit`/`input`/`click`/`mouse`/`wheel`/`key`/`pointer`/`touch`/`focus`/`before_input` 构造器。Go 侧 `rustbackend.InputEvent.EventContext(target)` 一行把回投事件转成合成事件上下文（业务 `node.DispatchBubble(ev.Event, ctx)`），触点 JSON 解析成 `[]TouchPoint`。
+- **Web**：js 驱动对所有 `Node.Handlers` 按 `DOMEventName()` 注册 DOM 监听（多词事件小写名才能触发），经 `FireEvent` 回投；`mapFiredEvent` 提取全部扩展字段（含 `data-gx-id` 标注的 relatedTarget 与 TouchList 解析）。window 级 `resize` / `document` 级 `scroll` 由 `ListenGlobal` 注册，`FireGlobalEvent` 遍历场景树派发；mem 驱动提供 `Fire`/`FireGlobal` 供 native 单测。
 
 ### 验证
 
-- runtime：`scene/event_test.go` 新常量规范化、Data 字段读写、冒泡 StopPropagation。
-- Skia：`skia/event_test.go`（Click 命中/坐标、`Input`/`Change`/`Scroll`/`Submit`/`Resize` 字段、冒泡终止）。
-- Rust：`protocol.rs::tests`（事件构造器与 JSON 字段）、`rust/go/event_contract_test.go`（InputEvent→合成事件字段映射）。
-- Web：`web/event_global_test.go`（全局 resize/scroll 派发、FireEvent 字段）。
+- runtime：`scene/event_test.go`（`DOMEventName` 映射、36 常量规范化、全套 Data getter、冒泡终止）。
+- Skia：`skia/event_test.go`（Click/Wheel/Pointer/Touch/DblClick/BeforeInput/Focus 字段与命中、冒泡终止）。
+- Rust：`protocol.rs::tests`（12 个构造器与 JSON 字段）、`rust/go/event_contract_test.go`（InputEvent→合成事件全字段映射）。
+- Web：`web/event_global_test.go`（全局 resize/scroll）、`web/event_fields_test.go`（wheel/keyboard/pointer/touch/input/change 字段 + 多词事件小写名注册）。

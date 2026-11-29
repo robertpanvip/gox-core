@@ -1272,8 +1272,13 @@ func (ctx *jsxSceneCtx) reportAttrUnsupported(pos Pos, attr, msg string) {
 // gxStandardEvents 是标准事件名（去 on 前缀、首字母小写的驼峰值），仅用于 A5
 // 高置信拼写提示。它不是白名单：on* 事件始终无条件透传，表外事件合法。
 var gxStandardEvents = []string{
-	"click", "mouseEnter", "mouseLeave", "mouseMove", "mouseDown", "mouseUp",
-	"keyDown", "keyUp", "input", "change", "focus", "blur",
+	"click", "dblClick", "auxClick", "contextMenu",
+	"mouseEnter", "mouseLeave", "mouseMove", "mouseOver", "mouseOut", "mouseDown", "mouseUp",
+	"keyDown", "keyUp", "keyPress", "wheel", "scroll",
+	"input", "beforeInput", "change", "submit", "reset", "invalid",
+	"focus", "blur", "focusIn", "focusOut", "resize",
+	"touchStart", "touchMove", "touchEnd", "touchCancel",
+	"pointerDown", "pointerUp", "pointerMove", "pointerEnter", "pointerLeave", "pointerCancel",
 }
 
 // suspiciousAttr 对「高置信拼错」的属性名给出提示（A5）。

@@ -97,6 +97,84 @@ func (e *SyntheticEvent) ViewSize() (width, height float64) {
 	return
 }
 
+// dataFloat 从 Data 读一个 float64 字段，不存在返回 0。
+func (e *SyntheticEvent) dataFloat(key string) float64 {
+	if e == nil {
+		return 0
+	}
+	if v, ok := e.Data[key].(float64); ok {
+		return v
+	}
+	return 0
+}
+
+// dataBool 从 Data 读一个 bool 字段，不存在返回 false。
+func (e *SyntheticEvent) dataBool(key string) bool {
+	if e == nil {
+		return false
+	}
+	if v, ok := e.Data[key].(bool); ok {
+		return v
+	}
+	return false
+}
+
+// dataString 从 Data 读一个 string 字段，不存在返回空串。
+func (e *SyntheticEvent) dataString(key string) string {
+	if e == nil {
+		return ""
+	}
+	if v, ok := e.Data[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+// WheelDelta 返回 wheel 事件的滚动量与单位；不存在返回 (0,0,0)。
+// mode: 0=像素 1=行 2=页（与 DOM WheelEvent.deltaMode 一致）。
+func (e *SyntheticEvent) WheelDelta() (dx, dy float64, mode int) {
+	return e.dataFloat(EventFieldDeltaX), e.dataFloat(EventFieldDeltaY), int(e.dataFloat(EventFieldDeltaMode))
+}
+
+// KeyCode 返回键盘物理键码（KeyboardEvent.code），不存在返回空串。
+func (e *SyntheticEvent) KeyCode() string { return e.dataString(EventFieldCode) }
+
+// IsRepeat 返回按键是否为长按重复（KeyboardEvent.repeat）。
+func (e *SyntheticEvent) IsRepeat() bool { return e.dataBool(EventFieldRepeat) }
+
+// MouseInfo 返回鼠标事件的连击计数与按键位掩码（detail/buttons）。
+func (e *SyntheticEvent) MouseInfo() (detail, buttons int) {
+	return int(e.dataFloat(EventFieldDetail)), int(e.dataFloat(EventFieldButtons))
+}
+
+// RelatedTarget 返回焦点/移入移出事件的相关目标节点 ID，不存在返回空串。
+func (e *SyntheticEvent) RelatedTarget() string { return e.dataString(EventFieldRelatedTarget) }
+
+// PointerInfo 返回指针事件的 ID/类型/压力/主指针标记。
+func (e *SyntheticEvent) PointerInfo() (id int, typ string, pressure float64, isPrimary bool) {
+	return int(e.dataFloat(EventFieldPointerID)), e.dataString(EventFieldPointerType),
+		e.dataFloat(EventFieldPressure), e.dataBool(EventFieldIsPrimary)
+}
+
+// TouchPoints 返回触摸事件的触点列表（touches / changedTouches）；不存在返回 nil。
+func (e *SyntheticEvent) TouchPoints() (touches, changed []TouchPoint) {
+	if e == nil {
+		return nil, nil
+	}
+	touches, _ = e.Data[EventFieldTouches].([]TouchPoint)
+	changed, _ = e.Data[EventFieldChangedTouches].([]TouchPoint)
+	return
+}
+
+// InputType 返回 beforeInput/input 的输入类型（InputEvent.inputType）。
+func (e *SyntheticEvent) InputType() string { return e.dataString(EventFieldInputType) }
+
+// InputData 返回 beforeInput/input 插入或删除的文本（InputEvent.data）。
+func (e *SyntheticEvent) InputData() string { return e.dataString(EventFieldInputData) }
+
+// IsChecked 返回复选框/单选项的选中态（change 事件）。
+func (e *SyntheticEvent) IsChecked() bool { return e.dataBool(EventFieldChecked) }
+
 // StopPropagation 终止冒泡/捕获：DispatchBubble / DispatchCapture 在此节点处理后停止。
 func (e *SyntheticEvent) StopPropagation() {
 	if e != nil {

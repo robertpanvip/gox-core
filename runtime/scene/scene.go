@@ -88,45 +88,151 @@ type Event string
 // 常量值用驼峰（与 NormalizeEventName 的产物一致），使业务可写 ev.Type == EvMouseEnter
 // 直接比较。需要兼容后端传入的小写写法时用 Event.Is（大小写不敏感）。
 const (
-	EvClick      Event = "click"
-	EvMouseEnter Event = "mouseEnter"
-	EvMouseLeave Event = "mouseLeave"
-	EvMouseMove  Event = "mouseMove"
-	EvMouseDown  Event = "mouseDown"
-	EvMouseUp    Event = "mouseUp"
-	EvKeyDown    Event = "keyDown"
-	EvKeyUp      Event = "keyUp"
-	EvKeyPress   Event = "keyPress"
-	EvInput      Event = "input"
-	EvChange     Event = "change"
-	EvSubmit     Event = "submit"
-	EvFocus      Event = "focus"
-	EvBlur       Event = "blur"
-	EvScroll     Event = "scroll"
-	EvResize     Event = "resize"
-	EvTouchStart Event = "touchStart"
-	EvTouchMove  Event = "touchMove"
-	EvTouchEnd   Event = "touchEnd"
+	// 鼠标
+	EvClick       Event = "click"
+	EvDblClick    Event = "dblClick"
+	EvAuxClick    Event = "auxClick"
+	EvContextMenu Event = "contextMenu"
+	EvMouseEnter  Event = "mouseEnter"
+	EvMouseLeave  Event = "mouseLeave"
+	EvMouseMove   Event = "mouseMove"
+	EvMouseOver   Event = "mouseOver"
+	EvMouseOut    Event = "mouseOut"
+	EvMouseDown   Event = "mouseDown"
+	EvMouseUp     Event = "mouseUp"
+	// 键盘
+	EvKeyDown  Event = "keyDown"
+	EvKeyUp    Event = "keyUp"
+	EvKeyPress Event = "keyPress"
+	// 滚轮 / 滚动
+	EvWheel  Event = "wheel"
+	EvScroll Event = "scroll"
+	// 表单
+	EvInput       Event = "input"
+	EvBeforeInput Event = "beforeInput"
+	EvChange      Event = "change"
+	EvSubmit      Event = "submit"
+	EvReset       Event = "reset"
+	EvInvalid     Event = "invalid"
+	// 焦点
+	EvFocus   Event = "focus"
+	EvBlur    Event = "blur"
+	EvFocusIn Event = "focusIn"
+	EvFocusOut Event = "focusOut"
+	// 窗口 / 视图
+	EvResize Event = "resize"
+	// 触摸
+	EvTouchStart  Event = "touchStart"
+	EvTouchMove   Event = "touchMove"
+	EvTouchEnd    Event = "touchEnd"
+	EvTouchCancel Event = "touchCancel"
+	// 指针（PointerEvent）
+	EvPointerDown   Event = "pointerDown"
+	EvPointerUp     Event = "pointerUp"
+	EvPointerMove   Event = "pointerMove"
+	EvPointerEnter  Event = "pointerEnter"
+	EvPointerLeave  Event = "pointerLeave"
+	EvPointerCancel Event = "pointerCancel"
 )
 
 // StandardEvents 是标准事件表的切片形式，供 LSP/文档枚举提示。表外事件同样可透传。
 var StandardEvents = []Event{
-	EvClick, EvMouseEnter, EvMouseLeave, EvMouseMove, EvMouseDown, EvMouseUp,
-	EvKeyDown, EvKeyUp, EvKeyPress, EvInput, EvChange, EvSubmit, EvFocus, EvBlur,
-	EvScroll, EvResize, EvTouchStart, EvTouchMove, EvTouchEnd,
+	EvClick, EvDblClick, EvAuxClick, EvContextMenu,
+	EvMouseEnter, EvMouseLeave, EvMouseMove, EvMouseOver, EvMouseOut, EvMouseDown, EvMouseUp,
+	EvKeyDown, EvKeyUp, EvKeyPress,
+	EvWheel, EvScroll,
+	EvInput, EvBeforeInput, EvChange, EvSubmit, EvReset, EvInvalid,
+	EvFocus, EvBlur, EvFocusIn, EvFocusOut,
+	EvResize,
+	EvTouchStart, EvTouchMove, EvTouchEnd, EvTouchCancel,
+	EvPointerDown, EvPointerUp, EvPointerMove, EvPointerEnter, EvPointerLeave, EvPointerCancel,
+}
+
+// DOMEventName 把 GX 的驼峰事件名映射为浏览器真实 DOM 事件名（全小写）。
+// GX 的 Event 值保留内部驼峰（mouseEnter），但 addEventListener 需要 "mouseenter"；
+// 单小写词（click/input/wheel...）原样返回，表外自定义事件同样原样透传。
+func (e Event) DOMEventName() string {
+	s := string(e)
+	switch e {
+	case EvDblClick:
+		return "dblclick"
+	case EvAuxClick:
+		return "auxclick"
+	case EvContextMenu:
+		return "contextmenu"
+	case EvMouseEnter, EvMouseLeave, EvMouseMove, EvMouseOver, EvMouseOut, EvMouseDown, EvMouseUp:
+		return strings.ToLower(s)
+	case EvKeyDown, EvKeyUp, EvKeyPress:
+		return strings.ToLower(s)
+	case EvBeforeInput:
+		return "beforeinput"
+	case EvFocusIn:
+		return "focusin"
+	case EvFocusOut:
+		return "focusout"
+	case EvReset, EvInvalid, EvWheel:
+		return strings.ToLower(s)
+	case EvTouchStart, EvTouchMove, EvTouchEnd, EvTouchCancel:
+		return strings.ToLower(s)
+	case EvPointerDown, EvPointerUp, EvPointerMove, EvPointerEnter, EvPointerLeave, EvPointerCancel:
+		return strings.ToLower(s)
+	default:
+		return s
+	}
 }
 
 // EventFields 是合成事件里按事件类型约定的扩展字段键，后端填入 SyntheticEvent.Data，
 // 业务 handler 从 se.Data[key] 取（避免每种事件都加 struct 字段导致结构体膨胀）。
 // 取值统一为字符串或数值，三端口径一致。
 const (
-	EventFieldValue      = "value"       // onInput/onChange：控件当前值
+	EventFieldValue      = "value"       // onInput/onChange/beforeInput：控件当前值
 	EventFieldScrollTop  = "scrollTop"   // onScroll：滚动后垂直偏移
 	EventFieldScrollLeft = "scrollLeft"  // onScroll：滚动后水平偏移
 	EventFieldWidth      = "width"       // onResize：新视口宽
 	EventFieldHeight     = "height"      // onResize：新视口高
 	EventFieldTargetID   = "targetId"    // 目标节点稳定 ID（字符串形式）
+
+	// 滚轮 WheelEvent
+	EventFieldDeltaX    = "deltaX"    // 水平滚动量（float64）
+	EventFieldDeltaY    = "deltaY"    // 垂直滚动量（float64）
+	EventFieldDeltaMode = "deltaMode" // 滚动单位：0=像素 1=行 2=页（float64，getter 转 int）
+
+	// 键盘 KeyboardEvent
+	EventFieldCode   = "code"   // 物理键码（"KeyA"/"Enter"/"ArrowLeft"…）
+	EventFieldRepeat = "repeat" // 长按重复（bool）
+
+	// 鼠标 MouseEvent
+	EventFieldDetail        = "detail"        // 连击计数（float64，getter 转 int）
+	EventFieldButtons       = "buttons"       // 按下按键位掩码（float64，getter 转 int）
+	EventFieldRelatedTarget = "relatedTarget" // 相关目标节点 ID（焦点/移入移出）
+
+	// 指针 PointerEvent
+	EventFieldPointerID   = "pointerId"   // 指针唯一 ID（float64，getter 转 int）
+	EventFieldPointerType = "pointerType" // "mouse"/"pen"/"touch"
+	EventFieldPressure    = "pressure"    // 压力 0..1（float64）
+	EventFieldIsPrimary   = "isPrimary"   // 是否主指针（bool）
+
+	// 触摸 TouchEvent
+	EventFieldTouches        = "touches"        // 当前所有触点 []TouchPoint
+	EventFieldChangedTouches = "changedTouches" // 本次变化的触点 []TouchPoint
+
+	// 表单 / 输入 InputEvent
+	EventFieldInputType = "inputType" // "insertText"/"deleteContentBackward"…
+	EventFieldInputData = "data"      // 插入/删除的文本（InputEvent.data）
+	EventFieldChecked   = "checked"   // 复选框/单选选中态（bool）
 )
+
+// TouchPoint 是统一的触摸点，三端把平台原生 Touch 映射进来。
+// 坐标口径与 SyntheticEvent.X/Y 一致（后端按自己的坐标系填）。
+type TouchPoint struct {
+	ID           float64
+	X, Y         float64
+	PageX, PageY float64
+	RadiusX      float64
+	RadiusY      float64
+	Force        float64 // 压力 0..1
+	TargetID     string
+}
 
 // EventContext 是后端派发事件时构造的上下文。Raw 由后端填入平台原生事件对象，
 // 前端完全不碰——事件语义归后端。

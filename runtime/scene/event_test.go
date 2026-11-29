@@ -302,3 +302,91 @@ func TestSyntheticEventDataHelpers(t *testing.T) {
 		t.Fatalf("ViewSize()=(%v,%v) want (800,600)", w, h)
 	}
 }
+
+func TestDOMEventName(t *testing.T) {
+	// 驼峰 GX 事件名须映射到浏览器真实的全小写 DOM 事件名。
+	cases := map[Event]string{
+		EvClick: "click", EvDblClick: "dblclick", EvAuxClick: "auxclick",
+		EvContextMenu: "contextmenu", EvMouseEnter: "mouseenter", EvMouseLeave: "mouseleave",
+		EvMouseMove: "mousemove", EvMouseOver: "mouseover", EvMouseOut: "mouseout",
+		EvMouseDown: "mousedown", EvMouseUp: "mouseup", EvKeyDown: "keydown",
+		EvKeyUp: "keyup", EvKeyPress: "keypress", EvWheel: "wheel", EvScroll: "scroll",
+		EvBeforeInput: "beforeinput", EvFocusIn: "focusin", EvFocusOut: "focusout",
+		EvTouchStart: "touchstart", EvTouchCancel: "touchcancel", EvPointerDown: "pointerdown",
+		EvPointerEnter: "pointerenter", EvPointerCancel: "pointercancel",
+	}
+	for ev, want := range cases {
+		if got := ev.DOMEventName(); got != want {
+			t.Errorf("%q.DOMEventName()=%q want %q", ev, got, want)
+		}
+	}
+	// 表外自定义事件原样透传。
+	if got := Event("myCustom").DOMEventName(); got != "myCustom" {
+		t.Errorf("自定义事件应原样透传, got %q", got)
+	}
+}
+
+func TestNewStandardEventConstantsV2(t *testing.T) {
+	cases := map[string]Event{
+		"onDblClick": EvDblClick, "onContextMenu": EvContextMenu, "onWheel": EvWheel,
+		"onFocusIn": EvFocusIn, "onFocusOut": EvFocusOut, "onBeforeInput": EvBeforeInput,
+		"onReset": EvReset, "onTouchCancel": EvTouchCancel, "onPointerDown": EvPointerDown,
+		"onPointerCancel": EvPointerCancel,
+	}
+	for name, want := range cases {
+		if got := NormalizeEventName(name); got != want {
+			t.Errorf("NormalizeEventName(%q)=%q want %q", name, got, want)
+		}
+		found := false
+		for _, e := range StandardEvents {
+			if e == want { found = true }
+		}
+		if !found { t.Errorf("StandardEvents 缺少 %q", want) }
+	}
+}
+
+func TestSyntheticEventV2Fields(t *testing.T) {
+	se := NewSyntheticEvent("onWheel", nil, nil)
+	// 滚轮
+	se.SetData(EventFieldDeltaX, 10.0)
+	se.SetData(EventFieldDeltaY, -20.0)
+	se.SetData(EventFieldDeltaMode, 1.0)
+	if dx, dy, mode := se.WheelDelta(); dx != 10.0 || dy != -20.0 || mode != 1 {
+		t.Fatalf("WheelDelta()=(%v,%v,%d) want (10,-20,1)", dx, dy, mode)
+	}
+	// 键盘
+	se.SetData(EventFieldCode, "KeyA")
+	se.SetData(EventFieldRepeat, true)
+	if se.KeyCode() != "KeyA" || !se.IsRepeat() {
+		t.Fatalf("KeyCode/IsRepeat 错误: %q %v", se.KeyCode(), se.IsRepeat())
+	}
+	// 鼠标
+	se.SetData(EventFieldDetail, 2.0)
+	se.SetData(EventFieldButtons, 3.0)
+	if detail, buttons := se.MouseInfo(); detail != 2 || buttons != 3 {
+		t.Fatalf("MouseInfo()=(%d,%d) want (2,3)", detail, buttons)
+	}
+	se.SetData(EventFieldRelatedTarget, "42")
+	if se.RelatedTarget() != "42" { t.Fatalf("RelatedTarget=%q", se.RelatedTarget()) }
+	// 指针
+	se.SetData(EventFieldPointerID, 7.0)
+	se.SetData(EventFieldPointerType, "pen")
+	se.SetData(EventFieldPressure, 0.5)
+	se.SetData(EventFieldIsPrimary, true)
+	if id, typ, p, primary := se.PointerInfo(); id != 7 || typ != "pen" || p != 0.5 || !primary {
+		t.Fatalf("PointerInfo()=(%d,%q,%v,%v)", id, typ, p, primary)
+	}
+	// 触摸
+	touches := []TouchPoint{{ID: 1, X: 10, Y: 20, Force: 0.8, TargetID: "5"}}
+	se.SetData(EventFieldTouches, touches)
+	gotT, gotC := se.TouchPoints()
+	if len(gotT) != 1 || gotT[0].Force != 0.8 || gotC != nil {
+		t.Fatalf("TouchPoints()=(%v,%v)", gotT, gotC)
+	}
+	// 输入类型 / 选中态（新事件用同一 se，覆盖写入不冲突）
+	se.SetData(EventFieldInputType, "insertText")
+	se.SetData(EventFieldChecked, true)
+	if se.InputType() != "insertText" || !se.IsChecked() {
+		t.Fatalf("InputType/IsChecked 错误: %q %v", se.InputType(), se.IsChecked())
+	}
+}
