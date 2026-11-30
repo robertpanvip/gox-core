@@ -75,6 +75,25 @@ func User(r *router.Router) *gxscene.Instance {
 | `Slide(d, dir)` | 位移 + 淡入 | Web 原生 transform 落地；Skia/Rust 的 transform 尚未接入绘制，自动降级为 fade |
 | `Sample(p, easing)` | 纯采样函数（linear / ease-in / ease-out / ease-in-out），可独立测试 | — |
 
+### 透明度作用域（Scope）
+
+转场 opacity 写到哪一层由 `Transition.Scope` 决定，两种模式**互斥、择一使用**：
+
+| Scope | 写入位置 | 依赖 | 适用 |
+|---|---|---|---|
+| `ScopeGroup`（默认） | 稳定包装节点的 `opacity` | 后端实现 CSS opacity **组语义**（祖先 opacity 作用于整棵子树） | Web（原生）/ Skia / Rust，正解 |
+| `ScopeSubtree` | 切页后把 opacity 写到页面子树每个节点，包装节点保持 1 | 不依赖组透明度 | 未实现组透明度的第三方/未来后端兜底 |
+
+```go
+// 显式选择子树广播（一般无需设置，默认 group 即可）
+r := router.New(router.WithTransition(
+    router.Fade(300 * time.Millisecond).WithScope(router.ScopeSubtree),
+))
+```
+
+> 同一个 Router 实例只有一个 Scope，不会两种写入叠加，因此不存在 opacity 相乘
+> （过淡）问题。三端渲染层均已实现组透明度，常规场景用默认 `ScopeGroup` 即可。
+
 ## 转场实现原理
 
 `r.View()` 返回的实例是一个稳定包装节点（`<div>`，带 `opacity` + `transition` 动态
@@ -89,6 +108,22 @@ func User(r *router.Router) *gxscene.Instance {
 
 注入 `app.RouterFrames()` 后，转场走平台真实帧时钟（rAF / Choreographer / vsync），
 在 UI 线程推进；未注入时用短定时器只触发一次目标切换，插值交给后端。
+
+**关键：桌面端的组透明度（CSS opacity 语义）。** CSS `opacity` 作用于元素**及其整棵
+子树**，而不只是节点自身。早期 Skia/Rust 只把 opacity 当"节点自身绘制 alpha"，
+router 写在无背景包装节点上的 fade 因此完全不可见（子树拿不到透明度）。现已修正：
+
+- **Skia**：`opacity.go::applyGroupOpacity` 在绘制前遍历场景树，把有效 alpha
+  （祖先累积 × 自身）临时写进每个节点 props，绘制后恢复；背景/边框/图片/渐变
+  走 `parseStyle().opacity`，文本 `paintText`/`paintRichText` 补读了 alpha。
+- **Rust**：`style.rs::apply_group_opacity` 在动画/伪状态处理后的临时树上做同样的
+  累积写回，下游 shape/text 的 alpha 全部按组透明度绘制。
+
+**原生转场验证**：`gox-backend/skia/demo` 用真实 Skia 桌面渲染栈、只改包装节点
+opacity（不手动逐节点写），逐帧导出淡入序列——蓝色首页 → 纯白透明态 → 红色列表页
+连同文字一起平滑淡入。产物见 `desktop-transition-native.gif` /
+`desktop-transition-native-sequence.png`。这组图是"产品代码原生跑出来"的证据，
+验证了路由转场与渲染层组透明度两端同时正确。
 
 > `slide` 的 transform 目前只有 Web 端落地（Skia/Rust 解析了 transform 但未接入绘制），
 > 因此在 Skia/Rust 上表现为 fade。这是当前渲染栈的能力边界，不是路由的缺陷。

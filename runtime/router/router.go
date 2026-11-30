@@ -100,8 +100,49 @@ func New(opts ...Option) *Router {
 	r.paramsSig(r.matchPath(r.initial).params)
 	r.stack = []entry{{path: r.initial, params: r.paramsSig()}}
 	r.idx = 0
-	r.transition = newTransitionDriver(r.opacitySig)
+	r.transition = newTransitionDriver(r)
 	return r
+}
+
+// propagateSubtreeOpacity 把转场透明度写到页面子树所有节点（ScopeSubtree 模式）。
+// 包装节点自身保持 1，避免与后端组透明度叠加导致 opacity 相乘。遍历 viewInst
+// 整棵树（含稳定包装节点与其下 OpDynComp 挂载的当前页），对每个节点写 opacity 与
+// transition（让 Web CSS / Skia-Rust Animator 在目标变化时插值）。
+func (r *Router) propagateSubtreeOpacity(v float64) {
+	if r.viewInst == nil {
+		return
+	}
+	r.mu.RLock()
+	t := r.trans
+	r.mu.RUnlock()
+	root := r.viewInst.Root()
+	// 结构是 #root → [包装 div] → 当前页子树。包装节点自己不写（保持 1），
+	// 只遍历它的 children（即页面子树），避免与组透明度叠加。
+	var wrapper *gxscene.Node
+	if len(root.Children) > 0 {
+		wrapper = root.Children[0]
+	}
+	var walk func(n *gxscene.Node)
+	walk = func(n *gxscene.Node) {
+		if n == nil {
+			return
+		}
+		if n.Props == nil {
+			n.Props = map[string]any{}
+		}
+		n.Props["opacity"] = v
+		if css := t.cssTransition(); css != "" {
+			n.Props["transition"] = css
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	if wrapper != nil {
+		for _, c := range wrapper.Children {
+			walk(c)
+		}
+	}
 }
 
 // Register 注册一条路由。重复注册同一 Pattern 会覆盖旧规则。
@@ -245,6 +286,14 @@ func (r *Router) apply(path string) {
 	if r.transition != nil {
 		r.transition.play(r.trans)
 	}
+	// ScopeSubtree：切页 effect 完成后再广播一次起点 opacity，确保新页子树
+	// （OpDynComp 挂载的页面）拿到起始值；后续逐帧由 driver.Step 持续广播。
+	r.mu.RLock()
+	scope := r.trans.Scope
+	r.mu.RUnlock()
+	if scope == ScopeSubtree && r.viewInst != nil {
+		r.propagateSubtreeOpacity(r.opacitySig())
+	}
 }
 
 // matchPath 在路由表里找第一个匹配的 Pattern，解析命名参数与 query。
@@ -327,8 +376,14 @@ func (r *Router) styleGetter() any {
 	r.mu.RLock()
 	t := r.trans
 	r.mu.RUnlock()
+	// ScopeSubtree 时包装节点保持不透明——透明度已由 propagateSubtreeOpacity
+	// 写到子树每个节点；若包装节点也写，组透明度后端会相乘导致过淡。
+	opacity := r.opacitySig()
+	if t.Scope == ScopeSubtree {
+		opacity = 1
+	}
 	style := map[string]any{
-		"opacity":    r.opacitySig(),
+		"opacity":    opacity,
 		"transition": t.cssTransition(),
 	}
 	if t.Kind == TransitionSlide && t.transform != "" {

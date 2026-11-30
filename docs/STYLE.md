@@ -82,7 +82,8 @@ box-shadow: "offsetX offsetY blur spread color"
 ## 5. 颜色 alpha 约定
 
 - `#rrggbbaa` 末两位是 alpha（CSS 标准）；`rgba(r,g,b,a)` 的 a 为 0..1 或 0..255。
-- `opacity` 属性 0..1，作用于元素。
+- `opacity` 属性 0..1，按 CSS 语义作用于元素**及其整棵子树**（组透明度，祖先累积）；
+  Skia/Rust 绘制前把有效 alpha 写回每个节点，Web 由浏览器原生合成。
 
 ## 6. 预制组件与样式透传
 
@@ -420,5 +421,12 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 
 转场用稳定包装节点的 opacity + transition：fade 三端一致生效，slide 的 transform
 仅 Web 原生落地（Skia/Rust 自动降级 fade）。注入 `app.RouterFrames()` 后走平台帧时钟。
+`Transition.Scope` 择一选择 `ScopeGroup`（默认，靠渲染层 CSS opacity 组语义作用于子树）
+或 `ScopeSubtree`（把 opacity 写到页面子树每个节点，供无组透明度的后端兜底）。
+
+**CSS opacity 是组语义**：祖先 opacity 作用于元素及整棵子树，不只是节点自身。Skia
+（`opacity.go::applyGroupOpacity`）与 Rust（`style.rs::apply_group_opacity`）均已在绘制前
+把有效 alpha 沿场景树累积写回（含背景/边框/文字），使 router 只写包装节点即可让整页
+淡入。Skia `demo` 原生逐帧截图（`desktop-transition-native.gif`）验证了这一点。
 
 完整 API、原理与示例见 [ROUTER.md](./ROUTER.md)，可运行示例 `examples/router-app.gx`。

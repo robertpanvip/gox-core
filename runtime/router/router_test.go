@@ -273,6 +273,73 @@ func TestTransitionStep(t *testing.T) {
 	}
 }
 
+// ---------- 转场作用域（方案 B：子树广播兜底）----------
+
+// TestScopeGroupDefault：默认作用域是 group，opacity 只写包装节点。
+func TestScopeGroupDefault(t *testing.T) {
+	r := New(WithTransition(Fade(100 * time.Millisecond)))
+	if got := r.trans.Scope; got != ScopeGroup {
+		t.Fatalf("默认 scope = %q, 期望 group", got)
+	}
+	r.Register("/", mkView("home"))
+	r.View()
+	r.Navigate("/a")
+	wrapper := r.View().Root().Children[0]
+	if _, ok := wrapper.Props["opacity"]; !ok {
+		t.Fatal("ScopeGroup 包装节点应带 opacity")
+	}
+}
+
+// TestScopeSubtreeBroadcast：subtree 模式把 opacity 写到子树每个节点，
+// 包装节点保持 1（不与组透明度相乘）。
+func TestScopeSubtreeBroadcast(t *testing.T) {
+	r := New(WithTransition(Fade(100 * time.Millisecond).WithScope(ScopeSubtree)))
+	r.Register("/", mkView("home"))
+	r.Register("/a", func(r *Router) *gxscene.Instance {
+		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
+			{Code: gxscene.OpElem, Arg: "div"},
+			{Code: gxscene.OpAttr, Key: "bg", Arg: "#ff0000"},
+			{Code: gxscene.OpElem, Arg: "div"},
+			{Code: gxscene.OpChildText, Arg: "sub"},
+			{Code: gxscene.OpClose},
+			{Code: gxscene.OpClose},
+		}})
+	})
+	root := r.View().Root() // 先建树，driver 才能遍历子树
+	r.Navigate("/a")
+	r.View().Update() // 触发 OpDynComp 挂载完整新页子树
+	// 模拟逐帧推进（真实 app 由 FrameScheduler 驱动）：Step 会把当前 opacity
+	// 广播到已完整挂载的子树每个节点。
+	r.transition.Step(r.trans, 50*time.Millisecond)
+
+	wrapper := root.Children[0]
+	if got, _ := wrapper.Props["opacity"].(string); got != "1" {
+		t.Fatalf("ScopeSubtree 包装节点 opacity 应保持 1, got %v", wrapper.Props["opacity"])
+	}
+	// 子树每个节点（页面根 + 内层 div + 文本）都应拿到广播的 opacity。
+	var found int
+	var walk func(*gxscene.Node)
+	walk = func(n *gxscene.Node) {
+		if n == nil {
+			return
+		}
+		if v, ok := n.Props["opacity"]; ok {
+			if _, ok := v.(float64); ok {
+				found++
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, c := range wrapper.Children {
+		walk(c)
+	}
+	if found < 2 {
+		t.Fatalf("ScopeSubtree 应把 opacity 广播到子树节点（≥2），实际 %d", found)
+	}
+}
+
 // manualScheduler 是可测试的帧调度器。
 type manualScheduler struct {
 	cbs []func(int64)

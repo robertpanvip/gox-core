@@ -42,15 +42,37 @@ const (
 	EaseInOut     Easing = "ease-in-out"
 )
 
+// Scope 决定转场透明度写到哪一层，是两条互补落地路径的选择开关：
+//   - ScopeGroup（默认）：opacity 只写稳定包装节点，靠后端 CSS opacity 组语义
+//     （Skia/Rust 的 applyGroupOpacity）作用于子树。这是正解，语义最干净。
+//   - ScopeSubtree：切页时把 opacity 显式写到页面子树每个节点，包装节点保持 1。
+//     用于不实现组透明度的第三方/未来后端——不依赖渲染层能力也能 fade。
+//
+// 两者互斥：任一时刻只有一种写入路径，叠加不会产生 opacity 相乘（过淡）。
+type Scope string
+
+const (
+	ScopeGroup   Scope = "group"
+	ScopeSubtree Scope = "subtree"
+)
+
 // Transition 描述一次页面转场。
 type Transition struct {
 	Kind      TransitionKind      `gx:"kind"`
 	Duration  time.Duration       `gx:"duration"`
 	Easing    Easing              `gx:"easing"`
 	Direction TransitionDirection `gx:"direction"`
+	// Scope 选择透明度落地层（默认 ScopeGroup，见类型注释）。
+	Scope Scope `gx:"scope"`
 
 	// transform 是 slide 生成的 Web 变换串（内部字段，normalized 时填充）。
 	transform string
+}
+
+// WithScope 返回设定透明度作用域的转场副本（链式配置，默认 ScopeGroup）。
+func (t Transition) WithScope(s Scope) Transition {
+	t.Scope = s
+	return t
 }
 
 // DefaultTransition 返回默认转场：200ms 淡入淡出。
@@ -86,6 +108,9 @@ func (t Transition) normalized() Transition {
 	}
 	if t.Direction == "" {
 		t.Direction = DirectionRight
+	}
+	if t.Scope == "" {
+		t.Scope = ScopeGroup
 	}
 	if t.Kind == TransitionSlide {
 		t.transform = slideTransform(t.Direction)
@@ -163,14 +188,27 @@ type FrameScheduler interface {
 
 // transitionDriver 在切页时驱动 opacity signal 完成入场动画。
 type transitionDriver struct {
+	router  *Router
 	opacity signal.Signal[float64]
 	sched   FrameScheduler
 	mu      sync.Mutex
 	gen     uint64 // 代次：并发导航时只有最新一次生效
 }
 
-func newTransitionDriver(op signal.Signal[float64]) *transitionDriver {
-	return &transitionDriver{opacity: op}
+func newTransitionDriver(r *Router) *transitionDriver {
+	return &transitionDriver{router: r, opacity: r.opacitySig}
+}
+
+// setOpacity 是透明度写入的统一出口。ScopeGroup 时只写 signal（包装节点消费，
+// 靠后端组透明度作用于子树）；ScopeSubtree 时同时把值广播到页面子树每个节点，
+// 包装节点保持 1，供不实现组透明度的后端兜底。两种模式互斥、不双重透明。
+func (d *transitionDriver) setOpacity(v float64) {
+	d.opacity(v)
+	r := d.router
+	if r == nil || r.trans.Scope != ScopeSubtree {
+		return
+	}
+	r.propagateSubtreeOpacity(v)
 }
 
 // SetFrameScheduler 注入帧调度器（App 适配后可用平台 RAF 驱动）。
@@ -192,12 +230,12 @@ func (d *transitionDriver) play(t Transition) {
 	d.mu.Unlock()
 
 	if t.Kind == TransitionNone {
-		d.opacity(1)
+		d.setOpacity(1)
 		return
 	}
 
 	// 起点：透明。写 0 会让稳定包装节点的 opacity 属性变化。
-	d.opacity(0)
+	d.setOpacity(0)
 
 	advance := func() {
 		d.mu.Lock()
@@ -206,7 +244,7 @@ func (d *transitionDriver) play(t Transition) {
 		if latest {
 			// 终点：不透明。Web 的 CSS transition / Skia-Rust Animator 会在
 			// 这个目标变化上做插值；injected FrameScheduler 之外仅此一帧跳转。
-			d.opacity(1)
+			d.setOpacity(1)
 		}
 	}
 
@@ -232,7 +270,7 @@ func (d *transitionDriver) Step(t Transition, elapsed time.Duration) {
 		return
 	}
 	p := float64(elapsed) / float64(t.Duration)
-	d.opacity(Sample(p, t.Easing))
+	d.setOpacity(Sample(p, t.Easing))
 }
 
 // itoa 是 strconv.Itoa 的轻量替代，避免为一行引入 fmt/strconv 依赖歧义。
