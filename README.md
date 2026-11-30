@@ -2,6 +2,13 @@
 
 `gox`（源码后缀 `.gx`）是一门**以 Go 为基底**的语言：所有标准 Go 语法原样可用，在此之上增加语法糖。转译器把 `.gx` 降级为**等价、可读、可 go build 的标准 Go 源码**，并产出双向 sourcemap。**需要 Go 1.27+**（集合方法使用泛型方法）。
 
+> **本仓是三仓之一**：本仓（gox-core）只放编译器、LSP、运行时与预制控件库，是纯语言核心，对后端零编译依赖。
+> - [gox-backend](https://github.com/gox-projects/gox-backend)：Skia / Rust / Web / GPU 渲染后端实现。
+> - [gox-sample](https://github.com/robertpanvip/gox-sample)：命令行工具与依赖后端的平台示例。
+>
+> 三仓需相邻放置，`go.mod` / `go.work` 用相对路径 `replace` 互相引用。后端只依赖本仓的 `gxapp.Backend` 契约；想跑真实窗口示例请到 gox-sample 仓。
+
+
 > 设计原则：**零运行时魔法**。JSX 编译成 opcode 模板 + getter（常驻场景树），枚举只是具名类型 + const + String/Parse，集合只是切片类型提升 + 泛型方法。生成代码可直接提交、阅读、调试。
 >
 > **书写约定核心：声明用 `pub` 显式导出；标识符按 Go 真实拼写书写，全大写缩写（如 `URL`）直接写大写、原样保留。** 小写形式兼容旧写法、机械还原，无需类型推导、无需读取第三方包符号表。
@@ -320,10 +327,10 @@ app.close()   // 级联执行 Counter 的 onCleanup
 
 > **接入真实 GUI**：实现 `Window` 接口的 `Open/Draw/Run/Close/Config`，用 `OpenWith` 注入即可——Skia / wgpu / GLFW 后端无需改动 `gxapp` 或编译器。当前 Headless 后端让整条链路在无 GUI 环境端到端可验证。最小示例见 [`examples/jsxapp.gx`](examples/jsxapp.gx)；**复合组件 + sig 响应式**见 [`examples/jsxapp-full.gx`](examples/jsxapp-full.gx)；**SolidJS 风格有状态组件**（组件内局部状态 + 定时器自增 + onMount/onCleanup 生命周期）见 [`examples/jsxapp-solid.gx`](examples/jsxapp-solid.gx)，运行时见 [`runtime/app/`](runtime/app/)。
 >
-> **后端预制控件库**：`backend/skia/widgets` 提供 `widgets.button` / `input` / `card` /
-> `badge` / `progress` / `row` / `col` 等预制组件，外观全部沉淀在后端，业务 JSX 只写语义；
+> **预制控件库**：本仓的 [`widgets/`](widgets/)（`github.com/robertpanvip/gox-core/widgets`）提供 `widgets.button` / `input` / `card` /
+> `badge` / `progress` / `row` / `col` 等预制组件，外观全部沉淀在控件库，业务 JSX 只写语义；
 > 其中 `input` 支持真实键盘输入（sig 双向绑定 + 焦点 + 光标闪烁）。完整可运行示例见
-> [`examples/desktop-demo`](examples/desktop-demo)（GX → Skia 真实窗口 → 可输入看板）。
+> gox-sample 仓的 [`examples/desktop-demo`](https://github.com/robertpanvip/gox-sample/tree/main/examples/desktop-demo)（GX → Skia 真实窗口 → 可输入看板）。
 
 ## 4. 外部 Go 符号：按真实拼写书写
 
@@ -599,10 +606,10 @@ GX 源码 ─lex→ token ─Analyze→ side table（符号 / 联合 / 收窄，
 ## 目录结构
 
 ```
-gox/
+gox-core/
 ├── cmd/
-│   ├── gox/            CLI：build / union / typeguard / jsx / pub / enum /
-│   │                       collections / sourcemap / map-lookup / lsp-map / lsp / test
+│   ├── gox/            CLI：build / init / run / mod / check / fmt / union / typeguard /
+│   │                       jsx / pub / enum / collections / sourcemap / map-lookup / lsp-map / lsp / test
 │   └── gox-lsp/        独立 LSP server 入口（stdin/stdout JSON-RPC）
 ├── pkg/                对外稳定 API
 │   ├── compiler/       转译引擎：词法 / union / typeguard / JSX / pub / enum / scope / external / collections / pipeline
@@ -612,18 +619,19 @@ gox/
 │   ├── lsp/            LSP 协议 / server / 诊断 / 符号映射 / 重命名
 │   └── buildcheck/     真实 go build 检查（可取消 + LRU）
 ├── bindings/cabi/      C-ABI 共享库（供 IDEA 插件经 JNA 调用）
-├── backend/            可独立拆分的后端实现（统一契约 Contract + Adapter）
-│   ├── skia/           Go Backend（module gox-backend-skia）
-│   └── rust/           Rust Backend（Go Adapter + Rust Runtime + Wire 协议）
-├── examples/           .gx 示例（含 jsxscene.gx）
-├── testdata/           golden 产物 + LSP 端到端驱动脚本
+├── widgets/            预制控件库（button / input / card / icon 等，业务 JSX 只写语义）
+├── text/ / cssbox/     文本排版与 CSS 盒模型相关实现
+├── examples/           纯语言 .gx 示例（含 jsxscene.gx、router-app.gx、playground）与 testdata golden
 ├── docs/               设计与集成文档
 └── runtime/            运行时组件
     ├── scene/          opcode 模板 + 常驻场景树 + 细粒度 Update（JSX 后端）
     ├── app/            窗口外壳 + Owner/Cleanup + 响应式重绘
-    ├── sig/         Signal / Computed / Effect / Batch
+    ├── signal/         Signal / Computed / Effect / Batch
+    ├── router/         路由内核与转场动画（三端统一）
     └── list/           List[T] + 泛型 Map/Filter/Reduce 运行时
 ```
+
+> 渲染后端（Skia / Rust / Web / GPU）已拆到 **gox-backend** 仓，命令行工具与平台示例在 **gox-sample** 仓，本仓不含这些目录。
 
 分层：`pkg` 是对外稳定 API，`internal` 仅供本仓库 cmd 使用；IDEA 插件等前端通过 `bindings/cabi` 或直接 import `pkg` 接入，不碰 `internal`。
 
