@@ -880,12 +880,27 @@ func (s *EditorState) SetScrollTop(v float64) {
     s.programmaticScroll = false
 }
 
+// clampScrollToContent 在内容收缩（行数减少）后把 scrollTop 重新夹到新上界。
+// 增量编辑（applyRopeDelta）与整篇替换（Undo/Redo 的 setSourceFromRope）都会
+// 减少 lineCount；若不夹紧，残留旧 scrollTop 越过新内容底部 → 代码区滚出空白。
+// SetText 已显式归零，无需重复。只在越界时写信号，正常编辑仅做镜像比较无额外重绘。
+func (s *EditorState) clampScrollToContent() {
+    maxScroll := float64(s.lineCount() * editorRowHeight) - float64(s.viewH())
+    if maxScroll < 0 { maxScroll = 0 }
+    if s.scrollTopVal > maxScroll { s.SetScrollTop(s.scrollTopVal) }
+}
+
 // SetViewportHeight 设置编辑器视口高度（px）。外层容器高 = 视口 + 上下 padding 12。
 // 默认 editorViewportHeight(470)。宿主（如 IDE 三区布局）可在运行时随布局信号调整，
 // 建树期订阅 viewH，增量帧会随高度变化重排。
 func (s *EditorState) SetViewportHeight(h int) {
     if h < editorRowHeight { h = editorRowHeight }
     Signal.Batch(func() { s.viewH( h )})
+    // 视口变高会缩小 maxScroll（内容高 - 视口高）。若原 scrollTop 越过新底部，
+    // 代码区会滚出空白、行号消失（IDE 拖动终端分隔条时可见）。重新夹紧。
+    maxScroll := float64(s.lineCount() * editorRowHeight) - float64(h)
+    if maxScroll < 0 { maxScroll = 0 }
+    if s.scrollTopVal > maxScroll { s.SetScrollTop(s.scrollTopVal) }
 }
 
 // ViewportHeight 读回当前视口高度（宿主布局对齐用）。
@@ -1218,6 +1233,7 @@ func (s *EditorState) setSourceFromRope(r *Rope.Rope, text string) {
         s.lineCount( len(newLines))
         if !s.textDirty { s.sourceCode( text )} // 已缓存最新全文时同步写回
     })
+    s.clampScrollToContent()
 }
 
 // applyRopeDelta 增量落地路径：高频编辑用。只传入新根与受影响行索引，
@@ -1241,6 +1257,7 @@ func (s *EditorState) applyRopeDelta(r *Rope.Rope, dirty []int) {
         for _, i := range dirty { s.bumpRow(i) }
         s.lineCount( newCount)
     })
+    s.clampScrollToContent()
 }
 
 func (s *EditorState) lineText(idx int) string {
