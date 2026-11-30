@@ -56,11 +56,17 @@ type Snapshot struct {
 	Tree      []*TreeNode `json:"tree,omitempty"`      // 结构化节点树（森林）
 	Frames    int         `json:"frames,omitempty"`    // 已绘制帧数
 	Error     string      `json:"error,omitempty"`     // 局部失败说明
+
+	// Offscreen 观测面（P0）：绘制轨迹与资源状态，让 AI 能验证"真实绘制确实发生"
+	// 及后端资源健康，而不只依赖最终截图。仅实现 AppDriver 的后端填充。
+	Trace     *RenderTrace    `json:"trace,omitempty"`
+	Resources *ResourceStats  `json:"resources,omitempty"`
+	Mode      RenderMode      `json:"mode,omitempty"`
 }
 
 // Action 是一条 P1 交互指令（统一三端坐标系：CSS 像素，左上角原点）。
 type Action struct {
-	Kind  string `json:"kind"`            // click | dblclick | input | scroll | wheel | key | focus | hover
+	Kind  string `json:"kind"`            // click | dblclick | input | scroll | wheel | key | focus | hover | resize | wait_idle
 	X     float64 `json:"x,omitempty"`    // click/wheel/hover 的屏幕坐标
 	Y     float64 `json:"y,omitempty"`
 	NodeID string `json:"node_id,omitempty"` // 直接指定节点（input/focus/scroll）；为空则按坐标命中
@@ -70,6 +76,8 @@ type Action struct {
 	Top   float64 `json:"top,omitempty"`  // scroll 的 scrollTop
 	Left  float64 `json:"left,omitempty"` // scroll 的 scrollLeft
 	Mods  string `json:"mods,omitempty"`  // key 修饰键（如 "ctrl"）
+	W     int    `json:"w,omitempty"`     // resize 的新宽度
+	H     int    `json:"h,omitempty"`     // resize 的新高度
 }
 
 // Assertion 是一条 P1 断言（backend-agnostic，基于 Snapshot 的树/矩形面）。
@@ -135,6 +143,21 @@ type Capabilities struct {
 	Key        bool   `json:"key"`
 	Focus      bool   `json:"focus"`
 	Notes      string `json:"notes,omitempty"`
+
+	// ---- Offscreen / Headless 能力声明（P0 基础设施）----
+	// Headless：无真实显示器/桌面环境即可运行。
+	Headless bool `json:"headless"`
+	// Offscreen：完整布局+绘制且不呈现到真实屏幕，可读取渲染结果。
+	Offscreen bool `json:"offscreen"`
+	// RenderModes 明确列出本后端支持的离屏模式（cpu-raster / gpu-offscreen）。
+	// CPU 通过不代表 GPU 正确——两种模式分别声明、分别测试，不得相互替代。
+	RenderModes []RenderMode `json:"render_modes,omitempty"`
+	// AppLoading：能否加载真实 GX 应用（实现 AppDriver.LoadApp）。
+	AppLoading bool `json:"app_loading"`
+	// Readback：能否从离屏 Surface 读回像素做 Golden Diff。
+	Readback bool `json:"readback"`
+	// Unsupported 列出本后端明确无法在 Offscreen 下运行的能力及原因。
+	Unsupported []string `json:"unsupported,omitempty"`
 }
 
 // Driver 是 backend-agnostic 探针驱动接口。三端各实现一个。
