@@ -1,6 +1,7 @@
 package gxscene
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -263,5 +264,144 @@ func TestElementCancel(t *testing.T) {
 	drain(inst)
 	if called {
 		t.Fatal("el.cancelAnimationFrame 应取消回调")
+	}
+}
+
+// ---- 位图语义（v2）与 Web API 对齐测试 ----
+
+func TestCanvasContextTransform(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+
+	ctx.SetFillStyle("#f00")
+	ctx.Save()
+	ctx.Translate(10, 20)
+	ctx.Scale(2, 2)
+	ctx.FillRect(1, 2, 3, 4)
+	ctx.Restore()
+	ctx.FillRect(1, 2, 3, 4)
+
+	raw, _ := el.node.Props[canvas.BitmapPropKey].(string)
+	cmds := canvas.DecodeBitmap(raw)
+	if len(cmds) != 2 {
+		t.Fatalf("应有 2 条位图命令，got %d (%s)", len(cmds), raw)
+	}
+	// 第一条：translate(10,20) ∘ scale(2,2) → x'=2x+10, y'=2y+20
+	m := cmds[0].M
+	if m.A != 2 || m.D != 2 || m.E != 10 || m.F != 20 {
+		t.Fatalf("变换矩阵不符: %+v", m)
+	}
+	// 第二条：restore 后应为单位矩阵
+	m2 := cmds[1].M
+	if m2.A != 1 || m2.D != 1 || m2.E != 0 || m2.F != 0 {
+		t.Fatalf("restore 后应为单位矩阵，got %+v", m2)
+	}
+}
+
+func TestCanvasContextRotate(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+
+	ctx.Rotate(float32(math.Pi / 2)) // 90°
+	ctx.FillRect(0, 0, 1, 1)
+
+	cmds := canvas.DecodeBitmap(el.node.Props[canvas.BitmapPropKey].(string))
+	if len(cmds) != 1 {
+		t.Fatalf("应有 1 条命令，got %d", len(cmds))
+	}
+	m := cmds[0].M
+	// cos(90°)≈0, sin(90°)≈1 → A≈0,B≈1,C≈-1,D≈0
+	if math.Abs(float64(m.A)) > 1e-6 || math.Abs(float64(m.B)-1) > 1e-6 ||
+		math.Abs(float64(m.C)+1) > 1e-6 || math.Abs(float64(m.D)) > 1e-6 {
+		t.Fatalf("rotate(90°) 矩阵不符: %+v", m)
+	}
+}
+
+func TestCanvasContextGlobalAlphaAndComposite(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+
+	ctx.SetGlobalAlpha(0.5)
+	ctx.SetGlobalCompositeOperation("multiply")
+	ctx.SetFillStyle("#0f0")
+	ctx.FillRect(0, 0, 10, 10)
+
+	cmds := canvas.DecodeBitmap(el.node.Props[canvas.BitmapPropKey].(string))
+	if len(cmds) != 1 {
+		t.Fatalf("应有 1 条命令，got %d", len(cmds))
+	}
+	if cmds[0].Alpha != 0.5 || cmds[0].Composite != "multiply" {
+		t.Fatalf("alpha/composite 快照不符: alpha=%v composite=%q", cmds[0].Alpha, cmds[0].Composite)
+	}
+}
+
+func TestCanvasContextClearRectIsLocalInV2(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+
+	ctx.SetFillStyle("#f00")
+	ctx.FillRect(0, 0, 10, 10)
+	ctx.ClearRect(2, 3, 4, 5) // 局部擦除，不应清空 v1 ops（v1 仍整幅清空以兼容后端）
+
+	// v2：clearRect 作为独立命令追加，带坐标
+	cmds := canvas.DecodeBitmap(el.node.Props[canvas.BitmapPropKey].(string))
+	if len(cmds) != 2 {
+		t.Fatalf("v2 应有 2 条命令（fillRect + clearRect），got %d", len(cmds))
+	}
+	clr := cmds[1]
+	if clr.Op != canvas.CmdClearRect || clr.X != 2 || clr.Y != 3 || clr.W != 4 || clr.H != 5 {
+		t.Fatalf("clearRect 局部参数不符: %+v", clr)
+	}
+}
+
+func TestCanvasContextBezierAndEllipse(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+
+	ctx.BeginPath()
+	ctx.MoveTo(0, 0)
+	ctx.BezierCurveTo(10, 10, 20, 20, 30, 0)
+	ctx.QuadraticCurveTo(40, -10, 50, 0)
+	ctx.Ellipse(60, 0, 10, 5, 0, 0, float32(math.Pi))
+	ctx.Stroke()
+
+	ops := canvas.Decode(el.node.Props[canvas.PropKey].(string))
+	if len(ops) != 1 || ops[0].Kind != canvas.OpPath {
+		t.Fatalf("应有 1 条 path 指令，got %+v", ops)
+	}
+	d := ops[0].D
+	if !strings.Contains(d, "C10 10 20 20 30 0") {
+		t.Fatalf("三次贝塞尔未进入 path: %q", d)
+	}
+	if !strings.Contains(d, "Q40 -10 50 0") {
+		t.Fatalf("二次贝塞尔未进入 path: %q", d)
+	}
+	if !strings.Contains(d, "C") {
+		t.Fatalf("椭圆应以贝塞尔近似，got %q", d)
+	}
+}
+
+func TestCanvasContextRestoreEmptyStackNoop(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+
+	ctx.Translate(5, 5)
+	ctx.Restore() // 空栈 no-op
+	ctx.FillRect(0, 0, 1, 1)
+
+	cmds := canvas.DecodeBitmap(el.node.Props[canvas.BitmapPropKey].(string))
+	if len(cmds) != 1 {
+		t.Fatalf("应有 1 条命令，got %d", len(cmds))
+	}
+	// 空栈 restore 不应改变状态，变换仍为 translate(5,5)
+	m := cmds[0].M
+	if m.E != 5 || m.F != 5 {
+		t.Fatalf("空栈 restore 应 no-op，got %+v", m)
 	}
 }

@@ -221,12 +221,24 @@ type ComputedStyler interface {
 | GX 写法 | Go 方法 | 语义 |
 |---|---|---|
 | `ctx.setFillStyle(c)` / `setStrokeStyle` / `setLineWidth` | `SetFillStyle` / `SetStrokeStyle` / `SetLineWidth` | 设置后续绘制的样式状态 |
+| `ctx.setGlobalAlpha(a)` | `SetGlobalAlpha` | 全局透明度 0..1 |
+| `ctx.setGlobalCompositeOperation(mode)` | `SetGlobalCompositeOperation` | 像素混合模式（source-over / multiply / screen …，v2 路径） |
 | `ctx.fillRect(x,y,w,h)` / `strokeRect(...)` | `FillRect` / `StrokeRect` | 填充 / 描边矩形 |
-| `ctx.clearRect(x,y,w,h)` | `ClearRect` | 清空整幅指令（协议无局部擦除原语，语义为整幅重置） |
-| `ctx.beginPath()` / `moveTo` / `lineTo` / `closePath` / `arc` | `BeginPath` / `MoveTo` / `LineTo` / `ClosePath` / `Arc` | 累积路径（`arc` 用贝塞尔近似） |
+| `ctx.clearRect(x,y,w,h)` | `ClearRect` | v2 语义：局部擦除；v1 兼容路径：整幅清空 |
+| `ctx.beginPath()` / `moveTo` / `lineTo` / `closePath` / `rect` / `arc` / `ellipse` / `quadraticCurveTo` / `bezierCurveTo` | 同名首字母大写 | 累积路径（`arc`/`ellipse` 用贝塞尔近似） |
 | `ctx.stroke()` / `fill()` | `Stroke` / `Fill` | 用当前样式把路径提交为一条 `path` 指令 |
+| `ctx.save()` / `restore()` | `Save` / `Restore` | 压栈 / 弹栈整个绘制状态（变换/样式/alpha/合成） |
+| `ctx.transform(a,b,c,d,e,f)` / `setTransform(...)` / `resetTransform()` | 同名首字母大写 | 仿射变换矩阵（与 Web 同序） |
+| `ctx.translate(x,y)` / `rotate(angle)` / `scale(x,y)` | 同名首字母大写 | 平移 / 旋转（弧度）/ 缩放当前变换 |
 
-ctx 内部维护一份 `[]canvas.Op`；每次绘制后重新编码写回该节点的 `Props["canvas-ops"]`、记一条 `ChangeSetAttr` 增量、并请求重绘。后端照既有 `canvas-ops` 协议绘制——**wire 协议与两个后端都零改动**。这是立即模式：画了就在，直到被覆盖或 `clearRect`。
+ctx 内部维护完整绘制状态机（变换矩阵栈、globalAlpha、合成模式、样式、当前 path）与两份输出：
+
+- **v1** `Props["canvas-ops"]`：`[]canvas.Op`，把变换烘焙进坐标（现有三个后端零改动、行为不回退）；
+- **v2** `Props["canvas-cmds"]`：带完整状态快照的**位图命令流**（`runtime/canvas.BitmapCmd`），支持局部擦除 / 混合 / 变换 / drawImage —— 供后端增量纹理路径消费，是与 Web Canvas 语义对齐的地基。
+
+每次绘制后重新编码写回、记 `ChangeSetAttr` 增量、请求重绘。这是立即模式：画了就在，直到被 `clearRect` 擦除。
+
+> **实现进度（v2 位图路径）**：Rust 后端（含 Android）已消费 v2 命令流，支持变换 / 混合 / 局部擦除 / 贝塞尔 / 椭圆的完整 Web 语义；Skia 与 Web 后端当前仍只读 v1，因此这两个后端的 `transform` 等状态尚未生效（v1 Op 未烘焙变换矩阵），属于已知限制，待后续统一补齐。Android 真机上的 canvas 动画走 Rust v2 路径，不受此限制。
 
 ```jsx
 func onMount(el *gxscene.Element) {

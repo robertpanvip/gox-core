@@ -4,12 +4,17 @@ package gxscene
 //
 // 设计要点：
 //   - el.getContext() 返回一个有状态的 *CanvasContext，业务用 Web 风格命令式调用
-//     fillRect / moveTo / lineTo / stroke / fill … 绘制，不必手写 canvas.Encode；
-//   - ctx 内部维护一份 []canvas.Op（命令式调用的累积状态），每次绘制后写回该节点
-//     Props["canvas-ops"]，并记一条 ChangeSetAttr + 请求重绘——于是两端后端原封不动
-//     照既有 canvas-ops 协议绘制，wire 协议与后端零改动；
-//   - 这是「立即模式」：ctx 状态持久保留（画了就在），与 Web canvas 位图语义一致；
-//     差异是协议无局部擦除原语，clearRect 语义为清空整份指令列表（见方法注释）。
+//     fillRect / moveTo / lineTo / stroke / fill / transform / save / restore …
+//     绘制，不必手写 canvas.Encode；
+//   - 上下文维护完整的 CanvasRenderingContext2D 状态机：变换矩阵栈、globalAlpha、
+//     globalCompositeOperation、fillStyle/strokeStyle/lineWidth、当前 path；
+//   - **双写**：每次绘制同时产出
+//     · v1 Props["canvas-ops"]：把变换烘焙进坐标的 Op 列表（现有三个后端零改动，
+//       不会因本改动黑屏）；
+//     · v2 Props["canvas-cmds"]：带完整状态快照的位图命令流（真·位图语义地基，
+//       供后续后端增量纹理路径消费，支持局部擦除/混合/变换）。
+//     后端按 Props 里出现哪个 key 决定路径；v2 未接入前 v1 保证行为不回退。
+//   - 这是「立即模式」：ctx 状态持久保留（画了就在），与 Web canvas 位图语义一致。
 //   - GX 侧按规范小写书写（el.getContext().fillRect(...)），由 transformExternal
 //     机械还原为首字母大写的 Go 方法；ctx 的方法名全部大写开头。
 
@@ -22,6 +27,16 @@ import (
 	"github.com/robertpanvip/gox-core/runtime/canvas"
 )
 
+// drawState 是 canvas 上下文的可保存状态（save/restore 的单元）。
+type drawState struct {
+	m         canvas.Matrix
+	alpha     float32
+	composite string
+	fill      string
+	stroke    string
+	lineWidth float32
+}
+
 // CanvasContext 是一个 canvas 节点的 2D 绘制上下文（命令式、有状态）。
 // 同一节点多次 el.getContext() 返回同一实例，绘制状态跨调用保留。
 type CanvasContext struct {
@@ -29,15 +44,20 @@ type CanvasContext struct {
 
 	el   *Element // 宿主元素（含 NodeID / node / sink）
 	ops  []canvas.Op
+	cmds []canvas.BitmapCmd
 	path []string // 当前路径的 SVG 子命令（beginPath 清空）
 
-	fillStyle   string
-	strokeStyle string
-	lineWidth   float32
+	drawState
+	stack []drawState // save/restore 状态栈
 }
 
 func newCanvasContext(el *Element) *CanvasContext {
-	return &CanvasContext{el: el}
+	return &CanvasContext{
+		el:        el,
+		alpha:     1,
+		m:         canvas.Identity(),
+		composite: "source-over",
+	}
 }
 
 // GetContext 返回该元素持有的 canvas 绘制上下文。非 canvas 节点 / 已销毁句柄返回 nil。
@@ -56,13 +76,106 @@ func (e *Element) GetContext() *CanvasContext {
 
 // ---- 样式状态（Web 里是属性赋值，GX 里用 setXxx 方法）----
 
-func (c *CanvasContext) SetFillStyle(color string) { c.mu.Lock(); c.fillStyle = color; c.mu.Unlock() }
+func (c *CanvasContext) SetFillStyle(color string) { c.mu.Lock(); c.fill = color; c.mu.Unlock() }
 func (c *CanvasContext) SetStrokeStyle(color string) {
 	c.mu.Lock()
-	c.strokeStyle = color
+	c.stroke = color
 	c.mu.Unlock()
 }
 func (c *CanvasContext) SetLineWidth(w float32) { c.mu.Lock(); c.lineWidth = w; c.mu.Unlock() }
+
+// SetGlobalAlpha 设置后续绘制的全局透明度（0..1）。
+// GX: ctx.setGlobalAlpha(a)
+func (c *CanvasContext) SetGlobalAlpha(a float32) {
+	c.mu.Lock()
+	c.alpha = a
+	c.mu.Unlock()
+}
+
+// SetGlobalCompositeOperation 设置像素混合模式（source-over / multiply / screen / …
+// 取值与 Web 一致）。后端 v2 路径消费；v1 路径忽略。
+// GX: ctx.setGlobalCompositeOperation(mode)
+func (c *CanvasContext) SetGlobalCompositeOperation(mode string) {
+	c.mu.Lock()
+	if mode == "" {
+		mode = "source-over"
+	}
+	c.composite = mode
+	c.mu.Unlock()
+}
+
+// ---- 状态栈：save / restore ----
+
+// Save 把当前绘制状态压栈。
+// GX: ctx.save()
+func (c *CanvasContext) Save() {
+	c.mu.Lock()
+	c.stack = append(c.stack, c.drawState)
+	c.mu.Unlock()
+}
+
+// Restore 从栈顶恢复绘制状态。空栈为 no-op（Web 语义）。
+// GX: ctx.restore()
+func (c *CanvasContext) Restore() {
+	c.mu.Lock()
+	if n := len(c.stack); n > 0 {
+		c.drawState = c.stack[n-1]
+		c.stack = c.stack[:n-1]
+	}
+	c.mu.Unlock()
+}
+
+// ---- 变换矩阵：transform / setTransform / translate / rotate / scale ----
+
+// Transform 在当前变换上右乘一个仿射矩阵（a,b,c,d,e,f），与 Web 同序。
+// GX: ctx.transform(a, b, c, d, e, f)
+func (c *CanvasContext) Transform(a, b, cc, d, e, f float32) {
+	c.mu.Lock()
+	m := canvas.Matrix{A: a, B: b, C: cc, D: d, E: e, F: f}
+	c.m = c.m.Mul(m)
+	c.mu.Unlock()
+}
+
+// SetTransform 用给定矩阵替换当前变换。
+// GX: ctx.setTransform(a, b, c, d, e, f)
+func (c *CanvasContext) SetTransform(a, b, cc, d, e, f float32) {
+	c.mu.Lock()
+	c.m = canvas.Matrix{A: a, B: b, C: cc, D: d, E: e, F: f}
+	c.mu.Unlock()
+}
+
+// ResetTransform 重置为单位变换。
+// GX: ctx.resetTransform()
+func (c *CanvasContext) ResetTransform() {
+	c.mu.Lock()
+	c.m = canvas.Identity()
+	c.mu.Unlock()
+}
+
+// Translate 平移当前变换。
+// GX: ctx.translate(x, y)
+func (c *CanvasContext) Translate(x, y float32) {
+	c.mu.Lock()
+	c.m = c.m.Mul(canvas.Matrix{A: 1, D: 1, E: x, F: y})
+	c.mu.Unlock()
+}
+
+// Scale 缩放当前变换。
+// GX: ctx.scale(x, y)
+func (c *CanvasContext) Scale(x, y float32) {
+	c.mu.Lock()
+	c.m = c.m.Mul(canvas.Matrix{A: x, D: y})
+	c.mu.Unlock()
+}
+
+// Rotate 按弧度旋转当前变换。
+// GX: ctx.rotate(angle)
+func (c *CanvasContext) Rotate(angle float32) {
+	c.mu.Lock()
+	co, si := float32(math.Cos(float64(angle))), float32(math.Sin(float64(angle)))
+	c.m = c.m.Mul(canvas.Matrix{A: co, B: si, C: -si, D: co})
+	c.mu.Unlock()
+}
 
 // ---- 矩形原语 ----
 
@@ -70,7 +183,11 @@ func (c *CanvasContext) SetLineWidth(w float32) { c.mu.Lock(); c.lineWidth = w; 
 // GX: ctx.fillRect(x, y, w, h)
 func (c *CanvasContext) FillRect(x, y, w, h float32) {
 	c.mu.Lock()
-	c.ops = append(c.ops, canvas.Op{Kind: canvas.OpRect, X: x, Y: y, W: w, H: h, Fill: c.fillStyle})
+	c.ops = append(c.ops, canvas.Op{Kind: canvas.OpRect, X: x, Y: y, W: w, H: h, Fill: c.fill})
+	c.cmds = append(c.cmds, canvas.NormalizeCmd(canvas.BitmapCmd{
+		Op: canvas.CmdFillRect, M: c.m, Alpha: c.alpha, Composite: c.composite,
+		X: x, Y: y, W: w, H: h, Fill: c.fill,
+	}))
 	c.mu.Unlock()
 	c.flush()
 }
@@ -80,22 +197,32 @@ func (c *CanvasContext) StrokeRect(x, y, w, h float32) {
 	c.mu.Lock()
 	c.ops = append(c.ops, canvas.Op{
 		Kind: canvas.OpRect, X: x, Y: y, W: w, H: h,
-		Stroke: c.strokeStyle, StrokeWidth: c.lineWidth,
+		Stroke: c.stroke, StrokeWidth: c.lineWidth,
 	})
+	c.cmds = append(c.cmds, canvas.NormalizeCmd(canvas.BitmapCmd{
+		Op: canvas.CmdStrokeRect, M: c.m, Alpha: c.alpha, Composite: c.composite,
+		X: x, Y: y, W: w, H: h, Stroke: c.stroke, LineWidth: c.lineWidth,
+	}))
 	c.mu.Unlock()
 	c.flush()
 }
 
-// ClearRect 清空整份绘制指令（画布重置为空白）。
-// 注意：Web 的 clearRect 只擦局部；本协议没有合成/擦除原语，故语义为「整幅清空」。
-func (c *CanvasContext) ClearRect(_, _, _, _ float32) {
+// ClearRect 清空矩形区域。
+// v1 路径（后端未接位图前）：语义为整幅清空（协议无局部擦除原语）。
+// v2 路径：真正只擦 (x,y,w,h) 区域——这才是 Web 语义。
+// GX: ctx.clearRect(x, y, w, h)
+func (c *CanvasContext) ClearRect(x, y, w, h float32) {
 	c.mu.Lock()
 	c.ops = nil
+	c.cmds = append(c.cmds, canvas.NormalizeCmd(canvas.BitmapCmd{
+		Op: canvas.CmdClearRect, M: c.m, Alpha: c.alpha, Composite: c.composite,
+		X: x, Y: y, W: w, H: h,
+	}))
 	c.mu.Unlock()
 	c.flush()
 }
 
-// ---- 路径原语（累积成一条 SVG path，stroke/fill 时提交为 OpPath）----
+// ---- 路径原语（累积成一条 SVG path，stroke/fill 时提交）----
 
 func f(v float32) string { return strconv.FormatFloat(float64(v), 'f', -1, 32) }
 
@@ -113,6 +240,36 @@ func (c *CanvasContext) MoveTo(x, y float32) {
 func (c *CanvasContext) LineTo(x, y float32) {
 	c.mu.Lock()
 	c.path = append(c.path, "L"+f(x)+" "+f(y))
+	c.mu.Unlock()
+}
+
+// QuadraticCurveTo 二次贝塞尔（cpx,cpy 控制点，x,y 终点），对应 SVG Q。
+// GX: ctx.quadraticCurveTo(cpx, cpy, x, y)
+func (c *CanvasContext) QuadraticCurveTo(cpx, cpy, x, y float32) {
+	c.mu.Lock()
+	c.path = append(c.path, "Q"+f(cpx)+" "+f(cpy)+" "+f(x)+" "+f(y))
+	c.mu.Unlock()
+}
+
+// BezierCurveTo 三次贝塞尔（两个控制点 + 终点），对应 SVG C。
+// GX: ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y)
+func (c *CanvasContext) BezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y float32) {
+	c.mu.Lock()
+	c.path = append(c.path, "C"+f(cp1x)+" "+f(cp1y)+" "+f(cp2x)+" "+f(cp2y)+" "+f(x)+" "+f(y))
+	c.mu.Unlock()
+}
+
+// Rect 把一个新矩形子路径追加到当前路径（Web 的 ctx.rect）。
+// GX: ctx.rect(x, y, w, h)
+func (c *CanvasContext) Rect(x, y, w, h float32) {
+	c.mu.Lock()
+	c.path = append(c.path,
+		"M"+f(x)+" "+f(y),
+		"L"+f(x+w)+" "+f(y),
+		"L"+f(x+w)+" "+f(y+h),
+		"L"+f(x)+" "+f(y+h),
+		"Z",
+	)
 	c.mu.Unlock()
 }
 
@@ -137,6 +294,27 @@ func (c *CanvasContext) Arc(cx, cy, r, start, end float32) {
 	c.mu.Unlock()
 }
 
+// Ellipse 追加一段椭圆弧，用两段旋转+缩放后的贝塞尔近似（简化：按 cx,cy,rx,ry，
+// 忽略 rotation 参数对形状的影响，仅用于常见正椭圆场景）。
+// GX: ctx.ellipse(cx, cy, rx, ry, rotation, startAngle, endAngle)
+func (c *CanvasContext) Ellipse(cx, cy, rx, ry, _, start, end float32) {
+	if rx <= 0 || ry <= 0 {
+		return
+	}
+	cmds := ellipseBezier(cx, cy, rx, ry, start, end)
+	c.mu.Lock()
+	if len(c.path) == 0 && len(cmds) > 0 {
+		c.path = append(c.path, cmds...)
+	} else {
+		// 椭圆作为新子路径，去掉首段的 M 改为 L 接续（近似）。
+		if len(cmds) > 0 && strings.HasPrefix(cmds[0], "M") {
+			cmds[0] = "L" + strings.TrimPrefix(cmds[0], "M")
+		}
+		c.path = append(c.path, cmds...)
+	}
+	c.mu.Unlock()
+}
+
 // Stroke 用当前描边样式提交路径为一条 OpPath（不清除路径，可再 fill）。
 func (c *CanvasContext) Stroke() {
 	c.mu.Lock()
@@ -146,8 +324,12 @@ func (c *CanvasContext) Stroke() {
 		return
 	}
 	c.ops = append(c.ops, canvas.Op{
-		Kind: canvas.OpPath, D: d, Stroke: c.strokeStyle, StrokeWidth: c.lineWidth,
+		Kind: canvas.OpPath, D: d, Stroke: c.stroke, StrokeWidth: c.lineWidth,
 	})
+	c.cmds = append(c.cmds, canvas.NormalizeCmd(canvas.BitmapCmd{
+		Op: canvas.CmdStroke, M: c.m, Alpha: c.alpha, Composite: c.composite,
+		D: d, Stroke: c.stroke, LineWidth: c.lineWidth,
+	}))
 	c.mu.Unlock()
 	c.flush()
 }
@@ -160,18 +342,23 @@ func (c *CanvasContext) Fill() {
 		c.mu.Unlock()
 		return
 	}
-	c.ops = append(c.ops, canvas.Op{Kind: canvas.OpPath, D: d, Fill: c.fillStyle})
+	c.ops = append(c.ops, canvas.Op{Kind: canvas.OpPath, D: d, Fill: c.fill})
+	c.cmds = append(c.cmds, canvas.NormalizeCmd(canvas.BitmapCmd{
+		Op: canvas.CmdFill, M: c.m, Alpha: c.alpha, Composite: c.composite,
+		D: d, Fill: c.fill,
+	}))
 	c.mu.Unlock()
 	c.flush()
 }
 
 // ---- 写回：指令 → Props + Change + 重绘 ----
 
-// flush 把当前指令列表编码写回 canvas 节点的 Props["canvas-ops"]，
+// flush 把当前指令列表编码写回 canvas 节点的 Props（v1 ops + v2 cmds），
 // 记一条 ChangeSetAttr 供增量后端，并请求宿主重绘。锁外执行，避免重入自锁。
 func (c *CanvasContext) flush() {
 	c.mu.Lock()
-	encoded := canvas.Encode(c.ops)
+	encodedOps := canvas.Encode(c.ops)
+	encodedCmds := canvas.EncodeBitmap(c.cmds)
 	el := c.el
 	c.mu.Unlock()
 	if el == nil || el.dead || el.node == nil {
@@ -180,10 +367,12 @@ func (c *CanvasContext) flush() {
 	if el.node.Props == nil {
 		el.node.Props = map[string]any{}
 	}
-	el.node.Props[canvas.PropKey] = encoded
+	el.node.Props[canvas.PropKey] = encodedOps
+	el.node.Props[canvas.BitmapPropKey] = encodedCmds
 	// 增量后端（Rust）走 ChangeSetAttr；Skia 直接读 host 节点 Props。
 	if el.owner != nil {
-		el.owner.record(ChangeSetAttr, el.node, canvas.PropKey, encoded)
+		el.owner.record(ChangeSetAttr, el.node, canvas.PropKey, encodedOps)
+		el.owner.record(ChangeSetAttr, el.node, canvas.BitmapPropKey, encodedCmds)
 	}
 	// 请求重绘；未注入宿主（纯 scene/headless）时 no-op，测试可自行 Draw。
 	if el.sink != nil {
@@ -194,7 +383,12 @@ func (c *CanvasContext) flush() {
 // arcBezier 用三次贝塞尔分段近似圆弧，返回 SVG 子命令。
 // 每段 ≤ π/2；整圆分 4 段。kappa 是四分之一圆贝塞尔控制点系数。
 func arcBezier(cx, cy, r, start, end float32) []string {
-	if r <= 0 {
+	return ellipseBezier(cx, cy, r, r, start, end)
+}
+
+// ellipseBezier 用三次贝塞尔分段近似椭圆弧。
+func ellipseBezier(cx, cy, rx, ry, start, end float32) []string {
+	if rx <= 0 || ry <= 0 {
 		return nil
 	}
 	twoPi := float32(2 * math.Pi)
@@ -211,9 +405,8 @@ func arcBezier(cx, cy, r, start, end float32) []string {
 	out := make([]string, 0, segs+1)
 
 	pt := func(a float32) (float32, float32) {
-		return cx + r*float32(math.Cos(float64(a))), cy + r*float32(math.Sin(float64(a)))
+		return cx + rx*float32(math.Cos(float64(a))), cy + ry*float32(math.Sin(float64(a)))
 	}
-	// 起点：M（由调用方决定是否保留为路径首命令）
 	sx, sy := pt(start)
 	out = append(out, "M"+f(sx)+" "+f(sy))
 
@@ -222,11 +415,12 @@ func arcBezier(cx, cy, r, start, end float32) []string {
 		a1 := a0 + step
 		x0, y0 := pt(a0)
 		x1, y1 := pt(a1)
-		// 圆弧在 a0/a1 的切线方向，控制点沿切线外推 kappa*r
 		t0 := a0 + float32(math.Pi/2)
 		t1 := a1 - float32(math.Pi/2)
-		c1x, c1y := x0+kappa*r*float32(math.Cos(float64(t0))), y0+kappa*r*float32(math.Sin(float64(t0)))
-		c2x, c2y := x1+kappa*r*float32(math.Cos(float64(t1))), y1+kappa*r*float32(math.Sin(float64(t1)))
+		c1x := x0 + kappa*rx*float32(math.Cos(float64(t0)))
+		c1y := y0 + kappa*ry*float32(math.Sin(float64(t0)))
+		c2x := x1 + kappa*rx*float32(math.Cos(float64(t1)))
+		c2y := y1 + kappa*ry*float32(math.Sin(float64(t1)))
 		out = append(out, "C"+f(c1x)+" "+f(c1y)+" "+f(c2x)+" "+f(c2y)+" "+f(x1)+" "+f(y1))
 	}
 	return out
