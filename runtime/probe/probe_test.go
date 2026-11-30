@@ -119,6 +119,60 @@ func TestDiffTree(t *testing.T) {
 	}
 }
 
+func TestDiffTreeByOrder(t *testing.T) {
+	// 无 gx-name 的真实 app 形态：节点 ID 每次不同，只能按顺序对齐。
+	mk := func(texts ...string) *Snapshot {
+		children := make([]SceneNode, 0, len(texts))
+		for _, s := range texts {
+			children = append(children, SceneNode{Kind: "text", Text: s})
+		}
+		root := BuildScene(SceneNode{Kind: "div", Children: children})
+		var id gxscene.NodeID = 1
+		assignIDs(root, &id)
+		boxOf := func(gxscene.NodeID) (Rect, Rect, bool, bool) { return Rect{W: 100, H: 50}, Rect{}, false, true }
+		return &Snapshot{Tree: BuildTree(root, boxOf, 0)}
+	}
+	a := mk("File", "Edit", "View")
+	b := mk("File", "Edit", "View")
+	if d := DiffTreeByOrder(a, b, 1); !d.Equal {
+		t.Fatalf("相同结构应按顺序一致: %+v", d)
+	}
+	// 不同 ID（模拟全局递增分配）不应影响顺序对齐。
+	for _, n := range FlattenTree(b.Tree) {
+		n.ID = n.ID + "x"
+	}
+	if d := DiffTreeByOrder(a, b, 1); !d.Equal {
+		t.Fatalf("ID 变化不应影响顺序对齐: %+v", d)
+	}
+	// 文本变化应被抓出。
+	c := mk("File", "EDIT", "View")
+	if d := DiffTreeByOrder(a, c, 1); d.Equal || d.Mismatch == 0 {
+		t.Fatalf("文本变化应被抓出: %+v", d)
+	}
+	// 节点数变化应被抓出。
+	d4 := mk("File", "Edit")
+	if d := DiffTreeByOrder(a, d4, 1); d.Equal || d.Error == "" {
+		t.Fatalf("节点数变化应被抓出: %+v", d)
+	}
+	// 不稳定属性可按键忽略：构造一个只在 gx-anchor-id 上不同的树。
+	var id3 gxscene.NodeID = 1
+	root3 := BuildScene(SceneNode{Kind: "div", Children: []SceneNode{{Kind: "text", Text: "File"}, {Kind: "text", Text: "Edit"}, {Kind: "text", Text: "View"}}})
+	assignIDs(root3, &id3)
+	root3.Children[0].Props = map[string]any{"gx-anchor-id": "popover-5"}
+	snap3 := &Snapshot{Tree: BuildTree(root3, nil, 0)}
+	root4 := BuildScene(SceneNode{Kind: "div", Children: []SceneNode{{Kind: "text", Text: "File"}, {Kind: "text", Text: "Edit"}, {Kind: "text", Text: "View"}}})
+	var id4 gxscene.NodeID = 1
+	assignIDs(root4, &id4)
+	root4.Children[0].Props = map[string]any{"gx-anchor-id": "popover-9"}
+	snap4 := &Snapshot{Tree: BuildTree(root4, nil, 0)}
+	if d := DiffTreeByOrder(snap3, snap4, 1); d.Equal {
+		t.Fatal("gx-anchor-id 差异应默认被比较")
+	}
+	if d := DiffTreeByOrder(snap3, snap4, 1, "gx-anchor-id"); !d.Equal {
+		t.Fatalf("忽略 gx-anchor-id 后应一致: %+v", d)
+	}
+}
+
 func TestSha256File(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "a.txt")
