@@ -1,0 +1,162 @@
+package probe
+
+import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+)
+
+func TestBuildScene(t *testing.T) {
+	s := SceneNode{Kind: "div", Name: "root", Children: []SceneNode{
+		{Kind: "text", Text: "Hello"},
+		{Kind: "span", Props: map[string]string{"color": "#f00", "flex": "1"}},
+	}}
+	n := BuildScene(s)
+	if n.Kind != "div" || n.Props["gx-name"] != "root" {
+		t.Fatalf("root = %+v props=%v", n, n.Props)
+	}
+	if len(n.Children) != 2 || n.Children[0].Text != "Hello" {
+		t.Fatalf("children = %+v", n.Children)
+	}
+	if n.Children[1].Props["color"] != "#f00" {
+		t.Fatalf("span props = %v", n.Children[1].Props)
+	}
+}
+
+func TestBuildTreeAndAssert(t *testing.T) {
+	root := BuildScene(SceneNode{Kind: "div", Name: "card", Props: map[string]string{"width": "180", "bg": "#f43f5e"}, Children: []SceneNode{
+		{Kind: "text", Text: "Buy now"},
+	}})
+	// 分配稳定 ID（模拟 host）
+	var id gxscene.NodeID = 1; assignIDs(root, &id)
+	boxOf := func(id gxscene.NodeID) (Rect, Rect, bool, bool) {
+		return Rect{X: 40, Y: 51, W: 180, H: 90}, Rect{}, false, true
+	}
+	tree := BuildTree(root, boxOf, 0)
+	snap := &Snapshot{Backend: "test", Tree: tree}
+
+	tests := []struct {
+		a    Assertion
+		want bool
+	}{
+		{Assertion{Kind: "text", Text: "Buy now"}, true},
+		{Assertion{Kind: "text", Text: "Missing"}, false},
+		{Assertion{Kind: "exists", Node: "card"}, true},
+		{Assertion{Kind: "exists", Node: "nope"}, false},
+		{Assertion{Kind: "attrs", Node: "card", Attr: "bg", Value: "#f43f5e"}, true},
+		{Assertion{Kind: "attrs", Node: "card", Attr: "bg", Value: "#00ff00"}, false},
+		{Assertion{Kind: "node", Node: "card"}, true},
+	}
+	x, y, w, h := 40.0, 51.0, 180.0, 90.0
+	tests = append(tests,
+		struct {
+			a    Assertion
+			want bool
+		}{Assertion{Kind: "rect", Node: "card", X: &x, Y: &y, W: &w, H: &h, Tol: 1}, true},
+	)
+	for i, tt := range tests {
+		got := AssertOne(snap, tt.a)
+		if got.OK != tt.want {
+			t.Errorf("case %d %+v: OK=%v want=%v detail=%s", i, tt.a, got.OK, tt.want, got.Detail)
+		}
+	}
+}
+
+func TestFindNodesPrecedence(t *testing.T) {
+	root := BuildScene(SceneNode{Kind: "div", Children: []SceneNode{
+		{Kind: "div", Name: "target", Text: "hello"},
+		{Kind: "target"},
+	}})
+	var id gxscene.NodeID = 1; assignIDs(root, &id)
+	tree := BuildTree(root, nil, 0)
+	// name 精确匹配优先
+	got := FindNodes(tree, "target")
+	if len(got) == 0 || got[0].Name != "target" {
+		t.Fatalf("FindNodes = %+v", got)
+	}
+}
+
+func TestDiffPixels(t *testing.T) {
+	dir := t.TempDir()
+	wa, ga := filepath.Join(dir, "want.png"), filepath.Join(dir, "got.png")
+	writePNG(t, wa, 4, 4, color.RGBA{255, 0, 0, 255})
+	writePNG(t, ga, 4, 4, color.RGBA{255, 0, 0, 255})
+	d := DiffPixels(wa, ga, 0, 10)
+	if !d.Equal || d.Mismatch != 0 {
+		t.Fatalf("identical images diff = %+v", d)
+	}
+	// 改一个像素
+	writePNG(t, ga, 4, 4, color.RGBA{0, 0, 255, 255})
+	d = DiffPixels(wa, ga, 0, 10)
+	if d.Equal || d.Mismatch == 0 {
+		t.Fatalf("different images diff = %+v", d)
+	}
+	if d.Total != 16 || d.Mismatch > 16 {
+		t.Fatalf("diff stats = %+v", d)
+	}
+}
+
+func TestDiffTree(t *testing.T) {
+	root := BuildScene(SceneNode{Kind: "div", Name: "card", Children: []SceneNode{{Kind: "text", Text: "Hi"}}})
+	var id gxscene.NodeID = 1; assignIDs(root, &id)
+	boxOf := func(gxscene.NodeID) (Rect, Rect, bool, bool) { return Rect{W: 100, H: 50}, Rect{}, false, true }
+	a := &Snapshot{Tree: BuildTree(root, boxOf, 0)}
+	b := &Snapshot{Tree: BuildTree(root, boxOf, 0)}
+	if d := DiffTree(a, b, 1); !d.Equal {
+		t.Fatalf("identical tree diff = %+v", d)
+	}
+	// 改文本
+	root2 := BuildScene(SceneNode{Kind: "div", Name: "card", Children: []SceneNode{{Kind: "text", Text: "Bye"}}})
+	var id2 gxscene.NodeID = 1; assignIDs(root2, &id2)
+	b2 := &Snapshot{Tree: BuildTree(root2, boxOf, 0)}
+	if d := DiffTree(a, b2, 1); d.Equal || d.Mismatch == 0 {
+		t.Fatalf("changed tree diff = %+v", d)
+	}
+}
+
+func TestSha256File(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.txt")
+	os.WriteFile(p, []byte("hello"), 0644)
+	h1, err := Sha256File(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, _ := Sha256File(p)
+	if h1 != h2 || len(h1) != 64 {
+		t.Fatalf("sha256 = %q %q", h1, h2)
+	}
+}
+
+func assignIDs(n *gxscene.Node, next *gxscene.NodeID) {
+	if n.ID == 0 {
+		n.ID = gxscene.NodeID(*next)
+		*next++
+	}
+	for _, c := range n.Children {
+		assignIDs(c, next)
+	}
+}
+
+func writePNG(t *testing.T, path string, w, h int, c color.RGBA) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+}
