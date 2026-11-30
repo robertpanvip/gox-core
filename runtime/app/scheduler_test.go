@@ -275,6 +275,69 @@ func TestFrameClockPauseResume(t *testing.T) {
 	}
 }
 
+// TestFlushInteractiveDrawsNowAndCancelsPending：交互 flush 应立即同步绘制，
+// 且撤销已预约的平台帧——下一轮 Tick 不得重复绘制（这是「点下去慢一拍」的核心）。
+func TestFlushInteractiveDrawsNowAndCancelsPending(t *testing.T) {
+	clock := scheduler.NewManualClock()
+	win := &clockWindow{}
+	app := openApp(t, gxapp.DefaultConfig(), win)
+	defer app.Close()
+	app.SetFrameClock(clock)
+
+	n := signal.New(0)
+	if err := app.Render(func() any { return sigTextInst(n) }); err != nil {
+		t.Fatal(err)
+	}
+	base := win.draws
+
+	// 模拟一次交互写 signal：effect 同步更新场景树，重绘只标 pending（尚未画）。
+	n(7)
+	if got := win.draws; got != base {
+		t.Fatalf("FrameClock 模式下 signal 写入不应立即绘制，draws %d→%d", base, got)
+	}
+	if !clock.Pending() {
+		t.Fatal("signal 写入后应向平台时钟预约帧")
+	}
+
+	// 交互 flush：当场同步绘制一帧，内容应已是最新值。
+	app.FlushInteractive()
+	if got := win.draws; got != base+1 {
+		t.Fatalf("FlushInteractive 应立即绘制一帧，draws=%d want %d", got, base+1)
+	}
+	if !strings.Contains(win.buf.String(), "7") {
+		t.Fatalf("同步帧应包含交互写入的最新值 7:\n%s", win.buf.String())
+	}
+
+	// 预约已撤销：下一轮 Tick 不得重复绘制。
+	if clock.Tick(time.Millisecond * 17) {
+		t.Fatal("FlushInteractive 后平台时钟不应残留 pending 帧")
+	}
+	if got := win.draws; got != base+1 {
+		t.Fatalf("FlushInteractive 后 Tick 重复绘制，draws=%d", got)
+	}
+}
+
+// TestFlushInteractiveNoopWhenClean：无变化时 flush 是 no-op，不产生空帧。
+func TestFlushInteractiveNoopWhenClean(t *testing.T) {
+	clock := scheduler.NewManualClock()
+	win := &clockWindow{}
+	app := openApp(t, gxapp.DefaultConfig(), win)
+	defer app.Close()
+	app.SetFrameClock(clock)
+	if err := app.Render(func() any { return sigTextInst(signal.New(1)) }); err != nil {
+		t.Fatal(err)
+	}
+	base := win.draws
+
+	app.FlushInteractive()
+	if got := win.draws; got != base {
+		t.Fatalf("无变化时 FlushInteractive 不应绘制，draws %d→%d", base, got)
+	}
+	if clock.Pending() {
+		t.Fatal("无变化时不应残留 pending 帧")
+	}
+}
+
 // TestTickerClockIdleStops：兜底时钟空闲后停止派发（无变化零持续绘制）。
 func TestTickerClockIdleStops(t *testing.T) {
 	clock := scheduler.NewTickerClock(time.Millisecond * 4)

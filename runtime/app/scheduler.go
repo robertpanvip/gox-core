@@ -53,6 +53,33 @@ func (a *App) requestDrawFrame() {
 	a.dispatcher.RequestFrame()
 }
 
+// FlushInteractive 在一次交互事件（点击/键盘/滚轮等离散输入）处理完毕后调用：
+// 若本轮 signal 写入已向 FrameClock 预约了帧，则撤销预约并立即同步绘制一帧。
+//
+// 背景：交互事件经 bridge.dispatch 写 signal，effect 同步更新场景树，但重绘由
+// AfterEffects → requestDrawFrame 只标 pending，要等下一轮 Host Poll 的
+// pollFrameClock 才 Present；而 active/hover 伪状态走 Rust 端 request_redraw，
+// 两者错开一帧，表现为「点下去慢一拍 / UI 变完才 active」。交互场景要求最低
+// 延迟——把已预约的帧当场提交，让 UI 内容与交互态汇入同一轮 RedrawRequested。
+//
+// 语义：
+//   - 无 pending（本轮无变化）→ no-op，不产生空帧；
+//   - 有 pending → CancelFrame 撤销平台帧预约（避免下一轮重复绘制），同步 drawNow；
+//   - 动画续帧由 drawNowErr 末尾 scheduleRAFNext 重新预约，不受影响。
+//
+// 必须在 UI 线程（dispatch 派发栈）调用，与绘制同线程串行，满足 commit gate 契约。
+func (a *App) FlushInteractive() {
+	if a == nil || a.closed.Load() || a.frameSched == nil {
+		return
+	}
+	if !a.frameSched.HasPending() {
+		return
+	}
+	// 撤销已预约的平台帧，避免本帧同步画完后下一轮 Poll 再画一次。
+	a.frameSched.CancelFrame()
+	_ = a.drawNowErr()
+}
+
 // closeFrameClock 释放帧调度资源（App.Close 调用）：停调度器与兜底时钟。
 func (a *App) closeFrameClock() {
 	if a.frameSched != nil {
