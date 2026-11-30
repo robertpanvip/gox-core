@@ -42,19 +42,19 @@ type GXModule struct {
 
 // Project 是项目视图：以根目录 + module 路径建立 importPath → GXModule 索引。
 type Project struct {
-	Root       string               // 项目根目录（绝对路径）
-	ModulePath string               // Go module 路径，如 example.com/proj
-	Prefer     Prefer               // 歧义裁决
-	RuntimeModule string            // gox 运行时 module（算 runtime/scene 等 import 路径），默认 compiler.DefaultModule
-	packages   map[string]*GXModule // importPath → 包
-	order      []*GXModule          // 拓扑序（被依赖方在前），Build 时填充
+	Root          string               // 项目根目录（绝对路径）
+	ModulePath    string               // Go module 路径，如 example.com/proj
+	Prefer        Prefer               // 歧义裁决
+	RuntimeModule string               // gox 运行时 module（算 runtime/scene 等 import 路径），默认 compiler.DefaultModule
+	packages      map[string]*GXModule // importPath → 包
+	order         []*GXModule          // 拓扑序（被依赖方在前），Build 时填充
 }
 
 // CompiledFile 是一份 .gx 的转译产物。
 type CompiledFile struct {
-	SourcePath string             // .gx 绝对路径
-	GoPath     string             // 建议落盘的 .go 路径（与源文件同目录，后缀 .go）
-	Package    string             // 所属 GX 包 importPath
+	SourcePath string // .gx 绝对路径
+	GoPath     string // 建议落盘的 .go 路径（与源文件同目录，后缀 .go）
+	Package    string // 所属 GX 包 importPath
 	GoSource   string
 	SourceMap  *sourcemap.SourceMap
 	Analysis   *compiler.Analysis // GX 语义层产物（含大小写诊断），供 check.CheckAll 消费
@@ -299,13 +299,22 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 			if err != nil {
 				return nil, fmt.Errorf("转译 %s: %w", f, err)
 			}
-			// 编译器闸门已把非法产物抑制（InvalidGo、GoSource 清空）：优先报错，
-			// 不再对空产物跑 Validate（会误报 expected 'package' 误导定位）。
+			// 编译器闸门已把非法产物抑制（InvalidGo）：优先报错，不再对空产物
+			// 跑 Validate（会误报 expected 'package' 误导定位）。GOX-1/7/8：
+			// 附 Analysis 层诊断，并分层说明失败阶段、提示用 check 取完整诊断、
+			// 说明闸门仅做语法校验——不再只给一句无法定位的结论。
 			if res.InvalidGo {
-				return nil, fmt.Errorf("生成 Go 语法无效 %s: 编译产物已被抑制", f)
+				msg := fmt.Sprintf("转译失败（阶段：parse / 语法闸门）%s：生成代码语法非法", f)
+				if res.Analysis != nil {
+					for _, d := range res.Analysis.Diagnostics() {
+						msg += fmt.Sprintf("\n  %d:%d: %s: %s", d.Pos.Line, d.Pos.Col, d.Code, d.Message)
+					}
+				}
+				msg += "\n提示：运行 `gox check " + f + "` 查看完整 parse 诊断；产物未写出（闸门仅做语法校验，不含类型检查）"
+				return nil, fmt.Errorf("%s", msg)
 			}
 			if err := res.Validate(); err != nil {
-				return nil, fmt.Errorf("生成 Go 语法无效 %s: %w", f, err)
+				return nil, fmt.Errorf("转译失败（阶段：语法校验）%s: %w；产物未写出", f, err)
 			}
 			goPath := strings.TrimSuffix(f, ".gx") + ".go"
 			out = append(out, &CompiledFile{

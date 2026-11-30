@@ -81,10 +81,11 @@ func usage() {
   gox version                                    输出版本号
   gox build <file.gx> [-o out.go] [-module path] [-check] [-replace old=new] [-root dir] [-prefer gx|go]
        -module   集合/JSX 运行时的 module 路径（默认 github.com/robertpanvip/gox-core）
-       -check    转译后执行真实 go build，并把错误回投到 .gx 位置
-       -replace  go.mod replace 指令，可重复（module=本地目录）
-       -root     项目根目录（默认取入口文件所在目录）；启用跨文件 .gx 模块模式
+       -check    转译后执行真实 go build（含类型检查），把错误回投 .gx；通过后产物才落盘并打印「已生成」
+       -replace  go.mod replace 指令，可重复（module=本地目录）；另会自动读取源文件 go.mod 的 replace
+       -root     项目根目录（默认取入口文件所在目录）；启用跨文件 .gx 模块模式（此模式不支持 -o）
        -prefer   本地 .gx 与 Go 包同名时的来源裁决：gx（默认，本地优先）/ go
+       说明：转译/检查失败时旧产物会失效；-o 的父目录自动创建；语法闸门仅做语法校验，类型错误请用 -check
   gox union|typeguard|jsx|jsxscene|pub|enum|collections|external|all <file.gx>   单步 / 全管线调试
   gox check <file.gx> [-root dir] [-prefer gx|go]        GX 语义层类型检查（AST + side table，含跨文件大小写诊断）
        -root   项目根目录；启用跨文件 GX 模块检查（大小写错误由检查器直接报出）
@@ -107,13 +108,14 @@ func readFile(path string) (string, error) {
 
 // buildFlags 解析 build 子命令参数。
 type buildFlags struct {
-	file     string
-	out      string
-	module   string
-	check    bool
-	replaces []string
-	root     string // 项目根目录；非空则启用跨文件模块模式
-	prefer   string // gx / go
+	file        string
+	out         string
+	outExplicit bool // -o 是否由用户显式传入（GOX-4：与 -root 冲突时拒绝）
+	module      string
+	check       bool
+	replaces    []string
+	root        string // 项目根目录；非空则启用跨文件模块模式
+	prefer      string // gx / go
 }
 
 func parseBuildFlags(args []string) (*buildFlags, error) {
@@ -130,6 +132,7 @@ func parseBuildFlags(args []string) (*buildFlags, error) {
 			}
 			i++
 			f.out = args[i]
+			f.outExplicit = true
 		case "-module":
 			if i+1 >= len(args) {
 				return nil, fmt.Errorf("-module 缺少参数")
@@ -189,14 +192,148 @@ func readProjectModule(root string) string {
 	return ""
 }
 
+// goModInfo 是从 go.mod 解析出的模块信息，供 -check 在独立临时目录内重建依赖环境。
+type goModInfo struct {
+	module   string
+	requires map[string]string // module -> version（仅用于生成 require 行）
+	replaces map[string]string // module -> 目标（相对路径已转为绝对路径）
+	dir      string            // go.mod 所在目录
+}
+
+// findGoMod 从 start 目录向上查找最近的 go.mod，返回其路径；找不到返回空串。
+func findGoMod(start string) string {
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return ""
+	}
+	info, err := os.Stat(dir)
+	if err == nil && !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	for {
+		p := filepath.Join(dir, "go.mod")
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+// parseGoMod 解析 go.mod 的 module / require / replace 指令。
+// replace 的相对目标（以 . 开头）按 go.mod 所在目录解析为绝对路径——
+// 因为 -check 在独立临时目录里重建 go.mod，相对路径相对临时目录会失效。
+func parseGoMod(path string) goModInfo {
+	info := goModInfo{
+		requires: map[string]string{},
+		replaces: map[string]string{},
+		dir:      filepath.Dir(path),
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return info
+	}
+	block := "" // "require" / "replace"，解析 (...) 块内的行
+	for _, raw := range strings.Split(string(b), "\n") {
+		line := strings.TrimSpace(raw)
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = strings.TrimSpace(line[:i])
+		}
+		if line == "" {
+			continue
+		}
+		if line == ")" {
+			block = ""
+			continue
+		}
+		if line == "require (" || line == "replace (" {
+			block = strings.TrimSuffix(strings.Fields(line)[0], "(")
+			continue
+		}
+		if strings.HasPrefix(line, "module ") {
+			info.module = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "module ")), "\"`")
+			continue
+		}
+		if block == "replace" {
+			parseReplaceLine(line, info.dir, info.replaces)
+			continue
+		}
+		if block == "require" {
+			if f := strings.Fields(line); len(f) >= 2 {
+				info.requires[f[0]] = f[1]
+			}
+			continue
+		}
+		// 单行指令
+		if strings.HasPrefix(line, "require ") {
+			if f := strings.Fields(strings.TrimPrefix(line, "require ")); len(f) >= 2 {
+				info.requires[f[0]] = f[1]
+			}
+		} else if strings.HasPrefix(line, "replace ") {
+			parseReplaceLine(strings.TrimPrefix(line, "replace "), info.dir, info.replaces)
+		}
+	}
+	return info
+}
+
+// parseReplaceLine 解析形如 "old [v] => new [v]" 的 replace 行，相对目标转绝对路径。
+func parseReplaceLine(body, modDir string, dst map[string]string) {
+	parts := strings.SplitN(body, "=>", 2)
+	if len(parts) != 2 {
+		return
+	}
+	old := strings.Fields(parts[0])
+	target := strings.Fields(parts[1])
+	if len(old) < 1 || len(target) < 1 {
+		return
+	}
+	t := target[0]
+	if strings.HasPrefix(t, ".") {
+		if abs, err := filepath.Abs(filepath.Join(modDir, t)); err == nil {
+			t = abs
+		}
+	}
+	dst[old[0]] = t
+}
+
+// atomicWrite 先把内容写到 out 同目录的临时文件，成功后原子 rename。
+// 失败时移除临时文件；调用方在整体失败路径上负责清理旧产物。
+func atomicWrite(out string, data []byte) error {
+	dir := filepath.Dir(out)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".gox-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, out)
+}
+
 func cmdBuild(args []string) error {
 	f, err := parseBuildFlags(args)
 	if err != nil {
 		return err
 	}
 
-	// 跨文件项目模式：-root 指定项目根，扫描全部 .gx、按来源还原大小写、逐文件落盘。
+	// GOX-4：-root 项目模式下产物按项目结构逐文件落盘，不能指定 -o；
+	// 静默忽略会覆写项目里的 main.go，必须显式拒绝。
 	if f.root != "" {
+		if f.outExplicit {
+			return fmt.Errorf("-root 项目模式不支持 -o（产物按项目结构写到各源文件旁）：-o=%q 被拒绝，避免覆写现有 .go 文件", f.out)
+		}
 		return cmdBuildProject(f)
 	}
 
@@ -222,31 +359,76 @@ func cmdBuild(args []string) error {
 			})
 		}
 	}
-	// 编译器闸门已把非法产物抑制（InvalidGo=true、GoSource 清空）：直接报错，
-	// 不再对空产物跑 Validate（会误报 expected 'package' 误导定位）。
+	// GOX-1/7/8：编译器闸门失败（InvalidGo，产出非法 Go）时，不能只打印一句
+	// 笼统结论。用与 `gox check` 相同的 check.CheckAll 收集 parse + GX 诊断
+	// （经 sourcemap 回投 GX 坐标）并逐条打印，同时明确失败阶段与产物处理。
 	if res.InvalidGo {
-		if len(gxDiags) > 0 {
-			printGxDiagnostics(gxDiags)
-		}
-		return fmt.Errorf("生成的 Go 代码语法无效: 编译产物已被编译器闸门抑制")
+		invalidateArtifact(f.out) // GOX-2：失败即让旧产物失效
+		reportGateFailure(f.file, res, gxDiags)
+		return fmt.Errorf("转译失败（阶段：parse / 语法闸门）：产物未写出，旧产物已失效")
 	}
 	if err := res.Validate(); err != nil {
-		return fmt.Errorf("生成的 Go 代码语法无效: %w", err)
+		invalidateArtifact(f.out)
+		return fmt.Errorf("转译失败（阶段：语法校验）：%w（产物未写出，旧产物已失效）", err)
 	}
-	if err := os.WriteFile(f.out, []byte(res.GoSource), 0644); err != nil {
+
+	// GOX-2/6：原子写入（写临时文件 + rename），父目录自动创建；失败清理旧产物。
+	if err := atomicWrite(f.out, []byte(res.GoSource)); err != nil {
+		invalidateArtifact(f.out)
 		return err
 	}
-	fmt.Printf("已生成 %s （%d 字节，%d 条映射）\n", f.out, len(res.GoSource), res.SourceMap.Len())
 
+	// GOX-1/7：GX 语义诊断非空即阻断，产物失效（与项目模式一致，避免残留可疑代码）。
 	if len(gxDiags) > 0 {
 		printGxDiagnostics(gxDiags)
-		return fmt.Errorf("GX 语义检查未通过")
+		invalidateArtifact(f.out)
+		return fmt.Errorf("GX 语义检查未通过：产物已失效，请修复后重新 build")
 	}
 
+	// GOX-5：-check 通过后才打印「已生成」，避免「已生成」与「检查未通过」自相矛盾。
 	if f.check {
-		return runCheck(res.GoSource, res.SourceMap, f.replaces)
+		if err := runCheck(res.GoSource, res.SourceMap, f.replaces, f.file); err != nil {
+			invalidateArtifact(f.out) // 检查失败：产物失效，不留可疑文件
+			return err
+		}
 	}
+	fmt.Printf("已生成 %s （%d 字节，%d 条映射）\n", f.out, len(res.GoSource), res.SourceMap.Len())
 	return nil
+}
+
+// invalidateArtifact 在转译/检查失败时让输出文件失效（GOX-2）：
+// 直接删除旧产物，确保下游不会静默编译过期代码。
+func invalidateArtifact(out string) {
+	if err := os.Remove(out); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "警告：无法移除旧产物 %s: %v\n", out, err)
+	}
+}
+
+// reportGateFailure 打印编译器闸门失败的完整诊断与分层提示（GOX-1/7/8）。
+// parse/语法诊断经 check.CheckAll 回投 GX 坐标；gxDiags 是 Analysis 层诊断。
+func reportGateFailure(file string, res *compiler.Result, gxDiags []gxFileDiagnostic) {
+	// 用与 cmdCheck 相同的检查器拿到 parse 诊断（经 sourcemap 回投 GX 坐标）。
+	// GoSource 在 InvalidGo 时保留（见 pipeline.go），CheckAll 能正常解析出语法错误。
+	var parseDiags []check.Diagnostic
+	if c := check.New(res.SourceMap, res.Analysis); c != nil {
+		if ds, err := c.CheckAll(res.GoSource); err == nil {
+			parseDiags = ds
+		}
+	}
+	total := len(parseDiags) + len(gxDiags)
+	if total > 0 {
+		fmt.Fprintf(os.Stderr, "转译失败（阶段：parse / 语法闸门），共 %d 条诊断:\n", total)
+		for _, d := range parseDiags {
+			fmt.Fprintf(os.Stderr, "  %d:%d: %s: %s\n", d.Line, d.Col, d.Code, d.Message)
+		}
+		for _, d := range gxDiags {
+			fmt.Fprintf(os.Stderr, "  %s:%d:%d: %s: %s\n", d.File, d.Line, d.Col, d.Code, d.Message)
+		}
+	} else {
+		fmt.Fprintf(os.Stderr, "转译失败（阶段：parse / 语法闸门）：生成代码语法非法，但未取得具体诊断\n")
+	}
+	fmt.Fprintf(os.Stderr, "提示：运行 `gox check %s` 查看完整诊断\n", file)
+	fmt.Fprintf(os.Stderr, "说明：闸门仅做 Go 语法校验（不含类型检查）；产物未写出，旧产物已删除\n")
 }
 
 // cmdBuildProject 在跨文件项目模式下转译整个 GX 项目并落盘。
@@ -275,13 +457,18 @@ func cmdBuildProject(f *buildFlags) error {
 	var srcFiles []buildcheck.SourceFile
 	smByGoPath := map[string]*sourcemap.SourceMap{}
 	var gxDiags []gxFileDiagnostic
+	var written []string // GOX-2：记录本次写盘文件，失败时统一失效
 	for _, cf := range files {
-		if err := os.WriteFile(cf.GoPath, []byte(cf.GoSource), 0644); err != nil {
+		// GOX-2/6：原子写入（父目录自动创建）。写失败则让已写文件全部失效。
+		if err := atomicWrite(cf.GoPath, []byte(cf.GoSource)); err != nil {
+			for _, w := range written {
+				invalidateArtifact(w)
+			}
 			return err
 		}
+		written = append(written, cf.GoPath)
 		relGo, _ := filepath.Rel(proj.Root, cf.GoPath)
 		relSrc, _ := filepath.Rel(proj.Root, cf.SourcePath)
-		fmt.Printf("已生成 %s （%d 字节，%d 条映射）\n", filepath.ToSlash(relGo), len(cf.GoSource), cf.SourceMap.Len())
 		srcFiles = append(srcFiles, buildcheck.SourceFile{Name: filepath.ToSlash(relGo), Source: cf.GoSource})
 		smByGoPath[filepath.ToSlash(relGo)] = cf.SourceMap
 		// GX 语义层诊断（含跨文件大小写错误）已是 GX 坐标，按源文件归集。
@@ -294,14 +481,27 @@ func cmdBuildProject(f *buildFlags) error {
 			}
 		}
 	}
+	// GOX-1/7：未开 -check 时若有 GX 语义诊断，块外仍可见——这是检查器的直接产出。
+	fail := func(err error) error {
+		for _, w := range written {
+			invalidateArtifact(w)
+		}
+		return err
+	}
 
 	if f.check {
-		return runCheckProject(srcFiles, smByGoPath, gxDiags, f.replaces, projModule, proj.Root)
-	}
-	// 未开 -check 时，GX 语义诊断（大小写等）仍应可见——这是检查器的直接产出。
-	if len(gxDiags) > 0 {
+		if err := runCheckProject(srcFiles, smByGoPath, gxDiags, f.replaces, projModule, proj.Root); err != nil {
+			return fail(err) // 检查失败：产物全部失效
+		}
+	} else if len(gxDiags) > 0 {
 		printGxDiagnostics(gxDiags)
-		return fmt.Errorf("GX 语义检查未通过")
+		return fail(fmt.Errorf("GX 语义检查未通过：产物已失效"))
+	}
+
+	// GOX-5：检查全部通过后才打印「已生成」，避免与失败结论矛盾。
+	for _, cf := range files {
+		relGo, _ := filepath.Rel(proj.Root, cf.GoPath)
+		fmt.Printf("已生成 %s （%d 字节，%d 条映射）\n", filepath.ToSlash(relGo), len(cf.GoSource), cf.SourceMap.Len())
 	}
 	return nil
 }
@@ -325,6 +525,12 @@ func runCheckProject(srcFiles []buildcheck.SourceFile, smByPath map[string]*sour
 	checker := buildcheck.New(64)
 	checker.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")
 	checker.SetModulePath(projectModule)
+	// GOX-3：注入项目 go.mod 的 replace（相对目标解析为绝对路径），命令行 -replace 覆盖。
+	if p := findGoMod(root); p != "" {
+		for m, dir := range parseGoMod(p).replaces {
+			checker.AddReplace(m, dir)
+		}
+	}
 	for _, r := range replaces {
 		parts := strings.SplitN(r, "=", 2)
 		if len(parts) != 2 {
@@ -365,9 +571,22 @@ func runCheckProject(srcFiles []buildcheck.SourceFile, smByPath map[string]*sour
 }
 
 // runCheck 执行真实 go build，并把诊断从 Go 位置经 sourcemap 回投到 .gx。
-func runCheck(goSrc string, sm *sourcemap.SourceMap, replaces []string) error {
+// srcFile 用于就近解析项目 go.mod 的 replace（GOX-3）：带本地 replace 的项目
+// 在同目录 go build 正常，但 -check 在临时目录构建，必须显式注入这些 replace
+// 且把相对目标解析为绝对路径，否则会误报「缺模块」。
+func runCheck(goSrc string, sm *sourcemap.SourceMap, replaces []string, srcFile string) error {
 	checker := buildcheck.New(64)
 	checker.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")
+	// 命令行显式 -replace 优先（后者覆盖 go.mod 解析值）。
+	if p := findGoMod(srcFile); p != "" {
+		mod := parseGoMod(p)
+		if mod.module != "" {
+			checker.SetModulePath(mod.module)
+		}
+		for m, dir := range mod.replaces {
+			checker.AddReplace(m, dir)
+		}
+	}
 	for _, r := range replaces {
 		parts := strings.SplitN(r, "=", 2)
 		if len(parts) != 2 {

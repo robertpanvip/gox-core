@@ -117,7 +117,9 @@ func runSingle(f *runFlags, stdout, stderr io.Writer) error {
 		}
 	}
 	if res.InvalidGo {
-		return fmt.Errorf("生成的 Go 代码语法无效: 编译产物已被编译器闸门抑制")
+		// 与 build 对齐（GOX-1/7）：把 parse + GX 诊断逐条打印，措辞分层。
+		reportGateFailure(f.file, res, diags)
+		return fmt.Errorf("转译失败（阶段：parse / 语法闸门）：未写出产物，未执行")
 	}
 	if err := res.Validate(); err != nil {
 		return fmt.Errorf("生成的 Go 代码语法无效: %w", err)
