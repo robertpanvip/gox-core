@@ -98,6 +98,10 @@ type Style struct {
 	MarginBottom   StyleValue `gx:"margin-bottom"`
 	MarginLeft     StyleValue `gx:"margin-left"`
 	MarginRight    StyleValue `gx:"margin-right"`
+	// RN 水平/垂直外边距简写（marginHorizontal/marginVertical → kebab）。
+	// CSS 无此属性，各后端需展开成逐边 margin 参与布局。
+	MarginHorizontal StyleValue `gx:"margin-horizontal"`
+	MarginVertical   StyleValue `gx:"margin-vertical"`
 	TextAlign      StyleValue `gx:"text-align"`
 	LineHeight     StyleValue `gx:"line-height"`
 	LetterSpacing  StyleValue `gx:"letter-spacing"`
