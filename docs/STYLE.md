@@ -277,7 +277,9 @@ GX 语法本是 Go 的超集——`.gx` 里既能写 JSX，也能直接写原生
 
 ## 13. 渐变与文字效果：三端统一契约
 
-三端（Web WASM / Go 桌面 Skia+canvas / Rust 桌面 wgpu+tiny-skia+glyphon）消费**同一份声明式 CSS 数据**，不新增协议字段——所有样式走 `Props` 全量透传（见 `backend/rust/PROTOCOL.md`）。核心约定：
+三端（Web WASM / Go 桌面 Skia+canvas / Rust 桌面 wgpu+tiny-skia+glyphon）消费**同一份声明式 CSS 数据**，不新增协议字段——所有样式走 `Props` 全量透传（见 `gox-backend/rust/PROTOCOL.md`）。核心约定：
+
+> **当前后端角色**：生产桌面与 probe/离屏回归统一走 Rust/wgpu 单轨（无硬件 GPU 时 llvmpipe 软件模拟）；Go/Skia 后端代码保留，主要用于 `threeway-parity.sh` 的样式语义交叉校验（即本文三端语义一致性的验证用途）。下文三端语义约定依然成立且被持续校验。
 
 | 场景 | 声明方式 | Web | Go 桌面 | Rust 桌面 |
 |---|---|---|---|---|

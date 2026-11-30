@@ -45,11 +45,12 @@ editor 此前是 GX 里最大的性能债，三项已建好的基础设施全部
 - 光标跟随：`installCursorFollow` effect 仅订阅 `cursorLine/lineCount`，读镜像 `scrollTopVal`（不读 signal，避免与 on-scroll 形成回环），光标出视口自动滚动。
 - caret 绝对位置 `caretTopVisible = caretTop - scrollTop` 补偿容器上移。
 - `TestEditorVirtualScrollNodeCount` 验证 300 行文档场景树节点数远小于行数。
+- **scrollTop 夹紧（修复"滚出空白"）**：`scrollTop` 恒定在 `[0, maxScroll]`，`maxScroll = lineCount × 22 - viewH`。曾有两条路径只在写入时夹紧、`maxScroll` 缩小后不重夹，导致越界空白、行号消失：拖动分隔条使视口变高（`SetViewportHeight`）、长文档滚到底后逐行删行（`setSourceFromRope`/`applyRopeDelta`）。现改完 viewH/lineCount 后统一调 `clampScrollToContent()`，且只在越界时写信号（正常帧零额外重绘）。守护测试 `TestScrollTopClampWhenViewportGrows`、`TestScrollTopClampWhenLinesDeleted` 均做缺陷注入验证。
 
 ### 2.5 三端滚轮事件
 - 桌面：`glwindow.go` 加 `glfw.SetScrollCallback` → `ui.EditorScrollLines(-yoff*3)`。
 - Web：`main.ts` 加 `wheel` 监听（deltaMode 统一折算行数）→ `api.scrollLines()`；`main.go` 暴露该 API；`gox.d.ts` 补类型；走 build.sh 重新生成 dist/main.js 与单文件 playground.html。
-- 非 GUI 后端（headless / skia 离屏 / Rust）无输入源，不受影响。
+- 非 GUI 后端无真实输入源，不受影响；probe 自动化通过 `probe.Action{Scroll}` 走同一 `scrollLines` 逻辑（GPU 离屏单轨，见 gox-probe README）。
 
 ---
 

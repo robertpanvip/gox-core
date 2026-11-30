@@ -325,12 +325,12 @@ app.render(() => <div><Counter/></div>)
 app.close()   // 级联执行 Counter 的 onCleanup
 ```
 
-> **接入真实 GUI**：实现 `Window` 接口的 `Open/Draw/Run/Close/Config`，用 `OpenWith` 注入即可——Skia / wgpu / GLFW 后端无需改动 `gxapp` 或编译器。当前 Headless 后端让整条链路在无 GUI 环境端到端可验证。最小示例见 [`examples/jsxapp.gx`](examples/jsxapp.gx)；**复合组件 + sig 响应式**见 [`examples/jsxapp-full.gx`](examples/jsxapp-full.gx)；**SolidJS 风格有状态组件**（组件内局部状态 + 定时器自增 + onMount/onCleanup 生命周期）见 [`examples/jsxapp-solid.gx`](examples/jsxapp-solid.gx)，运行时见 [`runtime/app/`](runtime/app/)。
+> **接入真实 GUI**：实现 `Window` 接口的 `Open/Draw/Run/Close/Config`，用 `OpenWith` 注入即可，后端无需改动 `gxapp` 或编译器。当前生产桌面统一走 Rust/wgpu 后端（`gxapp.Use(rb.NewBackend())`），无硬件 GPU 时由 llvmpipe 软件模拟；Skia 仅作语义交叉校验。Headless/Offscreen 后端让整条链路在无 GUI 环境端到端可验证。最小示例见 [`examples/jsxapp.gx`](examples/jsxapp.gx)；**复合组件 + sig 响应式**见 [`examples/jsxapp-full.gx`](examples/jsxapp-full.gx)；**SolidJS 风格有状态组件**（组件内局部状态 + 定时器自增 + onMount/onCleanup 生命周期）见 [`examples/jsxapp-solid.gx`](examples/jsxapp-solid.gx)，运行时见 [`runtime/app/`](runtime/app/)。
 >
 > **预制控件库**：本仓的 [`widgets/`](widgets/)（`github.com/robertpanvip/gox-core/widgets`）提供 `widgets.button` / `input` / `card` /
 > `badge` / `progress` / `row` / `col` 等预制组件，外观全部沉淀在控件库，业务 JSX 只写语义；
 > 其中 `input` 支持真实键盘输入（sig 双向绑定 + 焦点 + 光标闪烁）。完整可运行示例见
-> gox-sample 仓的 [`examples/desktop-demo`](https://github.com/robertpanvip/gox-sample/tree/main/examples/desktop-demo)（GX → Skia 真实窗口 → 可输入看板）。
+> gox-sample 仓的 [`examples/desktop-demo`](https://github.com/robertpanvip/gox-sample/tree/main/examples/desktop-demo)（GX → Rust/wgpu 真实窗口 → 可输入看板）。
 
 ## 4. 外部 Go 符号：按真实拼写书写
 
@@ -658,7 +658,7 @@ gox lsp                                           # 启动 LSP
 
 ## Web Playground（单文件 / 内置 LSP）
 
-`examples/playground` 是一个"用 GX 写 GX"的自举 playground：桌面（skia+GLFW）与网页（web+wasm）共用同一份 GX 场景树。
+`examples/playground` 是一个"用 GX 写 GX"的自举 playground：桌面（Rust/wgpu + winit）与网页（web+wasm）共用同一份 GX 场景树。
 
 - **15 个可直接运行的示例**：sig 裸读、事件函数原值、For/getter、Style struct、computed+batch、条件分支、列表增删、enum、模板字符串、对象解构、联合类型、组件 props、EventContext、struct sig、集合链式。左侧切换即重新运行，预览区可点击交互。
 - **单文件双击打开**：`examples/playground/web/playground.html` 内联了 wasm（gzip+base64）与全部前端代码，`file://` 直接打开，无需服务器。
