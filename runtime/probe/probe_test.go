@@ -119,6 +119,95 @@ func TestDiffTree(t *testing.T) {
 	}
 }
 
+func TestTextAtPositionalAssertion(t *testing.T) {
+	// 两个不同区域的文本节点（模拟 REQUESTS=42 与 THROUGHPUT=84）。
+	root := BuildScene(SceneNode{Kind: "div", Children: []SceneNode{
+		{Kind: "text", Text: "42"},
+		{Kind: "text", Text: "84"},
+	}})
+	var id gxscene.NodeID = 1
+	assignIDs(root, &id)
+	// BuildScene 给节点分配高位 ID，故按文本匹配分配 box（不依赖具体 ID 值）。
+	boxByText := map[string]Rect{
+		"42": {X: 44, Y: 148, W: 164, H: 45},
+		"84": {X: 254, Y: 148, W: 164, H: 45},
+	}
+	idToBox := make(map[gxscene.NodeID]Rect)
+	var collect func(*gxscene.Node)
+	collect = func(n *gxscene.Node) {
+		if b, ok := boxByText[n.Text]; ok {
+			idToBox[n.ID] = b
+		}
+		for _, c := range n.Children {
+			collect(c)
+		}
+	}
+	collect(root)
+	boxOf := func(nid gxscene.NodeID) (Rect, Rect, bool, bool) {
+		if b, ok := idToBox[nid]; ok {
+			return b, Rect{}, false, true
+		}
+		return Rect{}, Rect{}, false, false
+	}
+	snap := &Snapshot{Tree: BuildTree(root, boxOf, 0)}
+	// 左侧坐标命中 42，右侧命中 84。
+	if got, ok := TextAt(snap.Tree, 100, 160); !ok || got != "42" {
+		t.Fatalf("左侧文本 = %q ok=%v want 42", got, ok)
+	}
+	if got, ok := TextAt(snap.Tree, 300, 160); !ok || got != "84" {
+		t.Fatalf("右侧文本 = %q ok=%v want 84", got, ok)
+	}
+	if !AssertTextAt(snap, 100, 160, "42").OK {
+		t.Fatal("位置断言 42 应通过")
+	}
+	if AssertTextAt(snap, 100, 160, "84").OK {
+		t.Fatal("位置断言错值应失败")
+	}
+	// 空白区域断言无文本。
+	if !AssertTextAt(snap, 600, 600, "").OK {
+		t.Fatal("空白区域应断言无文本")
+	}
+}
+
+func TestPropAt(t *testing.T) {
+	root := BuildScene(SceneNode{Kind: "div", Children: []SceneNode{
+		{Kind: "span", Name: "a", Props: map[string]string{"color": "#fff"}},
+		{Kind: "span", Name: "b", Props: map[string]string{"color": "#000"}},
+	}})
+	idToBox := make(map[gxscene.NodeID]Rect)
+	var collect func(*gxscene.Node)
+	collect = func(n *gxscene.Node) {
+		if n.Props != nil {
+			switch n.Props["gx-name"] {
+			case "a":
+				idToBox[n.ID] = Rect{X: 0, Y: 0, W: 50, H: 20}
+			case "b":
+				idToBox[n.ID] = Rect{X: 100, Y: 0, W: 50, H: 20}
+			}
+		}
+		for _, c := range n.Children {
+			collect(c)
+		}
+	}
+	collect(root)
+	boxOf := func(nid gxscene.NodeID) (Rect, Rect, bool, bool) {
+		if b, ok := idToBox[nid]; ok {
+			return b, Rect{}, false, true
+		}
+		return Rect{}, Rect{}, false, false
+	}
+	snap := &Snapshot{Tree: BuildTree(root, boxOf, 0)}
+	if c, ok := PropAt(snap.Tree, 10, 10, "color"); !ok || c != "#fff" {
+		t.Fatalf("a 处 color = %q ok=%v want #fff", c, ok)
+	}
+	if c, ok := PropAt(snap.Tree, 110, 10, "color"); !ok || c != "#000" {
+		t.Fatalf("b 处 color = %q ok=%v want #000", c, ok)
+	}
+	if _, ok := PropAt(snap.Tree, 110, 10, "bg"); ok {
+		t.Fatal("不存在的属性应返回 ok=false")
+	}
+}
+
 func TestDiffTreeByOrder(t *testing.T) {
 	// 无 gx-name 的真实 app 形态：节点 ID 每次不同，只能按顺序对齐。
 	mk := func(texts ...string) *Snapshot {

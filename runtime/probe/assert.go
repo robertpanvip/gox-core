@@ -177,3 +177,79 @@ func ParseNumber(s string) (float64, error) {
 	s = strings.TrimSpace(s)
 	return strconv.ParseFloat(s, 64)
 }
+
+// TextAt 返回矩形包含屏幕坐标 (x,y) 的最深层文本节点及其文本。
+// 用于「点击左侧按钮后，右侧某坐标区域的文本必须精确变成 X」这类
+// 位置化因果断言：UI 无稳定名称时，坐标 + 精确文本就是可靠的判据。
+// 命中多个文本节点（如父容器也带文本）时取面积最小者，通常是叶子文本。
+func TextAt(roots []*TreeNode, x, y float64) (string, bool) {
+	var best *TreeNode
+	bestArea := math.MaxFloat64
+	for _, n := range FlattenTree(roots) {
+		if n.Text == "" || n.Rect == nil {
+			continue
+		}
+		r := n.Rect
+		if x < r.X || x > r.X+r.W || y < r.Y || y > r.Y+r.H {
+			continue
+		}
+		area := r.W * r.H
+		if area < bestArea {
+			bestArea = area
+			best = n
+		}
+	}
+	if best == nil {
+		return "", false
+	}
+	return best.Text, true
+}
+
+// PropAt 返回矩形包含屏幕坐标 (x,y) 的最深层节点上指定属性的值。
+// 与 TextAt 配套，用于「切换标签后该标签的激活色必须变化」这类位置化属性断言。
+// 命中多个节点时取面积最小者（叶子节点）。
+func PropAt(roots []*TreeNode, x, y float64, key string) (string, bool) {
+	var best *TreeNode
+	bestArea := math.MaxFloat64
+	for _, n := range FlattenTree(roots) {
+		if n.Rect == nil {
+			continue
+		}
+		r := n.Rect
+		if x < r.X || x > r.X+r.W || y < r.Y || y > r.Y+r.H {
+			continue
+		}
+		if _, ok := n.Props[key]; !ok {
+			continue
+		}
+		area := r.W * r.H
+		if area < bestArea {
+			bestArea = area
+			best = n
+		}
+	}
+	if best == nil {
+		return "", false
+	}
+	return best.Props[key], true
+}
+
+// AssertTextAt 断言坐标 (x,y) 处的文本精确等于 want。
+// want 为空串表示断言「该处不应有文本」（用于 CLEAR 后文本消失）。
+func AssertTextAt(snap *Snapshot, x, y float64, want string) AssertResult {
+	r := AssertResult{Kind: "text_at", Detail: fmt.Sprintf("(%.0f,%.0f) want %q", x, y, want)}
+	if snap == nil {
+		return r
+	}
+	got, ok := TextAt(snap.Tree, x, y)
+	if want == "" {
+		r.OK = !ok
+		if ok {
+			r.Detail = fmt.Sprintf("(%.0f,%.0f) 期望无文本但得到 %q", x, y, got)
+		}
+		return r
+	}
+	r.OK = ok && got == want
+	r.Detail = fmt.Sprintf("(%.0f,%.0f) got %q want %q (hit=%v)", x, y, got, want, ok)
+	return r
+}
