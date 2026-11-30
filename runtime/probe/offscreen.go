@@ -230,6 +230,10 @@ type AppDriver interface {
 	// Resize 调整离屏视口，走真实窗口 Resize 路径（不是重建一棵假树）。
 	Resize(width, height int) error
 
+	// Reload 走真实 app.Render(build) 全量重建场景树，复现桌面主题切换/Run/
+	// 拖拽分隔条那条全量重建路径，供锚点自洽等测试覆盖。
+	Reload() error
+
 	// WaitIdle 等待布局、响应式更新、绘制与异步任务稳定。
 	// 后端无异步任务时立即返回。
 	WaitIdle() error
