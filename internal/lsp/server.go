@@ -70,6 +70,10 @@ func (s *Server) Run() error {
 
 		if req.ID == nil { // 通知
 			s.handleNotification(req, body, w)
+			// 通知（如 textDocument/didOpen 触发的 publishDiagnostics）产生的输出必须立即
+			// 推送给客户端，否则诊断会滞留在缓冲区，直到下一个带 id 的请求才可见。
+			// 编辑器依赖诊断即时到达来刷新波浪线，这里不能等。
+			w.Flush()
 			continue
 		}
 

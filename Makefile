@@ -21,9 +21,13 @@ test:
 	$(TOOLCHAIN) $(GO) run ./cmd/gox test
 	$(TOOLCHAIN) $(GO) test ./...
 
-## lsp-test: LSP 端到端驱动脚本
+## lsp-test: LSP 全量自动化回归（单元测试 + 真实进程端到端）
+## 一条命令覆盖：server 层单测、goxlsp 会话层、补全/导航、sourcemap，
+## 以及真实 gox-lsp 进程握手（诊断/补全/跳转/Hover/签名/rename）。
 lsp-test:
-	$(TOOLCHAIN) $(GO) test ./internal/lsp/... -v
+	@echo "=== [1/2] LSP 单元测试 ==="
+	$(TOOLCHAIN) $(GO) test ./internal/lsp/... ./pkg/goxlsp/... ./pkg/gxcomplete/... ./pkg/sourcemap/... -count=1
+	@echo "=== [2/2] LSP 端到端（真实进程 + 能力逐项断言）==="
 	bash testdata/lsp-e2e.sh
 
 ## gxbuild: 把 widgets 下所有 .gx 源转译为同目录同名 .go（GX 组件库自举）
