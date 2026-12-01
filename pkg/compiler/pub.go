@@ -10,8 +10,10 @@ type stream struct {
 	// pubNames 记录「小写原名 → 大写导出名」，供小写形式的引用处还原。
 	// 全大写书写的引用原样保留，不进此表。
 	pubNames map[string]string
-	// b 是绑定表（可选）。上大小写的声明若能在 b 中按 DeclPos 命中，
-	// 回填 Binding.IsPub/PubName，供 restoreRefs 走单一权威查询。
+	// b 是绑定表（可选）。主回填在 Binder 阶段的 scanPubMarks（原始 token 流，
+	// 坐标最准）；此处是运行时兜底——覆盖 pub sig 被 rewriteSignals 展开、
+	// 声明 Pos 重置到 sig 关键字位置这类 Binder 阶段之后才漂移的场景。
+	// 两处回填幂等（IsPub=true / PubName=upperFirst），同时执行无副作用。
 	// 无绑定表的调用点（ScanExports / 单 stage dump）为 nil，回填静默跳过。
 	b *Bindings
 }
