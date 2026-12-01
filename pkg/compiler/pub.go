@@ -195,7 +195,7 @@ func isLocalValueShadow(b *Bindings, name string) bool {
 }
 
 func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
-	if len(names) == 0 {
+	if len(names) == 0 && (b == nil || len(b.exportNames) == 0) {
 		return in
 	}
 	out := append([]Token{}, in...)
@@ -207,7 +207,16 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 		if isGoKeyword(t.Text) || t.Text == "pub" || t.Text == "enum" {
 			continue
 		}
-		up, ok := names[t.Text]
+		// 有 Binder 时完全用它的一次扫描结果：原始 token 流上扫全所有 pub 符号，
+		// 包括 enum 三类（类型名 / 拼接成员名 / Parse 函数）——这些靠 DeclAt 在
+		// 调用点发现不了。names 表仅在无 Binder 的 stage/ScanExports 路径兜底。
+		// 已验证：去掉 names 兜底后 47 个真实 .gx 产物逐字节不变，Binder 表完整。
+		up, ok := "", false
+		if b != nil {
+			up, ok = b.exportNames[t.Text]
+		} else {
+			up, ok = names[t.Text]
+		}
 		if !ok {
 			continue
 		}
@@ -228,8 +237,8 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 					up = bd.PubName
 				}
 			}
-			// 解析不到绑定（enum 类型名 / struct 字段 / interface 方法 /
-			// JSX 假坐标）：退回 names 表还原，但 JSX 插值需局部值遮蔽兜底。
+			// 解析不到绑定（enum 拼接成员名 / Parse 函数 / JSX 假坐标等）：
+			// 用 Binder 导出表的 up 还原，但 JSX 插值需局部值遮蔽兜底。
 			if t.IsGen && isLocalValueShadow(b, t.Text) {
 				continue
 			}

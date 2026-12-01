@@ -147,6 +147,11 @@ type Bindings struct {
 	structScopes map[string]*BindScope  // type 名 → 对应 struct 的 SkStruct scope（供 SelAt）
 	toks         []Token                // 原始 token 流（供 SelAt 反查接收者名）
 	funcSigs     map[string]*FuncSigRaw // 具名函数的原始文本签名（供签名反查）
+	// exportNames 是「源码小写引用名 → 导出名」的权威表，由 scanPubMarks 在原始
+	// token 流上统一构建，覆盖 func/var/const/type/sig/struct 字段/interface 方法
+	// 以及 enum 三类符号（类型名、成员拼接常量名、Parse 函数）。restoreRefs 据此
+	// 判定调用点是否该还原为大写，不再依赖各 transform 塞进 names 表的副作用。
+	exportNames map[string]string
 	// typeOverrides 是临时「标识符→类型名」覆盖表，供 lambda 形参（典型：<For>
 	// 的 item 参数）在 JSX 场景转换期间使用——这类参数不在 Bindings 作用域表里，
 	// 但 sig 字段链解析（recvTypeAt）需要知道其 receiver 类型才能补 ()。
@@ -185,6 +190,7 @@ func Bind(toks []Token) *Bindings {
 		byPos:        map[int]*Binding{},
 		structScopes: map[string]*BindScope{},
 		funcSigs:     map[string]*FuncSigRaw{},
+		exportNames:  map[string]string{},
 		toks:         toks,
 	}
 	root := b.newScope(SkGlobal, nil, Pos{Offset: 0, Line: 1, Col: 1}, maxTokenEnd(toks))
@@ -228,6 +234,8 @@ func (b *Bindings) scanPubMarks(toks []Token) {
 			bd.IsPub = true
 			bd.PubName = up
 		}
+		// 导出表与回填同步构建：restoreRefs 据此判定调用点是否还原。
+		b.addExport(t.Text, up)
 	}
 	for i := 0; i < len(toks); i++ {
 		if !toks[i].is("pub") {
@@ -274,10 +282,12 @@ func (b *Bindings) scanPubMarks(toks []Token) {
 				mark(toks[j])
 			}
 		case "enum":
-			// enum 类型名故意不登记进符号表：类型名不参与值遮蔽解析
-			// （原 isPlainValueBindingKind 明确排除 BkType），补登记会让
-			// `var color` + `pub enum color` 同名的裸值引用被误还原。
-			// enum 类型/成员的导出还原继续走 names 表兜底（现状已正确）。
+			// enum 的三类导出符号只有扫原始 token 才能算全：
+			//   类型名 color → Color（声明名即引用名）
+			//   成员常量 colorRed → ColorRed（源码引用是「类型名+成员名」拼接，
+			//     而 Binder 登记的声明名是裸成员 red，两者对不上，故不能靠 DeclAt）
+			//   Parse 函数 parseColor → ParseColor（自动生成，无声明 token）
+			b.scanEnumPubExports(k)
 		case "sig":
 			mark(toks[s.ns(k+1)])
 		default:
@@ -286,6 +296,63 @@ func (b *Bindings) scanPubMarks(toks []Token) {
 				mark(toks[k])
 			}
 		}
+	}
+}
+
+// addExport 记录一条「源码小写引用名 → 导出名」，语义与 stream.recordName 一致：
+// 首次写入生效，lower==upper（本就大写或非导出）时跳过。
+func (b *Bindings) addExport(lower, upper string) {
+	if lower == "" || lower == upper {
+		return
+	}
+	if _, exists := b.exportNames[lower]; !exists {
+		b.exportNames[lower] = upper
+	}
+}
+
+// scanEnumPubExports 在原始 token 流上登记 `pub enum` 的三类导出符号到 exportNames。
+// enumIdx 指向 enum 关键字（由 scanPubMarks 在 pub 之后定位）。
+//
+// 命名规则与 enum.go:genEnum 严格一致：
+//
+//	类型名 color    → Color            (= upperFirst(name))
+//	成员 colorRed   → ColorRed         (= upperFirst(name) + upperFirst(member))
+//	Parse parseColor → ParseColor      (= "Parse" + upperFirst(name))
+//
+// 这三类都无法靠 DeclAt/ResolveAt 在调用点发现：类型名刻意不进符号表（避免值遮蔽），
+// 成员声明名是裸 red 而引用名是拼接的 colorRed，Parse 函数没有声明 token。
+// 只有扫原始 token 流才能算全，这也是 enum 此前必须走 names 表兜底的根因。
+func (b *Bindings) scanEnumPubExports(enumIdx int) {
+	s := &stream{toks: b.toks}
+	toks := b.toks
+	nameIdx := s.ns(enumIdx + 1)
+	if nameIdx >= len(toks) || toks[nameIdx].Kind != Ident || isGoKeyword(toks[nameIdx].Text) {
+		return
+	}
+	name := toks[nameIdx].Text
+	typeUp := upperFirst(name)
+
+	// 类型名：color → Color。
+	b.addExport(name, typeUp)
+
+	// Parse 函数：parseColor → ParseColor。
+	parseName := "Parse" + typeUp
+	b.addExport(lowerFirst(parseName), parseName)
+
+	// 定位 { ... }（跳过可选底层类型 int/string）。
+	braceIdx := s.ns(nameIdx + 1)
+	if braceIdx < len(toks) && toks[braceIdx].Kind == Ident &&
+		(toks[braceIdx].Text == "int" || toks[braceIdx].Text == "string") {
+		braceIdx = s.ns(braceIdx + 1)
+	}
+	if braceIdx >= len(toks) || toks[braceIdx].Text != "{" {
+		return
+	}
+	closeIdx := s.findBraceClose(braceIdx)
+	// 成员拼接名：colorRed → ColorRed（constPrefix = upperFirst(typeName) = typeUp）。
+	for _, m := range s.collectMembers(braceIdx, closeIdx) {
+		cn := typeUp + upperFirst(m.name)
+		b.addExport(lowerFirst(cn), cn)
 	}
 }
 
