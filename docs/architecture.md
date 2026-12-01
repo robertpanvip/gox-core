@@ -34,7 +34,12 @@ runtime/             运行时组件（统一收纳）
 downgradeSignalFields  struct 内 `sig name T` → `name Signal.Signal[T]`（在 Bind 之前！）
   │                     建 signalFieldTable 供后续读写解包；避免 sig 关键字被局部逻辑误判
   ▼
-Bind / transformSignals / Analyze / ...对象字面量、模板等 desugar
+Bind（含 scanPubMarks：原始 token 流上扫 pub，建统一导出表 exportNames，
+      回填 Binding.IsPub/PubName；enum 类型名/拼接成员/Parse 函数一并登记）
+  ▼
+transformSignals / Analyze / transformQuestion（`f()?` → comma-ok 取错 + 提前 return 当前函数零值+err；
+                   依赖 Analysis 定当前函数签名、Bindings 判被调函数是二元元组/单 error/void；
+                   紧随 Analyze、token 下标未漂移时执行）/ ...对象字面量、模板等 desugar
   ▼
 buildSignalFieldValue  构造位置 sig 字段值六档（档位表单源见 signalfields.go 顶部注释）：
   透传 getter / 字面量 Signal.New / 复合构造 Signal.New / 派生 Computed / LockedGetter（跟随+加锁） / 其它
@@ -42,7 +47,8 @@ rewriteSignalFieldRefs   selector 读写解包：p.name → p.name() / p.name = 
   ▼
 transformEnum      enum → 具名类型 + const + String/Parse（注入 strconv import）
   ▼
-transformPub       pub 声明处大写，收集「小写原名 → 导出名」到 names
+transformPub       pub 声明处大写，收集「小写原名 → 导出名」到 names（运行时兜底；
+                   权威来源是上面 Bind 建的 exportNames，names 仅供无 Binder 的 stage/ScanExports 使用）
   ▼
 transformJSXScene  JSX → gxscene opcode 模板 + getter（注入 scene import）
   ▼
@@ -50,7 +56,9 @@ transformCollections  []T → list.List[T]（全局提升）+ 方法名大写 + 
   ▼
 collectScope       收集本文件小写声明符号（私有字段/变量/方法/参数）与 import 包名（含来源）
   ▼
-restoreRefs        自身 pub 符号的引用还原为导出名（作用域感知）
+restoreRefs        自身 pub 符号的引用还原为导出名：有 Binder 时查其 exportNames
+                   （覆盖 func/var/const/type/sig/enum/struct 字段/interface 方法），
+                   同名局部变量靠 ResolveAt 判非 pub 跳过；无 Binder 时用 names 兜底
   ▼
 transformExternal  selector 右侧外部符号还原：Go 来源 upperFirst；GX 来源严格查导出表，
                    查表失败做大小写不敏感唯一匹配 → 追加 import-case 诊断到 Analysis
@@ -70,6 +78,14 @@ emit               拼装 Go 源码，同时记录输出 token → 输入位置�
 - `collectScope` 必须在 `transformPub` 之后（pub 名已大写，不会被误收为私有）；
 - 必须在 JSX / collections 之后（它们注入的 import 也要被识别为包名）；
 - `restoreRefs` 与 `transformExternal` / `transformCompositeFields` 都在 scope 之后，共享同一份符号信息。
+- **导出判定的权威在 `Bind` 阶段**：`scanPubMarks` 在原始 token 流（Pos 未漂移）一次扫全 pub 符号，
+  回填 `Binding.IsPub/PubName` 并建 `exportNames` 表；`restoreRefs` 有 Binder 时只查这张表，
+  不再依赖 `transformPub` 阶段收集、经过多次 transform 后位置已漂移的 `names` 表。`names` 仅作为
+  无 Binder 的 `CompileStage` 单 stage / `ScanExports` 路径的兜底，两条路径产物一致。
+- `enum` 三类符号（类型名 `color`→`Color`、拼接成员名 `colorRed`→`ColorRed`、Parse 函数
+  `parseColor`→`ParseColor`）在 `scanPubMarks` 里专门登记——它们的引用名和声明名不同
+  （成员声明写裸 `red`、引用写拼接 `colorRed`），Parse 无声明 token，靠 DeclAt/ResolveAt 在
+  调用点查不到，只有扫原始 token 才算得全。
 
 ## struct sig 字段（响应式 props）
 

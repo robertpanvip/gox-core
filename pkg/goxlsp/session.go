@@ -68,8 +68,22 @@ func (s *Session) diagnostics() {
 	res, err := compiler.Compile("input.gx", s.src)
 	s.goSrc, s.smap = "", nil
 	if err != nil {
+		// 编译期错误自带「行:列:」前缀（1 基），解析后填 Range，
+		// 避免诊断统一落在 0,0；解析失败回退 (0,0) 保持旧行为。
+		line, col, ok := compiler.ParseErrorPos(err)
+		l, c := 0, 0
+		if ok {
+			l, c = line-1, col-1 // GX 1 基 → LSP 0 基
+			if l < 0 {
+				l = 0
+			}
+			if c < 0 {
+				c = 0
+			}
+		}
+		p := Position{Line: l, Character: c}
 		s.diags = append(s.diags, Diagnostic{
-			Range:    Range{Start: Position{}, End: Position{}},
+			Range:    Range{Start: p, End: p},
 			Severity: 1, Source: "gox", Message: err.Error(),
 		})
 		return

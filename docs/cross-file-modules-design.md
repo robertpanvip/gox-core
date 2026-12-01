@@ -24,7 +24,7 @@
 
 - **书写约定**：标识符按 Go 真实拼写写；全大写缩写（`URL`、`StatusOK`）原样保留；声明用 `pub` 显式导出。
 - **还原规则**：对小写开头的标识符做机械 `upperFirst`（`URL` 这类全大写不动）。
-- **防误伤**：`transformPub` 收集本文件 `pubNames`（小写→导出名）；`collectScope`（pub 之后）收集私有名与 import 包名；`restoreRefs` 用绑定表排除被遮蔽的局部引用；`transformExternal` 对 selector 右侧：自己的 pub 名用记录名、自己的私有名保持、其余（外部符号）`upperFirst`。
+- **防误伤**：导出判定的权威在 `Bind` 阶段——`scanPubMarks` 在原始 token 流扫 pub，回填 `Binding.IsPub/PubName` 并建 `exportNames`（含 enum 类型名/拼接成员/Parse 函数）；`restoreRefs` 有 Binder 时查这张表、用 `ResolveAt` 排除被遮蔽的局部引用，无 Binder 时退回 `transformPub` 的 `names` 表兜底；`collectScope`（pub 之后）收集私有名与 import 包名；`transformExternal` 对 selector 右侧：自己的 pub 名用导出表、自己的私有名保持、其余（外部符号）`upperFirst`。
 - **设计收益**：零依赖、零类型推导、O(1)、行为完全可预测（`architecture.md`）。
 
 > 关键洞察：现有规则把「所有非本文件的 selector 右侧」当成**同一种东西**（外部 Go 符号）。要支持 GX 跨文件导入，本质是把这个隐含的「单一来源假设」拆成两条显式路径。
@@ -162,6 +162,10 @@ type CompiledFile struct {
 - **方案 B**：新增 `ScanExports(src) map[string]string`，只做 lex + transformPub，返回 names。职责单一、速度快，推荐作为 `pkg/module` 的入口。
 
 > 由于导出符号表只需「声明处的大写结果」，方案 B 最少耦合：它在 GX 源上做 lex → `transformEnum`/`transformPub` → 取 names，不跑 sig/JSX/类型等无关阶段。
+>
+> **与本文件还原的区别**：`ScanExports` 是无 Binder 的独立路径（只扫声明处、产出跨模块用的导出表），
+> 而本文件内 `restoreRefs` 的权威来源是 `Bind` 阶段 `scanPubMarks` 建的 `exportNames`（含 enum 三类符号）。
+> 两条路径的导出名规则一致（`upperFirst` / enum 拼接），产物逐字节相同——117 个 `.gx` 全量对拍验证。
 
 ---
 

@@ -147,6 +147,11 @@ type Bindings struct {
 	structScopes map[string]*BindScope  // type 名 → 对应 struct 的 SkStruct scope（供 SelAt）
 	toks         []Token                // 原始 token 流（供 SelAt 反查接收者名）
 	funcSigs     map[string]*FuncSigRaw // 具名函数的原始文本签名（供签名反查）
+	// exportNames 是「源码小写引用名 → 导出名」的权威表，由 scanPubMarks 在原始
+	// token 流上统一构建，覆盖 func/var/const/type/sig/struct 字段/interface 方法
+	// 以及 enum 三类符号（类型名、成员拼接常量名、Parse 函数）。restoreRefs 据此
+	// 判定调用点是否该还原为大写，不再依赖各 transform 塞进 names 表的副作用。
+	exportNames map[string]string
 	// typeOverrides 是临时「标识符→类型名」覆盖表，供 lambda 形参（典型：<For>
 	// 的 item 参数）在 JSX 场景转换期间使用——这类参数不在 Bindings 作用域表里，
 	// 但 sig 字段链解析（recvTypeAt）需要知道其 receiver 类型才能补 ()。
@@ -185,6 +190,7 @@ func Bind(toks []Token) *Bindings {
 		byPos:        map[int]*Binding{},
 		structScopes: map[string]*BindScope{},
 		funcSigs:     map[string]*FuncSigRaw{},
+		exportNames:  map[string]string{},
 		toks:         toks,
 	}
 	root := b.newScope(SkGlobal, nil, Pos{Offset: 0, Line: 1, Col: 1}, maxTokenEnd(toks))
@@ -194,6 +200,9 @@ func Bind(toks []Token) *Bindings {
 	// 故先独立走一遍只收 funcSigs（collectFuncSig 有去重保护，主扫描再填不冲突）。
 	b.prescanFuncSigs(toks)
 	b.scan(toks, 0, len(toks), root)
+	// pub 修饰符解析：回填 IsPub/PubName，补齐 enum 类型名登记。
+	// 在原始 token 流上做，Pos 未漂移，回填最准。
+	b.scanPubMarks(toks)
 
 	// 同名声明按声明位置排序，ResolveAt 取最近一个。
 	for _, s := range b.scopes {
@@ -205,6 +214,146 @@ func Bind(toks []Token) *Bindings {
 		}
 	}
 	return b
+}
+
+// scanPubMarks 在原始 token 流上扫描 pub 修饰符，做两件事：
+//  1. 回填声明绑定的 IsPub/PubName，让 restoreRefs 在调用点能靠符号表
+//     判断"这个引用指向的声明是否导出"（单一权威）。
+//  2. 补齐 Binder 主扫描漏掉的 pub 符号登记：enum 类型名（scanEnum 只登记
+//     成员，不登记类型名本身）。
+//
+// 定位逻辑与 transformPub.applyPubAt 对齐（func 跳过接收者、var/const 分组、
+// struct 字段与 interface 方法走默认标识符）。只回填"能按 DeclPos 命中"的
+// 声明；命中不到的（入口符号被后续 transform 改写位置）保持原样，由 names
+// 表兜底，不影响产物。
+func (b *Bindings) scanPubMarks(toks []Token) {
+	s := &stream{toks: toks}
+	mark := func(t Token) {
+		up := upperFirst(t.Text)
+		if bd := b.DeclAt(t.Pos); bd != nil {
+			bd.IsPub = true
+			bd.PubName = up
+		}
+		// 导出表与回填同步构建：restoreRefs 据此判定调用点是否还原。
+		b.addExport(t.Text, up)
+	}
+	for i := 0; i < len(toks); i++ {
+		if !toks[i].is("pub") {
+			continue
+		}
+		k := s.ns(i + 1)
+		if k >= len(toks) {
+			continue
+		}
+		switch toks[k].Text {
+		case "func":
+			j := s.ns(k + 1)
+			if j < len(toks) && toks[j].Text == "(" {
+				j = s.ns(s.skipParens(j))
+			}
+			if j < len(toks) && toks[j].Kind == Ident {
+				mark(toks[j])
+			}
+		case "type":
+			mark(toks[s.ns(k+1)])
+		case "var", "const":
+			j := s.ns(k + 1)
+			if j < len(toks) && toks[j].Text == "(" {
+				// 分组：每行首标识符回填（与 upperGroup 对齐）。
+				lineStart := true
+				for p := j + 1; p < len(toks); p++ {
+					t := toks[p]
+					if t.Text == ")" {
+						break
+					}
+					if t.Kind == Newline {
+						lineStart = true
+						continue
+					}
+					if t.Kind == Space || t.Kind == Comment {
+						continue
+					}
+					if lineStart && t.Kind == Ident && !isGoKeyword(t.Text) {
+						mark(t)
+						lineStart = false
+					}
+				}
+			} else {
+				mark(toks[j])
+			}
+		case "enum":
+			// enum 的三类导出符号只有扫原始 token 才能算全：
+			//   类型名 color → Color（声明名即引用名）
+			//   成员常量 colorRed → ColorRed（源码引用是「类型名+成员名」拼接，
+			//     而 Binder 登记的声明名是裸成员 red，两者对不上，故不能靠 DeclAt）
+			//   Parse 函数 parseColor → ParseColor（自动生成，无声明 token）
+			b.scanEnumPubExports(k)
+		case "sig":
+			mark(toks[s.ns(k+1)])
+		default:
+			// struct 字段 `pub x` / interface 方法 `pub open()`：目标就是 pub 后标识符。
+			if toks[k].Kind == Ident && !isGoKeyword(toks[k].Text) {
+				mark(toks[k])
+			}
+		}
+	}
+}
+
+// addExport 记录一条「源码小写引用名 → 导出名」，语义与 stream.recordName 一致：
+// 首次写入生效，lower==upper（本就大写或非导出）时跳过。
+func (b *Bindings) addExport(lower, upper string) {
+	if lower == "" || lower == upper {
+		return
+	}
+	if _, exists := b.exportNames[lower]; !exists {
+		b.exportNames[lower] = upper
+	}
+}
+
+// scanEnumPubExports 在原始 token 流上登记 `pub enum` 的三类导出符号到 exportNames。
+// enumIdx 指向 enum 关键字（由 scanPubMarks 在 pub 之后定位）。
+//
+// 命名规则与 enum.go:genEnum 严格一致：
+//
+//	类型名 color    → Color            (= upperFirst(name))
+//	成员 colorRed   → ColorRed         (= upperFirst(name) + upperFirst(member))
+//	Parse parseColor → ParseColor      (= "Parse" + upperFirst(name))
+//
+// 这三类都无法靠 DeclAt/ResolveAt 在调用点发现：类型名刻意不进符号表（避免值遮蔽），
+// 成员声明名是裸 red 而引用名是拼接的 colorRed，Parse 函数没有声明 token。
+// 只有扫原始 token 流才能算全，这也是 enum 此前必须走 names 表兜底的根因。
+func (b *Bindings) scanEnumPubExports(enumIdx int) {
+	s := &stream{toks: b.toks}
+	toks := b.toks
+	nameIdx := s.ns(enumIdx + 1)
+	if nameIdx >= len(toks) || toks[nameIdx].Kind != Ident || isGoKeyword(toks[nameIdx].Text) {
+		return
+	}
+	name := toks[nameIdx].Text
+	typeUp := upperFirst(name)
+
+	// 类型名：color → Color。
+	b.addExport(name, typeUp)
+
+	// Parse 函数：parseColor → ParseColor。
+	parseName := "Parse" + typeUp
+	b.addExport(lowerFirst(parseName), parseName)
+
+	// 定位 { ... }（跳过可选底层类型 int/string）。
+	braceIdx := s.ns(nameIdx + 1)
+	if braceIdx < len(toks) && toks[braceIdx].Kind == Ident &&
+		(toks[braceIdx].Text == "int" || toks[braceIdx].Text == "string") {
+		braceIdx = s.ns(braceIdx + 1)
+	}
+	if braceIdx >= len(toks) || toks[braceIdx].Text != "{" {
+		return
+	}
+	closeIdx := s.findBraceClose(braceIdx)
+	// 成员拼接名：colorRed → ColorRed（constPrefix = upperFirst(typeName) = typeUp）。
+	for _, m := range s.collectMembers(braceIdx, closeIdx) {
+		cn := typeUp + upperFirst(m.name)
+		b.addExport(lowerFirst(cn), cn)
+	}
 }
 
 // maxTokenEnd 返回覆盖整个文件的上界 Offset（半开区间的 To）。
@@ -724,7 +873,61 @@ func (b *Bindings) scanType(toks []Token, ti, end int, scope *BindScope) int {
 			}
 		}
 	}
+	// type Name interface { pub method() ... }：建成员 scope 并登记方法，
+	// 让 SelAt 对接口类型 receiver 能查到方法绑定（AST 完整性）。
+	if st >= 0 && st < end && toks[st].is("interface") {
+		br := nextSig(toks, st+1)
+		if br >= 0 && br < end && toks[br].Text == "{" {
+			close := matchDelim(toks, br, "{", "}")
+			if close > br && close <= end {
+				is := b.newScope(SkStruct, scope, toks[br].Pos, toks[close].Pos)
+				for _, idx := range interfaceMethodIdxs(toks, br, close) {
+					b.addBinding(toks[idx], BkFunc, is, "")
+				}
+				b.structScopes[toks[j].Text] = is
+				return close
+			}
+		}
+	}
 	return ti
+}
+
+// interfaceMethodIdxs 返回 interface 体内各方法的名字 token 下标。
+// 每行取第一个标识符，跳过 pub 修饰符；只认后面紧跟 '(' 的方法签名。
+func interfaceMethodIdxs(toks []Token, open, close int) []int {
+	var out []int
+	depth, expect := 0, true
+	for i := open + 1; i <= close; i++ {
+		t := toks[i]
+		switch t.Text {
+		case "{", "[", "(":
+			depth++
+		case "}", "]", ")":
+			depth--
+		}
+		if depth > 0 {
+			continue
+		}
+		if t.Kind == Newline || t.Text == ";" {
+			expect = true
+			continue
+		}
+		if t.Kind == Space || t.Kind == Comment || t.is("pub") {
+			continue
+		}
+		if expect && t.Kind == Ident && !isGoKeyword(t.Text) {
+			// 方法签名：标识符后（跳过空白）应跟 '('
+			j := i + 1
+			for j <= close && (toks[j].Kind == Space || toks[j].Kind == Comment) {
+				j++
+			}
+			if j <= close && toks[j].Text == "(" {
+				out = append(out, i)
+			}
+			expect = false
+		}
+	}
+	return out
 }
 
 // declTypeAfterName 在名字下标之后提取声明的类型文本：
@@ -1179,6 +1382,11 @@ func structFieldIdxs(toks []Token, open, close int) []int {
 			continue
 		}
 		if t.Kind == Space || t.Kind == Comment {
+			continue
+		}
+		// pub 是可见性修饰符，不是字段名：跳过它，让紧跟其后的真字段名
+		// （如 `pub x int` 的 x）被登记为字段。否则会把 pub 误登记成字段。
+		if t.is("pub") {
 			continue
 		}
 		if expect && t.Kind == Ident && !isGoKeyword(t.Text) {

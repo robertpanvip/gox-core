@@ -52,8 +52,9 @@
 
 - `pkg/compiler/exprast.go`：表达式 AST 的标识符经 `ResolveAt` 解析，仅 `BkSignal`/`BkComputed` 进入引用判定（遮蔽天然排除）。
 - `pkg/compiler/signal.go`：`Signal` transform 用 `ResolveAt` 做遮蔽判断（P1-1 根治）。
-- `pkg/compiler/pub.go`：`restoreRefs` 遮蔽判断走 `ResolveAt`（M-5）。
+- `pkg/compiler/pub.go`：`restoreRefs` 有 Binder 时查 `Bindings.exportNames`（Bind 阶段 `scanPubMarks` 在原始 token 流建全，含 enum 三类符号），遮蔽判断走 `ResolveAt`（M-5）；无 Binder 时用 `names` 兜底。
 - `pkg/compiler/signalfields.go`：sig 字段引用统一 `ResolveAt`。
+- `pkg/compiler/bindings.go`：`scanPubMarks` 让 Binder 认识 `pub` 修饰符——回填 `IsPub/PubName`、补 struct 字段/interface 方法登记、建统一 `exportNames`。回归由 `TestBinderPubMarks` / `TestBinderEnumPubExports` / `TestEnumRefRestoreViaBinder` 锁定（缺陷注入：关闭登记后对应断言变红）。
 
 即"至少 2 个 Transform 不再各自扫 token 判断变量身份"的验收已满足（≥4 个）。`jsxSceneCtx`
 仍持 `bindings`/`sigs`/`sigTypes`/`signalFields` 多源，但 sig 识别规则已统一走 `Bindings`，

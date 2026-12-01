@@ -46,6 +46,24 @@ func f() { x := ; }
 	}
 }
 
+func TestDiagnosticsCompileErrorUsesPosition(t *testing.T) {
+	// 编译期错误（? 误用）自带「行:列:」前缀，诊断应定位到出错的 .gx 行，
+	// 而不是统一落在 0:0。这里 x? 在第 2 行第 27 列（1 基）→ LSP (1, 26)。
+	s := New()
+	s.SetSource(`package main
+func h() error { x := 1; x?; return nil }
+`)
+	diags := s.Diagnostics()
+	if len(diags) == 0 {
+		t.Fatal("? 误用应产出诊断")
+	}
+	d := diags[0]
+	if d.Range.Start.Line != 1 || d.Range.Start.Character != 26 {
+		t.Fatalf("诊断应定位到 (1,26)，实际 (%d,%d): %s",
+			d.Range.Start.Line, d.Range.Start.Character, d.Message)
+	}
+}
+
 func TestHoverAndCompletion(t *testing.T) {
 	s := New()
 	s.SetSource(validSource)
