@@ -118,3 +118,24 @@ func asInt(v any) int {
 	}
 	return 0
 }
+
+func TestRenameParameterFallback(t *testing.T) {
+	// 函数参数不在符号表里，rename 应通过词法提取兜底成功。
+	s := NewServer(strings.NewReader(""), io.Discard, nil)
+	src := "package main\nfunc f(count int) int { return count + 1 }\n"
+	s.docs["file:///p.gx"] = &document{Text: src}
+	// character=9 指向 count（"func f(" 后，字节列；handleRequest 会做 UTF-16→字节，
+	// 但这里直接调 rename，ASCII 行等价）
+	res, e := s.rename([]byte(`{"textDocument":{"uri":"file:///p.gx"},"position":{"line":1,"character":9},"newName":"total"}`))
+	if e != nil {
+		t.Fatalf("参数 rename 不应报错: %v", e.Message)
+	}
+	we, ok := res.(WorkspaceEdit)
+	if !ok {
+		t.Fatalf("类型: %T", res)
+	}
+	edits := we.Changes["file:///p.gx"]
+	if len(edits) != 2 {
+		t.Fatalf("参数声明+使用应改 2 处，实际 %d: %+v", len(edits), edits)
+	}
+}

@@ -243,3 +243,36 @@ func TestIncompleteSliceLiteralNoPanic(t *testing.T) {
 		}()
 	}
 }
+
+func TestFindIdentifierEditsSkipsCommentsAndStrings(t *testing.T) {
+	// rename 的词法替换不得改注释、字符串、字符字面量里的同名标识符。
+	lines := []string{
+		"func f(count int) int {",
+		"  // count 在注释里不应被改",
+		"  s := \"count\"",
+		"  return count + 1 // count 尾注",
+		"}",
+	}
+	edits := findIdentifierEdits(lines, map[string]string{"count": "total"})
+	if len(edits) != 2 {
+		t.Fatalf("只应改 2 处真实标识符（第 1 行参数、第 4 行返回），实际 %d: %+v", len(edits), edits)
+	}
+	for _, e := range edits {
+		if e.Range.Start.Line == 1 || e.Range.Start.Line == 2 {
+			t.Errorf("不应改注释/字符串所在行 %d", e.Range.Start.Line)
+		}
+	}
+}
+
+func TestFindIdentifierEditsSkipsBlockComment(t *testing.T) {
+	lines := []string{
+		"/* count 块注释开始",
+		"   count 跨行注释",
+		"*/",
+		"count := 1",
+	}
+	edits := findIdentifierEdits(lines, map[string]string{"count": "total"})
+	if len(edits) != 1 || edits[0].Range.Start.Line != 3 {
+		t.Fatalf("只应改块注释之后的 1 处，实际 %+v", edits)
+	}
+}

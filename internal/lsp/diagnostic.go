@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"context"
+	"time"
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/check"
@@ -75,13 +76,19 @@ func compileAndCheck(gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *
 			}
 		}
 		p := Position{Line: l, Character: c}
+		code := "compile"
 		return []Diagnostic{{
-			Range: Range{Start: p, End: p}, Severity: 1, Source: "gox", Message: err.Error(),
+			Range: Range{Start: p, End: p}, Severity: 1, Source: "gox",
+			Code: &code, Message: err.Error(),
 		}}, nil, err
 	}
-	// 第一路：go build 诊断（Go 坐标 → sourcemap 回投）
+	// 第一路：go build 诊断（Go 坐标 → sourcemap 回投）。
+	// 必须带超时：checker.Check 可能卡在模块解析/网络/文件锁，LSP 主循环是同步执行的，
+	// 无超时会让 hover/completion 全部无响应。超时后仍继续跑 GX 语义诊断（第二路）。
 	var diags []Diagnostic
-	goDiags, err := checker.Check(context.Background(), res.GoSource)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	goDiags, err := checker.Check(ctx, res.GoSource)
 	if err == nil {
 		diags = append(diags, toDiagnostics(res.SourceMap, goDiags)...)
 	}

@@ -470,12 +470,22 @@ func (s *Server) rename(body []byte) (any, *RPCError) {
 	lines := splitLines(d.Text)
 	sm := s.symbolMap(d)
 	sym := sm.At(lines, p.Position.Line, p.Position.Character)
-	if sym == nil {
-		return nil, &RPCError{Code: -32602, Message: "no symbol at position"}
-	}
 	newName := strings.TrimSpace(p.NewName)
 	if newName == "" {
 		return nil, &RPCError{Code: -32602, Message: "empty newName"}
+	}
+
+	// 符号表不含函数参数等局部标识符：光标处若能词法提取标识符，就按同名全局替换兜底。
+	if sym == nil {
+		word := wordAtPos(lines, p.Position.Line, p.Position.Character)
+		if word == "" {
+			return nil, &RPCError{Code: -32602, Message: "no symbol at position"}
+		}
+		if strings.ContainsAny(word, " \t\r\n") || isGoKeywordLocal(word) {
+			return nil, &RPCError{Code: -32602, Message: "no symbol at position"}
+		}
+		edits := findIdentifierEdits(lines, map[string]string{word: newName})
+		return WorkspaceEdit{Changes: map[string][]TextEdit{p.TextDocument.URI: edits}}, nil
 	}
 
 	// 构造「旧拼写 -> 新拼写」映射
@@ -535,9 +545,44 @@ func (s *Server) formatting(body []byte) (any, *RPCError) {
 
 func findIdentifierEdits(lines []string, replacements map[string]string) []TextEdit {
 	var edits []TextEdit
+	inBlockComment := false // /* ... */ 可跨行
 	for li, line := range lines {
 		i := 0
 		for i < len(line) {
+			// 跳过注释与字符串字面量，避免把注释/文案里的同名标识符一起改掉。
+			if inBlockComment {
+				if i+1 < len(line) && line[i] == '*' && line[i+1] == '/' {
+					inBlockComment = false
+					i += 2
+				} else {
+					i++
+				}
+				continue
+			}
+			if i+1 < len(line) && line[i] == '/' && line[i+1] == '/' {
+				break // 行尾注释，整行剩余跳过
+			}
+			if i+1 < len(line) && line[i] == '/' && line[i+1] == '*' {
+				inBlockComment = true
+				i += 2
+				continue
+			}
+			if line[i] == '"' || line[i] == '`' || line[i] == '\'' {
+				quote := line[i]
+				i++
+				for i < len(line) {
+					if line[i] == '\\' && quote != '`' && i+1 < len(line) {
+						i += 2
+						continue
+					}
+					if line[i] == quote {
+						i++
+						break
+					}
+					i++
+				}
+				continue
+			}
 			if !isIdentByte(line[i]) {
 				i++
 				continue
@@ -610,4 +655,22 @@ func lineAt(lines []string, line int) string {
 		return ""
 	}
 	return lines[line]
+}
+
+// wordAtPos 提取光标处的标识符（字节列，col 指向光标之后）。供 rename 在符号表
+// 查不到时兜底（如函数参数），返回空串表示光标不在标识符上。
+func wordAtPos(lines []string, line, col int) string {
+	if line < 0 || line >= len(lines) || col < 0 || col > len(lines[line]) {
+		return ""
+	}
+	s := lines[line]
+	start := col
+	for start > 0 && isIdentByte(s[start-1]) {
+		start--
+	}
+	end := col
+	for end < len(s) && isIdentByte(s[end]) {
+		end++
+	}
+	return s[start:end]
 }
