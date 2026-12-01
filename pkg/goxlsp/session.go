@@ -155,6 +155,11 @@ func (s *Session) Diagnostics() []Diagnostic {
 }
 
 // HoverAt 返回光标处的符号说明；无符号返回 nil。
+//
+// 列编码约定：本包所有 line/col 均为 0 基 UTF-8 **字节列**（与 GX 编译器内部一致），
+// 不是 LSP 默认的 UTF-16 code unit。宿主（JS/wasm）需自行保证传入的列与编辑器光标
+// 编码一致：若编辑器按 UTF-16 报告列，宿主应先用 compiler.Utf16ColToByteCol 换算，
+// 并对返回的 Range.Character 用 compiler.ByteColToUtf16Col 转回。
 func (s *Session) HoverAt(line, col int) *Hover {
 	sym := s.symbolMap().At(s.lines(), line, col)
 	if sym == nil {

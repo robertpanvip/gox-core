@@ -92,6 +92,34 @@ func (s *Server) Run() error {
 }
 
 func (s *Server) handleRequest(req *RequestMessage, body []byte) (any, *RPCError) {
+	// UTF-16（LSP 默认）→ 字节列（编译器内部）：在 handler 解析 body 前统一换算。
+	// 取不到文档（如 initialize/shutdown）时不改，保持原样。
+	linesForURI := func(uri string) []string {
+		if d, ok := s.docForURI(uri); ok {
+			return strings.Split(d.Text, "\n")
+		}
+		return nil
+	}
+	body = convertBodyPositionsToBytes(body, linesForURI)
+
+	// 请求里的 uri（响应转换 defaultLines 用）：优先 textDocument.uri，其次 params.uri。
+	var reqURI string
+	var env reqPositionEnvelope
+	if json.Unmarshal(body, &env) == nil {
+		reqURI = env.TextDocument.URI
+	}
+	defaultLines := linesForURI(reqURI)
+
+	result, rpcErr := s.dispatch(req, body)
+	if rpcErr != nil || result == nil {
+		return result, rpcErr
+	}
+	// 字节列 → UTF-16：所有响应里的 character 字段统一换算（Location/Diagnostic/Edit 等）。
+	return convertValueCharsToUtf16(result, defaultLines, linesForURI), nil
+}
+
+// dispatch 是原 handleRequest 的 switch 主体，位置转换已在 handleRequest 完成。
+func (s *Server) dispatch(req *RequestMessage, body []byte) (any, *RPCError) {
 	switch req.Method {
 	case "initialize":
 		return InitializeResult{
@@ -208,6 +236,14 @@ func (s *Server) publishDiagnostics(uri string, w *bufio.Writer) {
 		diags = []Diagnostic{{
 			Range: Range{Start: Position{}, End: Position{}}, Severity: 1, Source: "gox", Message: err.Error(),
 		}}
+	}
+	// 诊断字符列是编译器内部的字节列，发布给 LSP 客户端前转成 UTF-16。
+	if len(diags) > 0 {
+		lines := strings.Split(d.Text, "\n")
+		for i := range diags {
+			diags[i].Range.Start.Character = compiler.ByteColToUtf16Col(lineAt(lines, diags[i].Range.Start.Line), diags[i].Range.Start.Character)
+			diags[i].Range.End.Character = compiler.ByteColToUtf16Col(lineAt(lines, diags[i].Range.End.Line), diags[i].Range.End.Character)
+		}
 	}
 	notif := NotificationMessage{
 		JSONRPC: "2.0", Method: "textDocument/publishDiagnostics",
@@ -565,4 +601,13 @@ func isComponentName(name string) bool {
 // isComponentKind 判断符号 kind 是否可能为组件（func=12 / type=5 / enum=10）。
 func isComponentKind(kind int) bool {
 	return kind == 12 || kind == 5 || kind == 10
+}
+
+// lineAt 取 lines 中第 line 行（0 基），越界返回空串。诊断坐标偶尔可能超出当前源码
+// （如源码刚被改短但诊断未重算），此时空行会让编码转换退化为恒等，是安全的。
+func lineAt(lines []string, line int) string {
+	if line < 0 || line >= len(lines) {
+		return ""
+	}
+	return lines[line]
 }
