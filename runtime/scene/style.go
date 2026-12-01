@@ -314,6 +314,8 @@ func (s Style) Validate() error {
 
 // forEachScalar 遍历所有非空的普通属性字段，供 Props / Flatten / encodeSubStyle 复用。
 // animation 字段是静态 struct，不在此处当标量遍历，由专门分支处理。
+// 普通属性字段全是 StyleValue（string 别名），可直接 Value.String() 读取，省掉接口装箱；
+// 该前提由 TestScalarFieldsAreStringKind 守护。
 func (s Style) forEachScalar(fn func(key, val string)) {
 	fields, _ := styleMeta()
 	v := reflect.ValueOf(s)
@@ -324,7 +326,7 @@ func (s Style) forEachScalar(fn func(key, val string)) {
 		if f.key == "animation" {
 			continue // 静态 struct，由 emitAnimation 处理
 		}
-		sv, _ := v.Field(f.index).Interface().(StyleValue)
+		sv := v.Field(f.index).String()
 		if sv != "" {
 			fn(f.key, sv)
 		}
@@ -389,7 +391,7 @@ func (s Style) Props() Props {
 		if f.key == "animation" {
 			continue
 		}
-		sv, _ := v.Field(f.index).Interface().(StyleValue)
+		sv := v.Field(f.index).String()
 		if sv != "" {
 			p[f.key] = sv
 		}

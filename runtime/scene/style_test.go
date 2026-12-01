@@ -1,6 +1,7 @@
 package gxscene
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -262,4 +263,53 @@ func TestStyleFlexWeightDecorationProps(t *testing.T) {
 			t.Errorf("Props[%q]=%q, want %q", k, got, want)
 		}
 	}
+}
+
+// TestScalarFieldsAreStringKind 守护 forEachScalar / Props 里 Value.String() 直读的前提：
+// 所有普通属性字段（排除伪状态、伪元素、animation）必须是 string kind（StyleValue）。
+// 若未来有人加入非 string 类型的普通字段，Value.String() 会返回 "<T Value>" 占位符
+// 而非真实值，此处会第一时间失败，避免静默错误。
+func TestScalarFieldsAreStringKind(t *testing.T) {
+	typ := reflect.TypeOf(Style{})
+	fields, _ := styleMeta()
+	for _, f := range fields {
+		if f.pseudo != "" || f.element || f.key == "animation" {
+			continue
+		}
+		sf := typ.Field(f.index)
+		if sf.Type.Kind() != reflect.String {
+			t.Errorf("普通属性字段 %q（gx:%q）类型为 %s，非 string kind；String() 直读不安全",
+				sf.Name, f.key, sf.Type)
+		}
+	}
+}
+
+// BenchmarkStyleScalarRead 量化反射读取 StyleValue 的两种写法收益：
+// Interface().(StyleValue) 装箱断言 vs Value.String() 直读。
+func BenchmarkStyleScalarRead(b *testing.B) {
+	st := Style{Color: "#fff", Bg: "#000", FontSize: "14", Padding: "8",
+		Width: "100", Height: "200", BorderRadius: "4", Opacity: "1"}
+	fields, _ := styleMeta()
+	v := reflect.ValueOf(st)
+	var idx []int
+	for _, f := range fields {
+		if f.pseudo != "" || f.element || f.key == "animation" {
+			continue
+		}
+		idx = append(idx, f.index)
+	}
+	b.Run("Interface", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			for _, j := range idx {
+				_ = v.Field(j).Interface().(StyleValue)
+			}
+		}
+	})
+	b.Run("String", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			for _, j := range idx {
+				_ = v.Field(j).String()
+			}
+		}
+	})
 }
