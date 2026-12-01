@@ -148,6 +148,27 @@ func TestStyleKeyCamelToKebab(t *testing.T) {
 	}
 }
 
+func TestStyleObjBorderEdgesAndCorners(t *testing.T) {
+	// 12 个新样式：8 个单边边框 + 4 个四角圆角，camel key → Pascal 字段。
+	res := compileStyleJSX(t, `style={{
+		borderTopWidth: 1, borderRightWidth: 2, borderBottomWidth: 0.5, borderLeftWidth: 3,
+		borderTopColor: "#f00", borderRightColor: "#0f0", borderBottomColor: "#ccc", borderLeftColor: "#00f",
+		borderTopLeftRadius: 4, borderTopRightRadius: 8,
+		borderBottomLeftRadius: 12, borderBottomRightRadius: 16,
+	}}`)
+	assertNoDiag(t, res)
+	for _, want := range []string{
+		`BorderTopWidth:"1"`, `BorderRightWidth:"2"`, `BorderBottomWidth:"0.5"`, `BorderLeftWidth:"3"`,
+		`BorderTopColor:"#f00"`, `BorderRightColor:"#0f0"`, `BorderBottomColor:"#ccc"`, `BorderLeftColor:"#00f"`,
+		`BorderTopLeftRadius:"4"`, `BorderTopRightRadius:"8"`,
+		`BorderBottomLeftRadius:"12"`, `BorderBottomRightRadius:"16"`,
+	} {
+		if !strings.Contains(res.GoSource, want) {
+			t.Errorf("产物缺少 %q\n%s", want, res.GoSource)
+		}
+	}
+}
+
 func TestStyleObjUnknownProp(t *testing.T) {
 	// 未知属性应报诊断，不静默生成非法字段。
 	src := "package main\nfunc main() {\n _ = <div style={{ colr: \"red\" }}>x</div>\n}\n"

@@ -51,6 +51,16 @@ var stylePropFields = map[string]string{
 	"font-family": "FontFamily", "weight": "Weight",
 	"padding": "Padding", "border-radius": "BorderRadius", "border": "Border",
 	"border-width": "BorderWidth", "opacity": "Opacity",
+	// 四角独立圆角（camel: borderTopLeftRadius 等 → kebab → Pascal 字段）。
+	"border-top-left-radius":     "BorderTopLeftRadius",
+	"border-top-right-radius":    "BorderTopRightRadius",
+	"border-bottom-left-radius":  "BorderBottomLeftRadius",
+	"border-bottom-right-radius": "BorderBottomRightRadius",
+	// 单边边框（RN 列表分隔线：borderBottomWidth + borderColor）。
+	"border-top-width": "BorderTopWidth", "border-right-width": "BorderRightWidth",
+	"border-bottom-width": "BorderBottomWidth", "border-left-width": "BorderLeftWidth",
+	"border-top-color": "BorderTopColor", "border-right-color": "BorderRightColor",
+	"border-bottom-color": "BorderBottomColor", "border-left-color": "BorderLeftColor",
 	"flex-direction": "FlexDirection", "flex-wrap": "FlexWrap",
 	"justify-content": "JustifyContent", "align-items": "AlignItems",
 	"align-content": "AlignContent", "gap": "Gap", "row-gap": "RowGap",

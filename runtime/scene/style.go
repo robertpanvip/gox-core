@@ -38,9 +38,9 @@ type StyleValue = string
 // Style 是字段固定的强类型样式结构体。每个 tag 是后端约定的 kebab 属性名；
 // 编译器按 kebab→PascalCase 生成字段名，二者由 TestStyleFieldsMatchNames 守护一致。
 type Style struct {
-	Color       StyleValue `gx:"color"`
-	Bg          StyleValue `gx:"bg"`
-	Background  StyleValue `gx:"background"`
+	Color      StyleValue `gx:"color"`
+	Bg         StyleValue `gx:"bg"`
+	Background StyleValue `gx:"background"`
 	// 背景图链路（三端一致，CSS 语义）：url(...) 或 data URI 由 imgutil/Rust image.rs
 	// 解析；size 取 cover/contain/长度/百分比；position 取关键字或长度/百分比；repeat
 	// 取 repeat/no-repeat/repeat-x/repeat-y。
@@ -48,12 +48,12 @@ type Style struct {
 	BackgroundSize     StyleValue `gx:"background-size"`
 	BackgroundPosition StyleValue `gx:"background-position"`
 	BackgroundRepeat   StyleValue `gx:"background-repeat"`
-	Width       StyleValue `gx:"width"`
-	Height      StyleValue `gx:"height"`
-	FontSize    StyleValue `gx:"font-size"`
-	FontFamily  StyleValue `gx:"font-family"`
-	Weight      StyleValue `gx:"weight"`
-	Padding     StyleValue `gx:"padding"`
+	Width              StyleValue `gx:"width"`
+	Height             StyleValue `gx:"height"`
+	FontSize           StyleValue `gx:"font-size"`
+	FontFamily         StyleValue `gx:"font-family"`
+	Weight             StyleValue `gx:"weight"`
+	Padding            StyleValue `gx:"padding"`
 	// 逐边 padding 与 RN 水平/垂直简写（Shop-React-Native paddingHorizontal 等真实用法）。
 	// 级联顺序：padding 简写 → padding-horizontal/vertical → 逐边 padding-left/right/top/bottom
 	// （与 margin 的「简写 + 逐边覆盖」一致，最后写入者胜）。
@@ -63,57 +63,73 @@ type Style struct {
 	PaddingBottom     StyleValue `gx:"padding-bottom"`
 	PaddingHorizontal StyleValue `gx:"padding-horizontal"`
 	PaddingVertical   StyleValue `gx:"padding-vertical"`
-	BorderRadius StyleValue `gx:"border-radius"`
-	Border      StyleValue `gx:"border"`
-	BorderWidth StyleValue `gx:"border-width"`
-	Opacity     StyleValue `gx:"opacity"`
-	FlexDirection  StyleValue `gx:"flex-direction"`
-	FlexWrap       StyleValue `gx:"flex-wrap"`
-	JustifyContent StyleValue `gx:"justify-content"`
-	AlignItems     StyleValue `gx:"align-items"`
-	AlignContent   StyleValue `gx:"align-content"`
-	Gap            StyleValue `gx:"gap"`
-	RowGap         StyleValue `gx:"row-gap"`
-	ColumnGap      StyleValue `gx:"column-gap"`
-	Position       StyleValue `gx:"position"`
-	Top            StyleValue `gx:"top"`
-	Right          StyleValue `gx:"right"`
-	Bottom         StyleValue `gx:"bottom"`
-	Left           StyleValue `gx:"left"`
-	Overflow       StyleValue `gx:"overflow"`
-	ScrollTop      StyleValue `gx:"scroll-top"`
-	ScrollLeft     StyleValue `gx:"scroll-left"`
-	Transform      StyleValue `gx:"transform"`
-	Transition     StyleValue `gx:"transition"`
-	BoxShadow      StyleValue `gx:"box-shadow"`
-	WhiteSpace     StyleValue `gx:"white-space"`
-	FlexGrow       StyleValue `gx:"flex-grow"`
-	FlexShrink     StyleValue `gx:"flex-shrink"`
-	MinWidth       StyleValue `gx:"min-width"`
-	MaxWidth       StyleValue `gx:"max-width"`
-	MinHeight      StyleValue `gx:"min-height"`
-	MaxHeight      StyleValue `gx:"max-height"`
-	Margin         StyleValue `gx:"margin"`
-	MarginTop      StyleValue `gx:"margin-top"`
-	MarginBottom   StyleValue `gx:"margin-bottom"`
-	MarginLeft     StyleValue `gx:"margin-left"`
-	MarginRight    StyleValue `gx:"margin-right"`
+	BorderRadius      StyleValue `gx:"border-radius"`
+	Border            StyleValue `gx:"border"`
+	BorderWidth       StyleValue `gx:"border-width"`
+	// 四角独立圆角（CSS/RN borderTopLeftRadius 等；kebab 走 camelToKebab）。
+	// 缺省为空时沿用 BorderRadius 统一圆角；设置后由后端逐角绘制。
+	BorderTopLeftRadius     StyleValue `gx:"border-top-left-radius"`
+	BorderTopRightRadius    StyleValue `gx:"border-top-right-radius"`
+	BorderBottomLeftRadius  StyleValue `gx:"border-bottom-left-radius"`
+	BorderBottomRightRadius StyleValue `gx:"border-bottom-right-radius"`
+	// 单边边框（RN 列表分隔线 borderBottomWidth:0.5 + borderColor 的经典写法）。
+	// 统一 border/border-color/border-width 作为四边默认值，单边属性覆盖对应边。
+	BorderTopWidth    StyleValue `gx:"border-top-width"`
+	BorderRightWidth  StyleValue `gx:"border-right-width"`
+	BorderBottomWidth StyleValue `gx:"border-bottom-width"`
+	BorderLeftWidth   StyleValue `gx:"border-left-width"`
+	BorderTopColor    StyleValue `gx:"border-top-color"`
+	BorderRightColor  StyleValue `gx:"border-right-color"`
+	BorderBottomColor StyleValue `gx:"border-bottom-color"`
+	BorderLeftColor   StyleValue `gx:"border-left-color"`
+	Opacity           StyleValue `gx:"opacity"`
+	FlexDirection     StyleValue `gx:"flex-direction"`
+	FlexWrap          StyleValue `gx:"flex-wrap"`
+	JustifyContent    StyleValue `gx:"justify-content"`
+	AlignItems        StyleValue `gx:"align-items"`
+	AlignContent      StyleValue `gx:"align-content"`
+	Gap               StyleValue `gx:"gap"`
+	RowGap            StyleValue `gx:"row-gap"`
+	ColumnGap         StyleValue `gx:"column-gap"`
+	Position          StyleValue `gx:"position"`
+	Top               StyleValue `gx:"top"`
+	Right             StyleValue `gx:"right"`
+	Bottom            StyleValue `gx:"bottom"`
+	Left              StyleValue `gx:"left"`
+	Overflow          StyleValue `gx:"overflow"`
+	ScrollTop         StyleValue `gx:"scroll-top"`
+	ScrollLeft        StyleValue `gx:"scroll-left"`
+	Transform         StyleValue `gx:"transform"`
+	Transition        StyleValue `gx:"transition"`
+	BoxShadow         StyleValue `gx:"box-shadow"`
+	WhiteSpace        StyleValue `gx:"white-space"`
+	FlexGrow          StyleValue `gx:"flex-grow"`
+	FlexShrink        StyleValue `gx:"flex-shrink"`
+	MinWidth          StyleValue `gx:"min-width"`
+	MaxWidth          StyleValue `gx:"max-width"`
+	MinHeight         StyleValue `gx:"min-height"`
+	MaxHeight         StyleValue `gx:"max-height"`
+	Margin            StyleValue `gx:"margin"`
+	MarginTop         StyleValue `gx:"margin-top"`
+	MarginBottom      StyleValue `gx:"margin-bottom"`
+	MarginLeft        StyleValue `gx:"margin-left"`
+	MarginRight       StyleValue `gx:"margin-right"`
 	// RN 水平/垂直外边距简写（marginHorizontal/marginVertical → kebab）。
 	// CSS 无此属性，各后端需展开成逐边 margin 参与布局。
 	MarginHorizontal StyleValue `gx:"margin-horizontal"`
 	MarginVertical   StyleValue `gx:"margin-vertical"`
-	TextAlign      StyleValue `gx:"text-align"`
-	LineHeight     StyleValue `gx:"line-height"`
-	LetterSpacing  StyleValue `gx:"letter-spacing"`
-	ZIndex         StyleValue `gx:"z-index"`
-	Cursor         StyleValue `gx:"cursor"`
+	TextAlign        StyleValue `gx:"text-align"`
+	LineHeight       StyleValue `gx:"line-height"`
+	LetterSpacing    StyleValue `gx:"letter-spacing"`
+	ZIndex           StyleValue `gx:"z-index"`
+	Cursor           StyleValue `gx:"cursor"`
 	// Animation 是三端统一的声明式动画，静态 struct（含内嵌关键帧）。
 	// Name="blink" 走内置周期动画；Keyframes 非空走自定义关键帧动画。
 	// Props() 展平成 "animation" 简写串 + "animation-keyframes" JSON 串。
-	Animation      *AnimationStyle `gx:"animation"`
+	Animation *AnimationStyle `gx:"animation"`
 	// PointerEvents 让 Web 端光标等覆盖层穿透点击（"none"）；Skia/Rust 命中测试
 	// 由后端自有 HitBox 决定，此键对二者无副作用，仅作语义透传。
-	PointerEvents  StyleValue `gx:"pointer-events"`
+	PointerEvents StyleValue `gx:"pointer-events"`
 
 	// 伪状态字段。nil 表示未设置；子表里的嵌套伪状态在展平时忽略。
 	Hover    *Style `gx:"&:hover"`
@@ -131,8 +147,8 @@ type Style struct {
 // 伪状态前缀。规范形式 "&:"；"$:" 是早期约定的别名，ParseStyle/Flatten/Props
 // 会统一规整成 "&:"，保证后端只看到一种 key。
 const (
-	PseudoPrefix       = "&:"
-	legacyPseudoPrefix = "$:"
+	PseudoPrefix        = "&:"
+	legacyPseudoPrefix  = "$:"
 	pseudoElementPrefix = "&::" // 伪元素前缀（双冒号），与伪状态 "&:" 区分
 
 	PseudoHover     = "&:hover"
@@ -191,8 +207,8 @@ type styleField struct {
 }
 
 var (
-	styleMetaOnce sync.Once
-	styleMetaList []styleField
+	styleMetaOnce  sync.Once
+	styleMetaList  []styleField
 	styleMetaByKey map[string]int
 )
 
