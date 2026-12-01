@@ -168,7 +168,13 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	if err != nil {
 		return nil, err
 	}
-	toks = transformTemplates(toks, bindings, templateAST)
+	// 模板插值里的显式 sig 调用（${n()}）由 rewriteSignalReadsInTemplateExpr
+	// 记录，与主 token 流 checkNoExplicitSigCall、JSX 插值同源，统一在此报错。
+	var tplSigCallErr error
+	toks = transformTemplates(toks, bindings, templateAST, &tplSigCallErr)
+	if tplSigCallErr != nil {
+		return nil, tplSigCallErr
+	}
 	// struct sig 字段：selector 读写自动调用化 + 构造位置三档包装。
 	// 放在 sig 局部变量改写与模板展开之后（右侧表达式已处理），external 之前
 	// （字段名仍是小写，signalFieldTable 用原始类型名判定）。
@@ -322,7 +328,11 @@ func CompileStage(src, stage string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		toks = transformTemplates(toks, bindings, templateAST)
+		var stageTplErr error
+		toks = transformTemplates(toks, bindings, templateAST, &stageTplErr)
+		if stageTplErr != nil {
+			return "", stageTplErr
+		}
 		toks = runUnion(toks)
 		toks = transformTypeGuard(toks, analysis)
 		toks = transformEnum(toks, names)

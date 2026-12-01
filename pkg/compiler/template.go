@@ -31,7 +31,7 @@ type tplPart struct {
 // Pos.Offset 命中节点（offset 稳定，token 下标因前面 transform 增删而漂移）；
 // 命中时把节点的 TplBody 作为展开原文（语义与 token.Text 一致，但语义来源归一到 AST）。
 // 递归展开内层模板时 ast 传 nil，内层模板复用父模板 Pos、无独立 offset，走 token 原文回退。
-func transformTemplates(in []Token, b *Bindings, ast *TemplateAST) []Token {
+func transformTemplates(in []Token, b *Bindings, ast *TemplateAST, errSink *error) []Token {
 	out := make([]Token, 0, len(in))
 	for i, t := range in {
 		if t.Kind != Template {
@@ -42,7 +42,7 @@ func transformTemplates(in []Token, b *Bindings, ast *TemplateAST) []Token {
 		if node := ast.TemplateAt(t.Pos.Offset); node != nil {
 			body = node.TplBody
 		}
-		out = append(out, expandTemplate(t, body, in, i, b)...)
+		out = append(out, expandTemplate(t, body, in, i, b, errSink)...)
 	}
 	return out
 }
@@ -51,7 +51,7 @@ func transformTemplates(in []Token, b *Bindings, ast *TemplateAST) []Token {
 // body 是模板原文（主入口来自 AST 节点，递归来自 token 文本）；ctx/useIdx 为当前
 // 模板在主流中的位置：对可静态判为 int 的整插值用 strconv.Itoa 替代 fmt.Sprint，
 // 避免 fmt.Sprint 的反射装箱开销（实测约 2x）。递归展开嵌套模板时 ctx 传 nil。
-func expandTemplate(t Token, body string, ctx []Token, useIdx int, b *Bindings) []Token {
+func expandTemplate(t Token, body string, ctx []Token, useIdx int, b *Bindings, errSink *error) []Token {
 	if len(body) >= 2 && body[0] == '`' && body[len(body)-1] == '`' {
 		body = body[1 : len(body)-1]
 	}
@@ -68,7 +68,7 @@ func expandTemplate(t Token, body string, ctx []Token, useIdx int, b *Bindings) 
 			}
 			// 递归只展开嵌套模板；sig 改写留给外层在 Pos 统一重置后用正确
 			// 的模板原始位置一次性完成（此处子串 lex 的 Pos 还是相对偏移）。
-			inner = transformTemplates(inner, nil, nil)
+			inner = transformTemplates(inner, nil, nil, errSink)
 			// 子 token 用模板起始位置，避免相对坐标污染 sourcemap。
 			for i := range inner {
 				inner[i].Pos = t.Pos
@@ -85,7 +85,7 @@ func expandTemplate(t Token, body string, ctx []Token, useIdx int, b *Bindings) 
 			// 彼时 ${...} 还是整块 Template token，其内部 sig 引用未被识别。
 			// 此处插值已展开为普通 token，按名字 + 模板位置补一次 name → name()，
 			// 遮蔽/selector/字段键/已是调用等排除与主流改写保持一致。
-			inner = rewriteSignalReadsInTemplateExpr(inner, b, t.Pos)
+			inner = rewriteSignalReadsInTemplateExpr(inner, b, t.Pos, errSink)
 			seg := []Token{
 				tokIdent(pkgName, t.Pos), tokOp(".", t.Pos),
 				tokIdent(fnName, t.Pos), tokOp("(", t.Pos),

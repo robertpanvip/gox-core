@@ -561,7 +561,7 @@ func rewriteSignalReads(seg []Token, ast *SignalAST) []Token {
 // 命中原始流节点；改用 ResolveAt(name, at) 按名字 + 模板位置解析绑定（at 为模板
 // token 的原始 Pos，offset 语义让局部遮蔽天然生效）。形态排除与 ParseSignalExprs
 // 一致：selector 右侧 / 复合字段键 / 声明目标 / 声明区 / 已是调用都不改。
-func rewriteSignalReadsInTemplateExpr(seg []Token, b *Bindings, at Pos) []Token {
+func rewriteSignalReadsInTemplateExpr(seg []Token, b *Bindings, at Pos, errSink *error) []Token {
 	if b == nil {
 		return seg // 无绑定表时无法判定 sig，保持原样（生产路径 b 始终非 nil）
 	}
@@ -580,7 +580,16 @@ func rewriteSignalReadsInTemplateExpr(seg []Token, b *Bindings, at Pos) []Token 
 				skip = true // 声明目标 / 函数参数 / struct 字段
 			}
 			if n := nextSig(seg, i+1); n >= 0 && seg[n].Text == "(" {
-				skip = true // 已是调用 name(...)
+				// 用户显式调用 sig（n()）：与主 token 流 checkNoExplicitSigCall、JSX
+				// 插值 rewriteJSXInterpSignals 同源报错。模板插值是 sig 裸读补 () 的
+				// 补漏路径，若此处只 skip 不报，会出现「JSX 插值 {n()} 报错、模板
+				// 插值 ${n()} 放行」的不一致——两者都是用户手写实现细节，须统一禁止。
+				// selector 右侧已在上文 skip（sig 字段链由另一路径处理）；声明区排除。
+				if errSink != nil && *errSink == nil {
+					*errSink = fmt.Errorf("%d:%d: sig 变量 %s 应像普通变量一样读写（写 %s 而非 %s()）；GX 会编译期自动补全信号读写",
+						t.Pos.Line, t.Pos.Col, t.Text, t.Text, t.Text)
+				}
+				skip = true
 			}
 			if !skip {
 				out = append(out, t, tokOp("(", t.Pos), tokOp(")", t.Pos))

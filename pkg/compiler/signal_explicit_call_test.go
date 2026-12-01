@@ -43,6 +43,30 @@ func main() { let doubled = Signal.computed(() => n * 2); _ = doubled() }
 			wantMsg: "sig 变量 doubled 应像普通变量一样读写",
 		},
 		{
+			// 模板插值 ${n()} 走 rewriteSignalReadsInTemplateExpr 补漏，曾只 skip
+			// 不报，导致「JSX 插值 {n()} 报错、模板插值 ${n()} 放行」的不一致。
+			name:    "模板插值显式调用 sig 报错",
+			src:     "package main\nsig n = 1\nfunc f() string { return `v=${n()}` }\n",
+			wantErr: true,
+			wantMsg: "sig 变量 n 应像普通变量一样读写",
+		},
+		{
+			name:    "嵌套模板插值显式调用 sig 报错",
+			src:     "package main\nsig n = 1\nfunc f() string { return `v=${`x=${n()}`}` }\n",
+			wantErr: true,
+			wantMsg: "sig 变量 n 应像普通变量一样读写",
+		},
+		{
+			name:    "模板插值裸读 sig 通过",
+			src:     "package main\nsig n = 1\nfunc f() string { return `v=${n}` }\n",
+			wantErr: false,
+		},
+		{
+			name:    "模板插值普通函数调用通过",
+			src:     "package main\nfunc g() int { return 1 }\nfunc f() string { return `v=${g()}` }\n",
+			wantErr: false,
+		},
+		{
 			name: "隐式读写通过",
 			src: `package main
 sig count = 0
