@@ -310,6 +310,8 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 |---|---|---|---|
 | color/bg/width/height/font-size/padding/opacity | ✅ | ✅（1~4 值简写） | ✅（1~4 值简写） |
 | border/border-radius/box-shadow/transform/transition/animation | ✅ | ✅ | ✅ |
+| border-top/right/bottom/left-width/color（单边边框，RN 分隔线） | ✅（原生 CSS） | ✅（逐边矩形） | ✅（逐边矩形） |
+| border-top/right/bottom/left-radius（四角圆角） | ✅（原生 CSS） | ✅（QuadTo 逐角） | ⚠️ 解析为 ShapeDraw.corners，SDF 以 max(四角) 统一半径近似 |
 | flex-direction/justify-content/align-items/gap | ✅ | ✅ | ✅ |
 | flex-wrap/align-content/row-gap/column-gap | ✅ | ✅ | ✅（修正：旧版拿 column-gap 顶替 gap） |
 | flex-grow/flex-shrink | ✅ | ✅ | ✅（显式 prop 覆盖 scrollable 默认值） |
