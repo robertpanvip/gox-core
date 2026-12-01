@@ -178,6 +178,16 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 		return in
 	}
 	out := append([]Token{}, in...)
+	// declAt：绑定声明处的当前 token（按稳定 Pos.Offset 索引）。用于区分
+	// 「pub 符号的裸引用」与「恰好和 pub/枚举名同名的普通变量」——后者声明
+	// 仍是小写（未被 transformPub 大写），不能还原，否则会撞上生成的类型名。
+	var declAt map[int]Token
+	if b != nil {
+		declAt = make(map[int]Token, len(in))
+		for _, t := range in {
+			declAt[t.Pos.Offset] = t
+		}
+	}
 	for i := range out {
 		t := &out[i]
 		if t.Kind != Ident || !isLowerStart(t.Text) {
@@ -192,8 +202,19 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 		}
 		// 解析到局部绑定（非包级）→ 该名字在此处被遮蔽，不还原。
 		if b != nil {
-			if bd := b.ResolveAt(t.Text, t.Pos); bd != nil && bd.Scope != nil && bd.Scope.Kind != SkGlobal {
-				continue
+			if bd := b.ResolveAt(t.Text, t.Pos); bd != nil {
+				if bd.Scope != nil && bd.Scope.Kind != SkGlobal {
+					continue
+				}
+				// 包级且是普通值绑定（var/const/func/sig…）：若声明处 token
+				// 仍是小写，说明这是一个和 pub/枚举名同名的普通变量，不是类型
+				// 裸引用——不还原。pub 变量的声明已被 transformPub 大写，其
+				// 裸引用仍照常还原（声明处 token 非小写开头，不命中此分支）。
+				if isPlainValueBindingKind(bd.Kind) {
+					if dt, exists := declAt[bd.DeclPos.Offset]; exists && isLowerStart(dt.Text) {
+						continue
+					}
+				}
 			}
 			// JSX 插值 token 的 Pos 是假坐标，上面查不到。用局部值遮蔽兜底。
 			if t.IsGen && isLocalValueShadow(b, t.Text) {
@@ -203,6 +224,17 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 		t.Text = up
 	}
 	return out
+}
+
+// isPlainValueBindingKind 判断绑定是否为「普通值声明」——这类声明若与 pub/枚举名
+// 同名，其小写裸引用应保留为变量，不能还原成大写导出名（否则与生成类型/常量撞名）。
+// 不含 BkType：类型名不参与值遮蔽，且 enum 类型名本就不进绑定表。
+func isPlainValueBindingKind(k BindingKind) bool {
+	switch k {
+	case BkVar, BkConst, BkFunc, BkSignal, BkComputed, BkParam, BkLocal, BkRangeVar:
+		return true
+	}
+	return false
 }
 
 // ScanExports 扫描一份 .gx 源码，返回其 pub 导出表「小写原名 → 导出名」。
