@@ -35,8 +35,17 @@ func (s *Session) ReferencesAt(line, col int) []Reference {
 	return out
 }
 
-// ReferencesJSON 返回引用 JSON（不适用时 null）。
-func (s *Session) ReferencesJSON(line, col int) string { return marshal(s.ReferencesAt(line, col)) }
+// ReferencesJSON 返回引用 JSON（不适用时 null）。line/col 为编辑器 rune 列；
+// 本源引用的 Col 已换回 rune 列，外部引用（带 Pkg）是内嵌源坐标，不动。
+func (s *Session) ReferencesJSON(line, col int) string {
+	refs := s.ReferencesAt(line, s.inByteCol(line, col))
+	for i := range refs {
+		if refs[i].Pkg == "" {
+			refs[i].Col = s.outRuneCol(refs[i].Line, refs[i].Col)
+		}
+	}
+	return marshal(refs)
+}
 
 // CodeActions 产出 QuickFix：诊断类（补/删 import）+ organizeImports（纯词法，
 // 有变更才出现）。TextEdit.Line 为 0 基起始行，EndLine 为 0 基 end-exclusive。
@@ -132,12 +141,24 @@ func (s *Session) ImplementationsAt(line, col int) []SymbolRef {
 	return out
 }
 
-// TypeDefinitionJSON 返回 typeDefinition JSON（不适用 null）。
+// TypeDefinitionJSON 返回 typeDefinition JSON（不适用 null）。line/col 为编辑器 rune 列；
+// local 结果的 Range 已换回 rune 列。
 func (s *Session) TypeDefinitionJSON(line, col int) string {
-	return marshal(s.TypeDefinitionAt(line, col))
+	res := s.TypeDefinitionAt(line, s.inByteCol(line, col))
+	if res != nil && res.Range != nil {
+		s.rangeToRune(res.Range)
+	}
+	return marshal(res)
 }
 
-// ImplementationsJSON 返回实现列表 JSON（不适用 null）。
+// ImplementationsJSON 返回实现列表 JSON（不适用 null）。line/col 为编辑器 rune 列；
+// 本源实现的 Col 已换回 rune 列，外部实现（带 Pkg）是内嵌源坐标，不动。
 func (s *Session) ImplementationsJSON(line, col int) string {
-	return marshal(s.ImplementationsAt(line, col))
+	res := s.ImplementationsAt(line, s.inByteCol(line, col))
+	for i := range res {
+		if res[i].Pkg == "" {
+			res[i].Col = s.outRuneCol(res[i].Line, res[i].Col)
+		}
+	}
+	return marshal(res)
 }

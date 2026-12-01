@@ -52,3 +52,42 @@ func ByteColToUtf16Col(line string, col int) int {
 	}
 	return units
 }
+
+// RuneColToByteCol 把一行的 rune 列号（0 基，字符数）转成 UTF-8 字节列号。
+//
+// GX 编辑器（widgets/editor.go 的 PrefixWidth / PickColumn / cursorCol）一律按
+// rune 计列，而 goxlsp 符号表/sourcemap 按字节计列。playground wasm 上层把
+// 编辑器光标列直接透传给 lsp* API，必须在边界做 rune→字节换算，否则同行
+// 中文/emoji 之后的标识符定位整体偏移。emoji（非 BMP）算 1 个 rune。
+func RuneColToByteCol(line string, runeCol int) int {
+	if runeCol <= 0 {
+		return 0
+	}
+	byteCol, n := 0, 0
+	for i := 0; i < len(line) && n < runeCol; {
+		_, size := utf8.DecodeRuneInString(line[i:])
+		n++
+		byteCol += size
+		i += size
+	}
+	return byteCol
+}
+
+// ByteColToRuneCol 把一行的 UTF-8 字节列号（0 基）转成 rune 列号。
+// 落在多字节字符中间的字节列夹到该字符起点（与 ByteColToUtf16Col 同口径）。
+func ByteColToRuneCol(line string, byteCol int) int {
+	if byteCol <= 0 {
+		return 0
+	}
+	bytePos, n := 0, 0
+	for i := 0; i < len(line) && bytePos < byteCol; {
+		_, size := utf8.DecodeRuneInString(line[i:])
+		if bytePos+size > byteCol { // 落在多字节字符中间 → 夹到字符起点
+			return n
+		}
+		bytePos += size
+		n++
+		i += size
+	}
+	return n
+}

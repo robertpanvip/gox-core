@@ -326,20 +326,44 @@ func marshal(v any) string {
 	return string(b)
 }
 
-// DiagnosticsJSON 返回诊断数组 JSON。
-func (s *Session) DiagnosticsJSON() string { return marshal(s.Diagnostics()) }
+// DiagnosticsJSON 返回诊断数组 JSON。坐标已换算成编辑器 rune 列。
+func (s *Session) DiagnosticsJSON() string {
+	diags := s.Diagnostics()
+	for i := range diags {
+		s.rangeToRune(&diags[i].Range)
+	}
+	return marshal(diags)
+}
 
-// CompleteJSON 返回补全列表 JSON。
-func (s *Session) CompleteJSON(line, col int) string { return marshal(s.CompleteAt(line, col)) }
+// CompleteJSON 返回补全列表 JSON。line/col 为编辑器 rune 列。
+func (s *Session) CompleteJSON(line, col int) string {
+	return marshal(s.CompleteAt(line, s.inByteCol(line, col)))
+}
 
-// HoverJSON 返回 hover JSON（无符号时为 "null"）。
-func (s *Session) HoverJSON(line, col int) string { return marshal(s.HoverAt(line, col)) }
+// HoverJSON 返回 hover JSON（无符号时为 "null"）。line/col 为编辑器 rune 列。
+func (s *Session) HoverJSON(line, col int) string {
+	return marshal(s.HoverAt(line, s.inByteCol(line, col)))
+}
 
 // DefinitionJSON 返回跳转结果 JSON：local=同文档光标移动；std=内嵌源速览；不适用 null。
-func (s *Session) DefinitionJSON(line, col int) string { return marshal(s.DefinitionInfo(line, col)) }
+// line/col 为编辑器 rune 列；local 结果的 Range 已换回 rune 列。
+func (s *Session) DefinitionJSON(line, col int) string {
+	res := s.DefinitionInfo(line, s.inByteCol(line, col))
+	if res != nil && res.Range != nil {
+		s.rangeToRune(res.Range)
+	}
+	return marshal(res)
+}
 
-// DocumentSymbolsJSON 返回文档符号 JSON。
-func (s *Session) DocumentSymbolsJSON() string { return marshal(s.DocumentSymbols()) }
+// DocumentSymbolsJSON 返回文档符号 JSON。坐标已换算成编辑器 rune 列。
+func (s *Session) DocumentSymbolsJSON() string {
+	syms := s.DocumentSymbols()
+	for i := range syms {
+		s.rangeToRune(&syms[i].Range)
+		s.rangeToRune(&syms[i].SelectionRange)
+	}
+	return marshal(syms)
+}
 
 // inJSXTagOpen 判断光标是否紧跟在 `<` 后且标签名未闭合。
 func inJSXTagOpen(src string, line, col int) bool {
@@ -411,7 +435,10 @@ func (s *Session) SignatureAt(line, col int) *SignatureHelp {
 }
 
 // SignatureJSON 返回签名帮助 JSON；不适用时为 null（客户端按空处理）。
-func (s *Session) SignatureJSON(line, col int) string { return marshal(s.SignatureAt(line, col)) }
+// line/col 为编辑器 rune 列。
+func (s *Session) SignatureJSON(line, col int) string {
+	return marshal(s.SignatureAt(line, s.inByteCol(line, col)))
+}
 
 // identByteOK 判断字节是否为标识符成员（与 typecheck 同口径的 ASCII 近似）。
 func identByteOK(b byte) bool {
@@ -570,7 +597,11 @@ func (s *Session) ParamHintsJSON() string {
 		if !ok {
 			continue
 		}
-		out = append(out, ParamHintsRow{Line: gx.Line - 1, Col: gx.Column - 1, Label: h.Label})
+		out = append(out, ParamHintsRow{
+			Line:  gx.Line - 1,
+			Col:   s.outRuneCol(gx.Line-1, gx.Column-1), // 字节列 → 编辑器 rune 列
+			Label: h.Label,
+		})
 	}
 	return marshal(out)
 }

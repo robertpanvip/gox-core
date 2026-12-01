@@ -61,6 +61,48 @@ func TestUtf16ColToByteColEmoji(t *testing.T) {
 	}
 }
 
+func TestRuneByteColRoundTrip(t *testing.T) {
+	// 编辑器按 rune 计列，goxlsp 按字节计列；中文/emoji 必须能无损互转。
+	line := "\tprintln(\"中\", greet())"
+	// rune: tab(1) println(7) ("(1) 中(1) "(1) ,(1) space(1) greet(5)...
+	// byte: 中文=3字节，greet 的 'g' 在 rune 列 14 → 字节列 16
+	cases := []struct{ runeC, byteC int }{
+		{0, 0}, {10, 10},   // "中" 起点（前面都是 ASCII）
+		{11, 13},           // "中" 之后：rune +1，字节 +3
+		{14, 16}, {15, 17}, // greet
+		{99, 24},           // 行尾夹取
+	}
+	for _, c := range cases {
+		got := RuneColToByteCol(line, c.runeC)
+		if got != c.byteC {
+			t.Errorf("RuneColToByteCol(%q,%d)=%d, want %d", line, c.runeC, got, c.byteC)
+		}
+		back := ByteColToRuneCol(line, c.byteC)
+		if back != c.runeC && c.runeC <= 22 {
+			t.Errorf("往返失败: rune=%d → byte=%d → rune=%d", c.runeC, got, back)
+		}
+	}
+}
+
+func TestRuneByteColEmoji(t *testing.T) {
+	// 😀 = 1 rune / 4 字节；RuneCol 把它算 1，ByteCol 把它算 4。
+	line := "a😀b"
+	cases := []struct{ runeC, byteC int }{
+		{0, 0}, {1, 1}, {2, 5}, {99, 6},
+	}
+	for _, c := range cases {
+		if got := RuneColToByteCol(line, c.runeC); got != c.byteC {
+			t.Errorf("RuneColToByteCol(%q,%d)=%d, want %d", line, c.runeC, got, c.byteC)
+		}
+	}
+	// ByteCol 落在 emoji 中间夹到起点
+	for _, c := range []struct{ byteC, runeC int }{{0, 0}, {1, 1}, {2, 1}, {5, 2}, {6, 3}} {
+		if got := ByteColToRuneCol(line, c.byteC); got != c.runeC {
+			t.Errorf("ByteColToRuneCol(%q,%d)=%d, want %d", line, c.byteC, got, c.runeC)
+		}
+	}
+}
+
 // utf16Len 单行的 UTF-16 code unit 长度。
 func utf16Len(s string) int {
 	n := 0
