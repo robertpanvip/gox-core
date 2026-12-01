@@ -193,3 +193,53 @@ func TestCRLFSource(t *testing.T) {
 		t.Error("CRLF 源码应正确识别函数符号")
 	}
 }
+
+func TestMultiLineEnumMemberPositions(t *testing.T) {
+	// 多行 enum 的成员在声明行之后，坐标应指向成员真实所在行、列 >= 0。
+	src := "package main\npub enum color {\n  red,\n  green,\n}\n"
+	sm := BuildSymbolMap(src)
+	for _, name := range []string{"red", "green"} {
+		syms := sm.Lookup(name)
+		if len(syms) == 0 {
+			t.Fatalf("成员 %q 未找到", name)
+		}
+		s := syms[0]
+		if s.Line < 2 || s.Col < 0 {
+			t.Errorf("成员 %q 坐标应指向真实行且列 >= 0，实际 line=%d col=%d", name, s.Line, s.Col)
+		}
+	}
+}
+
+func TestCommentNotIndexedAsSymbol(t *testing.T) {
+	// 注释里的 `// pub func ghost()` 不应被抽成符号。
+	src := "package main\n// pub func ghost() {}\nfunc real() {}\n"
+	sm := BuildSymbolMap(src)
+	if len(sm.Lookup("ghost")) != 0 {
+		t.Error("注释里的伪符号 ghost 不应被索引")
+	}
+	if len(sm.Lookup("real")) == 0 {
+		t.Error("真实函数 real 应被索引")
+	}
+}
+
+func TestIncompleteSliceLiteralNoPanic(t *testing.T) {
+	// 用户输入到一半的 `x := []`（尚未输入 `{`）不得让符号表构建 panic——
+	// inferLitType 里 e[:IndexByte(e,'{')] 遇到无 '{' 会 e[:-1] 越界。
+	srcs := []string{
+		"package main\nfunc f() {\nx := []\n}\n",
+		"package main\nfunc f() {\nsig s = []\n}\n",
+	}
+	for _, src := range srcs {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("BuildSymbolMap 对未完成切片字面量 panic: %v\n%s", r, src)
+				}
+			}()
+			sm := BuildSymbolMap(src)
+			if sm == nil {
+				t.Fatal("符号表不应为 nil")
+			}
+		}()
+	}
+}

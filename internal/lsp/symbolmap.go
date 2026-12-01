@@ -46,7 +46,12 @@ func inferLitType(expr string) string {
 	case strings.HasPrefix(e, `"`) || strings.HasPrefix(e, "`"):
 		return "string"
 	case strings.HasPrefix(e, "[]"):
-		return e[:strings.IndexByte(e, '{')] // []int / []Row
+		// 用户可能打到一半（如 `x := []` 尚未输入 `{`），IndexByte 返回 -1
+		// 会让 e[:-1] 越界 panic 并带走整个 LSP 进程；推不出就返回空串。
+		if i := strings.IndexByte(e, '{'); i > 0 {
+			return e[:i] // []int / []Row
+		}
+		return ""
 	case strings.HasPrefix(e, "map["):
 		if i := strings.IndexByte(e, ']'); i > 0 {
 			return e[:i+1] // map[K]
@@ -57,6 +62,19 @@ func inferLitType(expr string) string {
 		return "int"
 	}
 	return ""
+}
+
+// findEnumMemberLine 从 from 行往后找 enum 成员 short 实际所在的行（成员名在词法上
+// 出现在一行里）。多行 enum 的成员散落在声明行之后，声明行找不到时用本函数补位，
+// 避免把坐标记成 (声明行, -1)。返回 (行, 列)；找不到返回 (-1, -1)。
+func findEnumMemberLine(lines []string, from int, short string) (int, int) {
+	for i := from; i < len(lines) && i < from+128; i++ {
+		s := strings.TrimRight(lines[i], "\r")
+		if c := strings.Index(s, short); c >= 0 {
+			return i, c
+		}
+	}
+	return -1, -1
 }
 
 // BuildSymbolMap 从 gx 源码抽取符号定义（含枚举成员的三拼写索引）。轻量扫描，不求语法精确。
@@ -89,7 +107,15 @@ func BuildSymbolMap(src string) *SymbolMap {
 				if isGoKeywordLocal(short) {
 					continue
 				}
-				sym := add(short, 20, line, strings.Index(lines[line], short),
+				// 多行 enum 的成员散落在声明行之后，声明行里找不到 → 往后找成员真实所在行。
+				memberLine, memberCol := line, strings.Index(lines[line], short)
+				if memberCol < 0 {
+					memberLine, memberCol = findEnumMemberLine(lines, line+1, short)
+				}
+				if memberCol < 0 { // 兜底，避免非法负列
+					memberLine, memberCol = line, 0
+				}
+				sym := add(short, 20, memberLine, memberCol,
 					"enum member", "枚举成员 "+short)
 				sym.EnumType = enumPrefix
 				m.Symbols[len(m.Symbols)-1] = sym
@@ -104,6 +130,11 @@ func BuildSymbolMap(src string) *SymbolMap {
 		line := strings.TrimRight(rawLine, "\r")
 		trimmed := strings.TrimLeft(line, " \t")
 		col := len(line) - len(trimmed)
+		// 跳过整行注释：reFunc/reType/reVar 用 \bpub 等非锚定正则，若不跳过
+		// `// pub func ghost()` 会被抽成真符号，补全/大纲/F12 跳到注释行。
+		if strings.HasPrefix(trimmed, "//") {
+			continue
+		}
 
 		if enumPrefix != "" {
 			enumSeg.WriteString(" ")

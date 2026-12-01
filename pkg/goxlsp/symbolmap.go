@@ -102,7 +102,15 @@ func BuildSymbolMap(src string) *SymbolMap {
 				continue
 			}
 			short := r[1]
-			s := add(short, 20, line, strings.Index(lines[line], short), "enum member", "枚举成员 "+short)
+			// 多行 enum 成员散落在声明行之后，声明行找不到 → 往后找真实所在行。
+			memberLine, memberCol := line, strings.Index(lines[line], short)
+			if memberCol < 0 {
+				memberLine, memberCol = findEnumMemberLine(lines, line+1, short)
+			}
+			if memberCol < 0 { // 兜底避免非法负列
+				memberLine, memberCol = line, 0
+			}
+			s := add(short, 20, memberLine, memberCol, "enum member", "枚举成员 "+short)
 			s.EnumType = enumPrefix
 			m.Symbols[len(m.Symbols)-1] = s
 			m.byName[short][len(m.byName[short])-1] = s
@@ -116,6 +124,10 @@ func BuildSymbolMap(src string) *SymbolMap {
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimLeft(line, " \t")
 		col := len(line) - len(trimmed)
+		// 跳过整行注释：\bpub 等非锚定正则会把 `// pub func ghost()` 抽成伪符号。
+		if strings.HasPrefix(trimmed, "//") {
+			continue
+		}
 
 		if enumPrefix != "" {
 			enumSeg.WriteString(" ")
@@ -236,4 +248,16 @@ func (m *SymbolMap) At(lines []string, line, col int) *Symbol {
 func isIdentByte(c byte) bool {
 	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
 		c >= '0' && c <= '9' || c >= 0x80
+}
+
+// findEnumMemberLine 从 from 行往后找 enum 成员 short 实际所在的行。
+// 多行 enum 的成员散落在声明行之后，声明行找不到时用本函数补位，避免 (行, -1)。
+func findEnumMemberLine(lines []string, from int, short string) (int, int) {
+	for i := from; i < len(lines) && i < from+128; i++ {
+		s := strings.TrimRight(lines[i], "\r")
+		if c := strings.Index(s, short); c >= 0 {
+			return i, c
+		}
+	}
+	return -1, -1
 }

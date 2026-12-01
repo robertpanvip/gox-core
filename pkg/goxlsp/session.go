@@ -62,11 +62,13 @@ func (s *Session) lines() []string {
 // 浏览器内不提供该层，桌面 gox-lsp / CLI `gox check -check` 负责。
 func (s *Session) diagnostics() {
 	s.diags = make([]Diagnostic, 0)
+	// 无论源码是否为空都先清生成产物缓存：否则删空源码后 goSrc/smap 仍指向旧内容，
+	// ParamHintsJSON 等按旧 sourcemap 回投到已不存在的代码。
+	s.goSrc, s.smap = "", nil
 	if strings.TrimSpace(s.src) == "" {
 		return
 	}
 	res, err := compiler.Compile("input.gx", s.src)
-	s.goSrc, s.smap = "", nil
 	if err != nil {
 		// 编译期错误自带「行:列:」前缀（1 基），解析后填 Range，
 		// 避免诊断统一落在 0,0；解析失败回退 (0,0) 保持旧行为。

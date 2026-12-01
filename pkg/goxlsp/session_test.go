@@ -470,3 +470,39 @@ func TestImplementationsCrossPackageStd(t *testing.T) {
 	}
 	t.Fatalf("应含 strings.Reader: %+v", ds)
 }
+
+func TestSymbolMapMultiLineEnumAndComments(t *testing.T) {
+	src := "package main\n// pub func ghost() {}\npub enum color {\n  red,\n  green,\n}\nfunc real() {}\n"
+	m := BuildSymbolMap(src)
+	for _, s := range m.Symbols {
+		if s.Name == "ghost" {
+			t.Error("注释里的伪符号 ghost 不应被索引")
+		}
+		if s.Name == "red" || s.Name == "green" {
+			if s.Line < 3 || s.Col < 0 {
+				t.Errorf("多行 enum 成员 %q 坐标应指向真实行且列 >= 0，实际 line=%d col=%d", s.Name, s.Line, s.Col)
+			}
+		}
+	}
+	found := false
+	for _, s := range m.Symbols {
+		if s.Name == "real" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("真实函数 real 应被索引")
+	}
+}
+
+func TestSetSourceEmptyClearsCache(t *testing.T) {
+	s := New()
+	s.SetSource("package main\nfunc f() (int, error) { return 0, nil }\nfunc g() { n, _ := f(); _ = n }\n")
+	if s.goSrc == "" {
+		t.Fatal("有源码时应生成 goSrc")
+	}
+	s.SetSource("")
+	if s.goSrc != "" || s.smap != nil {
+		t.Fatalf("清空源码后 goSrc/smap 应清除，实际 goSrc=%q smap=%v", s.goSrc, s.smap)
+	}
+}
