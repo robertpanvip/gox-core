@@ -82,7 +82,8 @@ type Binding struct {
     Type     string       // 类型文本（尽力推断，未知为 ""）；复用现有 typeFromTokens / inferExprType
     DeclPos  Pos          // 声明 token 的位置（稳定身份）
     Scope    *Scope       // 所属作用域
-    // IsPub 由 pub/enum 阶段回填：导出名映射的镜像，供 restoreRefs 统一查询
+    // IsPub/PubName 由 Bind 阶段的 scanPubMarks 在原始 token 流上回填
+    // （不是 transformPub 阶段——那里 Pos 已漂移），供 restoreRefs 统一查询
     IsPub    bool
     PubName  string       // 导出后的名字（如 foo → Foo）
 }
@@ -145,7 +146,7 @@ func (b *Bindings) SelAt(sel string, recvPos, selPos Pos) *Binding
 关键语义：
 
 - `ResolveAt("count", pos)`：若 pos 落在 `getCount(count int)` 的函数体内，沿作用域链先命中参数的 `Binding{Kind: BkParam}`；sig 只改 `Kind==BkSignal|BkComputed` 的 binding → **P1-1 结构上不可能再误改参数**。
-- `restoreRefs`：命中 `IsPub==true` 才大写；命中局部遮蔽（BkLocal/BkParam）不动 → **M-5 消除**。
+- `restoreRefs`：有 Binder 时查其 `exportNames`（`scanPubMarks` 在 Bind 阶段建全，含 enum 三类符号），命中且 `ResolveAt` 判非局部遮蔽才大写；无 Binder 时用 `names` 表兜底 → **M-5 消除**。
 - `external` 的 selector：`SelAt` 只对 `BkField/BkFunc/BkMethod` 返回绑定并判私有；局部变量同名不再误保护 → **L-7 消除**。
 
 ### 3.5 与现有 Analysis 的兼容
@@ -200,7 +201,7 @@ Binder.Build(toks):
 | Transform | 现在的做法 | 迁移后 | 删除的旧逻辑 |
 |---|---|---|---|
 | `transformSignals`（在 Analyze 前） | `collectSignalVars` + `collectSignalShadows` + `inDeclZone` + `isSignalDeclTarget` | 每个候选标识符 `ResolveAt(name, t.Pos)`，仅当绑定 `Kind∈{BkSignal,BkComputed}` 才改写；右侧表达式同理 | `collectSignalShadows` / `isShadowed` / `inDeclZone` / `isSignalDeclTarget` |
-| `restoreRefs`（pub） | `collectLocalShadows` + 内联区间判断 | `ResolveAt(name, pos)`，命中 `IsPub` 才大写；局部遮蔽自动排除 | `shadowRange` / `collectLocalShadows` |
+| `restoreRefs`（pub） | `collectLocalShadows` + 内联区间判断 | 查 `Bindings.exportNames`（Bind 阶段 `scanPubMarks` 建全，含 enum 三类），`ResolveAt(name, pos)` 判非局部遮蔽才大写；无 Binder 时用 `names` 兜底 | `shadowRange` / `collectLocalShadows` / `declAt` / `isPlainValueBindingKind` |
 | `transformExternal` | `scope.IsPrivate` / `IsPrivateField` / `HasImport` | `SelAt` + `ResolveAt`，统一用 Binding.Kind 判断 | `Scope` 的三个 map（合入 Binding） |
 | `inferIdentType` / `lookupVarType` | 每次重扫 token（因下标漂移） | `ResolveAt(name, usePos).Type`，稳定且 O(1) | 各 `inferIdentFrom*` / `lookupVarType*` 的重扫逻辑 |
 | `inferContextFuncType`（lambda） | 扫签名文本 + `an.FuncSig` | `ResolveAt(callee).Type` 直接取函数类型；参数绑定可查 | 上下文函数类型的文本解析兜底可保留为 fallback |
@@ -221,7 +222,7 @@ toks = transformSignals(toks, bindings) // ← 查表改写（P1-1 根治）
 analysis := Analyze(toks, bindings)     // ← 消费绑定表（渐进：先 ignoring，后合流）
 ... 其余 transform（逐步接收 bindings） ...
 scope := collectScope(toks)             // 阶段 4 后删除，改由 bindings 提供
-toks = restoreRefs(toks, bindings)      // ← 查表
+toks = restoreRefs(toks, bindings)      // ← 查 bindings.exportNames（含 enum 三类）
 toks = transformExternal(toks, bindings)
 goSrc, sm := emit(toks, file)
 ```
@@ -298,12 +299,13 @@ goSrc, sm := emit(toks, file)
 | **P0** | ✅ 完成 | 新增 `pkg/compiler/bindings.go`：`BindingKind`/`Binding`/`ScopeKind`/`BindScope`/`Bindings` + `Bind(toks)` 一次线性扫描 + `ResolveAt`/`DeclAt`/`ScopeAt`/`TypeAt`/`SelAt` 查询 API；11 个 `TestBind*` 单元测试对拍 | 因与既有 `scope.go:Scope` 类型重名，作用域类型命名为 `BindScope` |
 | **P1** | ✅ 完成 | `transformSignals` 接收 bindings，`isSignalRefAt` 用 `ResolveAt` 判遮蔽；删除 `collectSignalShadows`/`isShadowed`（106 行专项补丁）。`inDeclZone`/`isSignalDeclTarget` 作为声明形态防御层保留 | P1-1a/b 回归测试 + sig 全量通过 |
 | **P2** | ✅ 完成 | `restoreRefs` 接收 bindings，局部遮蔽由 `ResolveAt` 判定；删除 `shadowRange`/`collectLocalShadows`（57 行）。M-5/L-7 回归通过 | |
+| **P2.5** | ✅ 完成 | Binder 认识 pub：新增 `scanPubMarks` 在原始 token 流回填 `IsPub/PubName`、补 struct 字段/interface 方法登记、建统一 `exportNames`（含 enum 类型名/拼接成员/Parse）；`restoreRefs` 有 Binder 时只查 `exportNames`，删 `declAt`/`isPlainValueBindingKind`；`names` 降为无 Binder 路径兜底 | 117 个 `.gx` 产物逐字节一致；`binder_pub_test.go` / `binder_enum_pub_test.go` 锁定 |
 | **P3** | 🟡 数据层完成 | Binder 补全 `Binding.Type`（参数/var/`:=` 字面量）；新增 `TypeAt` API + 对拍测试，证明绑定表类型与 `inferIdentType` 一致 | **未切换** `inferIdentType`/`lookupVarType` 的调用者：它们在 desugar 后token 流上工作，切换需跨多文件传 bindings 且回退成本高；保留现有重扫以确保零回归。类型查询的绑定表路径已就绪，待 AST 阶段统一接入 |
 | **P4** | ⚠️ 评估后回滚 | 尝试将 selector 私有保护改为 bindings 判定 | **不可行**：`Bind` 在原始流（lex 后）构建，而 (1) import 由 JSX/collections/信号 transform 在管线中注入、(2) 对象字面量在 desugar 后才展开成匿名 struct，Bind 均看不到。迁移导致 destructure 回归（`p.name`→`p.Name`），已回滚。`collectScope` 在管线后段收集的设计正确，保留。`SelAt` 作为 API 保留供 AST 阶段使用 |
 
 ### 关键结论
 
-- **核心目标达成**：P1/P2 把 sig 遮蔽（P1-1）、pub 遮蔽（M-5）两类同名冲突从「手写区间补丁」变成「词法作用域解析」，结构上不可能再误改参数/局部变量。
+- **核心目标达成**：P1/P2 把 sig 遮蔽（P1-1）、pub 遮蔽（M-5）两类同名冲突从「手写区间补丁」变成「词法作用域解析」，结构上不可能再误改参数/局部变量。P2.5 进一步把导出判定收敛到 `Bindings.exportNames`：Binder 在原始 token 流一次扫全 pub/enum 符号，`restoreRefs` 不再依赖经过多次 transform、位置已漂移的 `names` 表（后者仅作无 Binder 路径兜底）。
 - **一处架构边界**：绑定表适合在 lex 后一次构建、贯穿查询「源码里写了什么声明」；但**管线中动态注入的符号**（import、匿名 struct 字段）必须由后段 `collectScope` 兜底。二者是互补关系，不是替代关系——这是 P4 回滚揭示的约束。
 - **对后续 AST 阶段**：`ResolveAt`/`TypeAt` 已提供稳定的「标识符 → 声明/类型」查询，AST 节点可直接复用；P3 调用者切换与 P4 selector 合流建议放到 AST 阶段一并处理（届时注入符号已有 AST 表示）。
 - **质量门禁**：每阶段 `go test ./...` 全绿；golden 无意外变更。
