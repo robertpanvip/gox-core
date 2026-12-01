@@ -47,10 +47,18 @@ var stylePseudoFields = map[string]string{
 // 的 gx tag / PascalCase 一一对应。是字段名的唯一真相表。
 var stylePropFields = map[string]string{
 	"color": "Color", "bg": "Bg", "background": "Background",
+	"background-image": "BackgroundImage", "background-size": "BackgroundSize",
+	"background-position": "BackgroundPosition", "background-repeat": "BackgroundRepeat",
 	"width": "Width", "height": "Height", "font-size": "FontSize",
 	"font-family": "FontFamily", "weight": "Weight",
-	"padding": "Padding", "border-radius": "BorderRadius", "border": "Border",
-	"border-width": "BorderWidth", "opacity": "Opacity",
+	"padding": "Padding",
+	// 逐边 padding 与 RN 横/纵简写（Style 字段与三端后端均已支持，仅缺编译器映射；
+	// 缺映射会触发 style-unknown-prop 诊断并让整块 style 退化为匿名 struct 静默失效）。
+	"padding-left": "PaddingLeft", "padding-right": "PaddingRight",
+	"padding-top": "PaddingTop", "padding-bottom": "PaddingBottom",
+	"padding-horizontal": "PaddingHorizontal", "padding-vertical": "PaddingVertical",
+	"border-radius": "BorderRadius", "border": "Border",
+	"border-width": "BorderWidth", "border-color": "BorderColor", "opacity": "Opacity",
 	// 四角独立圆角（camel: borderTopLeftRadius 等 → kebab → Pascal 字段）。
 	"border-top-left-radius":     "BorderTopLeftRadius",
 	"border-top-right-radius":    "BorderTopRightRadius",
@@ -73,6 +81,7 @@ var stylePropFields = map[string]string{
 	"min-height": "MinHeight", "max-height": "MaxHeight",
 	"margin": "Margin", "margin-top": "MarginTop", "margin-bottom": "MarginBottom",
 	"margin-left": "MarginLeft", "margin-right": "MarginRight",
+	"margin-horizontal": "MarginHorizontal", "margin-vertical": "MarginVertical",
 	"text-align": "TextAlign", "line-height": "LineHeight",
 	"letter-spacing": "LetterSpacing", "z-index": "ZIndex", "cursor": "Cursor",
 	"animation": "Animation", "pointer-events": "PointerEvents",

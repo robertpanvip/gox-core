@@ -221,7 +221,7 @@ func TestStyleFieldsMatchNames(t *testing.T) {
 // TestStyleBorderEdgesAndCornersProps 验证 12 个新样式键经 JSON 解析 → Props()
 // 往返不丢失（threeway/JSON props 路径与编译器字段路径共用同一 struct 元信息）。
 func TestStyleBorderEdgesAndCornersProps(t *testing.T) {
-	const src = `{"border-top-width":"1","border-right-width":"2","border-bottom-width":"0.5","border-left-width":"3",` +
+	const src = `{"border-color":"#123","border-top-width":"1","border-right-width":"2","border-bottom-width":"0.5","border-left-width":"3",` +
 		`"border-top-color":"#f00","border-right-color":"#0f0","border-bottom-color":"#ccc","border-left-color":"#00f",` +
 		`"border-top-left-radius":"4","border-top-right-radius":"8","border-bottom-left-radius":"12","border-bottom-right-radius":"16"}`
 	st, err := ParseStyle(src)
@@ -230,6 +230,7 @@ func TestStyleBorderEdgesAndCornersProps(t *testing.T) {
 	}
 	p := st.Props()
 	for k, want := range map[string]string{
+		"border-color":     "#123",
 		"border-top-width": "1", "border-right-width": "2", "border-bottom-width": "0.5", "border-left-width": "3",
 		"border-top-color": "#f00", "border-right-color": "#0f0", "border-bottom-color": "#ccc", "border-left-color": "#00f",
 		"border-top-left-radius": "4", "border-top-right-radius": "8",

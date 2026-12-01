@@ -151,6 +151,7 @@ func TestStyleKeyCamelToKebab(t *testing.T) {
 func TestStyleObjBorderEdgesAndCorners(t *testing.T) {
 	// 12 个新样式：8 个单边边框 + 4 个四角圆角，camel key → Pascal 字段。
 	res := compileStyleJSX(t, `style={{
+		borderColor: "#123",
 		borderTopWidth: 1, borderRightWidth: 2, borderBottomWidth: 0.5, borderLeftWidth: 3,
 		borderTopColor: "#f00", borderRightColor: "#0f0", borderBottomColor: "#ccc", borderLeftColor: "#00f",
 		borderTopLeftRadius: 4, borderTopRightRadius: 8,
@@ -158,6 +159,7 @@ func TestStyleObjBorderEdgesAndCorners(t *testing.T) {
 	}}`)
 	assertNoDiag(t, res)
 	for _, want := range []string{
+		`BorderColor:"#123"`,
 		`BorderTopWidth:"1"`, `BorderRightWidth:"2"`, `BorderBottomWidth:"0.5"`, `BorderLeftWidth:"3"`,
 		`BorderTopColor:"#f00"`, `BorderRightColor:"#0f0"`, `BorderBottomColor:"#ccc"`, `BorderLeftColor:"#00f"`,
 		`BorderTopLeftRadius:"4"`, `BorderTopRightRadius:"8"`,
@@ -202,5 +204,30 @@ func TestStyleObjClassStillRejected(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("class 对象字面量应报 attr-unsupported，得到 %v", res.Analysis.Diagnostics())
+	}
+}
+
+// TestStyleObjPaddingMarginBackgroundKeys 守护此前 Style 已有字段、三端已支持、
+// 但编译器 stylePropFields 漏映射的 12 个 key。缺映射会触发 style-unknown-prop
+// 诊断并让整块 style 退化为匿名 struct（样式静默失效）。
+func TestStyleObjPaddingMarginBackgroundKeys(t *testing.T) {
+	res := compileStyleJSX(t, `style={{
+		paddingLeft: 1, paddingRight: 2, paddingTop: 3, paddingBottom: 4,
+		paddingHorizontal: 5, paddingVertical: 6,
+		marginHorizontal: 7, marginVertical: 8,
+		backgroundImage: "url(x.png)", backgroundSize: "cover",
+		backgroundPosition: "center", backgroundRepeat: "no-repeat",
+	}}`)
+	assertNoDiag(t, res)
+	for _, want := range []string{
+		`PaddingLeft:"1"`, `PaddingRight:"2"`, `PaddingTop:"3"`, `PaddingBottom:"4"`,
+		`PaddingHorizontal:"5"`, `PaddingVertical:"6"`,
+		`MarginHorizontal:"7"`, `MarginVertical:"8"`,
+		`BackgroundImage:"url(x.png)"`, `BackgroundSize:"cover"`,
+		`BackgroundPosition:"center"`, `BackgroundRepeat:"no-repeat"`,
+	} {
+		if !strings.Contains(res.GoSource, want) {
+			t.Errorf("产物缺少 %q\n%s", want, res.GoSource)
+		}
 	}
 }

@@ -66,6 +66,9 @@ type Style struct {
 	BorderRadius      StyleValue `gx:"border-radius"`
 	Border            StyleValue `gx:"border"`
 	BorderWidth       StyleValue `gx:"border-width"`
+	// 统一边框颜色：作为四条边的默认色，被各边 border-*-color 覆盖。
+	// RN 经典写法 borderBottomWidth + borderColor 依赖此字段（三端后端均已支持）。
+	BorderColor StyleValue `gx:"border-color"`
 	// 四角独立圆角（CSS/RN borderTopLeftRadius 等；kebab 走 camelToKebab）。
 	// 缺省为空时沿用 BorderRadius 统一圆角；设置后由后端逐角绘制。
 	BorderTopLeftRadius     StyleValue `gx:"border-top-left-radius"`
