@@ -8,8 +8,9 @@ import (
 // collections 转换：把集合链式调用与切片类型提升为 gx 运行时。
 //
 // 1) 方法名还原：xs.map(f) -> xs.Map(f)（Go 1.27 泛型方法，换型链式）。
+//    覆盖 chainMethods 里登记的全部 JS Array 纯函数/查询方法。
 // 2) 全局切片提升：所有切片类型 []T -> list.List[T]，使原生 []T 直接获得
-//    Map/Filter/Reduce 方法。List[T] 与 []T 底层相同，可双向赋值。
+//    Map/Filter/Find/Some/Join/... 方法。List[T] 与 []T 底层相同，可双向赋值。
 //
 // 提升只匹配「空方括号 [] 紧跟类型表达式」——这是切片类型独有的形态，
 // 天然不误伤：数组 [3]T（方括号非空）、索引 a[i]、切片表达式 a[1:2]、
@@ -17,9 +18,34 @@ import (
 //
 // import 路径由 module 决定：<module>/runtime/list。
 
+// chainMethods 是「GX 里写的 JS 风格小写方法名」→「list.List 上的 Go 方法名」。
+// 覆盖 JS Array 的纯函数/查询方法（map/filter/reduce 及 forEach/find/some/...），
+// 全部返回新值、不改原数组；返回值与语义见 runtime/list/list.go。
 var chainMethods = map[string]string{
 	"map": "Map", "filter": "Filter", "reduce": "Reduce",
+	"forEach": "Each",
+	"find":    "Find", "findLast": "FindLast",
+	"findIndex": "FindIndex", "findLastIndex": "FindLastIndex",
+	"some": "Some", "every": "Every",
+	"includes": "Includes", "indexOf": "IndexOf", "lastIndexOf": "LastIndexOf",
+	"reduceRight": "ReduceRight", "flatMap": "FlatMap",
+	"join": "Join", "concat": "Concat", "slice": "Slice", "at": "At",
+	"toSorted": "ToSorted", "toReversed": "ToReversed", "with": "With",
+	"len": "Len",
 }
+
+// upperChainMethodSet 由 chainMethods 派生，供 wrapChainReceivers 判断「大写后的方法名
+// 是否链式方法」。原来这里是一份手写硬编码 map，新增方法时极易与 chainMethods 漏同步
+// （典型症状：方法名被大写化了但接收者没套 list.Of，裸 []T 上调不到该方法）；
+// 现在从同一份 chainMethods 生成，杜绝两处漂移。另含 MapFilter（编译器融合产物）。
+var upperChainMethodSet = func() map[string]bool {
+	m := make(map[string]bool, len(chainMethods)+1)
+	for _, upper := range chainMethods {
+		m[upper] = true
+	}
+	m["MapFilter"] = true // fuseMapFilter 融合出的内部方法，非 GX 源写法
+	return m
+}()
 
 // DefaultModule 是 gox 运行时的 module 路径。跨文件项目模式下项目 module 与
 // 运行时 module 必须解耦：runtime 包（runtime/scene、runtime/signal、runtime/list）
@@ -60,10 +86,11 @@ func hasNoCollectionsPragma(src string) bool {
 	return strings.Contains(src, nocollectionsPragma)
 }
 
-// hasChainMethodCalls 检测 token 流里是否存在「小写链式方法调用」xs.map(f)
-// / xs.filter(f) / xs.reduce(f)。只有真正用到链式方法时才需要把 []T 提升为
-// list.List[T]——否则提升只会污染函数签名/类型断言、凭空引入 runtime/list 依赖。
-// 注释与字符串里的 ".map" 不是 Ident/Operator 组合，天然不会误判。
+// hasChainMethodCalls 检测 token 流里是否存在「小写链式方法调用」——任意
+// chainMethods 里的方法（xs.map(f) / xs.find(f) / xs.some(f) / xs.join() ...）。
+// 只有真正用到链式方法时才需要把 []T 提升为 list.List[T]——否则提升只会污染
+// 函数签名/类型断言、凭空引入 runtime/list 依赖。注释与字符串里的 ".map"
+// 不是 Ident/Operator 组合，天然不会误判。
 func hasChainMethodCalls(toks []Token) bool {
 	for i := 0; i < len(toks); i++ {
 		if toks[i].Kind != Operator || toks[i].Text != "." {
@@ -214,7 +241,8 @@ func collectListVars(toks []Token) map[string]bool {
 }
 
 // wrapChainReceivers 给「标识符接收者」的链式方法调用插入 list.Of(...) 包装，
-// 使标准库/外部函数返回的原生 []T 也能使用 Map/Filter/Reduce/Each。
+// 使标准库/外部函数返回的原生 []T 也能使用全部 chainMethods（Map/Filter/Reduce/
+// Find/Some/Join/... 等，见 upperChainMethodSet）。
 //
 // 转译：xs.map(f)            → list.Of(xs).Map(f)
 //
@@ -222,7 +250,7 @@ func collectListVars(toks []Token) map[string]bool {
 // xs.map(f).filter(g) 的 filter 接收者是上一环结果（已是 List），无需包装。
 // 复杂接收者（如 strings.Fields(x).map(f)）暂不处理——保持原样，不劣化。
 func wrapChainReceivers(in []Token, listVars map[string]bool) []Token {
-	chainSet := map[string]bool{"Map": true, "Filter": true, "Reduce": true, "Each": true, "MapFilter": true}
+	chainSet := upperChainMethodSet // 从 chainMethods 派生，新增方法不再漏同步
 	// 先标记需要包装的位置（接收者标识符下标 → 方法调用右括号下标）
 	type wrap struct{ recv, close int }
 	var wraps []wrap
@@ -281,7 +309,8 @@ func wrapChainReceivers(in []Token, listVars map[string]bool) []Token {
 	return out
 }
 
-// upperChainMethods 把 .map/.filter/.reduce 方法名首字母大写。
+// upperChainMethods 把 chainMethods 里登记的 JS 风格方法名还原为 Go 方法名
+// （.map → .Map、.findIndex → .FindIndex、.reduceRight → .ReduceRight ...）。
 func upperChainMethods(in []Token) []Token {
 	out := append([]Token{}, in...)
 	for i := 0; i < len(out); i++ {
