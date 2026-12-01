@@ -29,6 +29,8 @@ func main() {
 	switch cmd {
 	case "build":
 		err = cmdBuild(args)
+	case "dist":
+		err = cmdDist(args)
 	case "init":
 		err = cmdInit(args)
 	case "run":
@@ -70,6 +72,14 @@ func usage() {
 	fmt.Println(`gox — GX（编译到 Go）命令行工具
 
 用法:
+  gox dist <root> -out <dir> [-module path] [-prefer gx|go] [-check] [-replace old=new]
+       把整个 GX 项目转译并与手写 .go 依赖、go.mod 一起镜像到 -out 目录；
+       源码树保持纯净（只有 .gx 和你维护的手写 .go），产物不混在源码旁。
+       -out   输出目录（必需，不能等于源码根或其祖先；已存在则清空重建）
+       -check 转译后在 -out 里跑真实 go build 校验（GOWORK=off）
+       -prefer 本地 .gx 与 Go 包同名时的来源裁决：gx（默认）/ go
+       说明：module path 与相对结构不变，import 无需重写；go.mod 里相对 replace
+       目标会改写为相对 -out 的路径，保证 -out 可独立构建。手写 _test.go 不镜像。
   gox init [dir] [-module path] [-runtime version] [-replace dir] [-force]
        初始化项目骨架（go.mod + main.gx），go.mod 自动声明自有运行时依赖
   gox run <file.gx> [args...] [-root dir] [-module path] [-prefer gx|go]

@@ -1,0 +1,189 @@
+package main
+
+// gox dist 回归测试：源码+产物整体外迁，保持手写 .go 与产物的同包互引。
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// buildDistFixture 搭一个最小 GX 项目：
+//
+//	root/go.mod              module example.com/distproj + 相对 replace
+//	root/ui/view.gx          GX 源码，定义 editorState
+//	root/ui/compat.go        手写 Go，反向引用 editorState（同包互引）
+//	root/ui/view_test.go     测试文件（不应被镜像）
+func buildDistFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "ui"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "go.mod"), `module example.com/distproj
+
+go 1.27
+
+require github.com/robertpanvip/gox-core v0.0.0
+
+replace github.com/robertpanvip/gox-core => ../gox-core
+`)
+	writeFile(t, filepath.Join(root, "ui", "view.gx"), `package ui
+
+import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+
+var editorState = 1
+
+pub func View() *gxscene.Instance { return <div>{editorState}</div> }
+`)
+	writeFile(t, filepath.Join(root, "ui", "compat.go"), `package ui
+
+func EditorStateValue() int { return editorState }
+`)
+	writeFile(t, filepath.Join(root, "ui", "view_test.go"), `package ui
+
+import "testing"
+
+func TestView(t *testing.T) {}
+`)
+	return root
+}
+
+// TestDistMigratesSourceAndArtifacts 验证：产物外迁到 out，手写依赖一起镜像，
+// 源码树不留产物，_test.go 不镜像，go.mod 相对 replace 改写为相对 out 的路径。
+func TestDistMigratesSourceAndArtifacts(t *testing.T) {
+	root := buildDistFixture(t)
+	out := filepath.Join(t.TempDir(), "dist")
+	var stdout, stderr bytes.Buffer
+	if err := runDist(&distFlags{root: root, out: out, module: "github.com/robertpanvip/gox-core", prefer: "gx"}, &stdout, &stderr); err != nil {
+		t.Fatalf("runDist: %v\nstderr: %s", err, stderr.String())
+	}
+
+	// 1) 产物在 out 里，不在源码树里。
+	if !fileExists(filepath.Join(out, "ui", "view.go")) {
+		t.Errorf("out 缺少编译产物 ui/view.go\nstdout: %s", stdout.String())
+	}
+	if fileExists(filepath.Join(root, "ui", "view.go")) {
+		t.Error("源码树出现了转译产物 ui/view.go（产物应外迁）")
+	}
+	// 2) 手写 .go 依赖被镜像到 out 同目录。
+	compat, err := os.ReadFile(filepath.Join(out, "ui", "compat.go"))
+	if err != nil {
+		t.Fatalf("out 缺少手写依赖 ui/compat.go: %v", err)
+	}
+	if !strings.Contains(string(compat), "return editorState") {
+		t.Errorf("镜像的手写依赖内容不对: %s", compat)
+	}
+	// 3) _test.go 不镜像。
+	if fileExists(filepath.Join(out, "ui", "view_test.go")) {
+		t.Error("_test.go 不应被镜像到 out")
+	}
+	// 4) go.mod 被复制，相对 replace 改为相对 out 的路径。
+	mod, err := os.ReadFile(filepath.Join(out, "go.mod"))
+	if err != nil {
+		t.Fatalf("out 缺少 go.mod: %v", err)
+	}
+	if !strings.Contains(string(mod), "module example.com/distproj") {
+		t.Errorf("go.mod module 行丢失: %s", mod)
+	}
+	if strings.Contains(string(mod), "=> ../gox-core") {
+		t.Errorf("go.mod 相对 replace 未改写: %s", mod)
+	}
+	if !strings.Contains(string(mod), "gox-core") {
+		t.Errorf("go.mod replace 目标丢失: %s", mod)
+	}
+}
+
+// TestDistRejectsDangerousOut 验证 out 不能等于源码根或是其祖先。
+func TestDistRejectsDangerousOut(t *testing.T) {
+	root := buildDistFixture(t)
+	for _, out := range []string{root, filepath.Dir(root)} {
+		var stdout, stderr bytes.Buffer
+		err := runDist(&distFlags{root: root, out: out, module: "github.com/robertpanvip/gox-core", prefer: "gx"}, &stdout, &stderr)
+		if err == nil {
+			t.Errorf("out=%s 应被拒绝，但成功了", out)
+		}
+	}
+	// 确认危险 out 校验没删掉源码。
+	if !fileExists(filepath.Join(root, "ui", "view.gx")) {
+		t.Error("危险 out 校验意外删除了源码")
+	}
+}
+
+// TestDistRebuildsOut 验证 out 已存在时先清空重建，不残留上次的文件。
+func TestDistRebuildsOut(t *testing.T) {
+	root := buildDistFixture(t)
+	out := filepath.Join(t.TempDir(), "dist")
+	if err := os.MkdirAll(out, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(out, "stale.go"), "package stale\n")
+	var stdout, stderr bytes.Buffer
+	if err := runDist(&distFlags{root: root, out: out, module: "github.com/robertpanvip/gox-core", prefer: "gx"}, &stdout, &stderr); err != nil {
+		t.Fatalf("runDist: %v\nstderr: %s", err, stderr.String())
+	}
+	if fileExists(filepath.Join(out, "stale.go")) {
+		t.Error("out 重建后仍残留旧文件 stale.go")
+	}
+	if !fileExists(filepath.Join(out, "ui", "view.go")) {
+		t.Error("out 重建后缺少新产物")
+	}
+}
+
+// TestRewriteGoModForDist 直接验证 replace 改写（单行相对路径 + 块内 + 注释保留）。
+func TestRewriteGoModForDist(t *testing.T) {
+	src := t.TempDir()
+	out := filepath.Join(src, "dist")
+	modPath := filepath.Join(src, "go.mod")
+	writeFile(t, modPath, `module example.com/x
+
+go 1.27
+
+require (
+	a.com/b v1.0.0
+)
+
+replace a.com/b => ../b // 本地依赖
+
+replace (
+	c.com/d => ../d
+	e.com/f v1.2.3 => github.com/e/f v1.2.3
+)
+`)
+	got, err := rewriteGoModForDist(modPath, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(got)
+	// ../b 相对 src → 相对 out(src/dist) 应是 ../../b。
+	if !strings.Contains(s, "=> ../../b") {
+		t.Errorf("单行相对 replace 未改写为 ../../b:\n%s", s)
+	}
+	if !strings.Contains(s, "// 本地依赖") {
+		t.Errorf("行尾注释丢失:\n%s", s)
+	}
+	if !strings.Contains(s, "=> ../../d") {
+		t.Errorf("块内相对 replace 未改写:\n%s", s)
+	}
+	// 绝对/module 目标不应被改写成相对路径。
+	if !strings.Contains(s, "e.com/f v1.2.3 => github.com/e/f v1.2.3") {
+		t.Errorf("module 形式 replace 被误改:\n%s", s)
+	}
+	// require 块原样保留。
+	if !strings.Contains(s, "a.com/b v1.0.0") {
+		t.Errorf("require 行丢失:\n%s", s)
+	}
+}
+
+// TestDistCheckFlag 验证 -check 注入到 flags 解析。
+func TestDistCheckFlag(t *testing.T) {
+	f, err := parseDistFlags([]string{"-out", "dist", "-check", "-prefer", "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.check || f.out != "dist" || f.prefer != "go" {
+		t.Errorf("flags 解析错误: %+v", f)
+	}
+}
