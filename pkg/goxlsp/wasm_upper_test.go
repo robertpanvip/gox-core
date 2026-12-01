@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
 )
 
 // 复现 playground wasm 上层列坐标错配：
@@ -77,6 +79,36 @@ func TestFacadeRuneColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = diags // 诊断来自类型层，未生成 embed 数据时为空；此处只验证门面不 panic。
+}
+
+// 输出侧：类型诊断的 Range.Character 由 sourcemap 以字节列回投，门面须换回 rune 列。
+// 类型错误出现在中文之后时，列号不能被 UTF-8 多字节夸大。
+func TestFacadeDiagnosticsRuneColumn(t *testing.T) {
+	if embedstd.Lookup() == nil {
+		t.Skip("embedstd 未生成，类型层缺席")
+	}
+	// 类型错误（41+nil）与中文在同一行。rune 列：4 在列 17；字节列：4 在列 26。
+	// 门面必须回投 rune 列 17，否则编辑器光标会落到中文字符串中间。
+	src := "package main\n\nfunc f() {\n\tprintln(\"中文测试\", 41+nil)\n}\n"
+	s := New()
+	s.SetSource(src)
+	var diags []Diagnostic
+	if err := json.Unmarshal([]byte(s.DiagnosticsJSON()), &diags); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range diags {
+		if d.Code == nil || *d.Code != "type" || d.Range.Start.Line != 3 {
+			continue
+		}
+		found = true
+		if d.Range.Start.Character != 17 {
+			t.Errorf("诊断列应为 rune 列 17（字节列 26），got %d", d.Range.Start.Character)
+		}
+	}
+	if !found {
+		t.Error("未找到 line=3 的 type 诊断")
+	}
 }
 
 // 输出侧：符号表文档符号的 Range 用字节列记录，门面须换回 rune 列。
