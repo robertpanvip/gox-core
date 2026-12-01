@@ -241,3 +241,25 @@ func TestStyleBorderEdgesAndCornersProps(t *testing.T) {
 		}
 	}
 }
+
+// TestStyleFlexWeightDecorationProps 验证 flex/flex-basis/font-weight/text-decoration(-line)
+// 经 JSON 解析 → Props() 往返不丢失。
+func TestStyleFlexWeightDecorationProps(t *testing.T) {
+	// JSON/受限 sheet 路径用 gx tag 原名 weight（font-weight 别名仅 GX 驼峰编译路径支持，
+	// Web 端 cssName 已做 weight→font-weight 转换）。
+	const src = `{"flex":"1","flex-basis":"100","weight":"700",` +
+		`"text-decoration":"line-through","text-decoration-line":"underline"}`
+	st, err := ParseStyle(src)
+	if err != nil {
+		t.Fatalf("ParseStyle 失败: %v", err)
+	}
+	p := st.Props()
+	for k, want := range map[string]string{
+		"flex": "1", "flex-basis": "100", "weight": "700",
+		"text-decoration": "line-through", "text-decoration-line": "underline",
+	} {
+		if got := p[k]; got != want {
+			t.Errorf("Props[%q]=%q, want %q", k, got, want)
+		}
+	}
+}

@@ -231,3 +231,21 @@ func TestStyleObjPaddingMarginBackgroundKeys(t *testing.T) {
 		}
 	}
 }
+
+// TestStyleObjFlexWeightDecorationKeys 守护三组「后端支持但 GX 侧曾缺」的字段映射：
+// flex/flex-basis 布局简写、font-weight（weight 别名）、text-decoration(-line) 删除线。
+func TestStyleObjFlexWeightDecorationKeys(t *testing.T) {
+	res := compileStyleJSX(t, `style={{
+		flex: 1, flexBasis: 100, fontWeight: 700,
+		textDecoration: "line-through", textDecorationLine: "underline",
+	}}`)
+	assertNoDiag(t, res)
+	for _, want := range []string{
+		`Flex:"1"`, `FlexBasis:"100"`, `Weight:"700"`,
+		`TextDecoration:"line-through"`, `TextDecorationLine:"underline"`,
+	} {
+		if !strings.Contains(res.GoSource, want) {
+			t.Errorf("产物缺少 %q\n%s", want, res.GoSource)
+		}
+	}
+}

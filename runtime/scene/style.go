@@ -91,32 +91,39 @@ type Style struct {
 	JustifyContent    StyleValue `gx:"justify-content"`
 	AlignItems        StyleValue `gx:"align-items"`
 	AlignContent      StyleValue `gx:"align-content"`
-	Gap               StyleValue `gx:"gap"`
-	RowGap            StyleValue `gx:"row-gap"`
-	ColumnGap         StyleValue `gx:"column-gap"`
-	Position          StyleValue `gx:"position"`
-	Top               StyleValue `gx:"top"`
-	Right             StyleValue `gx:"right"`
-	Bottom            StyleValue `gx:"bottom"`
-	Left              StyleValue `gx:"left"`
-	Overflow          StyleValue `gx:"overflow"`
-	ScrollTop         StyleValue `gx:"scroll-top"`
-	ScrollLeft        StyleValue `gx:"scroll-left"`
-	Transform         StyleValue `gx:"transform"`
-	Transition        StyleValue `gx:"transition"`
-	BoxShadow         StyleValue `gx:"box-shadow"`
-	WhiteSpace        StyleValue `gx:"white-space"`
-	FlexGrow          StyleValue `gx:"flex-grow"`
-	FlexShrink        StyleValue `gx:"flex-shrink"`
-	MinWidth          StyleValue `gx:"min-width"`
-	MaxWidth          StyleValue `gx:"max-width"`
-	MinHeight         StyleValue `gx:"min-height"`
-	MaxHeight         StyleValue `gx:"max-height"`
-	Margin            StyleValue `gx:"margin"`
-	MarginTop         StyleValue `gx:"margin-top"`
-	MarginBottom      StyleValue `gx:"margin-bottom"`
-	MarginLeft        StyleValue `gx:"margin-left"`
-	MarginRight       StyleValue `gx:"margin-right"`
+	// flex 简写（flex:1 == grow:1 shrink:1 basis:0）与 flex-basis 长度，三端后端均已支持。
+	Flex       StyleValue `gx:"flex"`
+	FlexBasis  StyleValue `gx:"flex-basis"`
+	Gap        StyleValue `gx:"gap"`
+	RowGap     StyleValue `gx:"row-gap"`
+	ColumnGap  StyleValue `gx:"column-gap"`
+	Position   StyleValue `gx:"position"`
+	Top        StyleValue `gx:"top"`
+	Right      StyleValue `gx:"right"`
+	Bottom     StyleValue `gx:"bottom"`
+	Left       StyleValue `gx:"left"`
+	Overflow   StyleValue `gx:"overflow"`
+	ScrollTop  StyleValue `gx:"scroll-top"`
+	ScrollLeft StyleValue `gx:"scroll-left"`
+	Transform  StyleValue `gx:"transform"`
+	Transition StyleValue `gx:"transition"`
+	BoxShadow  StyleValue `gx:"box-shadow"`
+	WhiteSpace StyleValue `gx:"white-space"`
+	// 文本修饰线（line-through/underline/none）。Web 原生 CSS；Skia/Rust 自画横线。
+	// text-decoration 为简写，text-decoration-line 为 RN 长手，别名同为删除线值域。
+	TextDecoration     StyleValue `gx:"text-decoration"`
+	TextDecorationLine StyleValue `gx:"text-decoration-line"`
+	FlexGrow           StyleValue `gx:"flex-grow"`
+	FlexShrink         StyleValue `gx:"flex-shrink"`
+	MinWidth           StyleValue `gx:"min-width"`
+	MaxWidth           StyleValue `gx:"max-width"`
+	MinHeight          StyleValue `gx:"min-height"`
+	MaxHeight          StyleValue `gx:"max-height"`
+	Margin             StyleValue `gx:"margin"`
+	MarginTop          StyleValue `gx:"margin-top"`
+	MarginBottom       StyleValue `gx:"margin-bottom"`
+	MarginLeft         StyleValue `gx:"margin-left"`
+	MarginRight        StyleValue `gx:"margin-right"`
 	// RN 水平/垂直外边距简写（marginHorizontal/marginVertical → kebab）。
 	// CSS 无此属性，各后端需展开成逐边 margin 参与布局。
 	MarginHorizontal StyleValue `gx:"margin-horizontal"`

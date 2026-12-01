@@ -51,7 +51,9 @@ var stylePropFields = map[string]string{
 	"background-position": "BackgroundPosition", "background-repeat": "BackgroundRepeat",
 	"width": "Width", "height": "Height", "font-size": "FontSize",
 	"font-family": "FontFamily", "weight": "Weight",
-	"padding": "Padding",
+	// font-weight 是 weight 的 CSS 别名（gx tag 仍为 weight，后端按同一字段消费）。
+	"font-weight": "Weight",
+	"padding":     "Padding",
 	// 逐边 padding 与 RN 横/纵简写（Style 字段与三端后端均已支持，仅缺编译器映射；
 	// 缺映射会触发 style-unknown-prop 诊断并让整块 style 退化为匿名 struct 静默失效）。
 	"padding-left": "PaddingLeft", "padding-right": "PaddingRight",
@@ -71,11 +73,14 @@ var stylePropFields = map[string]string{
 	"border-bottom-color": "BorderBottomColor", "border-left-color": "BorderLeftColor",
 	"flex-direction": "FlexDirection", "flex-wrap": "FlexWrap",
 	"justify-content": "JustifyContent", "align-items": "AlignItems",
-	"align-content": "AlignContent", "gap": "Gap", "row-gap": "RowGap",
+	"align-content": "AlignContent",
+	"flex":          "Flex", "flex-basis": "FlexBasis",
+	"gap": "Gap", "row-gap": "RowGap",
 	"column-gap": "ColumnGap", "position": "Position", "top": "Top",
 	"right": "Right", "bottom": "Bottom", "left": "Left", "overflow": "Overflow",
 	"scroll-top": "ScrollTop", "scroll-left": "ScrollLeft", "transform": "Transform",
 	"transition": "Transition", "box-shadow": "BoxShadow", "white-space": "WhiteSpace",
+	"text-decoration": "TextDecoration", "text-decoration-line": "TextDecorationLine",
 	"flex-grow": "FlexGrow", "flex-shrink": "FlexShrink",
 	"min-width": "MinWidth", "max-width": "MaxWidth",
 	"min-height": "MinHeight", "max-height": "MaxHeight",
