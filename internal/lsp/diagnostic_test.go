@@ -64,7 +64,7 @@ func main() { println("ok") }
 }
 
 func TestCompileErrorDiagnostic(t *testing.T) {
-	// 转译失败也应产出一条 0:0 诊断供 LSP 展示。
+	// 转译失败也应产出一条诊断供 LSP 展示（带「行:列」前缀时定位到出错行）。
 	// 守卫位于条件首位的 && 复合条件现已支持收窄（不再报错）；
 	// 改用守卫不在条件首位的形态触发 Compile 错误（comma-ok 无法前置，保持报错）。
 	src := `package main
@@ -78,5 +78,23 @@ func f() {
 	diags, res, _ := compileAndCheck(src, checker)
 	if len(diags) == 0 || res != nil {
 		t.Fatalf("编译失败应产出诊断且无产物: diags=%+v res=%v", diags, res)
+	}
+}
+
+func TestCompileErrorDiagnosticUsesPosition(t *testing.T) {
+	// 编译期错误（? 误用）自带「行:列:」前缀，诊断应定位到出错的 .gx 行，
+	// 而不是统一落在 0:0。这里 x? 在第 2 行第 27 列（1 基）→ LSP (1, 26)。
+	src := `package main
+func h() error { x := 1; x?; return nil }
+`
+	checker := buildcheck.New(8)
+	diags, _, _ := compileAndCheck(src, checker)
+	if len(diags) == 0 {
+		t.Fatal("? 误用应产出诊断")
+	}
+	d := diags[0]
+	if d.Range.Start.Line != 1 || d.Range.Start.Character != 26 {
+		t.Fatalf("诊断应定位到 (1,26)，实际 ( %d,%d): %s",
+			d.Range.Start.Line, d.Range.Start.Character, d.Message)
 	}
 }
