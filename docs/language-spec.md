@@ -22,6 +22,28 @@ func helper() {}      // func helper() {}
 func main() { greet() } // func main() { Greet() }
 ```
 
+### interface 方法
+
+interface 方法可用 `pub` 单独导出，未加 `pub` 的方法保持小写（仅包内可见）：
+
+```gx
+type reader interface {
+    pub open() string   // -> Open() string（导出）
+    close()             // -> close()（包内私有）
+}
+```
+
+Go 接口是结构化匹配（方法名必须完全一致），所以**实现方法也要加 `pub` 或写成大写**，否则不满足接口：
+
+```gx
+type file struct{}
+pub func (f file) open() string { return "x" }  // -> Open()，满足 reader
+func (f file) close() {}                         // -> close()，满足 reader
+var _ reader = file{}
+```
+
+`pub type` 只大写类型名，**不会**连带把方法一起导出——方法要导出就逐个加 `pub`。`ScanExports` 会把 `pub` 接口方法收进导出表（原名→导出名），跨 GX 模块实现/调用时按表精确还原，不靠 `upperFirst` 猜测。
+
 ## 2. enum 枚举
 
 展开为具名类型 + const 组 + `String()` + `Parse<T>()`。
