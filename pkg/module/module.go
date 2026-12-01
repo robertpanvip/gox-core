@@ -64,6 +64,18 @@ type CompiledFile struct {
 // LoadProject 从根目录扫描所有 .gx，按 package 分组建立项目视图。
 // modulePath 是 Go module 路径前缀，用于把目录推导为逻辑 importPath。
 func LoadProject(root, modulePath string, prefer Prefer) (*Project, error) {
+	return loadProject(root, modulePath, prefer, false)
+}
+
+// LoadProjectLenient 与 LoadProject 一致，但跳过无 package 声明的 .gx 文件。
+// 真实项目（如 IDE/Playground）常带 samples/ 等目录，里面是供展示的 GX 片段，
+// 没有 package 声明、不参与编译。严格版把这些当作错误，宽松版用于 dist 等
+// 需要"编译真实项目"的场景，避免示例素材阻断整个项目转译。
+func LoadProjectLenient(root, modulePath string, prefer Prefer) (*Project, error) {
+	return loadProject(root, modulePath, prefer, true)
+}
+
+func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -107,6 +119,10 @@ func LoadProject(root, modulePath string, prefer Prefer) (*Project, error) {
 		}
 		pkgName := compiler.ScanPackageName(string(src))
 		if pkgName == "" {
+			if lenient {
+				// 无 package 声明的 GX 片段（示例素材/文档片段），跳过不参与编译。
+				return nil
+			}
 			return fmt.Errorf("%s: 无法识别 package 声明", path)
 		}
 		dir := filepath.Dir(path)

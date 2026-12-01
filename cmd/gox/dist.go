@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/module"
 )
 
@@ -121,7 +122,9 @@ func runDist(f *distFlags, stdout, stderr io.Writer) error {
 	if f.prefer == "go" {
 		prefer = module.PreferGo
 	}
-	proj, err := module.LoadProject(rootAbs, projModule, prefer)
+	// 用宽松版：跳过 samples/ 等目录下的无 package 声明 GX 片段（展示素材，
+	// 不参与编译），否则真实项目会被这些素材阻断。
+	proj, err := module.LoadProjectLenient(rootAbs, projModule, prefer)
 	if err != nil {
 		return err
 	}
@@ -250,6 +253,15 @@ func collectGXFiles(root, out string) ([]string, error) {
 			return nil
 		}
 		if strings.HasSuffix(path, ".gx") {
+			// 与 LoadProjectLenient 一致：跳过无 package 声明的 GX 片段，
+			// 避免把展示素材误选为转译入口。
+			src, rerr := os.ReadFile(path)
+			if rerr != nil {
+				return rerr
+			}
+			if compiler.ScanPackageName(string(src)) == "" {
+				return nil
+			}
 			outFiles = append(outFiles, path)
 		}
 		return nil

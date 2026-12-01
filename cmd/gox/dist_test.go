@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/module"
 )
 
 // buildDistFixture 搭一个最小 GX 项目：
@@ -185,5 +187,55 @@ func TestDistCheckFlag(t *testing.T) {
 	}
 	if !f.check || f.out != "dist" || f.prefer != "go" {
 		t.Errorf("flags 解析错误: %+v", f)
+	}
+}
+
+// TestDistSkipsPackageLessSamples 验证：真实项目常带 samples/ 等目录下的 GX
+// 展示片段（无 package 声明）。dist 应跳过它们——既不因 "无法识别 package 声明"
+// 阻断整个项目，也不把它们当入口/产物。源码树里正常 .gx 仍被编译。
+func TestDistSkipsPackageLessSamples(t *testing.T) {
+	root := buildDistFixture(t)
+	// 加一个无 package 声明的示例片段，路径排序上排在 view.gx 之前，
+	// 确保入口选择也避开它。
+	if err := os.MkdirAll(filepath.Join(root, "ui", "samples"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "ui", "samples", "00_demo.gx"), `// 展示片段，无 package 声明
+sig name = "GX"
+func view() *gxscene.Instance { return <div>{name}</div> }
+`)
+
+	out := filepath.Join(t.TempDir(), "dist")
+	var stdout, stderr bytes.Buffer
+	if err := runDist(&distFlags{root: root, out: out, module: "github.com/robertpanvip/gox-core", prefer: "gx"}, &stdout, &stderr); err != nil {
+		t.Fatalf("runDist 被示例素材阻断: %v\nstderr: %s", err, stderr.String())
+	}
+	// 正常源码产物存在。
+	if !fileExists(filepath.Join(out, "ui", "view.go")) {
+		t.Errorf("out 缺少正常产物 ui/view.go：\nstdout: %s", stdout.String())
+	}
+	// 示例素材不应被编译成产物。
+	if fileExists(filepath.Join(out, "ui", "samples", "00_demo.go")) {
+		t.Error("无 package 的示例素材被误编译为产物")
+	}
+}
+
+// TestLoadProjectStrictStillRejectsPackageLess 守护严格版 LoadProject 行为不变：
+// 项目级 build/check/run 仍对无 package 的 .gx 报错，只有 dist 的宽松版跳过。
+func TestLoadProjectStrictStillRejectsPackageLess(t *testing.T) {
+	root := buildDistFixture(t)
+	writeFile(t, filepath.Join(root, "ui", "bad.gx"), `// 无 package
+func view() {}
+`)
+	_, err := module.LoadProject(root, "example.com/distproj", module.PreferGX)
+	if err == nil {
+		t.Fatal("严格版 LoadProject 应对无 package 的 .gx 报错")
+	}
+	if !strings.Contains(err.Error(), "无法识别 package 声明") {
+		t.Errorf("错误信息不符: %v", err)
+	}
+	// 宽松版不报错。
+	if _, err := module.LoadProjectLenient(root, "example.com/distproj", module.PreferGX); err != nil {
+		t.Errorf("宽松版应跳过无 package 的 .gx，却报错: %v", err)
 	}
 }
