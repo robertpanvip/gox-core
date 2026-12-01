@@ -141,8 +141,8 @@ func ParseSignalExprs(toks []Token, b *Bindings) *SignalAST {
 		if p := prevSig(toks, i-1); p >= 0 && toks[p].Text == "." {
 			continue // selector 右侧 obj.name
 		}
-		if n := nextSig(toks, i+1); n >= 0 && toks[n].Text == ":" {
-			continue // 复合字段键 {name: ...}
+		if n := nextSig(toks, i+1); n >= 0 && toks[n].Text == ":" && isSigColonFieldKey(toks, i) {
+			continue // 复合字段键 {name: ...}；map 键/case 值/slice 区间仍按读取补 ()
 		}
 		if isSignalDeclTarget(toks, i) {
 			continue // var/sig/let/:= 声明目标

@@ -2161,7 +2161,10 @@ func rewriteJSXSignalFieldSelectors(toks []Token, b *Bindings, tbl signalFieldTa
 				if k == skipIdx || !isSeg(chain.segs, k) {
 					continue
 				}
-				if n2 := nextSig(toks, k+1); n2 >= 0 && (toks[n2].Text == "(" || toks[n2].Text == ":") {
+				if n2 := nextSig(toks, k+1); n2 >= 0 && toks[n2].Text == "(" {
+					continue
+				}
+				if n2 := nextSig(toks, k+1); n2 >= 0 && toks[n2].Text == ":" && isSigColonFieldKey(toks, k) {
 					continue
 				}
 				out = append(out, tokOp("(", toks[k].Pos), tokOp(")", toks[k].Pos))

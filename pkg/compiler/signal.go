@@ -171,7 +171,8 @@ func checkNoExplicitSigCall(toks []Token, b *Bindings, tbl signalFieldTable) err
 			continue
 		}
 		// 形态排除：复合字段键 / 声明目标 / 声明区。
-		if nk := nextSig(toks, i+1); nk >= 0 && toks[nk].Text == ":" {
+		// 字段键才排除；map 键/case 值/slice 区间的冒号是表达式读取，不排除。
+		if nk := nextSig(toks, i+1); nk >= 0 && toks[nk].Text == ":" && isSigColonFieldKey(toks, i) {
 			continue
 		}
 		if isSignalDeclTarget(toks, i) || inDeclZone(toks, i) {
@@ -572,8 +573,8 @@ func rewriteSignalReadsInTemplateExpr(seg []Token, b *Bindings, at Pos) []Token 
 			if p := prevSig(seg, i-1); p >= 0 && seg[p].Text == "." {
 				skip = true // selector 右侧 obj.name
 			}
-			if n := nextSig(seg, i+1); n >= 0 && seg[n].Text == ":" {
-				skip = true // 复合字段键 {name: ...}
+			if n := nextSig(seg, i+1); n >= 0 && seg[n].Text == ":" && isSigColonFieldKey(seg, i) {
+				skip = true // 复合字段键；map 键/case 值/slice 区间仍补 ()
 			}
 			if isSignalDeclTarget(seg, i) || inDeclZone(seg, i) {
 				skip = true // 声明目标 / 函数参数 / struct 字段
@@ -589,6 +590,93 @@ func rewriteSignalReadsInTemplateExpr(seg []Token, b *Bindings, at Pos) []Token 
 		out = append(out, t)
 	}
 	return out
+}
+
+// isSigColonFieldKey 判断「标识符后跟冒号」时该标识符是字段键还是表达式读取。
+//
+// 背景：复合字段键 `{name: value}` 的键位置标识符不补 ()（它解析到 sig 绑定时
+// 也必须排除，否则生成 `name(): value` 非法代码）。但同样后跟冒号的还有三种
+// 表达式读取，必须补 ()：
+//   - map 字面量的键：`map[int]int{n: 2}`（n 是 sig）；
+//   - switch case 值：`case n:`；
+//   - slice 区间下界：`s[a:b]`。
+//
+// 这三处若漏补，生成代码把 Signal[T] 当 T 用（编译失败），而用户又不能手写
+// n()（checkNoExplicitSigCall 拦截）——必须编译器补。
+//
+// 判据：从 i 向前扫描，找最近的、尚未闭合的 '[' 或 '{'，以及同层的 case 关键字：
+//   - 最近未闭合是 '[' → 方括号内的冒号是 slice 区间 → 表达式读取；
+//   - 最近未闭合是 '{' → 看这个 '{' 之前同层有无 map 关键字：
+//     map[...]...{...} 的键 → 表达式读取；否则是复合字面量字段键 → 排除；
+//   - 同层遇 case 关键字（语句边界内）→ case 标签值 → 表达式读取。
+//
+// 返回 true 表示「是字段键，应排除补 ()」；false 表示表达式读取，应补 ()。
+func isSigColonFieldKey(toks []Token, i int) bool {
+	bracket := 0 // 未闭合的 '[' 计数
+	brace := 0   // 未闭合的 '{' 计数
+	paren := 0   // 未闭合的 '(' 计数（括号内不穿透查找）
+	for j := i - 1; j >= 0; j = prevSig(toks, j-1) {
+		t := toks[j]
+		switch t.Text {
+		case "]":
+			bracket++
+		case "[":
+			if bracket > 0 {
+				bracket--
+			} else {
+				// 最近的未闭合是 '['：当前在方括号内（slice/索引）→ 表达式读取。
+				return false
+			}
+		case "}":
+			brace++
+		case "{":
+			if brace > 0 {
+				brace--
+				continue
+			}
+			// 最近的未闭合是 '{'：判断是否为 map 字面量。
+			if isMapLiteralOpen(toks, j) {
+				return false // map 键 → 表达式读取
+			}
+			return true // 复合字面量字段键 → 排除
+		case ")":
+			paren++
+		case "(":
+			if paren > 0 {
+				paren--
+			} else {
+				// 越过了一个调用/分组括号：当前冒号不在更外层的字段键上下文。
+				// 继续向前（函数调用实参里的 map/case 仍可能被识别）。
+				continue
+			}
+		case "case":
+			if bracket == 0 && brace == 0 && paren == 0 {
+				return false // case 标签值 → 表达式读取
+			}
+		case ";":
+			return true // 语句边界，按字段键保守处理
+		}
+	}
+	return true
+}
+
+// isMapLiteralOpen 判断 toks[open] 的 '{' 是否属于 map[K]V{...} 字面量。
+// 从 '{' 向前扫描（不越过语句/字段边界）：只要遇到 map 关键字且其后继是 '['，
+// 即判定为 map 字面量。这样无需关心值类型的具体形态（int / []T / *Foo / pkg.T /
+// 嵌套 map 等），它们都只是 map[...]V 与 '{' 之间的类型 token。
+func isMapLiteralOpen(toks []Token, open int) bool {
+	for j := open - 1; j >= 0; j = prevSig(toks, j-1) {
+		t := toks[j]
+		if t.Kind == Newline || t.Text == ";" || t.Text == "{" || t.Text == "}" || t.Text == "," {
+			return false // 越过语句/字段边界，不是同一个 map 类型
+		}
+		if t.is("map") {
+			if k := nextSig(toks, j+1); k >= 0 && toks[k].Text == "[" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isAssignOp 判断是否为简单赋值运算符。
@@ -747,7 +835,7 @@ func rewriteJSXInterpSignals(toks []Token, sigs map[string]bool, errSink *error,
 			out = append(out, t)
 			continue
 		}
-		if n := nextSig(toks, i+1); n >= 0 && toks[n].Text == ":" {
+		if n := nextSig(toks, i+1); n >= 0 && toks[n].Text == ":" && isSigColonFieldKey(toks, i) {
 			out = append(out, t)
 			continue
 		}

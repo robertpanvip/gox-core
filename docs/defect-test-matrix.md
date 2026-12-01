@@ -71,11 +71,19 @@
 | D6 | struct 字段联合类型漏擦除：`pub val int \| string` 因字段解析的 pub 前缀偏移产出非法 Go `Val int \| string` | `fieldRoots` 剥 pub 关键字后再走两标识符启发式 | `TestUnionEraseStructFieldWithPub` | 产物：`Val any` |
 | D7 | 底层 API 别名绕过：检查器只认字面 `Signal` 包名且 BkImport 命中即放行——任意别名（显式 Signal / 无别名 signal / 自定义 sr）导入 signal runtime 后 `Signal.New/Effect/Batch` 全部绕过 | 方案 B：`Binding` 增加 `ImportPath`（scanImport 回填），`checkNoRawSignalAPI` 按 import 身份判定包名引用，别名路径全堵死；类型位置 / 小写语法糖 / 同名变量遮蔽照常放行 | `TestNoRawSignalAPIImportAliasBlocked` / `TestNoRawSignalAPIImportAliasLegalUses` | 错误：`不允许直接调用底层 API sr.Effect` |
 
+## E 组：sig 裸读透明性（后跟冒号的冒号歧义）
+
+| 条目 | 问题 | 处理 | 回归测试 |
+|---|---|---|---|
+| E1 | 复合字段键排除规则「标识符后跟 `:` 就跳过补 `()`」误伤三种表达式读取：`map[int]int{n: 2}` 的键、`case n:` 的标签值、`s[a:b]` 的 slice 下界——生成代码把 `Signal[T]` 当 `T` 用（编译失败），而用户又不能手写 `n()`（`checkNoExplicitSigCall` 拦截），彻底卡死 | 新增 `isSigColonFieldKey`：向前扫描括号栈，仅普通复合字面量字段键才排除；map 键（`isMapLiteralOpen` 认 `map[`）/ case 值 / 方括号内区间一律补 `()`。覆盖主 AST、`checkNoExplicitSigCall`、模板/JSX 插值、sig 字段链五处排除点 | `TestSigColonContextReadWrite`（8 场景，含字段键与 sig 同名不误补；缺陷注入回退即变红） |
+
 ## 运行
 
 ```bash
 # 诊断 + 产物矩阵总闸门
 go test ./pkg/compiler -run TestDefectMatrix
+# sig 裸读透明性
+go test ./pkg/compiler -run TestSigColonContextReadWrite
 # 全部交互回归
 go test ./pkg/compiler ./runtime/signal ./runtime/scene ./runtime/app
 ```
