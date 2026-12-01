@@ -37,7 +37,9 @@ downgradeSignalFields  struct 内 `sig name T` → `name Signal.Signal[T]`（在
 Bind（含 scanPubMarks：原始 token 流上扫 pub，建统一导出表 exportNames，
       回填 Binding.IsPub/PubName；enum 类型名/拼接成员/Parse 函数一并登记）
   ▼
-transformSignals / Analyze / ...对象字面量、模板等 desugar
+transformSignals / Analyze / transformQuestion（`f()?` → comma-ok 取错 + 提前 return 当前函数零值+err；
+                   依赖 Analysis 定当前函数签名、Bindings 判被调函数是二元元组/单 error/void；
+                   紧随 Analyze、token 下标未漂移时执行）/ ...对象字面量、模板等 desugar
   ▼
 buildSignalFieldValue  构造位置 sig 字段值六档（档位表单源见 signalfields.go 顶部注释）：
   透传 getter / 字面量 Signal.New / 复合构造 Signal.New / 派生 Computed / LockedGetter（跟随+加锁） / 其它
