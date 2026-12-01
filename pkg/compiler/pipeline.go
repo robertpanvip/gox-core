@@ -191,7 +191,7 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 		return nil, err
 	}
 	toks = transformEnum(toks, names)
-	toks = transformPub(toks, names)
+	toks = transformPubWithBindings(toks, names, bindings)
 	// 收集强类型组件契约（func Card(props CardProps)）供 JSX 转换分流。
 	// 命中契约的组件生成裸对象字面量 Card({...})，随后第二次 objectlit
 	// 会从签名补全 Card(CardProps{...}) 并校验字段。
@@ -336,7 +336,7 @@ func CompileStage(src, stage string) (string, error) {
 		toks = runUnion(toks)
 		toks = transformTypeGuard(toks, analysis)
 		toks = transformEnum(toks, names)
-		toks = transformPub(toks, names)
+		toks = transformPubWithBindings(toks, names, bindings)
 		structs := collectStructTypes(toks)
 		comps := collectCompContracts(toks, structs)
 		ctx := &jsxSceneCtx{sigs: sigs, comps: comps, sigTypes: sigTypes, bindings: bindings}

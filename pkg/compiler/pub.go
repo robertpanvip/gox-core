@@ -10,6 +10,10 @@ type stream struct {
 	// pubNames 记录「小写原名 → 大写导出名」，供小写形式的引用处还原。
 	// 全大写书写的引用原样保留，不进此表。
 	pubNames map[string]string
+	// b 是绑定表（可选）。上大小写的声明若能在 b 中按 DeclPos 命中，
+	// 回填 Binding.IsPub/PubName，供 restoreRefs 走单一权威查询。
+	// 无绑定表的调用点（ScanExports / 单 stage dump）为 nil，回填静默跳过。
+	b *Bindings
 }
 
 // ns 返回 i 之后第一个非空白/注释 token 的下标。
@@ -40,6 +44,21 @@ func (s *stream) upper(i int) {
 		up := upperFirst(orig)
 		s.toks[i].Text = up
 		s.recordName(orig, up)
+		// 回填绑定的导出镜像（单一权威数据来源）。Pos.Offset 是跨 transform
+		// 稳定的身份锚点，声明 token 的大写不移动其位置，故 DeclAt 通常可命中。
+		// 例外：pub sig 在 rewriteSignals 阶段被展开时，声明标识符的 Pos 被
+		// 重置到 sig 关键字位置，DeclAt 落空——此时用包级前向解析兜底找到
+		// BkSignal 绑定（ResolveAt 在 SkGlobal 对未可见声明有前向兜底）。
+		if s.b != nil {
+			bd := s.b.DeclAt(s.toks[i].Pos)
+			if bd == nil {
+				bd = s.b.ResolveAt(orig, s.toks[i].Pos)
+			}
+			if bd != nil && bd.Scope != nil && bd.Scope.Kind == SkGlobal {
+				bd.IsPub = true
+				bd.PubName = up
+			}
+		}
 	}
 }
 
@@ -178,16 +197,6 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 		return in
 	}
 	out := append([]Token{}, in...)
-	// declAt：绑定声明处的当前 token（按稳定 Pos.Offset 索引）。用于区分
-	// 「pub 符号的裸引用」与「恰好和 pub/枚举名同名的普通变量」——后者声明
-	// 仍是小写（未被 transformPub 大写），不能还原，否则会撞上生成的类型名。
-	var declAt map[int]Token
-	if b != nil {
-		declAt = make(map[int]Token, len(in))
-		for _, t := range in {
-			declAt[t.Pos.Offset] = t
-		}
-	}
 	for i := range out {
 		t := &out[i]
 		if t.Kind != Ident || !isLowerStart(t.Text) {
@@ -200,23 +209,25 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 		if !ok {
 			continue
 		}
-		// 解析到局部绑定（非包级）→ 该名字在此处被遮蔽，不还原。
 		if b != nil {
+			// 单一权威：解析到绑定时，用声明自带的 IsPub/PubName 判断。
+			// - pub 声明已回填 → IsPub=true → 用 PubName（通常等同 up）
+			// - 局部遮蔽 / 同名普通变量 → 绑定非 pub（IsPub=false）→ 不还原
 			if bd := b.ResolveAt(t.Text, t.Pos); bd != nil {
 				if bd.Scope != nil && bd.Scope.Kind != SkGlobal {
+					continue // 非包级 = 局部遮蔽
+				}
+				if !bd.IsPub {
+					// 包级但非 pub 的绑定：与 pub 符号同名的普通变量/类型，
+					// 其小写引用应保留原样，不能还原成大写导出名。
 					continue
 				}
-				// 包级且是普通值绑定（var/const/func/sig…）：若声明处 token
-				// 仍是小写，说明这是一个和 pub/枚举名同名的普通变量，不是类型
-				// 裸引用——不还原。pub 变量的声明已被 transformPub 大写，其
-				// 裸引用仍照常还原（声明处 token 非小写开头，不命中此分支）。
-				if isPlainValueBindingKind(bd.Kind) {
-					if dt, exists := declAt[bd.DeclPos.Offset]; exists && isLowerStart(dt.Text) {
-						continue
-					}
+				if bd.PubName != "" {
+					up = bd.PubName
 				}
 			}
-			// JSX 插值 token 的 Pos 是假坐标，上面查不到。用局部值遮蔽兜底。
+			// 解析不到绑定（enum 类型名 / struct 字段 / interface 方法 /
+			// JSX 假坐标）：退回 names 表还原，但 JSX 插值需局部值遮蔽兜底。
 			if t.IsGen && isLocalValueShadow(b, t.Text) {
 				continue
 			}
@@ -224,17 +235,6 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 		t.Text = up
 	}
 	return out
-}
-
-// isPlainValueBindingKind 判断绑定是否为「普通值声明」——这类声明若与 pub/枚举名
-// 同名，其小写裸引用应保留为变量，不能还原成大写导出名（否则与生成类型/常量撞名）。
-// 不含 BkType：类型名不参与值遮蔽，且 enum 类型名本就不进绑定表。
-func isPlainValueBindingKind(k BindingKind) bool {
-	switch k {
-	case BkVar, BkConst, BkFunc, BkSignal, BkComputed, BkParam, BkLocal, BkRangeVar:
-		return true
-	}
-	return false
 }
 
 // ScanExports 扫描一份 .gx 源码，返回其 pub 导出表「小写原名 → 导出名」。
@@ -307,7 +307,13 @@ func scanFieldExports(toks []Token) map[string]string {
 // transformPub 删除 pub token 并大写其目标标识符。
 // names 收集「小写原名 → 大写导出名」，供引用处统一还原。
 func transformPub(in []Token, names map[string]string) []Token {
-	s := &stream{toks: append([]Token{}, in...), pubNames: names}
+	return transformPubWithBindings(in, names, nil)
+}
+
+// transformPubWithBindings 在 transformPub 基础上，把导出的声明回填到 Binding
+// （IsPub/PubName）。b 为 nil 时退化为原行为。
+func transformPubWithBindings(in []Token, names map[string]string, b *Bindings) []Token {
+	s := &stream{toks: append([]Token{}, in...), pubNames: names, b: b}
 	out := make([]Token, 0, len(s.toks))
 	for i := 0; i < len(s.toks); i++ {
 		t := s.toks[i]
