@@ -359,16 +359,46 @@ GX 来源规则：
 
 ## 5. 集合链式调用
 
-切片类型 `[]T` **按需提升**为 `list.List[T]`，获得链式方法（Go 1.27 泛型方法，Map/Reduce 可换型）：
+切片类型 `[]T` **按需提升**为 `list.List[T]`，获得 JS Array 风格的链式方法（Go 1.27 泛型方法，Map/Reduce/FlatMap 可换型）：
 
 ```gx
 nums := []int{1, 2, 3}
 labels := nums.map(fn).filter(keep).reduce(0, add)
+big, ok := nums.find(x => x > 5)   // 双返回：(值, 是否找到)
+all := nums.every(x => x > 0)      // bool
+joined := nums.join("-")           // "1-2-3"
 ```
+
+### 支持的方法（JS Array 语义，全部返回新值、不改原数组）
+
+| 方法 | 签名 | 语义 |
+|---|---|---|
+| `map(f)` | `func(E) R → List[R]` | 逐元素变换，可换型 |
+| `filter(f)` | `func(E) bool → List[E]` | 保留满足条件的元素 |
+| `reduce(init, f)` | `(R, func(R,E) R) → R` | 从左到右折叠，可换型 |
+| `reduceRight(init, f)` | `(R, func(R,E) R) → R` | 从右到左折叠（JS `reduceRight`） |
+| `forEach(f)` | `func(E) → void` | 逐元素调用（运行时 `Each`） |
+| `find(f)` / `findLast(f)` | `func(E) bool → (E, bool)` | 首个/末个满足条件的元素；找不到返回 `(零值, false)` |
+| `findIndex(f)` / `findLastIndex(f)` | `func(E) bool → int` | 首个/末个满足条件的下标；找不到返回 `-1` |
+| `some(f)` / `every(f)` | `func(E) bool → bool` | 任一/全部满足；空数组分别返回 `false` / `true` |
+| `includes(v)` / `indexOf(v)` / `lastIndexOf(v)` | `E → bool` / `int` / `int` | 元素存在性/首次/末次下标；找不到返回 `-1`。相等判定支持 struct/slice 等不可比较类型，且 NaN 视为相等 |
+| `slice(start, end?)` | `(int, ...int) → List[E]` | `[start, end)` 新数组；`end` 省略到末尾；负数索引从尾部算、越界 clamp |
+| `at(i)` | `int → (E, bool)` | 下标 `i` 的元素；负数从尾部算；越界返回 `(零值, false)` |
+| `concat(other...)` | `...List[E] → List[E]` | 拼接若干数组，返回新数组 |
+| `join(sep?)` | `...string → string` | 元素用 `fmt.Sprint` 转字符串后拼接，分隔符默认逗号 |
+| `flatMap(f)` | `func(E) List[R] → List[R]` | 映射后展开一层；`flat` 可写作 `xs.flatMap(x => x)` |
+| `toSorted(less)` | `func(E,E) bool → List[E]` | 稳定排序返回新数组（`less(a,b)` 为 true 表示 a 在前），对应 JS ES2023 `toSorted` |
+| `toReversed()` | `→ List[E]` | 反转返回新数组，对应 JS ES2023 `toReversed` |
+| `with(i, v)` | `(int, E) → List[E]` | 替换下标 `i` 元素返回新数组（负数从尾部算；越界原样返回副本），对应 JS ES2023 `with` |
+| `len()` | `→ int` | 元素个数 |
+
+> **不可变语义**：上述方法一律返回新值、不修改原数组，与 GX 的不可变链式、`sig` 响应式「整体替换」哲学一致。排序/反转/替换只提供 JS 的**不可变版本**（`toSorted` / `toReversed` / `with`），不提供原地的 `sort` / `reverse` / `splice`——原地改数组会绕过 `sig` 的依赖追踪导致 UI 不刷新。
+>
+> **双返回值**：`find` / `findLast` / `at` 采用 Go 惯用的 `(E, bool)` 而非 JS 的 `undefined` 单返回，以便区分「找不到」和「找到的恰好是零值元素」。回调仍可用箭头函数 `x => x > 0`。
 
 - `List[T]` 与 `[]T` 底层相同，双向可直接赋值/传参。
 - **仅匹配空方括号 `[]` 紧跟类型**（切片类型独有形态），故不误伤：数组 `[3]T`、索引 `a[i]`、切片表达式 `a[1:2]`、`map[K]V`、`Foo[T]`。
-- **按需提升**：同一文件出现 `.map` / `.filter` / `.reduce` 链式调用时才提升为 `list.List[T]`；无链式调用的文件 `[]T` 原样保留（避免污染函数签名/类型断言、凭空引入 runtime/list 依赖）。文件级注释 `gx:nocollections` 可强制跳过集合变换。
+- **按需提升**：同一文件出现上表任一方法的链式调用（如 `.map` / `.find` / `.some` / `.join`）时才提升为 `list.List[T]`；无链式调用的文件 `[]T` 原样保留（避免污染函数签名/类型断言、凭空引入 runtime/list 依赖）。文件级注释 `gx:nocollections` 可强制跳过集合变换。
 - 只有实际发生提升时才注入 `<module>/runtime/list` import；`-module` 指定 module 路径。
 
 ## 6. 模板字符串
