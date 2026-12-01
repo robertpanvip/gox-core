@@ -81,6 +81,25 @@ func TestFacadeRuneColumn(t *testing.T) {
 	_ = diags // 诊断来自类型层，未生成 embed 数据时为空；此处只验证门面不 panic。
 }
 
+// 输入侧：中文之后的点号补全（typedCompletion 经 sourcemap 换算）须在 rune 列命中。
+func TestFacadeTypedCompletionRuneColumn(t *testing.T) {
+	if embedstd.Lookup() == nil {
+		t.Skip("embedstd 未生成，类型层缺席")
+	}
+	// 点号行含中文前缀；b. 的 '.' 在 rune 列由 Array 逻辑推算≈9，字节列更大。
+	src := "package main\n\nimport \"strings\"\n\nfunc f() {\n\tprintln(\"中文测试\")\n\tb := strings.NewReplacer(); b.\n\t_ = b\n}\n"
+	s := New()
+	s.SetSource(src)
+	lines := strings.Split(src, "\n")
+	dotLine := lines[6] // \tb := strings.NewReplacer(); b.
+	// rune 列：'.' 是最后一个字符，光标在其后 = runeLen(dotLine)
+	col := len([]rune(dotLine))
+	list := s.CompleteJSON(6, col)
+	if !strings.Contains(list, "Replace") {
+		t.Errorf("中文行点号补全应含 Replace, got %s", list)
+	}
+}
+
 // 输出侧：类型诊断的 Range.Character 由 sourcemap 以字节列回投，门面须换回 rune 列。
 // 类型错误出现在中文之后时，列号不能被 UTF-8 多字节夸大。
 func TestFacadeDiagnosticsRuneColumn(t *testing.T) {
