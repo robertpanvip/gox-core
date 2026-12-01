@@ -34,7 +34,8 @@ func (r *Result) Validate() error {
 
 // Compile 执行完整管线：
 // lex → stripDefaults → signals(Signal 语法糖：声明消除 + 读写调用式改写)
-// → analyze(GX 语义层：符号表 / 收窄 / 诊断) → union(联合类型擦除)
+// → analyze(GX 语义层：符号表 / 收窄 / 诊断) → question(f()? 错误传播：取错 + 提前 return)
+// → union(联合类型擦除)
 // → typeguard(is 类型守卫，消费 analyze 结果) → enum → pub → jsx
 // → collections(集合链式) → scope(作用域符号收集) → restoreRefs(自身 pub 符号)
 // → external(外部符号机械还原) → emit。
@@ -93,15 +94,8 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	// 其余 GX 变换（JSX / pub / 小写还原等）照常。默认关闭，行为零变化。
 	noCollections := hasNoCollectionsPragma(src)
 	toks := New(src).AllTokens()
-	// 第十轮 P3：GX/Go 都不支持三元 `?:` 与 `?` 运算符。若放行会生成含 '?' 的
-	// 非法 Go（invalid character U+003F），且错误定位困难——在管线入口显式报错。
-	// 只查 Operator token（字符串/注释/JSX 文本里的 '?' 是别的 Kind，不受影响）。
-	for _, t := range toks {
-		if t.Kind == Operator && t.Text == "?" {
-			return nil, fmt.Errorf("%s:%d:%d: 不支持三元运算符 ?:，请用 if/else 改写（GX 与 Go 均无三元语法）",
-				file, t.Pos.Line, t.Pos.Col)
-		}
-	}
+	// 错误传播运算符 `f()?` 由 transformQuestion 在 Analyze 之后统一 desugar。
+	// `?` 独占给错误传播：三元 ?: 不支持，变量 x? 报错——形态诊断都在该层完成。
 	// struct sig 字段语言特性：必须在 Bind 之前降级 `sig name TYPE`
 	// → `name Signal.Signal[TYPE]`，否则 `sig` 关键字会被局部 sig 逻辑
 	// 误判为 `sig name = expr`（旧行为生成非法 `var name any string`）。
@@ -146,13 +140,19 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	toks = transformSignals(toks, bindings)
 	analysis := Analyze(toks) // desugar 之前的 GX 语义层（联合未擦除）
 	analysis.diags = append(crossThreadDiags, analysis.diags...)
+	// 错误传播 f()? → comma-ok 取错 + 提前 return。依赖 Analysis 定位当前函数
+	// 返回签名（FuncSigAtTok 按 token 下标），必须在 Analyze 之后、任何改变 token
+	// 下标的变换之前。下游变换用 Pos/名字定位，不受本层插入 token 影响。
+	toks, err := transformQuestion(toks, analysis, bindings)
+	if err != nil {
+		return nil, err
+	}
 	names := map[string]string{} // 小写原名 → 大写导出名（自身 pub 符号）
 	toks = expandDefaults(toks, defaultDefs)
 	toks = transformLambdas(toks, analysis, bindings, sigTypes)
 	// 对象字面量：期望类型校验失败时返回带 GX 坐标的错误。
 	// 原生 Go 模式跳过：手写 opcode 里的 []Op{{Code:...},...} 省略类型元素会被
 	// 误判成 GX 裸对象字面量，补成 struct{...}{...} 后无法赋回 []Op。
-	var err error
 	if !noCollections {
 		toks, err = transformObjectLits(toks, analysis, bindings)
 		if err != nil {
@@ -315,9 +315,12 @@ func CompileStage(src, stage string) (string, error) {
 		sigTypes := collectSignalTypes(toks)
 		toks = transformSignals(toks, bindings)
 		analysis := Analyze(toks)
+		toks, err := transformQuestion(toks, analysis, bindings)
+		if err != nil {
+			return "", err
+		}
 		toks = expandDefaults(toks, defaultDefs)
 		toks = transformLambdas(toks, analysis, bindings, sigTypes)
-		var err error
 		if !noCollections {
 			toks, err = transformObjectLits(toks, analysis, bindings)
 			if err != nil {
