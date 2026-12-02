@@ -89,6 +89,32 @@ pub enum perm { read = 1 << iota, write, exec }  // 位标志 1,2,4
 | 文本 / 表达式子节点 | `gxscene.OpChildText Arg:"…"` / `gxscene.OpDynChild Slot:n` + getter |
 | `<br/>` 空元素 | `gxscene.OpElem Arg:"br"` + `gxscene.OpClose` |
 | `<Foo/>` 组件 | `gxscene.OpComp` + `Foo(gxscene.Props{…})` |
+| `<A if={c}/><B else/>` 条件指令 | `gxscene.OpBranch` + `BranchGetter`（见下） |
+
+#### 条件分支：块语法与属性指令
+
+条件渲染有两种等价写法，都编译成 `gxscene.OpBranch` + `gxscene.BranchGetter`：
+
+```jsx
+// 写法一：块语法（children 内的 if 块）
+<div>
+    if visible { <Loading/> } else if failed { <Error/> } else { <Content/> }
+</div>
+
+// 写法二：属性指令（写在兄弟元素上）
+<>
+    <Loading if={visible} />
+    <Error else-if={failed} />
+    <Content else />
+</>
+```
+
+两者生成相同的分支选择器：按 `if` → `else-if` → `else` 顺序求第一个命中的分支，无匹配且无 `else` 时返回 `-1`（渲染空）。切换分支时销毁旧 Owner、只重建该区域。
+
+- **指令是编译期语法，不是 Props**：`if` / `else-if` / `else` 由 JSX 编译器识别并从元素属性中剔除，绝不会传给组件（无论组件是强类型契约还是 `gxscene.Props`）。普通属性照常保留。
+- **表达式支持任意 Go 表达式**：比较、逻辑运算（`&&` / `||` / `!`）、括号、函数调用、索引、selector 链、多行续行等均可；其中 sig 读会自动补 `()`、sig 字段 selector 也会按位置改写，与 JSX 插值共用同一套改写路径。
+- **链的规则**：连续兄弟元素（中间纯空白排版可省略）构成一条链，第一项带 `if`，后续为 `else-if`，`else` 兜底且必须最后；遇到非条件兄弟则链结束。孤立的 `else` / `else-if` 宽松作为起始分支处理，不产出非法 Go。
+- **`gox fmt` 保留属性写法**：格式化只改排版，不会把属性指令改写成块语法。
 
 #### `style={{…}}` 对象字面量（强类型结构体样式）
 
@@ -143,7 +169,7 @@ app.render(() =>
 - **范围**：Go 片段原样保留（编译产物由 gofmt 保证规范）；只重排 JSX 区域。格式化与编译器共用同一个 `jsxParser`，语义一致。
 - **属性**：单行宽度（含缩进）超过 100 列时逐行排列，`>` / `/>` 独占一行；短属性列表保持单行。
 - **子节点**：逐行缩进 4 空格；仅一个文本/插值子节点且宽度允许时保持单行；连续文本/插值（如 `Hello, {name}!`）合并为一行；排版用的纯空白文本丢弃（与 `normalizeText` 一致）。
-- **条件分支**：`if cond { … } else if … { … } else { … }` 按 Go 风格缩进。
+- **条件分支**：`if cond { … } else if … { … } else { … }` 按 Go 风格缩进；属性指令 `<A if={c}/><B else/>` 保留源码原写法，不改写为块语法。
 - **lambda**：`{(t string) => <span>…</span>}` 中 `=>` 后的 JSX 递归格式化。
 - **语义保证**：属性/插值的表达式原文原样保留，文本折叠规则与编译器 `normalizeText` 相同；格式化是幂等的，前后编译产物的有效 token 序列一致。
 

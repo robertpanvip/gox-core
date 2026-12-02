@@ -242,6 +242,10 @@ type jsxParser struct {
 	i    int
 	line int
 	col  int
+	// noFoldAttrCond：格式化器专用——跳过 if/else-if/else 属性指令的聚合，
+	// 保留源码原写法（属性形式），避免 gox fmt 把源码改写成块语法。
+	// 编译器走默认 false，照常聚合成 childCond。
+	noFoldAttrCond bool
 }
 
 func newJSXParser(raw string, base Pos) *jsxParser {
@@ -425,7 +429,9 @@ func (p *jsxParser) parseElement() *jsxNode {
 		if p.cur() == '>' {
 			p.advance()
 			p.parseChildren(n)
-			n.children = foldAttrConds(n.children)
+			if !p.noFoldAttrCond {
+				n.children = foldAttrConds(n.children)
+			}
 			return n
 		}
 		if p.cur() == '<' && isIdentStart(p.next()) {
@@ -606,7 +612,9 @@ func (p *jsxParser) parseCond() *jsxCond {
 		var kids []jsxChild
 		if p.cur() == '{' {
 			kids = p.parseCondBlock()
-			kids = foldAttrConds(kids)
+			if !p.noFoldAttrCond {
+				kids = foldAttrConds(kids)
+			}
 		}
 		c.branches = append(c.branches, jsxCondBranch{test: test, children: kids, pos: bpos})
 
@@ -624,7 +632,9 @@ func (p *jsxParser) parseCond() *jsxCond {
 			}
 			if p.cur() == '{' {
 				elseKids := p.parseCondBlock()
-				elseKids = foldAttrConds(elseKids)
+				if !p.noFoldAttrCond {
+					elseKids = foldAttrConds(elseKids)
+				}
 				c.branches = append(c.branches, jsxCondBranch{children: elseKids, pos: p.pos()})
 			}
 			break

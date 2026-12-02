@@ -145,6 +145,27 @@ func view() any {
 	}
 }
 
+// gox fmt 只改排版：if/else-if/else 属性指令必须保留源码原写法，
+// 不能被 parseElement 的语义聚合成 if 块。
+func TestFormatIfDirectiveAttrsPreserved(t *testing.T) {
+	src := `package ui
+func view() any {
+    return <><Loading if={loading} /><Error else-if={failed} /><Content else /></>
+}
+`
+	out := assertFormatSemantics(t, "ifdir-attrs", src)
+	for _, frag := range []string{"if={loading}", "else-if={failed}", "else"} {
+		if !strings.Contains(out, frag) {
+			t.Fatalf("格式化应保留属性指令 %q:\n%s", frag, out)
+		}
+	}
+	for _, rewritten := range []string{"if loading {", "if failed {"} {
+		if strings.Contains(out, rewritten) {
+			t.Fatalf("格式化不应把属性指令改写成 if 块 %q:\n%s", rewritten, out)
+		}
+	}
+}
+
 func TestFormatStyleObjectIndent(t *testing.T) {
 	src := `package ui
 func view() any {

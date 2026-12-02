@@ -30,7 +30,11 @@ func Format(src string) string {
 			break
 		}
 		if t.Kind == JSX {
-			n := newJSXParser(t.Text, NoPos).parseElement()
+			// 格式化保留源码原写法：跳过 if/else-if/else 属性指令的语义聚合，
+			// 否则 gox fmt 会把 <A if={x}/> 改写成 if 块（改语义，非仅排版）。
+			p := newJSXParser(t.Text, NoPos)
+			p.noFoldAttrCond = true
+			n := p.parseElement()
 			if n == nil {
 				b.WriteString(t.Text)
 			} else {
