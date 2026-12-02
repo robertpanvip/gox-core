@@ -29,23 +29,13 @@ func Text(props gxscene.Props) *gxscene.Instance {
 	if w == "" {
 		w = "normal"
 	}
-	ops := []gxscene.Op{
-		el("span"), attr("font-size", sz), attr("weight", w),
-		dynAttr("color", 0), dynChild(1),
+	textColor := func() string {
+		if c := resolveColor(tone()); c != "" {
+			return c
+		}
+		return ThemeText
 	}
-	if a := align(); a != "" {
-		ops = append(ops, attr("text-align", a))
-	}
-	ops = append(ops, closeEl())
-	return gxscene.render(gxscene.Template{Ops: ops, N: 2},
-		func() any {
-			if c := resolveColor(tone()); c != "" {
-				return c
-			}
-			return ThemeText
-		},
-		func() any { return value() },
-	)
+	return <span font-size={sz} weight={w} color={textColor()} text-align?={align()}>{value()}</span>
 }
 
 // resolveColor 把 tone 名解析为颜色；已是 #rrggbb/#rrggbbaa 的原样返回。
@@ -91,19 +81,13 @@ func Heading(props gxscene.Props) *gxscene.Instance {
 	case 3:
 		sz = "16"
 	}
-	ops := []gxscene.Op{
-		el("span"), attr("font-size", sz), attr("weight", "bold"),
-		dynAttr("color", 0), dynChild(1), closeEl(),
+	textColor := func() string {
+		if c := resolveColor(tone()); c != "" {
+			return c
+		}
+		return ThemeText
 	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: 2},
-		func() any {
-			if c := resolveColor(tone()); c != "" {
-				return c
-			}
-			return ThemeText
-		},
-		func() any { return value() },
-	)
+	return <span font-size={sz} weight="bold" color={textColor()}>{value()}</span>
 }
 
 // Avatar 预制头像（首字母圆形色块）。props:
@@ -119,39 +103,26 @@ func Avatar(props gxscene.Props) *gxscene.Instance {
 	size := propFloat(props, "size", 40)
 	d := fmtNum(size)
 
-	const (
-		bgSlot = iota
-		textSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "avatar"),
-		attr("width", d), attr("height", d),
-		attr("border-radius", fmtNum(size/2)),
-		attr("align-items", "center"), attr("justify-content", "center"),
-		dynAttr("bg", bgSlot),
-		el("span"), attr("font-size", fmtNum(size*0.4)), attr("weight", "bold"),
-		attr("color", ThemeOnAccent), dynChild(textSlot), closeEl(),
-		closeEl(),
+	bg := func() string {
+		if c := resolveColor(tone()); c != "" {
+			return c
+		}
+		return ThemeAccent
 	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			if c := resolveColor(tone()); c != "" {
-				return c
-			}
-			return ThemeAccent
-		},
-		func() any {
-			if t := text(); t != "" {
-				return t
-			}
-			n := name()
-			if n == "" {
-				return "?"
-			}
-			return n[:1]
-		},
-	)
+	label := func() string {
+		if t := text(); t != "" {
+			return t
+		}
+		n := name()
+		if n == "" {
+			return "?"
+		}
+		return n[:1]
+	}
+	return <div gx-role="avatar" width={d} height={d} border-radius={fmtNum(size / 2)}
+		align-items="center" justify-content="center" bg={bg()}>
+		<span font-size={fmtNum(size * 0.4)} weight="bold" color={ThemeOnAccent}>{label()}</span>
+	</div>
 }
 
 // Stat 预制统计卡：大数字 + 说明 + 可选变化量。props:
@@ -212,42 +183,21 @@ func Tag(props gxscene.Props) *gxscene.Instance {
 	tone := gxscene.get[string](props, "tone")
 	outline := gxscene.get[bool](props, "outline")
 
-	const (
-		bgSlot = iota
-		colorSlot
-		borderSlot
-		textSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("span"), attr("gx-role", "tag"),
-		attr("border-radius", "6"), attr("padding", "4"),
-		attr("font-size", "12"), attr("weight", "bold"),
-		dynAttr("bg", bgSlot), dynAttr("color", colorSlot),
-		dynAttr("border", borderSlot), attr("border-width", HairlineWidth),
-		dynChild(textSlot), closeEl(),
+	bg := func() string {
+		if outline() {
+			return ThemeInputBg
+		}
+		return toneColor(tone())
 	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			if outline() {
-				return ThemeInputBg
-			}
+	color := func() string {
+		if outline() {
 			return toneColor(tone())
-		},
-		func() any {
-			if outline() {
-				return toneColor(tone())
-			}
-			return ThemeOnAccent
-		},
-		func() any {
-			if outline() {
-				return toneColor(tone())
-			}
-			return toneColor(tone())
-		},
-		func() any { return label() },
-	)
+		}
+		return ThemeOnAccent
+	}
+	return <span gx-role="tag" border-radius="6" padding="4"
+		font-size="12" weight="bold" bg={bg()} color={color()}
+		border={toneColor(tone())} border-width={HairlineWidth}>{label()}</span>
 }
 
 // Spinner 预制加载指示器。props: size(直径,默认 24), tone。
@@ -262,14 +212,10 @@ func Spinner(props gxscene.Props) *gxscene.Instance {
 	if toneName == "" {
 		toneName = "accent"
 	}
-	ops := []gxscene.Op{
-		el("span"), attr("gx-role", "spinner"),
-		attr("width", fmtNum(size)), attr("height", fmtNum(size)),
-		attr("align-items", "center"), attr("justify-content", "center"),
-		gxscene.Op{Code: gxscene.opComp, Arg: "SpinnerIcon", Slot: 0},
-		closeEl(),
-	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: 1},
-		func() any { return iconNode("reload", size*0.85, toneName) },
-	)
+	// OpComp 插槽，语义对齐原 opComp（SpinnerIcon）。
+	SpinnerIcon := func(gxscene.Props) *gxscene.Instance { return iconNode("reload", size*0.85, toneName) }
+	return <span gx-role="spinner" width={fmtNum(size)} height={fmtNum(size)}
+		align-items="center" justify-content="center">
+		<SpinnerIcon/>
+	</span>
 }

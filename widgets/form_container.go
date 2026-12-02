@@ -92,93 +92,26 @@ func Form(props gxscene.Props) *gxscene.Instance {
 		sl = "提交" // 未显式传 submit-label 但传了 onSubmit → 默认按钮
 	}
 
-	// 插槽：0=children(OpComp), 1=错误摘要(OpDynChild), 2=onSubmit(OpEvent)
-	const (
-		childrenSlot = iota
-		errorsSlot
-		submitSlot
-		nSlots
-	)
-	// 固定结构标记：保证本模板的 templateKey 与 FormItem 等其他 N 相同的模板
-	// 不碰撞（templateKey 只编码 Ops 结构，不含归属组件名）。
-	ops := []gxscene.Op{
-		el("div"),
-		attr("gx-role", "form"),
-		attr("gx-widget", "form"),
-		attr("gx-form-id", uid),
-		attr("flex-direction", "column"),
-		attr("gap", g),
-		attr("bg", ThemePanel),
-		attr("border-radius", RadiusCard),
-		attr("padding", "16"),
+	// OpComp 插槽，语义对齐原 opComp（FormFields）。
+	FormFields := func(gxscene.Props) *gxscene.Instance {
+		if v, ok := childrenGet().(*gxscene.Instance); ok {
+			return v
+		}
+		return nil
 	}
-	if w := width(); w != "" {
-		ops = append(ops, attr("width", w))
+	errorsText := func() string { return errorSummaryText(errorsGet()) }
+	onSubmitClick := func(ctx gxscene.EventContext) {
+		if h := onSubmit(); h != nil {
+			h(ctx)
+		}
 	}
-	if t := title(); t != "" {
-		ops = append(ops,
-			el("div"), attr("gx-role", "form-title"),
-			attr("font-size", FontTitle3), attr("weight", "bold"), attr("color", ThemeText),
-			gxscene.Op{Code: gxscene.OpChildText, Arg: t}, closeEl(),
-		)
-	}
-	ops = append(ops, gxscene.Op{Code: gxscene.OpElem, Arg: "div"})
-	ops = append(ops, gxscene.Op{Code: gxscene.OpComp, Arg: "FormFields", Slot: childrenSlot})
-	ops = append(ops, closeEl())
-	// 错误摘要：固定容器 + dynChild 返回标量文本（不返回 *Instance，否则被
-	// stableChildComp 判为稳定子树而不建 effect，signal 变化无法刷新）。
-	ops = append(ops,
-		el("div"), attr("gx-role", "form-errors"),
-		attr("flex-direction", "column"), attr("gap", "4"),
-		gxscene.Op{Code: gxscene.OpDynChild, Slot: errorsSlot},
-		closeEl(),
-	)
-	// 无提交按钮时不声明 submitSlot：否则该 slot 落进 compile 的防御分支
-	// （slotChild + 空 path 指向根），getter 返回的 Handler 会被 embedValue 当
-	// 子树嫁接到根节点，把整棵树冲成 #text。
-	n := nSlots
-	if sl == "" {
-		n = submitSlot
-	} else {
-		// 提交按钮单独包一层横向居中容器：column 根的其它字段保持左对齐，
-		// 只有按钮在自身行内水平居中（macOS 表单常见布局）。
-		ops = append(ops,
-			el("div"), attr("gx-role", "form-submit-wrap"),
-			attr("flex-direction", "row"), attr("justify-content", "center"),
-			el("button"), attr("gx-role", "form-submit"),
-			attr("variant", "primary"), attr("bg", ThemeAccent),
-			attr("color", ThemeOnAccent), attr("border-radius", RadiusControl),
-			attr("height", ControlHeight), attr("font-size", FontBody),
-			attr("padding", "10"), attr("width", "100"),
-			// 与标准 widgets.Button 一致：button 内文字水平垂直居中。
-			// 缺这两项时按钮整体虽被 wrap 居中，但"提交"文字会贴左（padding 后紧邻左边）。
-			attr("flex-direction", "row"), attr("align-items", "center"), attr("justify-content", "center"),
-			gxscene.Op{Code: gxscene.OpEvent, Key: "onClick", Slot: submitSlot},
-			gxscene.Op{Code: gxscene.OpChildText, Arg: sl}, closeEl(),
-			closeEl(),
-		)
-	}
-	ops = append(ops, closeEl())
 
-	getters := []func() any{
-		func() any {
-			if v, ok := childrenGet().(*gxscene.Instance); ok {
-				return v
-			}
-			return nil
-		},
-		func() any { return errorSummaryText(errorsGet()) },
-	}
-	if sl != "" {
-		getters = append(getters, func() any {
-			h := onSubmit()
-			if h == nil {
-				return gxscene.Handler(func(gxscene.EventContext) {})
-			}
-			return h
-		})
-	}
-	return gxscene.Render(gxscene.Template{Ops: ops, N: n}, getters...)
+	// 固定结构标记：gx-widget/gx-form-id 保留（templateKey 防碰撞 + 后端识别）。
+	// 条件 title/submit 用 JSX if（生成 OpBranch，模板结构固定），对齐原动态 append 语义。
+	// 错误摘要节点始终存在、dynChild 返回标量文本，effect 可刷新。
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form",Key:"gx-widget",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-form-id",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gap",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"16",Key:"padding",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:4,},gxscene.Op{Code:gxscene.OpBranch,Slot:5,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpComp,Arg:"FormFields",Slot:6,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form-errors",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"gap",},gxscene.Op{Code:gxscene.OpDynChild,Slot:7,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpBranch,Slot:8,},gxscene.Op{Code:gxscene.OpClose,},},N:9,}, func() any{ return uid }, func() any{ return g }, func() any{ return ThemePanel }, func() any{ return RadiusCard }, func() any{ return width() }, gxscene.BranchGetter(func() int{if title() != "" { return 0 }
+return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form-title",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynChild,Slot:2,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:3,}, func() any{ return FontTitle3 }, func() any{ return ThemeText }, func() any{ return title() }) }), func() any{ return FormFields(gxscene.Props{}) }, func() any{ return errorsText() }, gxscene.BranchGetter(func() int{if sl != "" { return 0 }
+return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form-submit-wrap",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpElem,Arg:"button",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form-submit",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"primary",Key:"variant",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"10",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"100",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:5,},gxscene.Op{Code:gxscene.OpDynChild,Slot:6,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:7,}, func() any{ return ThemeAccent }, func() any{ return ThemeOnAccent }, func() any{ return RadiusControl }, func() any{ return ControlHeight }, func() any{ return FontBody }, func() any{ return onSubmitClick }, func() any{ return sl }) }))
 }
 
 // submitLabelRaw 报告业务是否显式传了 "submit-label" 键（用于决定是否给默认按钮）。
@@ -228,70 +161,18 @@ func FormItem(props gxscene.Props) *gxscene.Instance {
 	width := gxscene.Get[string](props, "width")
 	childrenGet := gxscene.Get[any](props, "children")
 
-	const (
-		childrenSlot = iota
-		errorSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "form-item"),
-		attr("flex-direction", "column"), attr("gap", "4"),
-	}
-	if w := width(); w != "" {
-		ops = append(ops, attr("width", w))
-	}
-	if n := name(); n != "" {
-		ops = append(ops, attr("gx-field", n))
-	}
-	// label 行
-	if l := label(); l != "" {
-		ops = append(ops,
-			el("div"), attr("gx-role", "form-label"),
-			attr("flex-direction", "row"), attr("gap", "4"),
-			attr("font-size", FontBody), attr("color", ThemeText),
-			gxscene.Op{Code: gxscene.OpChildText, Arg: l},
-		)
-		if required() {
-			ops = append(ops,
-				el("span"), attr("color", toneColor("danger")),
-				gxscene.Op{Code: gxscene.OpChildText, Arg: "*"}, closeEl(),
-			)
+	// 错误文本节点始终存在、dynChild 返回标量，effect 可刷新；无错误时为空。
+	// OpComp 插槽，语义对齐原 opComp（FormItemControl）。
+	FormItemControl := func(gxscene.Props) *gxscene.Instance {
+		if v, ok := childrenGet().(*gxscene.Instance); ok {
+			return v
 		}
-		ops = append(ops, closeEl())
+		return nil
 	}
-	// 控件子树
-	ops = append(ops,
-		el("div"),
-		gxscene.Op{Code: gxscene.OpComp, Arg: "FormItemControl", Slot: childrenSlot},
-		closeEl(),
-	)
-	// 错误文本（动态）；hint 作为静态辅助说明
-	if h := hint(); h != "" {
-		ops = append(ops,
-			el("div"), attr("gx-role", "form-hint"),
-			attr("font-size", FontCallout), attr("color", ThemeMuted),
-			gxscene.Op{Code: gxscene.OpChildText, Arg: h}, closeEl(),
-		)
-	}
-	// 错误文本：固定节点 + dynChild 返回标量（可被 effect 刷新；返回 *Instance
-	// 会被 stableChildComp 判为稳定子树而不建 effect）。无错误时文本为空。
-	ops = append(ops,
-		el("div"), attr("gx-role", "form-field-error"),
-		attr("color", toneColor("danger")), attr("font-size", "12"),
-		gxscene.Op{Code: gxscene.OpDynChild, Slot: errorSlot},
-		closeEl(),
-	)
-	ops = append(ops, closeEl())
-
-	return gxscene.Render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			if v, ok := childrenGet().(*gxscene.Instance); ok {
-				return v
-			}
-			return nil
-		},
-		func() any { return errorGet() },
-	)
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form-item",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"gap",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"gx-field",Slot:1,},gxscene.Op{Code:gxscene.OpBranch,Slot:2,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpComp,Arg:"FormItemControl",Slot:3,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpBranch,Slot:4,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form-field-error",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:5,},gxscene.Op{Code:gxscene.OpAttr,Arg:"12",Key:"font-size",},gxscene.Op{Code:gxscene.OpDynChild,Slot:6,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:7,}, func() any{ return width() }, func() any{ return name() }, gxscene.BranchGetter(func() int{if label() != "" { return 0 }
+return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form-label",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynChild,Slot:2,},gxscene.Op{Code:gxscene.OpBranch,Slot:3,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:4,}, func() any{ return FontBody }, func() any{ return ThemeText }, func() any{ return label() }, gxscene.BranchGetter(func() int{if required() { return 0 }
+return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:0,},gxscene.Op{Code:gxscene.OpChildText,Arg:"*",},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return toneColor("danger") }) })) }), func() any{ return FormItemControl(gxscene.Props{}) }, gxscene.BranchGetter(func() int{if hint() != "" { return 0 }
+return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"form-hint",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynChild,Slot:2,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:3,}, func() any{ return FontCallout }, func() any{ return ThemeMuted }, func() any{ return hint() }) }), func() any{ return toneColor("danger") }, func() any{ return errorGet() })
 }
 
 // stringGet 读取字符串 getter，兼容 string / func() string / func() any(signal)。

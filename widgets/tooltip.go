@@ -57,92 +57,32 @@ func Tooltip(props gxscene.Props) *gxscene.Instance {
 		return openGet()
 	}
 
-	// 插槽：0=trigger(OpComp), 1=branch(OpBranch), 2=onMouseEnter, 3=onMouseLeave。
-	const (
-		triggerSlot = iota
-		branchSlot
-		enterSlot
-		leaveSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"),
-		attr("gx-role", "tooltip-anchor"),
-		attr("gx-anchor-id", uid),
-		attr("flex-direction", "column"),
-		// trigger 包装：hover 事件挂在这一层，命中子树冒泡至此或命中本节点均可。
-		el("div"),
-		gxscene.Op{Code: gxscene.OpEvent, Key: "onMouseEnter", Slot: enterSlot},
-		gxscene.Op{Code: gxscene.OpEvent, Key: "onMouseLeave", Slot: leaveSlot},
-		gxscene.Op{Code: gxscene.OpComp, Arg: "TooltipTrigger", Slot: triggerSlot},
-		closeEl(),
-		gxscene.Op{Code: gxscene.OpBranch, Slot: branchSlot},
-		closeEl(),
-	}
-
-	buildChild := func(v any) any {
+	buildChild := func(v any) *gxscene.Instance {
 		if inst, ok := v.(*gxscene.Instance); ok && inst != nil {
 			return inst
 		}
 		return nil
 	}
+	// OpComp 插槽，语义对齐原 opComp（TooltipTrigger / TooltipContent）。
+	TooltipTrigger := func(gxscene.Props) *gxscene.Instance { return buildChild(triggerGet()) }
+	TooltipContent := func(gxscene.Props) *gxscene.Instance { return buildChild(contentGet()) }
+	onEnter := func(gxscene.EventContext) { setOpen(true) }
+	onLeave := func(gxscene.EventContext) { setOpen(false) }
 
-	branch := gxscene.NewBranch(
-		func() int {
-			if isOpen() {
-				return 1
-			}
-			return 0
-		},
-		// [0] 关闭：空子树
-		func() *gxscene.Instance { return nil },
-		// [1] 打开：提示气泡（无 scrim）
-		func() *gxscene.Instance {
-			p := placement()
-			if p == "" {
-				p = "top"
-			}
-			off := offset()
-			if off == "" {
-				off = "6"
-			}
-			floatOps := []gxscene.Op{
-				el("div"),
-				attr("gx-role", "tooltip"),
-				attr("gx-anchor", uid),
-				attr("gx-placement", p),
-				attr("gx-offset", off),
-				attr("bg", ThemeMaterial),
-				attr("border-radius", RadiusSmall),
-				attr("border", ThemeHairline),
-				attr("border-width", HairlineWidth),
-				attr("box-shadow", ShadowFloat),
-				attr("padding", "6"),
-				attr("flex-direction", "column"),
-			}
-			if w := width(); w != "" {
-				floatOps = append(floatOps, attr("width", w))
-			}
-			floatOps = append(floatOps,
-				gxscene.Op{Code: gxscene.OpElem, Arg: "div"},
-				gxscene.Op{Code: gxscene.OpComp, Arg: "TooltipContent", Slot: 0},
-				closeEl(),
-				closeEl(),
-			)
-			return gxscene.Render(gxscene.Template{Ops: floatOps, N: 1},
-				func() any { return buildChild(contentGet()) },
-			)
-		},
-	)
+	// 浮层位置参数：空则用默认值。
+	floatPlacement := func() string {
+		if p := placement(); p != "" {
+			return p
+		}
+		return "top"
+	}
+	floatOffset := func() string {
+		if o := offset(); o != "" {
+			return o
+		}
+		return "6"
+	}
 
-	return gxscene.Render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any { return buildChild(triggerGet()) },
-		func() any { return branch },
-		func() any {
-			return gxscene.Handler(func(gxscene.EventContext) { setOpen(true) })
-		},
-		func() any {
-			return gxscene.Handler(func(gxscene.EventContext) { setOpen(false) })
-		},
-	)
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"tooltip-anchor",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-anchor-id",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpEvent,Key:"onMouseEnter",Slot:1,},gxscene.Op{Code:gxscene.OpEvent,Key:"onMouseLeave",Slot:2,},gxscene.Op{Code:gxscene.OpComp,Arg:"TooltipTrigger",Slot:3,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpBranch,Slot:4,},gxscene.Op{Code:gxscene.OpClose,},},N:5,}, func() any{ return uid }, func() any{ return onEnter }, func() any{ return onLeave }, func() any{ return TooltipTrigger(gxscene.Props{}) }, gxscene.BranchGetter(func() int{if isOpen() { return 0 }
+return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"tooltip",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-anchor",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-placement",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-offset",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"box-shadow",Slot:7,},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:8,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpComp,Arg:"TooltipContent",Slot:9,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:10,}, func() any{ return uid }, func() any{ return floatPlacement() }, func() any{ return floatOffset() }, func() any{ return ThemeMaterial }, func() any{ return RadiusSmall }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowFloat }, func() any{ return width() }, func() any{ return TooltipContent(gxscene.Props{}) }) }))
 }

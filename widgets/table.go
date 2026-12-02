@@ -86,89 +86,25 @@ func Table(props gxscene.Props) *gxscene.Instance {
 	// 行渲染：一个 table-row，内含每列一个单元格（For 控制器稳定挂一次）。
 	renderRow := func(index int) *gxscene.Instance {
 		row := rowAt(index)
-		items := make([]any, len(cols))
+		items := make([]int, len(cols))
 		for i := range cols {
 			items[i] = i
 		}
-		cellFor := gxscene.NewFor(
-			func() []any { return items },
-			func(v any) any { return v },
-			func(v any) *gxscene.Instance {
-				ci := v.(int)
-				return tableCell(cellText(row, ci), cols[ci], ci)
-			},
-		)
-		ops := []gxscene.Op{
-			el("div"), attr("gx-role", "table-row"),
-			attr("gx-row-index", strconv.Itoa(index)),
-			attr("flex-direction", "row"), attr("align-items", "center"),
-			attr("height", fmt.Sprintf("%g", rowHeight)),
-			attr("border-bottom", ThemeBorder2), attr("border-width", HairlineWidth),
-		}
-		if striped() && index%2 == 1 {
-			// 斑马纹：极淡分层（tertiarySystemBackground），不抢主文字层级。
-			ops = append(ops, attr("bg", ThemeFill))
+		// 斑马纹：极淡分层（tertiarySystemBackground），不抢主文字层级。
+		stripeBg := func() string {
+			if striped() && index%2 == 1 {
+				return ThemeFill
+			}
+			return ""
 		}
 		// 行点击 → on-select（列单元格点击会冒泡到此；事件名相同按命中就近派发）。
-		ops = append(ops, gxscene.Op{Code: gxscene.OpEvent, Key: "onClick", Slot: 0})
-		ops = append(ops, gxscene.Op{Code: gxscene.OpFor, Slot: 1}, closeEl())
-		return gxscene.Render(gxscene.Template{Ops: ops, N: 2},
-			func() any {
-				h := onSelect()
-				if h == nil {
-					return gxscene.Handler(func(gxscene.EventContext) {})
-				}
-				idx := index
-				return gxscene.Handler(func(ctx gxscene.EventContext) { emitValue(h, ctx, strconv.Itoa(idx)) })
-			},
-			func() any { return cellFor },
-		)
+		onRowClick := func(ctx gxscene.EventContext) {
+			if h := onSelect(); h != nil {
+				emitValue(h, ctx, strconv.Itoa(index))
+			}
+		}
+		return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"table-row",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-row-index",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-bottom",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"bg",Slot:4,},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:5,},gxscene.Op{Code:gxscene.OpFor,Slot:6,},gxscene.Op{Code:gxscene.OpClose,},},N:7,}, func() any{ return strconv.Itoa(index) }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return stripeBg() }, func() any{ return onRowClick }, gxscene.ForGetterOfSignal[int](func() []int { return items },func(ci int) any { return ci },func(ci func() int) *gxscene.Instance { return tableCell(cellText(row, ci()), cols[ci()], ci()) }))
 	}
-
-	// 表头：For 列，每列可点击排序。
-	headItems := make([]any, len(cols))
-	for i := range cols {
-		headItems[i] = i
-	}
-	headFor := gxscene.NewFor(
-		func() []any { return headItems },
-		func(v any) any { return v },
-		func(v any) *gxscene.Instance {
-			return tableHeadCell(cols[v.(int)], onSort())
-		},
-	)
-
-	// 外层容器：表头 + VirtualList。
-	const (
-		headSlot = iota
-		listSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "table"),
-		attr("flex-direction", "column"),
-		// macOS NSTableView：整表是一张带圆角与细描边的平面，overflow=hidden
-		// 让表头底与斑马纹都被圆角裁切，避免在四角溢出方角。不套阴影，
-		// 外层 group 已提供卡片层次。
-		attr("bg", ThemePanel), attr("border-radius", RadiusCard),
-		attr("border", ThemeBorder2), attr("border-width", HairlineWidth),
-		attr("overflow", "hidden"),
-	}
-	if w := width(); w != "" {
-		ops = append(ops, attr("width", w))
-	}
-	ops = append(ops,
-		// 表头：极淡底层 + 细分隔线，11px 次级色非粗体（macOS 列标题规范）。
-		el("div"), attr("gx-role", "table-head"),
-		attr("flex-direction", "row"), attr("align-items", "center"),
-		attr("height", fmt.Sprintf("%g", rowHeight)),
-		attr("bg", ThemeFill),
-		attr("border-bottom", ThemeBorder2), attr("border-width", HairlineWidth),
-		gxscene.Op{Code: gxscene.OpFor, Slot: headSlot},
-		closeEl(),
-		gxscene.Op{Code: gxscene.OpComp, Arg: "TableBody", Slot: listSlot},
-		closeEl(),
-	)
 
 	list := VirtualList(gxscene.Props{
 		"count":           func() any { return rowCount() },
@@ -178,11 +114,17 @@ func Table(props gxscene.Props) *gxscene.Instance {
 		"render-item":     func(i int) *gxscene.Instance { return renderRow(i) },
 		"width":           width(),
 	})
+	// OpComp 插槽，语义对齐原 opComp（TableBody）。
+	TableBody := func(gxscene.Props) *gxscene.Instance { return list }
+	headItems := make([]int, len(cols))
+	for i := range cols {
+		headItems[i] = i
+	}
 
-	return gxscene.Render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any { return headFor },
-		func() any { return list },
-	)
+	// macOS NSTableView：整表是一张带圆角与细描边的平面，overflow=hidden
+	// 让表头底与斑马纹都被圆角裁切，避免在四角溢出方角。不套阴影，
+	// 外层 group 已提供卡片层次。
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"table",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"hidden",Key:"overflow",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:4,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"table-head",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-bottom",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:8,},gxscene.Op{Code:gxscene.OpFor,Slot:9,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpComp,Arg:"TableBody",Slot:10,},gxscene.Op{Code:gxscene.OpClose,},},N:11,}, func() any{ return ThemePanel }, func() any{ return RadiusCard }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return width() }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeFill }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, gxscene.ForGetterOfSignal[int](func() []int { return headItems },func(ci int) any { return ci },func(ci func() int) *gxscene.Instance { return tableHeadCell(cols[ci()], onSort()) }), func() any{ return TableBody(gxscene.Props{}) })
 }
 
 // tableColumns 读取列定义，兼容 []TableColumn / func() []TableColumn / func() any。
@@ -301,12 +243,5 @@ func tableCell(text string, col TableColumn, colIndex int) *gxscene.Instance {
 	if colIndex == 0 {
 		textColor, weight = ThemeText, "bold"
 	}
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "table-cell"),
-		attr("width", w), attr("padding", "8"),
-		attr("font-size", FontBody), attr("weight", weight), attr("color", textColor),
-		attr("text-align", align),
-		gxscene.Op{Code: gxscene.OpChildText, Arg: text}, closeEl(),
-	}
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 0})
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"table-cell",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"weight",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"text-align",Slot:4,},gxscene.Op{Code:gxscene.OpDynChild,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},},N:6,}, func() any{ return w }, func() any{ return FontBody }, func() any{ return weight }, func() any{ return textColor }, func() any{ return align }, func() any{ return text })
 }
