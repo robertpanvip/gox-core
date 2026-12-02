@@ -612,6 +612,25 @@ func builtinDiffChildren(sink *changeSink, parent *Node, old, next []*Node) {
 		return
 	}
 
+	// 常见操作的快速路径：逐指针判断 old/next 的前缀/后缀关系，命中时只发
+	// 必要的插入/删除指令，完全跳过 oldIndex/newSet/LIS 的构建（10k 列表可
+	// 省近万次分配）。这些路径不改变任何状态，判定条件严格逐指针匹配，不满足
+	// 则落回下方通用 LIS 算法。复用判定用 *Node 指针身份：指针相同即节点复用。
+	// ① 完全相同：零指令返回。
+	// ② 尾部追加：old 是 next 的前缀 → 只插入尾部新增段。
+	// ③ 尾部删除：next 是 old 的前缀 → 只删除 old 尾部多余段。
+	// ④ 头部追加：old 是 next 的后缀 → 只插入头部新增段。
+	// ⑤ 头部删除：next 是 old 的后缀 → 只删除 old 头部多余段。
+	pid := nodeID(parent)
+	if diffFastPath(sink, pid, old, next) {
+		return
+	}
+	diffChildrenGeneric(sink, parent, old, next)
+}
+
+// diffChildrenGeneric 是通用 LIS diff（无快速路径）。抽取出来便于测试对拍：
+// 快速路径产出的指令流应与它 apply 后等价。生产只在快速路径未命中时调用。
+func diffChildrenGeneric(sink *changeSink, parent *Node, old, next []*Node) {
 	oldIndex := make(map[*Node]int, len(old))
 	for idx, n := range old {
 		oldIndex[n] = idx
@@ -682,6 +701,123 @@ func builtinDiffChildren(sink *changeSink, parent *Node, old, next []*Node) {
 			succ = id
 		}
 	}
+}
+
+// diffFastPath 处理 old/next 的四种前缀/后缀关系，命中并发指令后返回 true。
+// 未命中返回 false，交给通用 LIS 算法。所有判定用 *Node 指针身份（节点复用语义）。
+//
+// 发指令顺序严格复刻通用路径：插入从右往左、BeforeID 是右侧已就位节点 ID；
+// 删除按原顺序发出。这样 apply 后的顺序与通用算法一致。
+func diffFastPath(sink *changeSink, pid string, old, next []*Node) bool {
+	nOld, nNext := len(old), len(next)
+
+	// ① 完全相同：逐指针一致，零指令。
+	if nOld == nNext {
+		same := true
+		for i := range old {
+			if old[i] != next[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return true
+		}
+	}
+
+	// 判断 old 是否为 next 的前缀（尾部追加/删除）。
+	prefix := nOld <= nNext
+	if prefix {
+		for i := 0; i < nOld; i++ {
+			if old[i] != next[i] {
+				prefix = false
+				break
+			}
+		}
+	}
+	if prefix && nNext > nOld {
+		// ② 尾部追加：插入 next[nOld:]，从右往左，BeforeID 为右侧已就位节点。
+		// 通用路径从最右端起、succ 初始为空（追加到末尾），故最右新增节点 BeforeID=""。
+		succ := ""
+		for j := nNext - 1; j >= nOld; j-- {
+			id := nodeID(next[j])
+			sink.add(Change{Kind: ChangeInsertBefore, NodeID: pid, ChildID: id, BeforeID: succ, Value: next[j]})
+			if id != "" {
+				succ = id
+			}
+		}
+		return true
+	}
+
+	// 判断 next 是否为 old 的前缀（尾部删除）。
+	nextPrefix := nNext <= nOld
+	if nextPrefix {
+		for i := 0; i < nNext; i++ {
+			if old[i] != next[i] {
+				nextPrefix = false
+				break
+			}
+		}
+	}
+	if nextPrefix {
+		// ③ 尾部删除：按原顺序删除 old[nNext:]。
+		for j := nNext; j < nOld; j++ {
+			sink.add(Change{Kind: ChangeRemoveChild, NodeID: pid, ChildID: nodeID(old[j]), Value: old[j]})
+		}
+		return true
+	}
+
+	// 判断 old 是否为 next 的后缀（头部追加）。
+	suffix := nOld <= nNext
+	if suffix {
+		off := nNext - nOld
+		for i := 0; i < nOld; i++ {
+			if old[i] != next[off+i] {
+				suffix = false
+				break
+			}
+		}
+	}
+	if suffix {
+		// ④ 头部追加：插入 next[:off]。精确复刻通用路径的 succ 演进——从最右端
+		// 起，先空跑右侧的 old 复用段（只更新 succ、不发指令），再对头部新增段
+		// 从右往左发 InsertBefore。这样即使 old[0].ID 为空，succ 也会保留右侧
+		// 第一个非空 ID（与通用算法一致）。
+		off := nNext - nOld
+		succ := ""
+		for j := nNext - 1; j >= 0; j-- {
+			id := nodeID(next[j])
+			if j < off {
+				sink.add(Change{Kind: ChangeInsertBefore, NodeID: pid, ChildID: id, BeforeID: succ, Value: next[j]})
+			}
+			if id != "" {
+				succ = id
+			}
+		}
+		return true
+	}
+
+	// 判断 next 是否为 old 的后缀（头部删除）。
+	nextSuffix := nNext <= nOld
+	if nextSuffix {
+		off := nOld - nNext
+		for i := 0; i < nNext; i++ {
+			if old[off+i] != next[i] {
+				nextSuffix = false
+				break
+			}
+		}
+	}
+	if nextSuffix {
+		// ⑤ 头部删除：按原顺序删除 old[:off]。
+		off := nOld - nNext
+		for j := 0; j < off; j++ {
+			sink.add(Change{Kind: ChangeRemoveChild, NodeID: pid, ChildID: nodeID(old[j]), Value: old[j]})
+		}
+		return true
+	}
+
+	return false
 }
 
 // applyChanges 把一组结构指令应用到一棵 *Node 树上，供测试与后端参考实现使用。
