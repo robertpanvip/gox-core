@@ -54,6 +54,7 @@ type EditorState struct {
     sig charWidth     float64
     sig wideWidth     float64
     sig caretSettled  bool
+    sig preedit       string // 输入法组字态（未上屏的临时串）；不进 doc，只在光标处叠加显示
 
     rowVers *Signal.Vec[int] // 每行的独立版本信号（细粒度订阅）
     undoStack []editSnapshot
@@ -87,6 +88,7 @@ func NewEditorState(source string) *EditorState {
         charWidth:     7.83,
         wideWidth:     13.02,
         caretSettled:  true,
+        preedit:       "",
         rowVers:       Signal.newVec(vers),
     }
     // 惰性解析：不再全文 tokenize。缓存切片按行数预留（nil 元素 = 该行未解析），
@@ -495,7 +497,38 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
     return out
 }
 
+// ---- 输入法组字态（preedit / composition）----
+//
+// 组字串是 IME 未上屏的临时文本（如拼音 "zhong"），它不是文档内容：
+// 只在光标处叠加显示，不进 doc Rope、不进 Text()、不进 undo 栈。
+// 真正上屏由 CommitPreedit（或装配层先 ClearPreedit 再 Insert）完成，
+// 这样组字每敲一键都不会污染文档与撤销历史。
+
+// SetPreedit 更新组字串；text 为空等价于 ClearPreedit。
+func (s *EditorState) SetPreedit(text string) {
+    s.preedit = text
+}
+
+// ClearPreedit 清空组字态（IME 取消组字 / 失焦 / 正式编辑前调用）。
+func (s *EditorState) ClearPreedit() { s.preedit = "" }
+
+// HasPreedit 报告当前是否有未上屏的组字串。
+func (s *EditorState) HasPreedit() bool { return s.preedit != "" }
+
+// PreeditText 返回当前组字串。
+func (s *EditorState) PreeditText() string { return s.preedit }
+
+// CommitPreedit 把组字串作为正式文本上屏并清空预览。
+// 走 Insert 统一落库（undo/选区/光标推进语义一致）。无组字时是 no-op。
+func (s *EditorState) CommitPreedit() {
+    text := s.preedit
+    if text == "" { return }
+    s.preedit = ""
+    s.Insert(text)
+}
+
 func (s *EditorState) Insert(v string) {
+    s.ClearPreedit() // 正式编辑即结束组字，避免预览残留
     s.pushUndo()
     r := s.doc; ln := s.cursorLine; col := s.cursorCol
     dirty := dirtyLinesFromInsert(ln, v)
@@ -512,6 +545,7 @@ func (s *EditorState) Insert(v string) {
 }
 
 func (s *EditorState) Backspace() {
+    s.ClearPreedit()
     s.pushUndo()
     if s.HasSelection() { s.deleteSelectionInner(); return }
     nr, ln, c := ropeBackspaceAt(s.doc, s.cursorLine, s.cursorCol)
@@ -523,6 +557,7 @@ func (s *EditorState) Backspace() {
 }
 
 func (s *EditorState) Newline() {
+    s.ClearPreedit()
     s.pushUndo()
     r := s.doc; ln := s.cursorLine; col := s.cursorCol
     if s.HasSelection() {
@@ -847,7 +882,27 @@ func (s *EditorState) Text() string {
 
 // ---- caret / 选区几何（与行版本 getter 共用同一套坐标公式）----
 
-func (s *EditorState) caretLeft() float64 { return 56 + s.PrefixWidth(s.lineText(s.cursorLine), s.cursorCol) }
+// caretLeft 光标水平位置。组字时光标临时后移到组字串末尾（视觉上串在光标前）。
+func (s *EditorState) caretLeft() float64 {
+    base := 56 + s.PrefixWidth(s.lineText(s.cursorLine), s.cursorCol)
+    return base + s.preeditWidth()
+}
+
+// preeditWidth 当前组字串的像素宽度（光标后移量 / overlay 宽度）。
+func (s *EditorState) preeditWidth() float64 {
+    acc := 0.0
+    for _, r := range s.preedit { acc = acc + s.cellPx(r) }
+    return acc
+}
+
+// preeditLeft 组字串左上角 x：光标未后移前的位置。
+func (s *EditorState) preeditLeft() float64 { return s.caretLeft() - s.preeditWidth() }
+
+// preeditOpacity 无组字时隐藏 overlay（组件常驻，避免建树/销毁抖动）。
+func (s *EditorState) preeditOpacity() string {
+    if s.preedit == "" { return "0" }
+    return "1"
+}
 func (s *EditorState) caretTop() float64  { return 6 + float64(s.cursorLine*editorRowHeight) }
 
 // caretTopVisible 把光标的文档坐标减去当前滚动偏移，得到视口内的屏幕坐标。
@@ -1381,6 +1436,24 @@ func Editor(st *EditorState) *gxscene.Instance {
         overflow="hidden"
     >
         {list}
+        <div
+            class="gx-preedit"
+            pointer-events="none"
+            opacity={st.preeditOpacity()}
+            text-decoration-line="underline"
+            color={st.color("caret")}
+            font-family={editorCodeFont}
+            white-space="pre"
+            font-size="14"
+            height="22"
+            line-height="22px"
+            position="absolute"
+            left={st.preeditLeft()}
+            top={st.caretTopVisible()}
+            z-index="5"
+        >
+            {st.preedit}
+        </div>
         <div
             class="gx-caret"
             pointer-events="none"

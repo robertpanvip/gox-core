@@ -54,6 +54,7 @@ type EditorState struct {
     charWidth Signal.Signal[float64]
     wideWidth Signal.Signal[float64]
     caretSettled Signal.Signal[bool]
+    preedit Signal.Signal[string] // 输入法组字态（未上屏的临时串）；不进 doc，只在光标处叠加显示
 
     rowVers *Signal.Vec[int] // 每行的独立版本信号（细粒度订阅）
     undoStack []editSnapshot
@@ -91,6 +92,7 @@ func(__v int) { lc = __v },
         charWidth:     Signal.New(7.83),
         wideWidth:     Signal.New(13.02),
         caretSettled:  Signal.New(true),
+        preedit:       Signal.New(""),
         rowVers:       Signal.NewVec(vers),
     }
     // 惰性解析：不再全文 tokenize。缓存切片按行数预留（nil 元素 = 该行未解析），
@@ -499,7 +501,36 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
     return out
 }
 
+// ---- 输入法组字态（preedit / composition）----
+//
+// 组字串是 IME 未上屏的临时文本（如拼音 "zhong"），它不是文档内容：
+// 只在光标处叠加显示，不进 doc Rope、不进 Text()、不进 undo 栈。
+// 真正上屏由 CommitPreedit（或装配层先 ClearPreedit 再 Insert）完成，
+// 这样组字每敲一键都不会污染文档与撤销历史。
+
+// SetPreedit 更新组字串；text 为空等价于 ClearPreedit。
+func (s *EditorState) SetPreedit(text string) { s.preedit(text) }
+
+// ClearPreedit 清空组字态（IME 取消组字 / 失焦 / 正式编辑前调用）。
+func (s *EditorState) ClearPreedit() { s.preedit("") }
+
+// HasPreedit 报告当前是否有未上屏的组字串。
+func (s *EditorState) HasPreedit() bool { return s.preedit() != "" }
+
+// PreeditText 返回当前组字串。
+func (s *EditorState) PreeditText() string { return s.preedit() }
+
+// CommitPreedit 把组字串作为正式文本上屏并清空预览。
+// 走 Insert 统一落库（undo/选区/光标推进语义一致）。无组字时是 no-op。
+func (s *EditorState) CommitPreedit() {
+    text := s.preedit()
+    if text == "" { return }
+    s.preedit("")
+    s.Insert(text)
+}
+
 func (s *EditorState) Insert(v string) {
+    s.ClearPreedit() // 正式编辑即结束组字，避免预览残留
     s.pushUndo()
     r := s.doc; ln := s.cursorLine(); col := s.cursorCol()
     dirty := dirtyLinesFromInsert(ln, v)
@@ -516,6 +547,7 @@ func (s *EditorState) Insert(v string) {
 }
 
 func (s *EditorState) Backspace() {
+    s.ClearPreedit()
     s.pushUndo()
     if s.HasSelection() { s.deleteSelectionInner(); return }
     nr, ln, c := ropeBackspaceAt(s.doc, s.cursorLine(), s.cursorCol())
@@ -527,6 +559,7 @@ func (s *EditorState) Backspace() {
 }
 
 func (s *EditorState) Newline() {
+    s.ClearPreedit()
     s.pushUndo()
     r := s.doc; ln := s.cursorLine(); col := s.cursorCol()
     if s.HasSelection() {
@@ -851,8 +884,28 @@ func (s *EditorState) Text() string {
 
 // ---- caret / 选区几何（与行版本 getter 共用同一套坐标公式）----
 
-func (s *EditorState) caretLeft() float64 { return 56 + s.PrefixWidth(s.lineText(s.cursorLine()), s.cursorCol()) }
+// caretLeft 光标水平位置。组字时光标临时后移到组字串末尾（视觉上串在光标前）。
+func (s *EditorState) caretLeft() float64 {
+    base := 56 + s.PrefixWidth(s.lineText(s.cursorLine()), s.cursorCol())
+    return base + s.preeditWidth()
+}
 func (s *EditorState) caretTop() float64  { return 6 + float64(s.cursorLine()*editorRowHeight) }
+
+// preeditWidth 当前组字串的像素宽度（光标后移量 / overlay 宽度）。
+func (s *EditorState) preeditWidth() float64 {
+    acc := 0.0
+    for _, r := range s.preedit() { acc = acc + s.cellPx(r) }
+    return acc
+}
+
+// preeditLeft 组字串左上角 x：光标未后移前的位置。
+func (s *EditorState) preeditLeft() float64 { return s.caretLeft() - s.preeditWidth() }
+
+// preeditOpacity 无组字时隐藏 overlay（组件常驻，避免建树/销毁抖动）。
+func (s *EditorState) preeditOpacity() string {
+    if s.preedit() == "" { return "0" }
+    return "1"
+}
 
 // caretTopVisible 把光标的文档坐标减去当前滚动偏移，得到视口内的屏幕坐标。
 // 虚拟滚动下容器把子树上移了 scrollTop，绝对定位的 caret 必须同步补偿。
@@ -1338,7 +1391,7 @@ func Editor(st *EditorState) *gxscene.Instance {
     })
     // 光标跟随：建树期订阅光标行/行数，移出视口时自动滚动（见 ensureCursorVisible）。
     st.installCursorFollow()
-    return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-editor",Key:"class",},gxscene.Op{Code:gxscene.OpAttr,Arg:"text",Key:"cursor",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"border-radius",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:1,},gxscene.Op{Code:gxscene.OpAttr,Arg:"relative",Key:"position",},gxscene.Op{Code:gxscene.OpAttr,Arg:"hidden",Key:"overflow",},gxscene.Op{Code:gxscene.OpDynChild,Slot:2,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-caret",Key:"class",},gxscene.Op{Code:gxscene.OpAttr,Arg:"none",Key:"pointer-events",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"opacity",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"animation",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"left",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"top",Slot:6,},gxscene.Op{Code:gxscene.OpAttr,Arg:"2",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22",Key:"height",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:7,},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"z-index",},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:8,}, func() any{ return st.color("bg") }, func() any{ return strconv.Itoa(st.viewH() + 12) }, func() any{ return list }, func() any{ return st.caretOpacity() }, func() any{ return st.caretAnimation() }, func() any{ return st.caretLeft() }, func() any{ return st.caretTopVisible() }, func() any{ return st.color("caret") })
+    return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-editor",Key:"class",},gxscene.Op{Code:gxscene.OpAttr,Arg:"text",Key:"cursor",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"border-radius",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:1,},gxscene.Op{Code:gxscene.OpAttr,Arg:"relative",Key:"position",},gxscene.Op{Code:gxscene.OpAttr,Arg:"hidden",Key:"overflow",},gxscene.Op{Code:gxscene.OpDynChild,Slot:2,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-preedit",Key:"class",},gxscene.Op{Code:gxscene.OpAttr,Arg:"none",Key:"pointer-events",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"opacity",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"underline",Key:"text-decoration-line",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-family",Slot:5,},gxscene.Op{Code:gxscene.OpAttr,Arg:"pre",Key:"white-space",},gxscene.Op{Code:gxscene.OpAttr,Arg:"14",Key:"font-size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22",Key:"height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22px",Key:"line-height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"left",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"top",Slot:7,},gxscene.Op{Code:gxscene.OpAttr,Arg:"5",Key:"z-index",},gxscene.Op{Code:gxscene.OpDynChild,Slot:8,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"gx-caret",Key:"class",},gxscene.Op{Code:gxscene.OpAttr,Arg:"none",Key:"pointer-events",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"opacity",Slot:9,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"animation",Slot:10,},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"left",Slot:11,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"top",Slot:12,},gxscene.Op{Code:gxscene.OpAttr,Arg:"2",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"22",Key:"height",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:13,},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"z-index",},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:14,}, func() any{ return st.color("bg") }, func() any{ return strconv.Itoa(st.viewH() + 12) }, func() any{ return list }, func() any{ return st.preeditOpacity() }, func() any{ return st.color("caret") }, func() any{ return editorCodeFont }, func() any{ return st.preeditLeft() }, func() any{ return st.caretTopVisible() }, func() any{ return st.preedit() }, func() any{ return st.caretOpacity() }, func() any{ return st.caretAnimation() }, func() any{ return st.caretLeft() }, func() any{ return st.caretTopVisible() }, func() any{ return st.color("caret") })
 }
 
 // Status 返回编辑器状态栏文本（行列 + 行数），供 playground 头部展示。
