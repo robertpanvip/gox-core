@@ -19,11 +19,11 @@ import (
 type ConformanceStatus string
 
 const (
-	ConfPASS         ConformanceStatus = "PASS"
-	ConfFAIL         ConformanceStatus = "FAIL"
-	ConfUNSUPPORTED  ConformanceStatus = "UNSUPPORTED"
-	ConfSKIP         ConformanceStatus = "SKIP"
-	ConfNOTRUN       ConformanceStatus = "NOT_RUN"
+	ConfPASS        ConformanceStatus = "PASS"
+	ConfFAIL        ConformanceStatus = "FAIL"
+	ConfUNSUPPORTED ConformanceStatus = "UNSUPPORTED"
+	ConfSKIP        ConformanceStatus = "SKIP"
+	ConfNOTRUN      ConformanceStatus = "NOT_RUN"
 )
 
 // ConformanceLevel 标识一致性对比的四个级别。
@@ -38,24 +38,24 @@ const (
 
 // ConformanceLevelResult 是单个级别的对比结果。
 type ConformanceLevelResult struct {
-	Level    ConformanceLevel `json:"level"`
-	Status   ConformanceStatus `json:"status"`
-	Detail   string            `json:"detail,omitempty"`
-	Diff     *DiffResult       `json:"diff,omitempty"`      // L2/L3 有量化差异时填充
-	Left     any               `json:"left,omitempty"`      // 明细：A 端观测（如断言结果/资源）
-	Right    any               `json:"right,omitempty"`     // 明细：B 端观测
-	Reason   string            `json:"reason,omitempty"`    // Unsupported/Skip 原因
+	Level  ConformanceLevel  `json:"level"`
+	Status ConformanceStatus `json:"status"`
+	Detail string            `json:"detail,omitempty"`
+	Diff   *DiffResult       `json:"diff,omitempty"`   // L2/L3 有量化差异时填充
+	Left   any               `json:"left,omitempty"`   // 明细：A 端观测（如断言结果/资源）
+	Right  any               `json:"right,omitempty"`  // 明细：B 端观测
+	Reason string            `json:"reason,omitempty"` // Unsupported/Skip 原因
 }
 
 // ConformanceReport 是一次（同一场景 × 同一脚本 × 两端）的完整对比结果。
 type ConformanceReport struct {
-	Scenario   string                    `json:"scenario"`
-	Left       string                    `json:"left"`  // A 端后端名
-	Right      string                    `json:"right"` // B 端后端名
-	Status     ConformanceStatus         `json:"status"`
-	Levels     []ConformanceLevelResult  `json:"levels"`
+	Scenario    string                   `json:"scenario"`
+	Left        string                   `json:"left"`  // A 端后端名
+	Right       string                   `json:"right"` // B 端后端名
+	Status      ConformanceStatus        `json:"status"`
+	Levels      []ConformanceLevelResult `json:"levels"`
 	Unsupported []string                 `json:"unsupported,omitempty"` // 无法对比的能力清单
-	Summary    string                    `json:"summary,omitempty"`
+	Summary     string                   `json:"summary,omitempty"`
 }
 
 // ConformanceConfig 控制对比行为。
@@ -280,9 +280,9 @@ func compareVisual(left, right *Snapshot, capsLeft, capsRight Capabilities, cfg 
 func comparePerformance(left, right *Snapshot, capsLeft, capsRight Capabilities) ConformanceLevelResult {
 	r := ConformanceLevelResult{Level: LevelPerformance, Status: ConfPASS}
 	type perf struct {
-		FramesPresented int `json:"frames_presented"`
-		PipelineOps     int `json:"pipeline_ops"`
-		TraceComplete   bool `json:"trace_complete"`
+		FramesPresented int    `json:"frames_presented"`
+		PipelineOps     int    `json:"pipeline_ops"`
+		TraceComplete   bool   `json:"trace_complete"`
 		Note            string `json:"note,omitempty"`
 	}
 	toPerf := func(s *Snapshot, c Capabilities) perf {
@@ -365,4 +365,57 @@ func summarize(rep *ConformanceReport) string {
 	}
 	return fmt.Sprintf("%s vs %s：总体 %s（L1-PASS=%d FAIL=%d UNSUPPORTED=%d SKIP=%d）",
 		rep.Left, rep.Right, rep.Status, pass, fail, unsupported, skip)
+}
+
+// ---- L4 输入链路对比（架构整改阶段 8 / P0-5）----
+//
+// 独立于四级 ConformanceReport：输入路径是"测试能证明什么"的元数据，
+// 不是行为/布局/视觉/性能的一致性维度。单独出结论，避免污染四级聚合。
+//
+// 诚实原则：只有 native-translation 才能宣称"验证了完整 Backend 输入链路"
+// （物理坐标→命中→事件→Host 分发）。synthetic-tree 即使行为断言全过，
+// 也不能冒充验证了输入转换链路——这正是 P0-5 的核心风险。
+
+// InputPathVerdict 是一次输入链路对比的结果。
+type InputPathVerdict struct {
+	Status            ConformanceStatus `json:"status"`
+	LeftPath          string            `json:"left_path"`
+	RightPath         string            `json:"right_path"`
+	Reason            string            `json:"reason,omitempty"`
+	CanClaimFullChain bool              `json:"can_claim_full_chain"` // 仅两端均 native 才为 true
+}
+
+// CompareInputPath 比较两端输入路径声明，判定能否宣称"验证了完整输入链路"。
+// 规则（严格）：
+//   - 两端都是 "native-translation" → PASS，CanClaimFullChain=true；
+//   - 任一端不是 native → UNSUPPORTED，CanClaimFullChain=false，
+//     并说明哪端为 synthetic-tree（不得记成 Pass）。
+func CompareInputPath(left, right Capabilities) InputPathVerdict {
+	v := InputPathVerdict{LeftPath: left.InputPath, RightPath: right.InputPath}
+	native := func(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "native-translation") }
+	switch {
+	case native(left.InputPath) && native(right.InputPath):
+		v.Status, v.CanClaimFullChain = ConfPASS, true
+		v.Reason = "两端均经原生输入转换链路（坐标→命中→事件→Host分发）"
+	case !native(left.InputPath) && !native(right.InputPath):
+		v.Status = ConfUNSUPPORTED
+		v.Reason = fmt.Sprintf("两端均为 synthetic-tree（%s / %s），未验证原生输入转换链路", left.Backend, right.Backend)
+	default:
+		weak := left.Backend
+		if native(left.InputPath) {
+			weak = right.Backend
+		}
+		v.Status = ConfUNSUPPORTED
+		v.Reason = fmt.Sprintf("后端 %q 声明 InputPath=%q，未经过原生输入转换，不能宣称验证完整链路", weak, weakPath(left, right))
+	}
+	return v
+}
+
+// weakPath 返回较弱一端的 InputPath（用于诊断信息）。
+func weakPath(left, right Capabilities) string {
+	native := func(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "native-translation") }
+	if native(left.InputPath) {
+		return right.InputPath
+	}
+	return left.InputPath
 }

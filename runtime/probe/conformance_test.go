@@ -98,3 +98,30 @@ func TestCompareConformance_NilSnapshot(t *testing.T) {
 		t.Errorf("nil 快照总体 = %s want FAIL", rep.Status)
 	}
 }
+
+func TestCompareInputPath(t *testing.T) {
+	native := Capabilities{Backend: "gpu-native", InputPath: "native-translation"}
+	synth := Capabilities{Backend: "gpu", InputPath: "synthetic-tree"}
+
+	// 两端都 native → PASS，可宣称完整链路。
+	v := CompareInputPath(native, native)
+	if v.Status != ConfPASS || !v.CanClaimFullChain {
+		t.Fatalf("两端 native 应 PASS 且可宣称完整链路: %+v", v)
+	}
+
+	// 任一端 synthetic → UNSUPPORTED，不得冒充。
+	v = CompareInputPath(native, synth)
+	if v.Status != ConfUNSUPPORTED || v.CanClaimFullChain {
+		t.Fatalf("含 synthetic-tree 不得宣称完整链路: %+v", v)
+	}
+	v = CompareInputPath(synth, synth)
+	if v.Status != ConfUNSUPPORTED || v.CanClaimFullChain {
+		t.Fatalf("两端 synthetic 应 UNSUPPORTED: %+v", v)
+	}
+
+	// 空声明（后端未声明 InputPath）→ 也不可宣称。
+	v = CompareInputPath(Capabilities{Backend: "x"}, Capabilities{Backend: "y"})
+	if v.Status != ConfUNSUPPORTED || v.CanClaimFullChain {
+		t.Fatalf("未声明 InputPath 不可宣称完整链路: %+v", v)
+	}
+}
