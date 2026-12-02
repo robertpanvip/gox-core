@@ -216,10 +216,60 @@ type FailureArtifact struct {
 	Actions     []Action          `json:"actions"`      // 完整动作序列（可逐条重放）
 	Snapshot    *Snapshot         `json:"snapshot,omitempty"`
 	Trace       *RenderTrace      `json:"trace,omitempty"`
-	Screenshot  string            `json:"screenshot,omitempty"` // 截图文件路径（相对现场目录）
+	Screenshot  string            `json:"screenshot,omitempty"`     // 失败时刻真实 PNG（相对现场目录，如 failure.png）
+	SHA256      string            `json:"screenshot_sha256,omitempty"` // PNG 内容哈希（由 core 对真实文件计算）
+	Skip        string            `json:"screenshot_skip,omitempty"`   // 未截图原因（诚实声明，如后端无像素）
 	Env         map[string]string `json:"env,omitempty"`        // 影响行为的环境变量
 	Error       string            `json:"error"`
 	CreatedAt   string            `json:"created_at"`
+}
+
+// FailureScreenshot 是失败现场截图决策的结果。
+// 三态互斥，绝不混淆：要么有真实 Path+SHA256，要么有 Skip 原因，要么返回 error。
+type FailureScreenshot struct {
+	Path   string `json:"path,omitempty"`   // 相对现场目录（failure.png）
+	SHA256 string `json:"sha256,omitempty"` // 对真实 PNG 文件计算的哈希
+	Skip   string `json:"skip,omitempty"`   // 未截图原因
+}
+
+// ScreenshotWriter 由 CLI 注入：把失败时刻的真实像素写到 pngPath。
+// core 不认识任何后端，只认这个回调；回调失败则整次截图视为失败，不伪造路径。
+type ScreenshotWriter func(pngPath string) error
+
+// FailureArtifactDir 返回某 seed 的现场目录路径，供 CLI 在创建/定位现场时复用同一规则。
+func FailureArtifactDir(root string, seed int64) string {
+	return filepath.Join(root, fmt.Sprintf("seed-%d", seed))
+}
+
+// CaptureFailureScreenshot 在失败现场目录导出一张真实 PNG，保持诚实三态：
+//   - capable=false：后端声明无像素，返回 Skip 原因，不创建文件；
+//   - capable=true 但 write=nil：声明与实现不一致，返回 Skip 原因，不伪造；
+//   - write 失败 / 文件为空 / 哈希失败：返回 error，由调用方记入现场；
+//   - 成功：返回相对 Path 与对真实文件计算的 SHA256。
+func CaptureFailureScreenshot(dir string, capable bool, write ScreenshotWriter) (FailureScreenshot, error) {
+	if !capable {
+		return FailureScreenshot{Skip: "后端声明 Screenshot=false，无真实像素可导出"}, nil
+	}
+	if write == nil {
+		return FailureScreenshot{Skip: "后端声明支持截图但未提供截图实现"}, nil
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return FailureScreenshot{}, fmt.Errorf("probe: 创建现场目录 %s: %w", dir, err)
+	}
+	const name = "failure.png"
+	pngPath := filepath.Join(dir, name)
+	if err := write(pngPath); err != nil {
+		return FailureScreenshot{}, fmt.Errorf("probe: 导出失败现场截图: %w", err)
+	}
+	info, err := os.Stat(pngPath)
+	if err != nil || info.Size() == 0 {
+		return FailureScreenshot{}, fmt.Errorf("probe: 失败现场截图为空或不存在: %v", err)
+	}
+	sha, err := Sha256File(pngPath)
+	if err != nil {
+		return FailureScreenshot{}, fmt.Errorf("probe: 校验失败现场截图: %w", err)
+	}
+	return FailureScreenshot{Path: name, SHA256: sha}, nil
 }
 
 // NewFailureArtifact 从配置构造一份失败现场骨架，并采集相关环境变量。
@@ -243,7 +293,7 @@ func SaveFailureArtifact(root string, art *FailureArtifact) (string, error) {
 	if art == nil {
 		return "", fmt.Errorf("probe: 失败现场为空")
 	}
-	dir := filepath.Join(root, fmt.Sprintf("seed-%d", art.Seed))
+	dir := FailureArtifactDir(root, art.Seed)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("probe: 创建现场目录 %s: %w", dir, err)
 	}

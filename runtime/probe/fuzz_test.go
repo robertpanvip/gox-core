@@ -92,6 +92,51 @@ func TestCandidatesStableOrder(t *testing.T) {
 	}
 }
 
+func TestCaptureFailureScreenshotHonesty(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. 后端声明无像素：返回 Skip，绝不创建文件。
+	got, err := CaptureFailureScreenshot(filepath.Join(dir, "no-cap"), false, func(p string) error {
+		t.Fatal("Screenshot=false 时不应调用写图回调")
+		return nil
+	})
+	if err != nil || got.Skip == "" || got.Path != "" {
+		t.Fatalf("无能力时应诚实 Skip: got=%+v err=%v", got, err)
+	}
+	if _, e := os.Stat(filepath.Join(dir, "no-cap")); !os.IsNotExist(e) {
+		t.Fatal("无能力时不应创建现场目录")
+	}
+
+	// 2. 声明支持但无实现：返回 Skip，不伪造。
+	got, err = CaptureFailureScreenshot(filepath.Join(dir, "no-impl"), true, nil)
+	if err != nil || got.Skip == "" || got.Path != "" {
+		t.Fatalf("无实现时应诚实 Skip: got=%+v err=%v", got, err)
+	}
+
+	// 3. 真实写图：返回相对 Path + 对真实文件计算的 SHA256。
+	wantSHA := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" // 空文件的 sha，下面会写真实字节
+	got, err = CaptureFailureScreenshot(filepath.Join(dir, "ok"), true, func(p string) error {
+		return os.WriteFile(p, []byte("PNGDATA-real-bytes"), 0644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Path != "failure.png" || got.SHA256 == "" || got.SHA256 == wantSHA {
+		t.Fatalf("真实截图应返回相对路径与真实哈希: got=%+v", got)
+	}
+	if _, e := os.Stat(filepath.Join(dir, "ok", "failure.png")); e != nil {
+		t.Fatal("真实 PNG 应落盘:", e)
+	}
+
+	// 4. 写图失败：返回 error，不产生“成功”的 Path。
+	_, err = CaptureFailureScreenshot(filepath.Join(dir, "fail"), true, func(p string) error {
+		return os.ErrPermission
+	})
+	if err == nil {
+		t.Fatal("写图失败时应返回 error")
+	}
+}
+
 func TestSaveFailureArtifactReproducible(t *testing.T) {
 	cfg := FuzzConfig{Seed: 99, Steps: 3}
 	actions := []Action{{Kind: "click", NodeID: "tab-1"}, {Kind: "wait", Ms: 50}, {Kind: "key", Value: "Enter"}}
