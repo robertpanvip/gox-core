@@ -73,6 +73,21 @@ func CompileWithProject(file, src, module string, imports map[string]ImportInfo)
 	return compileWithMode(file, src, module, imports)
 }
 
+// CompileWithContracts 以指定 module 转译，并注入同包兄弟文件预扫描出的组件契约。
+// 供逐文件 build 组件库时使用：跨文件组件调用据此命中 struct props 契约，
+// 生成 Popover(PopoverProps{...}) 而非退化的 gxscene.Props getter-map。
+// contracts 为 nil 时等价于 CompileWithModule。
+func CompileWithContracts(file, src, module string, contracts *PackageContracts) (*Result, error) {
+	return compileWithModeContracts(file, src, module, nil, contracts)
+}
+
+// CompileWithProjectContracts 同时携带跨文件 import 来源表与同包组件契约。
+// 供项目模式（module.Build）使用：既做跨包符号还原，又让同包跨文件组件调用
+// 命中 struct props 契约。
+func CompileWithProjectContracts(file, src, module string, imports map[string]ImportInfo, contracts *PackageContracts) (*Result, error) {
+	return compileWithModeContracts(file, src, module, imports, contracts)
+}
+
 // CompileScene 以 opcode 后端转译 JSX：静态结构编译成 gxscene opcode 模板，
 // 动态插值变成 getter，运行时维护常驻场景树并做细粒度更新。
 // 保留为 Compile 的同义入口，兼容既有调用点。
@@ -88,6 +103,13 @@ func CompileSceneWithModule(file, src, module string) (*Result, error) {
 // compileWithMode 是全部公开入口的共享管线：JSX 统一走 gxscene opcode 后端，
 // imports 提供跨文件 import 来源表（nil 表示单文件、一律按 Go 来源处理）。
 func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*Result, error) {
+	return compileWithModeContracts(file, src, module, imports, nil)
+}
+
+// compileWithModeContracts 是带「同包跨文件组件契约」的管线实现。contracts 来自
+// CLI 对同目录兄弟 .gx 的预扫描（ScanPackageContracts），使逐文件 build 下跨文件
+// 组件调用命中 struct props 契约；nil 时行为与 compileWithMode 完全一致。
+func compileWithModeContracts(file, src, module string, imports map[string]ImportInfo, contracts *PackageContracts) (*Result, error) {
 	// 文件级原生 Go 开关：组件库等纯 Go + 手写 opcode 源码可声明 gx:nocollections，
 	// 跳过会误伤原生 Go 的两类 desugar——全局切片提升（[]T → list.List[T]）与
 	// 裸对象字面量补全（[]T{{...}} 里的省略类型元素被误判成 GX 对象字面量）。
@@ -99,12 +121,21 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	toks := New(src).AllTokens()
 	// 错误传播运算符 `f()?` 由 transformQuestion 在 Analyze 之后统一 desugar。
 	// `?` 独占给错误传播：三元 ?: 不支持，变量 x? 报错——形态诊断都在该层完成。
+	// struct 字段默认值：必须在 sig 字段降级 / Bind 之前收集并剥离 `= expr`
+	// （此刻 `sig` 与默认值都还在原始 token 流）。默认值表随管线传递，供
+	// transformObjectLits 补全缺失的可选字段。
+	fieldDefs := collectAndStripFieldDefaults(toks)
+	// 合并同包兄弟文件的字段默认值表（跨文件 struct props 可选字段补全）。
+	mergeFieldDefaults(fieldDefs, contracts)
 	// struct sig 字段语言特性：必须在 Bind 之前降级 `sig name TYPE`
 	// → `name Signal.Signal[TYPE]`，否则 `sig` 关键字会被局部 sig 逻辑
 	// 误判为 `sig name = expr`（旧行为生成非法 `var name any string`）。
 	// 降级后字段成为标准 Go，所有下游 transform 天然享受既有作用域/大小写保护。
 	signalDecls := collectSignalFieldDecls(toks)
 	signalFields := buildSignalFieldTable(toks, signalDecls)
+	// 合并同包兄弟文件的 sig 字段表：跨文件组件 props 的 sig 字段需在 JSX
+	// 转换时正确生成 Signal.New / 透传 getter / kebab 字段映射。
+	mergeSignalFields(&signalFields, contracts)
 	toks = downgradeSignalFields(toks, signalDecls)
 	// 统一绑定表 + 表达式 AST：lex 之后、任何 transform 之前构建一次，贯穿整条管线。
 	// 以 Pos.Offset 为稳定身份，不受后续 desugar 增删 token 的下标漂移影响。
@@ -158,7 +189,7 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	// 原生 Go 模式跳过：手写 opcode 里的 []Op{{Code:...},...} 省略类型元素会被
 	// 误判成 GX 裸对象字面量，补成 struct{...}{...} 后无法赋回 []Op。
 	if !noCollections {
-		toks, err = transformObjectLits(toks, analysis, bindings)
+		toks, err = transformObjectLitsWithDefaults(toks, analysis, bindings, fieldDefs)
 		if err != nil {
 			return nil, err
 		}
@@ -201,6 +232,15 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	// 会从签名补全 Card(CardProps{...}) 并校验字段。
 	structs := collectStructTypes(toks)
 	comps := collectCompContracts(toks, structs)
+	// 合并同包兄弟文件的组件契约与 struct 字段表：跨文件 <Popover/> 调用
+	// 据此命中 struct props 契约，并由后续 objectlit 补全为 Popover(PopoverProps{...})。
+	mergeContracts(comps, structs, contracts)
+	// 把跨文件组件签名注入 bindings.funcSigs，使第二次 objectlit 的
+	// inferArgExpectType 能推断出 Popover({...}) 的期望类型 PopoverProps。
+	// 本文件已有签名不覆盖（SetFuncFirstParam 内部保证）。
+	for compName, propsType := range comps {
+		bindings.SetFuncFirstParam(compName, propsType)
+	}
 	ctx := &jsxSceneCtx{sigs: sigs, comps: comps, sigTypes: sigTypes, bindings: bindings, signalFields: signalFields, diags: &analysis.diags}
 	toks = transformJSXScene(toks, ctx)
 	// JSX 插值里的显式 sig 调用（{count()}）在插值词法化后由 rewriteJSXInterpSignals
@@ -212,7 +252,7 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	// 第一次已在 desugar 早期处理非 JSX 字面量；这里处理 JSX 阶段新增的。
 	// 原生 Go 模式同样跳过。
 	if !noCollections {
-		toks, err = transformObjectLits(toks, analysis, bindings)
+		toks, err = transformObjectLitsWithContracts(toks, analysis, bindings, fieldDefs, contractStructs(contracts))
 		if err != nil {
 			return nil, err
 		}
@@ -312,6 +352,7 @@ func CompileStage(src, stage string) (string, error) {
 		toks = transformExternal(toks, scope, names, nil)
 		toks = transformCompositeFields(toks, scope, nil)
 	case "all":
+		fieldDefs := collectAndStripFieldDefaults(toks)
 		bindings := Bind(toks)
 		templateAST := ParseTemplateExprs(toks)
 		toks, defaultDefs := stripDefaults(toks)
@@ -326,7 +367,7 @@ func CompileStage(src, stage string) (string, error) {
 		toks = expandDefaults(toks, defaultDefs)
 		toks = transformLambdas(toks, analysis, bindings, sigTypes)
 		if !noCollections {
-			toks, err = transformObjectLits(toks, analysis, bindings)
+			toks, err = transformObjectLitsWithDefaults(toks, analysis, bindings, fieldDefs)
 			if err != nil {
 				return "", err
 			}
@@ -349,7 +390,7 @@ func CompileStage(src, stage string) (string, error) {
 		ctx := &jsxSceneCtx{sigs: sigs, comps: comps, sigTypes: sigTypes, bindings: bindings}
 		toks = transformJSXScene(toks, ctx)
 		if !noCollections {
-			toks, err = transformObjectLits(toks, analysis, bindings)
+			toks, err = transformObjectLitsWithDefaults(toks, analysis, bindings, fieldDefs)
 			if err != nil {
 				return "", err
 			}

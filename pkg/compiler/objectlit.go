@@ -25,9 +25,10 @@ import (
 
 // structInfo 是一个具名 struct 类型的字段结构。
 type structInfo struct {
-	name   string
-	fields map[string]string // 字段名 → 类型文本
-	order  []string          // 字段声明顺序
+	name     string
+	fields   map[string]string  // 字段名 → 类型文本
+	order    []string           // 字段声明顺序
+	defaults map[string]*fieldDefault // 字段名 → 默认值（nil map 表示无默认值字段）
 }
 
 // objectLit 是一个对象字面量的 token 区间与解析出的字段。
@@ -906,15 +907,28 @@ func validateObjectLit(lit *objectLit, expect string, structs map[string]*struct
 		if isSignalFieldType(ftype) {
 			continue
 		}
+		// *gxscene.Instance 类型字段（典型是 JSX children）：值由编译器生成
+		// （gxscene.Render(...)），inferValueType 会把其中的文本字面量误判为
+		// string。这类复杂运行时对象交给 Go 编译器兜底，跳过静态类型校验。
+		if isInstanceFieldType(ftype) {
+			continue
+		}
 		// 值类型兼容性：无类型常量按类型族放宽；具类型值精确匹配
 		vt := f.valType
 		if vt != "" && vt != "any" && !typeCompatible(ftype, vt) {
 			return nil, &objectLitError{pos: f.pos, msg: fmt.Sprintf("字段 %q 类型不匹配：期望 %s，实际 %s", f.name, ftype, vt)}
 		}
 	}
-	// 校验缺失字段：所有 struct 字段都必须提供
+	// 校验缺失字段：有默认值的字段可选；sig 字段（Signal.Signal[T]）缺失时
+	// 补全阶段会自动填 Signal.New(零值)，也视为可选；其余必须提供。
 	for _, name := range info.order {
 		if !seen[name] {
+			if _, hasDefault := info.defaults[name]; hasDefault {
+				continue // 可选字段，补全阶段会填默认值
+			}
+			if isSignalFieldType(info.fields[name]) {
+				continue // sig 字段，补全阶段会填 Signal.New(零值)
+			}
 			return nil, &objectLitError{pos: lit.pos, msg: fmt.Sprintf("缺少字段 %q（类型 %s）", name, expect)}
 		}
 	}
@@ -929,6 +943,43 @@ func isSignalFieldType(ftype string) bool {
 		s = s[i+1:]
 	}
 	return strings.HasPrefix(s, "Signal[")
+}
+
+// isInstanceFieldType 判断字段类型是否为场景节点实例（*gxscene.Instance /
+// gxscene.Instance）。这类字段的值由 JSX 编译器生成，inferValueType 无法
+// 正确推断，跳过静态校验交由 Go 编译器兜底。
+func isInstanceFieldType(ftype string) bool {
+	s := strings.TrimSpace(ftype)
+	s = strings.TrimPrefix(s, "*")
+	if i := strings.LastIndex(s, "."); i >= 0 {
+		s = s[i+1:]
+	}
+	return s == "Instance"
+}
+
+// signalZeroValueToken 返回 Signal.Signal[T] 元素类型 T 的零值 token。
+// string→""、bool→false、数值类型→0、指针/切片/map/chan/interface/func→nil。
+// 用于缺失 sig 字段补 Signal.New(零值)，避免 nil Signal 读 panic。
+func signalZeroValueToken(ftype string, p Pos) Token {
+	s := strings.TrimSpace(ftype)
+	// 提取 Signal.Signal[T] 的 T（支持包名含点）
+	inner := s
+	if i := strings.Index(s, "["); i >= 0 {
+		if j := strings.LastIndex(s, "]"); j > i {
+			inner = strings.TrimSpace(s[i+1 : j])
+		}
+	}
+	switch {
+	case inner == "string":
+		return tokString("", p)
+	case inner == "bool":
+		return tokIdent("false", p)
+	case isIntegerType(inner) || isFloatType(inner) || inner == "uint" || inner == "uintptr" || inner == "byte" || inner == "rune":
+		return tokIdent("0", p)
+	default:
+		// 指针 / 切片 / map / chan / interface / func 等引用类型零值为 nil。
+		return tokIdent("nil", p)
+	}
 }
 
 // typeCompatible 判断值类型 vt 能否赋给字段类型 target。
@@ -1030,7 +1081,29 @@ func transformObjectLitExpr(in []Token) ([]Token, error) {
 // transformObjectLits 是对象字面量变换入口。
 // 返回一个错误（带 GX 坐标）表示校验失败；成功则返回改写后的 token 流。
 func transformObjectLits(in []Token, an *Analysis, b *Bindings) ([]Token, error) {
+	return transformObjectLitsWithDefaults(in, an, b, nil)
+}
+
+// transformObjectLitsWithDefaults 是带 struct 字段默认值表的变换入口。
+// defs 由 collectAndStripFieldDefaults 在管线早期（sig 降级前）收集，因默认值
+// 表达式已从 token 流剥离，必须显式传入才能补全缺失字段。
+func transformObjectLitsWithDefaults(in []Token, an *Analysis, b *Bindings, defs fieldDefaultTable) ([]Token, error) {
+	return transformObjectLitsWithContracts(in, an, b, defs, nil)
+}
+
+// transformObjectLitsWithContracts 额外接受一张「外部 struct 字段表」（来自同包
+// 兄弟文件的 PackageContracts）。逐文件 build 时，跨文件组件调用 <Popover/> 命中
+// struct 契约后生成为裸对象字面量 Popover({...})，其 PopoverProps 定义不在本文件，
+// collectStructTypes(in) 看不到——必须把兄弟文件扫描到的 struct 表并入，才能补全
+// 成 Popover(PopoverProps{...}) 并校验字段。extraStructs 为 nil 时行为零变化。
+func transformObjectLitsWithContracts(in []Token, an *Analysis, b *Bindings, defs fieldDefaultTable, extraStructs map[string]*structInfo) ([]Token, error) {
 	structs := collectStructTypes(in)
+	attachFieldDefaults(structs, defs)
+	for name, info := range extraStructs {
+		if _, exists := structs[name]; !exists {
+			structs[name] = info
+		}
+	}
 	out := append([]Token(nil), in...)
 
 	// 迭代处理：每轮只替换「叶子」对象字面量（内部不含其他对象字面量）。
@@ -1058,6 +1131,7 @@ func transformObjectLits(in []Token, an *Analysis, b *Bindings) ([]Token, error)
 			lit.expectTyp = resolveExpectType(out, &lit, an, structs, b)
 
 			var typeText string
+			var info *structInfo // 本文件具名 struct 的字段信息（供缺省字段补全）
 			// 指针期望类型（如组件参数 *CardProps）：剥 '*' 做字段校验，补全时生成
 			// &T{...}（*T{} 不是合法字面量语法）。否则指针 props 会回退匿名 struct，
 			// 与 *T 参数类型不匹配，编译失败（第七轮 §6a）。
@@ -1068,9 +1142,10 @@ func transformObjectLits(in []Token, an *Analysis, b *Bindings) ([]Token, error)
 				ptrPrefix = "&"
 			}
 			if lit.expectTyp != "" {
-				info, err := validateObjectLit(&lit, expectForValidate, structs)
-				if err != nil {
-					return nil, err
+				var oerr *objectLitError
+				info, oerr = validateObjectLit(&lit, expectForValidate, structs)
+				if oerr != nil {
+					return nil, oerr
 				}
 				if info != nil {
 					typeText = ptrPrefix + expectForValidate // 本文件具名 struct：省略类型名，用期望类型补全
@@ -1107,6 +1182,34 @@ func transformObjectLits(in []Token, an *Analysis, b *Bindings) ([]Token, error)
 			toks = append(toks, tokOp("{", p))
 			for k := lit.open + 1; k < lit.close; k++ {
 				toks = append(toks, out[k])
+			}
+			// 补全缺失的可选字段（有默认值）：按 struct 声明顺序追加 field: default。
+			// 仅对本文件具名 struct（info != nil）补全；外部包类型字段结构未知，跳过。
+			if info != nil {
+				var seenFields = map[string]bool{}
+				for _, f := range lit.fields {
+					seenFields[f.name] = true
+				}
+				for _, fname := range info.order {
+					if seenFields[fname] {
+						continue
+					}
+					fd, hasDefault := info.defaults[fname]
+					var val []Token
+					if hasDefault {
+						val = fd.valueTokens(p)
+					} else if isSignalFieldType(info.fields[fname]) {
+						// 缺失的 sig 字段无显式默认值：必须补一个持有零值的 Signal，
+						// 否则字段是 nil Signal，组件内 props.field() 读时 panic。
+						// 语义对应旧 getter-map 的「缺失 key 返回零值 getter」。
+						val = signalNewCall(signalZeroValueToken(info.fields[fname], p))
+					} else {
+						continue // 普通字段零值由 Go struct 默认提供
+					}
+					toks = append(toks, tokIdent(fname, p), tokOp(":", p))
+					toks = append(toks, val...)
+					toks = append(toks, tokOp(",", p))
+				}
 			}
 			toks = append(toks, tokOp("}", p))
 			reps = append(reps, repl{from: replFrom, to: lit.close + 1, toks: toks})

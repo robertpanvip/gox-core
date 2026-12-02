@@ -116,6 +116,39 @@ func readFile(path string) (string, error) {
 	return string(b), nil
 }
 
+// scanSiblingContracts 扫描 file 同目录的所有其他 .gx 源文件，汇总同包组件契约。
+// 逐文件 build（如组件库 Makefile 的 gxbuild）据此让跨文件 <Popover/> 调用命中
+// struct props 契约，生成 Popover(PopoverProps{...}) 而非退化的 gxscene.Props map。
+// 读取失败的文件被忽略（诊断交给各自 build），保证扫描本身不阻断转译。
+func scanSiblingContracts(file string) *compiler.PackageContracts {
+	dir := filepath.Dir(file)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	self, _ := filepath.Abs(file)
+	sources := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".gx") {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		abs, _ := filepath.Abs(p)
+		if abs == self {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		sources[p] = string(b)
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	return compiler.ScanPackageContracts(sources)
+}
+
 // buildFlags 解析 build 子命令参数。
 type buildFlags struct {
 	file        string
@@ -347,12 +380,19 @@ func cmdBuild(args []string) error {
 		return cmdBuildProject(f)
 	}
 
-	// 单文件模式（默认，零回归）。
+	// 单文件模式（默认，零回归）。扫描同目录兄弟 .gx 的组件契约并注入，
+	// 使跨文件组件调用命中 struct props（无兄弟契约时等价于 CompileWithModule）。
 	src, err := readFile(f.file)
 	if err != nil {
 		return err
 	}
-	res, err := compiler.CompileWithModule(f.file, src, f.module)
+	contracts := scanSiblingContracts(f.file)
+	var res *compiler.Result
+	if contracts == nil || contracts.IsEmpty() {
+		res, err = compiler.CompileWithModule(f.file, src, f.module)
+	} else {
+		res, err = compiler.CompileWithContracts(f.file, src, f.module, contracts)
+	}
 	if err != nil {
 		return err
 	}

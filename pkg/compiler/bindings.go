@@ -1519,6 +1519,24 @@ func (b *Bindings) FuncParamAt(name string, idx int) string {
 	return sig.ParamTypes[idx]
 }
 
+// SetFuncFirstParam 登记（或补全）具名函数 name 的首个参数类型。
+// 供同包跨文件组件契约注入：逐文件 build 时兄弟文件的 `func Popover(props PopoverProps)`
+// 不在本文件 token 流里，Bind 无法收录其签名；把组件名→props 类型写入后，
+// inferArgExpectType 查询 FuncParamAt 即可得到裸对象字面量 Popover({...}) 的期望类型，
+// 从而补全为 Popover(PopoverProps{...})。已存在的签名以本文件为准，不覆盖。
+func (b *Bindings) SetFuncFirstParam(name, paramType string) {
+	if b == nil || name == "" || paramType == "" {
+		return
+	}
+	if b.funcSigs == nil {
+		b.funcSigs = map[string]*FuncSigRaw{}
+	}
+	if sig := b.funcSigs[name]; sig != nil {
+		return // 本文件已有声明，优先保留
+	}
+	b.funcSigs[name] = &FuncSigRaw{Name: name, ParamTypes: []string{paramType}}
+}
+
 // FuncResult 返回具名函数 name 的首个返回类型文本；"" 表示无返回值/未知。
 func (b *Bindings) FuncResult(name string) string {
 	if b == nil || b.funcSigs == nil {

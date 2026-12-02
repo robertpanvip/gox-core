@@ -303,6 +303,15 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 	}
 	var out []*CompiledFile
 	for _, g := range order {
+		// 预扫描同包所有 .gx 的组件契约：同包跨文件组件调用（如 select.gx 调
+		// Popover）需要对方 struct 签名才能命中 struct props，注入到本包每个文件。
+		pkgSources := map[string]string{}
+		for _, pf := range g.Files {
+			if b, e := os.ReadFile(pf); e == nil {
+				pkgSources[pf] = string(b)
+			}
+		}
+		contracts := compiler.ScanPackageContracts(pkgSources)
 		for _, f := range g.Files {
 			src, err := os.ReadFile(f)
 			if err != nil {
@@ -311,7 +320,7 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 			imports := p.importMapFor(string(src))
 			// 运行时 import 路径用 gox 的 module，而非项目 module——
 			// runtime/scene、runtime/signal 等永远在 gox 自己的 module 下。
-			res, err := compiler.CompileWithProject(f, string(src), p.RuntimeModule, imports)
+			res, err := compiler.CompileWithProjectContracts(f, string(src), p.RuntimeModule, imports, contracts)
 			if err != nil {
 				return nil, fmt.Errorf("转译 %s: %w", f, err)
 			}

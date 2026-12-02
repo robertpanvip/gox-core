@@ -276,6 +276,51 @@ func pureSignalRead(expr string, vt []Token, ctx *jsxSceneCtx) ([]Token, bool) {
 	return nil, false
 }
 
+// resolveStructFieldName 把 JSX 属性名映射到 struct 的实际 Go 字段名。
+// struct 字段名必须是合法 Go 标识符（如 MenuWidth / menuWidth / title），
+// 而 JSX 属性名允许 kebab-case（menu-width）。映射优先级：
+//  1. 精确匹配——属性名恰是字段名（title → title）；
+//  2. 规范化匹配——去掉 '-'/'_' 并转小写后相等（menu-width → MenuWidth）；
+//  3. 都不命中——原样返回，交由 validateObjectLit / Go 编译器报错。
+func resolveStructFieldName(name, propsType string, ctx *jsxSceneCtx) string {
+	if ctx == nil || propsType == "" || ctx.signalFields.all == nil {
+		return name
+	}
+	fields := ctx.signalFields.all[propsType]
+	if len(fields) == 0 {
+		return name
+	}
+	if _, ok := fields[name]; ok {
+		return name
+	}
+	norm := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if r == '-' || r == '_' {
+				continue
+			}
+			if r >= 'A' && r <= 'Z' {
+				r += 'a' - 'A'
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
+	}
+	target := norm(name)
+	// fields 是 map，需确定性：按注入顺序无法保证，故收集所有匹配后取唯一；
+	// 多个字段规范化后同名属异常情况，取字典序最小保证生成稳定。
+	best := ""
+	for field := range fields {
+		if norm(field) == target && (best == "" || field < best) {
+			best = field
+		}
+	}
+	if best != "" {
+		return best
+	}
+	return name
+}
+
 // compCallTyped 生成强类型契约组件调用：Card({ title: expr, ... })。
 // 例外：props 的 sig 字段走 signalFieldPropTokens 统一生成——sig 透传、
 // 字面量包 Signal.New、派生表达式包 Signal.Computed，语义与手写结构体赋值一致。
@@ -290,8 +335,13 @@ func compCallTyped(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	out = append(out, tokOp("(", p), tokOp("{", p))
 
 	for _, a := range n.attrs {
-		out = append(out, tokIdent(a.name, a.pos), tokOp(":", p))
-		if val, ok := signalFieldPropTokens(a, ctx, propsType); ok {
+		// JSX 属性名 → struct 实际字段名：kebab-case（menu-width）按规范化
+		// 匹配 struct 字段（MenuWidth / menuWidth），大小写精确匹配优先。
+		realName := resolveStructFieldName(a.name, propsType, ctx)
+		out = append(out, tokIdent(realName, a.pos), tokOp(":", p))
+		sigAttr := a
+		sigAttr.name = realName
+		if val, ok := signalFieldPropTokens(sigAttr, ctx, propsType); ok {
 			out = append(out, val...)
 		} else {
 			switch a.kind {
@@ -307,7 +357,7 @@ func compCallTyped(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	}
 
 	if len(n.children) > 0 {
-		out = append(out, tokIdent("children", p), tokOp(":", p))
+		out = append(out, tokIdent(resolveStructFieldName("children", propsType, ctx), p), tokOp(":", p))
 		wrap := &jsxNode{name: "#frag", pos: p, children: n.children}
 		out = append(out, genSceneExpr(wrap, ctx)...)
 		out = append(out, tokOp(",", p))

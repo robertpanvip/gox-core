@@ -1,0 +1,83 @@
+package compiler
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestCrossFileStructPropsContract 验证逐文件 build 下的跨文件组件契约注入：
+// 文件 A 定义 Popover(PopoverProps)，文件 B 单独编译时使用 A 的契约，
+// <Popover/> 应命中 struct props，生成 Popover(PopoverProps{...})。
+func TestCrossFileStructPropsContract(t *testing.T) {
+	srcA := `package widgets
+import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+type PopoverProps struct {
+    sig label string
+    width string = "240"
+    sig open bool = false
+}
+pub func Popover(props PopoverProps) *gxscene.Instance {
+    return <div width={props.width}>{props.label}</div>
+}
+`
+	srcB := `package widgets
+import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+pub func Page() *gxscene.Instance {
+    sig t = "hi"
+    return <div><Popover label={t}/></div>
+}
+`
+	contracts := ScanPackageContracts(map[string]string{"a.gx": srcA})
+	if contracts.IsEmpty() {
+		t.Fatal("ScanPackageContracts 未扫到任何组件契约")
+	}
+	if _, ok := contracts.comps["Popover"]; !ok {
+		t.Fatalf("未扫到 Popover 契约，comps=%v", contracts.comps)
+	}
+	if _, ok := contracts.structs["PopoverProps"]; !ok {
+		t.Fatalf("未扫到 PopoverProps struct，structs=%v", keysOf(contracts.structs))
+	}
+
+	// 不注入：跨文件调用退化为 gxscene.Props map。
+	plain, err := CompileWithModule("b.gx", srcB, "")
+	if err != nil {
+		t.Fatalf("plain compile: %v", err)
+	}
+	if plain.InvalidGo {
+		t.Fatalf("plain compile InvalidGo")
+	}
+	if strings.Contains(plain.GoSource, "PopoverProps{") {
+		t.Errorf("未注入时不应命中 struct props，got:\n%s", plain.GoSource)
+	}
+
+	// 注入：跨文件调用命中 struct props，补全默认值。
+	got, err := CompileWithContracts("b.gx", srcB, "", contracts)
+	if err != nil {
+		t.Fatalf("contracts compile: %v", err)
+	}
+	if got.InvalidGo {
+		t.Fatalf("contracts compile InvalidGo, diags=%v", got.Analysis.Diagnostics())
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatalf("生成非法 Go: %v\ngot:\n%s", err, got.GoSource)
+	}
+	if !strings.Contains(got.GoSource, "PopoverProps{") {
+		t.Errorf("注入后应生成 Popover(PopoverProps{...})，got:\n%s", got.GoSource)
+	}
+	// 缺失的可选字段应被补全（width 默认值 "240"）。
+	if !strings.Contains(got.GoSource, `"240"`) {
+		t.Errorf("缺失字段 width 应补默认值 \"240\"，got:\n%s", got.GoSource)
+	}
+	// sig 字段 label 应透传 getter t，而非快照。
+	if !strings.Contains(got.GoSource, "label: t") && !strings.Contains(got.GoSource, "label:t") {
+		t.Errorf("sig 字段 label 应透传 t，got:\n%s", got.GoSource)
+	}
+}
+
+func keysOf(m map[string]*structInfo) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
