@@ -1103,3 +1103,27 @@ func main() {
 		t.Errorf("不带 ? 不应产生 OpOptAttr, got:\n%s", out)
 	}
 }
+
+// TestJSXBlockCommentDiagnostic 验证 JSX 里误用 React 风格 {/* ... */} 时给出
+// 明确诊断（jsx-block-comment），而不是静默产出 `return /* ... */` 的非法 Go。
+func TestJSXBlockCommentDiagnostic(t *testing.T) {
+	res, err := CompileScene("blockcomment.gx", `package main
+func main() { _ = <div>{/* 这是注释 */}<span>x</span></div> }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range res.Analysis.Diagnostics() {
+		if d.Code == "jsx-block-comment" && strings.Contains(d.Message, "//") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("应产出 jsx-block-comment 诊断, got:\n%v", res.Analysis.Diagnostics())
+	}
+	// 该子节点被跳过，不应生成 return /* 注释 */ 的坏 getter。
+	if strings.Contains(res.GoSource, "return /*") {
+		t.Errorf("不应生成块注释 getter, got:\n%s", res.GoSource)
+	}
+}

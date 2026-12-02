@@ -599,6 +599,14 @@ func walkSceneChildren(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotC
 			}
 			*ops = append(*ops, sceneOp{code: "OpChildText", argQuote: strconv.Quote(txt), slot: -1})
 		case childExpr:
+			// JSX 不支持 React 风格 { /* 块注释 */ }：readBraced 会把注释原文
+			// 当表达式，生成 `func() any{ return /* 注释 */ }` 的非法 Go（空 return）。
+			// 明确报错并提示 GX 用 // 行注释，而不是静默产出坏代码。
+			if isBlockCommentExpr(c.text) {
+				ctx.report("jsx-block-comment", c.pos,
+					"JSX 不支持 {/* ... */} 块注释；GX 用 // 行注释（写在标签行尾或子节点行尾）")
+				continue
+			}
 			s := *slotCounter
 			*slotCounter++
 			*ops = append(*ops, sceneOp{code: "OpDynChild", slot: s})
@@ -1393,6 +1401,12 @@ func isObjectLitText(s string) bool {
 // isGoControlInJSX 判断 JSX 文本节点是否是一段误写的 Go 控制语句（A6）。
 // JSX 里 for/switch 不是合法子节点，会被当文本并产出坏 Go。这里只认 trim 后
 // 以 "for " / "switch " 开头的形态（关键字后须跟空白，避免误伤普通文本"format"）。
+// isBlockCommentExpr 判断 JSX 子节点表达式是否为 React 风格 {/* ... */} 块注释。
+// GX 只支持 // 行注释；块注释会被当成空 return 表达式产出非法 Go，需明确诊断。
+func isBlockCommentExpr(s string) bool {
+	return strings.HasPrefix(strings.TrimSpace(s), "/*")
+}
+
 func isGoControlInJSX(s string) bool {
 	t := strings.TrimSpace(s)
 	for _, kw := range []string{"for", "switch"} {
