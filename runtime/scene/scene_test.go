@@ -298,3 +298,43 @@ func TestStandardEventTableIsHintNotWhitelist(t *testing.T) {
 		t.Fatal("标准事件表不应为空（供 IDE 提示）")
 	}
 }
+
+func TestOptAttr(t *testing.T) {
+	// <div width?={w}>：w 为空串时属性 key 不出现，非空时写入，清空时删除。
+	tpl := Template{Ops: []Op{
+		{Code: OpElem, Arg: "div"},
+		{Code: OpOptAttr, Key: "width", Slot: 0},
+		{Code: OpClose},
+	}, N: 1}
+	w := ""
+	inst := Render(tpl, func() any { return w })
+	n := inst.Root().Children[0]
+	if _, ok := n.Props["width"]; ok {
+		t.Fatalf("空串时不应写入 width 属性, got %v", n.Props)
+	}
+	w = "120"
+	inst.Update()
+	if v := n.Props["width"]; v != "120" {
+		t.Fatalf("非空应写入 width=120, got %v", v)
+	}
+	w = ""
+	inst.Update()
+	if _, ok := n.Props["width"]; ok {
+		t.Fatalf("清空后应删除 width 属性, got %v", n.Props)
+	}
+}
+
+func TestOptAttrNil(t *testing.T) {
+	// typed-nil 同样视为空（对齐 `if w != ""` 的零值语义）。
+	tpl := Template{Ops: []Op{
+		{Code: OpElem, Arg: "div"},
+		{Code: OpOptAttr, Key: "bg", Slot: 0},
+		{Code: OpClose},
+	}, N: 1}
+	var p *int
+	inst := Render(tpl, func() any { return p })
+	n := inst.Root().Children[0]
+	if _, ok := n.Props["bg"]; ok {
+		t.Fatalf("typed-nil 不应写入 bg 属性, got %v", n.Props)
+	}
+}

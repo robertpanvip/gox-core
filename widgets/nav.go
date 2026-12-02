@@ -111,49 +111,26 @@ type tabItemInput struct {
 
 func tabItem(index int, o Option, value func() string, tone string, onChange gxscene.Handler, tabWidth string) *gxscene.Instance {
 	active := func() bool { return value() == o.Value }
-	const (
-		clickSlot = iota
-		bgSlot
-		colorSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "tab"),
-		attr("height", ControlHeightSmall), attr("padding", "6"), attr("border-radius", RadiusSmall),
-		attr("font-size", FontBody),
-		attr("align-items", "center"), attr("justify-content", "center"),
-		attr("transition", "bg 160ms ease, color 160ms ease"),
-		event("onClick", clickSlot),
-		dynAttr("bg", bgSlot), dynAttr("color", colorSlot),
-		gxscene.Op{Code: gxscene.OpChildText, Arg: optionLabel(o)}, closeEl(),
-	}
-	if tabWidth != "" {
-		// 在根节点插入 width 属性（紧跟 gx-role 之后）。
-		ops = append(ops[:2], append([]gxscene.Op{attr("width", tabWidth)}, ops[2:]...)...)
-	}
 	disabled := o.Disabled
-	return gxscene.Render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			return gxscene.Handler(func(ctx gxscene.EventContext) {
-				if disabled {
-					return
-				}
-				emitValue(onChange, ctx, o.Value)
-			})
-		},
-		func() any {
-			if active() {
-				return toneColor(tone)
-			}
-			return ThemePanel
-		},
-		func() any {
-			if active() {
-				return ThemeOnAccent
-			}
-			return ThemeMuted
-		},
-	)
+	onClick := func(ctx gxscene.EventContext) {
+		if disabled {
+			return
+		}
+		emitValue(onChange, ctx, o.Value)
+	}
+	bg := func() string {
+		if active() {
+			return toneColor(tone)
+		}
+		return ThemePanel
+	}
+	color := func() string {
+		if active() {
+			return ThemeOnAccent
+		}
+		return ThemeMuted
+	}
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"tab",Key:"gx-role",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:1,},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpAttr,Arg:"bg 160ms ease, color 160ms ease",Key:"transition",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:6,},gxscene.Op{Code:gxscene.OpDynChild,Slot:7,},gxscene.Op{Code:gxscene.OpClose,},},N:8,}, func() any{ return tabWidth }, func() any{ return ControlHeightSmall }, func() any{ return RadiusSmall }, func() any{ return FontBody }, func() any{ return onClick }, func() any{ return bg() }, func() any{ return color() }, func() any{ return optionLabel(o) })
 }
 
 // panelsFrom 读取内容面板 getter 列表，兼容 []func() any 与 func() []func() any。
@@ -206,32 +183,13 @@ func Segmented(props gxscene.Props) *gxscene.Instance {
 	tone := gxscene.Get[string](props, "tone")
 	width := gxscene.Get[string](props, "width")
 
-	forCtl := gxscene.NewFor(
-		func() []any {
-			os := options()
-			out := make([]any, len(os))
-			for i, o := range os {
-				out[i] = tabItemInput{index: i, option: o}
-			}
-			return out
-		},
-		func(v any) any { return v.(tabItemInput).option.Value },
-		func(v any) *gxscene.Instance {
-			in := v.(tabItemInput)
-			return tabItem(in.index, in.option, value, tone(), onChange(), "")
-		},
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "segmented"),
-		attr("flex-direction", "row"), attr("gap", "2"),
-		attr("border", ThemeBorder), attr("border-width", HairlineWidth),
-		attr("border-radius", RadiusControl), attr("padding", "3"), attr("bg", ThemePanel),
+	items := func() []tabItemInput {
+		os := options()
+		out := make([]tabItemInput, len(os))
+		for i, o := range os {
+			out[i] = tabItemInput{index: i, option: o}
+		}
+		return out
 	}
-	if w := width(); w != "" {
-		ops = append(ops, attr("width", w))
-	}
-	ops = append(ops, gxscene.Op{Code: gxscene.OpFor, Slot: 0}, closeEl())
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 1},
-		func() any { return forCtl },
-	)
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"segmented",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"2",Key:"gap",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"3",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:4,},gxscene.Op{Code:gxscene.OpFor,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},},N:6,}, func() any{ return width() }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return ThemePanel }, gxscene.ForGetterOfSignal[tabItemInput](func() []tabItemInput { return items() },func(v tabItemInput) any { return v.option.Value },func(v func() tabItemInput) *gxscene.Instance { return tabItem(v().index, v().option, value, tone(), onChange(), "") }))
 }

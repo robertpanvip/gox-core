@@ -75,33 +75,6 @@ func Select(props gxscene.Props) *gxscene.Instance {
 }
 
 func selectTrigger(value func() string, options []Option, placeholder, width, tone string, disabled bool) *gxscene.Instance {
-	const (
-		textSlot = iota
-		colorSlot
-		chevronSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "select-trigger"),
-		attr("width", width), attr("bg", ThemeInputBg),
-		attr("border", ThemeBorder), attr("border-width", HairlineWidth),
-		attr("border-radius", RadiusControl), attr("padding", "6"), attr("height", ControlHeight),
-		attr("flex-direction", "row"), attr("align-items", "center"),
-		attr("justify-content", "space-between"), attr("gap", "8"), attr("opacity", "1"),
-		dynAttr("color", colorSlot),
-		el("span"), attr("font-size", FontBody), dynChild(textSlot), closeEl(),
-		// 下拉箭头用预制矢量图标（chevron-down），替代 "▾" 字形。
-		gxscene.Op{Code: gxscene.OpComp, Arg: "SelectChevron", Slot: chevronSlot},
-		closeEl(),
-	}
-	if disabled {
-		// 覆盖静态 opacity（后置属性生效）——用动态插槽更稳，这里直接改静态值。
-		for i := range ops {
-			if ops[i].Code == gxscene.OpAttr && ops[i].Key == "opacity" {
-				ops[i].Arg = "0.5"
-			}
-		}
-	}
 	labelOf := func() string {
 		v := value()
 		for _, o := range options {
@@ -111,96 +84,53 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 		}
 		return placeholder
 	}
-	return gxscene.Render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any { return labelOf() },
-		func() any {
-			if value() == "" {
-				return ThemeMuted
-			}
-			return ThemeText
-		},
-		func() any { return iconNode("chevron-down", 14, "muted") },
-	)
+	textColor := func() string {
+		if value() == "" {
+			return ThemeMuted
+		}
+		return ThemeText
+	}
+	opacity := "1"
+	if disabled {
+		opacity = "0.5"
+	}
+	// 下拉箭头用预制矢量图标组件（OpComp 插槽，语义对齐原 opComp）。
+	SelectChevron := func(gxscene.Props) *gxscene.Instance { return iconNode("chevron-down", 14, "muted") }
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"select-trigger",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:5,},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"space-between",Key:"justify-content",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"opacity",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:7,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:8,},gxscene.Op{Code:gxscene.OpDynChild,Slot:9,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpComp,Arg:"SelectChevron",Slot:10,},gxscene.Op{Code:gxscene.OpClose,},},N:11,}, func() any{ return width }, func() any{ return ThemeInputBg }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return ControlHeight }, func() any{ return opacity }, func() any{ return textColor() }, func() any{ return FontBody }, func() any{ return labelOf() }, func() any{ return SelectChevron(gxscene.Props{}) })
 }
 
 func selectMenu(value func() string, options func() []Option, onChange func() gxscene.Handler, st *PopoverState, width string) *gxscene.Instance {
-	forCtl := gxscene.NewFor(
-		func() []any {
-			os := options()
-			out := make([]any, len(os))
-			for i, o := range os {
-				out[i] = o
-			}
-			return out
-		},
-		func(v any) any { return v.(Option).Value },
-		func(v any) *gxscene.Instance {
-			return selectOptionItem(v.(Option), value, onChange, st)
-		},
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "select-menu"),
-		attr("flex-direction", "column"), attr("gap", "2"),
-		attr("width", width), attr("padding", "4"),
-		gxscene.Op{Code: gxscene.OpFor, Slot: 0},
-		closeEl(),
-	}
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 1},
-		func() any { return forCtl },
-	)
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"select-menu",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"2",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"padding",},gxscene.Op{Code:gxscene.OpFor,Slot:1,},gxscene.Op{Code:gxscene.OpClose,},},N:2,}, func() any{ return width }, gxscene.ForGetterOfSignal[Option](func() []Option { return options() },func(o Option) any { return o.Value },func(o func() Option) *gxscene.Instance { return selectOptionItem(o(), value, onChange, st) }))
 }
 
 func selectOptionItem(o Option, value func() string, onChange func() gxscene.Handler, st *PopoverState) *gxscene.Instance {
 	selected := func() bool { return value() == o.Value }
-	const (
-		clickSlot = iota
-		bgSlot
-		colorSlot
-		checkSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "select-option"),
-		attr("flex-direction", "row"), attr("align-items", "center"),
-		attr("justify-content", "space-between"), attr("gap", "8"),
-		attr("padding", "6"), attr("border-radius", RadiusSmall),
-		attr("transition", "bg 140ms ease"),
-		event("onClick", clickSlot),
-		dynAttr("bg", bgSlot), dynAttr("color", colorSlot),
-		el("span"), attr("font-size", FontBody),
-		gxscene.Op{Code: gxscene.OpChildText, Arg: optionLabel(o)}, closeEl(),
-		// 选中勾用预制矢量图标（check），替代 "✓" 字形。
-		gxscene.Op{Code: gxscene.OpComp, Arg: "SelectCheck", Slot: checkSlot},
-		closeEl(),
-	}
 	disabled := o.Disabled
-	return gxscene.Render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			return gxscene.Handler(func(ctx gxscene.EventContext) {
-				if disabled {
-					return
-				}
-				emitValue(onChange(), ctx, o.Value) // 回传选中值
-				st.Close()                          // 选中后关闭浮层
-			})
-		},
-		func() any {
+	onClick := func(ctx gxscene.EventContext) {
+		if disabled {
+			return
+		}
+		emitValue(onChange(), ctx, o.Value) // 回传选中值
+		st.Close()                          // 选中后关闭浮层
+	}
+	bg := func() string {
 		if selected() {
 			return ThemeFill
 		}
 		return ThemePanel
-		},
-		func() any {
-			if selected() {
-				return ThemeAccent
-			}
-			return ThemeText
-		},
-		func() any {
-			if selected() {
-				return iconNode("check", 15, "primary")
-			}
-			return nil
-		},
-	)
+	}
+	color := func() string {
+		if selected() {
+			return ThemeAccent
+		}
+		return ThemeText
+	}
+	// 选中勾用预制矢量图标组件（OpComp 插槽，语义对齐原 opComp）。
+	SelectCheck := func(gxscene.Props) *gxscene.Instance {
+		if selected() {
+			return iconNode("check", 15, "primary")
+		}
+		return nil
+	}
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"select-option",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"space-between",Key:"justify-content",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"gap",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bg 140ms ease",Key:"transition",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:3,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:4,},gxscene.Op{Code:gxscene.OpDynChild,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpComp,Arg:"SelectCheck",Slot:6,},gxscene.Op{Code:gxscene.OpClose,},},N:7,}, func() any{ return RadiusSmall }, func() any{ return onClick }, func() any{ return bg() }, func() any{ return color() }, func() any{ return FontBody }, func() any{ return optionLabel(o) }, func() any{ return SelectCheck(gxscene.Props{}) })
 }

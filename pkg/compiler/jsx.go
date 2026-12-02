@@ -191,10 +191,11 @@ const (
 )
 
 type jsxAttr struct {
-	name  string
-	value string
-	kind  jsxAttrKind
-	pos   Pos
+	name     string
+	value    string
+	kind     jsxAttrKind
+	optional bool // 属性名带 ? 后缀（如 width?={w()}）：值为空串/nil 时不写入该属性
+	pos      Pos
 }
 
 type jsxChildKind int
@@ -434,19 +435,27 @@ func (p *jsxParser) parseElement() *jsxNode {
 			apos := p.pos()
 			aname := p.readName()
 			p.ws()
+			// 可选属性：属性名后紧跟 '?' 且其后是 '=' 时，标记 optional。
+			// 语义见 OpOptAttr：表达式求值为空串/nil 时不写入该属性，
+			// 对齐底层 Op 拼装的 `if w != "" { attr("width", w) }`。
+			optional := false
+			if p.cur() == '?' && p.next() == '=' {
+				optional = true
+				p.advance()
+			}
 			if p.cur() == '=' {
 				p.advance()
 				p.ws()
 				switch p.cur() {
 				case '"', '\'', '`':
-					n.attrs = append(n.attrs, jsxAttr{aname, p.readQuoted(), attrString, apos})
+					n.attrs = append(n.attrs, jsxAttr{aname, p.readQuoted(), attrString, optional, apos})
 				case '{':
-					n.attrs = append(n.attrs, jsxAttr{aname, p.readBraced(), attrExpr, apos})
+					n.attrs = append(n.attrs, jsxAttr{aname, p.readBraced(), attrExpr, optional, apos})
 				default:
-					n.attrs = append(n.attrs, jsxAttr{aname, p.readName(), attrExpr, apos})
+					n.attrs = append(n.attrs, jsxAttr{aname, p.readName(), attrExpr, optional, apos})
 				}
 			} else {
-				n.attrs = append(n.attrs, jsxAttr{aname, "", attrBool, apos})
+				n.attrs = append(n.attrs, jsxAttr{aname, "", attrBool, optional, apos})
 			}
 			continue
 		}

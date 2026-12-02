@@ -1057,3 +1057,49 @@ func main() {
 		t.Errorf("包级 sig 应补 (), got:\n%s", res.GoSource)
 	}
 }
+
+// TestJSXSceneOptionalAttr 验证可选属性语法 name?={expr}：
+// 编成 OpOptAttr（而非 OpDynAttr），且不影响同元素的普通属性。
+func TestJSXSceneOptionalAttr(t *testing.T) {
+	out, err := CompileStage(`package main
+func main() {
+	w := "120"
+	_ = <div gx-role="box" width?={w} height="40"/>
+}
+`, "jsxscene")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"gxscene.OpOptAttr", `Key:"width"`, "Slot:0",
+		"gxscene.OpAttr", `Key:"gx-role"`, `Key:"height"`,
+		"N:1", "func() any{ return w }",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("产物应包含 %q, got:\n%s", want, out)
+		}
+	}
+	// width 绝不能编成普通 OpDynAttr（那会写空属性）。
+	if strings.Contains(out, `OpDynAttr,Key:"width"`) {
+		t.Errorf("可选属性不应编成 OpDynAttr, got:\n%s", out)
+	}
+}
+
+// TestJSXSceneOptionalAttrNoQuestion 不带 ? 的写法仍是普通动态属性（向后兼容）。
+func TestJSXSceneOptionalAttrNoQuestion(t *testing.T) {
+	out, err := CompileStage(`package main
+func main() {
+	w := "120"
+	_ = <div width={w}/>
+}
+`, "jsxscene")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `gxscene.OpDynAttr,Key:"width"`) {
+		t.Errorf("普通动态属性应保持 OpDynAttr, got:\n%s", out)
+	}
+	if strings.Contains(out, "OpOptAttr") {
+		t.Errorf("不带 ? 不应产生 OpOptAttr, got:\n%s", out)
+	}
+}

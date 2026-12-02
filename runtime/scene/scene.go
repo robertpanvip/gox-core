@@ -37,6 +37,7 @@ const (
 	OpChildText               // 静态文本子节点：Arg=文本
 	OpDynChild                // 动态子节点插槽：Slot=索引
 	OpDynAttr                 // 动态属性插槽：Key=属性名, Slot=索引
+	OpOptAttr                 // 可选属性插槽：Key=属性名, Slot=索引；值为空串/nil 时不写入该属性（对齐 `if w != "" { attr(...) }`）
 	OpComp                    // 复合组件插槽：Arg=组件名, Slot=索引；getter 返回一个 *Instance
 	OpBranch                  // 条件分支插槽：Slot=索引；getter 返回一个动态子树控制器（*Branch）
 	OpFor                     // Keyed 列表插槽：Slot=索引；getter 返回一个动态子树控制器（*For）
@@ -449,7 +450,8 @@ type subtreeController interface {
 type slot struct {
 	kind  slotKind
 	path  []int  // 从根到目标节点的子节点索引路径
-	attr  string // slotAttr 时的属性名
+	attr     string // slotAttr 时的属性名
+	optional bool   // slotAttr 且来自 OpOptAttr：值为空串/nil 时删除属性而非写入
 	get   func() any
 	last  any
 	evals int               // 响应式 effect 驱动该插槽 getter 的求值次数（T4.5 可观测指标）
@@ -654,13 +656,13 @@ func compile(t Template) *compiledTemplate {
 			if op.Slot >= 0 && op.Slot < t.N {
 				slots[op.Slot] = &slot{kind: slotChild, path: append(childPath(cur), idx)}
 			}
-		case OpDynAttr:
+		case OpDynAttr, OpOptAttr:
 			if cur.Props == nil {
 				cur.Props = map[string]any{}
 			}
 			cur.Props[op.Key] = nil
 			if op.Slot >= 0 && op.Slot < t.N {
-				slots[op.Slot] = &slot{kind: slotAttr, path: childPath(cur), attr: op.Key}
+				slots[op.Slot] = &slot{kind: slotAttr, path: childPath(cur), attr: op.Key, optional: op.Code == OpOptAttr}
 			}
 		case OpEvent:
 			// 事件走独立的 Handlers 映射，不进 Props——后端绘制属性时不会看到 on*，
@@ -822,11 +824,12 @@ func Render(tpl Template, getters ...func() any) *Instance {
 	inst := &Instance{tpl: tpl, root: root, slots: make([]*slot, len(ct.slots)), changes: newChangeSink()}
 	for i, proto := range ct.slots {
 		s := &slot{
-			kind:  proto.kind,
-			path:  proto.path,
-			attr:  proto.attr,
-			node:  atPath(root, proto.path),
-			owner: inst,
+			kind:     proto.kind,
+			path:     proto.path,
+			attr:     proto.attr,
+			optional: proto.optional,
+			node:     atPath(root, proto.path),
+			owner:    inst,
 		}
 		if i < len(getters) {
 			s.get = getters[i]
@@ -1410,7 +1413,36 @@ func flattenStyle(key string, v any) (map[string]any, bool) {
 // 对 Style 值做展平：新增/变更的 key 写入新值，上次写入但本次消失的 key 写空串
 // （后端无属性删除语义，空串使该样式值失效，等价于回退默认）。
 // withRecord=true 时每个变化的 key 都发 ChangeSetAttr。
+// isEmptyAttrValue 判断可选属性的值是否"为空"——空串、nil、typed-nil
+// （如 (*T)(nil)）都视为未设置，对齐 `if w != "" { attr(...) }` 的不写入语义。
+func isEmptyAttrValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	if s, ok := v.(string); ok {
+		return s == ""
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface:
+		return rv.IsNil()
+	}
+	return false
+}
+
 func (i *Instance) writeAttr(s *slot, v any, withRecord bool) {
+	// 可选属性（OpOptAttr）：值为空串/nil 时删除该属性，语义等价于底层
+	// Op 拼装里「条件不成立就不 append attr」——属性 key 根本不出现。
+	if s.optional && isEmptyAttrValue(v) {
+		if _, existed := s.node.Props[s.attr]; existed {
+			delete(s.node.Props, s.attr)
+			if withRecord {
+				i.record(ChangeSetAttr, s.node, s.attr, nil)
+			}
+		}
+		s.styleKeys = nil
+		return
+	}
 	flat, isStyle := flattenStyle(s.attr, v)
 	if !isStyle {
 		s.node.Props[s.attr] = v

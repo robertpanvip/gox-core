@@ -565,7 +565,13 @@ func walkScene(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotCounter *
 		case attrExpr:
 			s := *slotCounter
 			*slotCounter++
-			*ops = append(*ops, sceneOp{code: "OpDynAttr", key: a.name, slot: s})
+			// 可选属性（name?={expr}）：值为空串/nil 时不写入，对齐底层
+			// `if w != "" { attr("width", w) }` 的结构语义，避免写空属性。
+			code := "OpDynAttr"
+			if a.optional {
+				code = "OpOptAttr"
+			}
+			*ops = append(*ops, sceneOp{code: code, key: a.name, slot: s})
 			*getters = append(*getters, sceneGetter{expr: a.value, pos: a.pos})
 		}
 	}

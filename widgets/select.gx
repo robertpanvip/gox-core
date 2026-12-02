@@ -75,33 +75,6 @@ func Select(props gxscene.Props) *gxscene.Instance {
 }
 
 func selectTrigger(value func() string, options []Option, placeholder, width, tone string, disabled bool) *gxscene.Instance {
-	const (
-		textSlot = iota
-		colorSlot
-		chevronSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "select-trigger"),
-		attr("width", width), attr("bg", ThemeInputBg),
-		attr("border", ThemeBorder), attr("border-width", HairlineWidth),
-		attr("border-radius", RadiusControl), attr("padding", "6"), attr("height", ControlHeight),
-		attr("flex-direction", "row"), attr("align-items", "center"),
-		attr("justify-content", "space-between"), attr("gap", "8"), attr("opacity", "1"),
-		dynAttr("color", colorSlot),
-		el("span"), attr("font-size", FontBody), dynChild(textSlot), closeEl(),
-		// 下拉箭头用预制矢量图标（chevron-down），替代 "▾" 字形。
-		gxscene.Op{Code: gxscene.opComp, Arg: "SelectChevron", Slot: chevronSlot},
-		closeEl(),
-	}
-	if disabled {
-		// 覆盖静态 opacity（后置属性生效）——用动态插槽更稳，这里直接改静态值。
-		for i := range ops {
-			if ops[i].Code == gxscene.opAttr && ops[i].Key == "opacity" {
-				ops[i].Arg = "0.5"
-			}
-		}
-	}
 	labelOf := func() string {
 		v := value()
 		for _, o := range options {
@@ -111,96 +84,67 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 		}
 		return placeholder
 	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any { return labelOf() },
-		func() any {
-			if value() == "" {
-				return ThemeMuted
-			}
-			return ThemeText
-		},
-		func() any { return iconNode("chevron-down", 14, "muted") },
-	)
+	textColor := func() string {
+		if value() == "" {
+			return ThemeMuted
+		}
+		return ThemeText
+	}
+	opacity := "1"
+	if disabled {
+		opacity = "0.5"
+	}
+	// 下拉箭头用预制矢量图标组件（OpComp 插槽，语义对齐原 opComp）。
+	SelectChevron := func(gxscene.Props) *gxscene.Instance { return iconNode("chevron-down", 14, "muted") }
+	return <div gx-role="select-trigger" width={width} bg={ThemeInputBg}
+		border={ThemeBorder} border-width={HairlineWidth}
+		border-radius={RadiusControl} padding="6" height={ControlHeight}
+		flex-direction="row" align-items="center" justify-content="space-between"
+		gap="8" opacity={opacity} color={textColor()}>
+		<span font-size={FontBody}>{labelOf()}</span>
+		<SelectChevron/>
+	</div>
 }
 
 func selectMenu(value func() string, options func() []Option, onChange func() gxscene.Handler, st *PopoverState, width string) *gxscene.Instance {
-	forCtl := gxscene.newFor(
-		func() []any {
-			os := options()
-			out := make([]any, len(os))
-			for i, o := range os {
-				out[i] = o
-			}
-			return out
-		},
-		func(v any) any { return v.(Option).Value },
-		func(v any) *gxscene.Instance {
-			return selectOptionItem(v.(Option), value, onChange, st)
-		},
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "select-menu"),
-		attr("flex-direction", "column"), attr("gap", "2"),
-		attr("width", width), attr("padding", "4"),
-		gxscene.Op{Code: gxscene.opFor, Slot: 0},
-		closeEl(),
-	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: 1},
-		func() any { return forCtl },
-	)
+	return <div gx-role="select-menu" flex-direction="column" gap="2" width={width} padding="4">
+		<For each={options()} key={(o Option) => o.Value}>{(o Option) => selectOptionItem(o(), value, onChange, st)}</For>
+	</div>
 }
 
 func selectOptionItem(o Option, value func() string, onChange func() gxscene.Handler, st *PopoverState) *gxscene.Instance {
 	selected := func() bool { return value() == o.Value }
-	const (
-		clickSlot = iota
-		bgSlot
-		colorSlot
-		checkSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "select-option"),
-		attr("flex-direction", "row"), attr("align-items", "center"),
-		attr("justify-content", "space-between"), attr("gap", "8"),
-		attr("padding", "6"), attr("border-radius", RadiusSmall),
-		attr("transition", "bg 140ms ease"),
-		event("onClick", clickSlot),
-		dynAttr("bg", bgSlot), dynAttr("color", colorSlot),
-		el("span"), attr("font-size", FontBody),
-		gxscene.Op{Code: gxscene.opChildText, Arg: optionLabel(o)}, closeEl(),
-		// 选中勾用预制矢量图标（check），替代 "✓" 字形。
-		gxscene.Op{Code: gxscene.opComp, Arg: "SelectCheck", Slot: checkSlot},
-		closeEl(),
-	}
 	disabled := o.Disabled
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			return gxscene.Handler(func(ctx gxscene.EventContext) {
-				if disabled {
-					return
-				}
-				emitValue(onChange(), ctx, o.Value) // 回传选中值
-				st.Close()                          // 选中后关闭浮层
-			})
-		},
-		func() any {
+	onClick := func(ctx gxscene.EventContext) {
+		if disabled {
+			return
+		}
+		emitValue(onChange(), ctx, o.Value) // 回传选中值
+		st.Close()                          // 选中后关闭浮层
+	}
+	bg := func() string {
 		if selected() {
 			return ThemeFill
 		}
 		return ThemePanel
-		},
-		func() any {
-			if selected() {
-				return ThemeAccent
-			}
-			return ThemeText
-		},
-		func() any {
-			if selected() {
-				return iconNode("check", 15, "primary")
-			}
-			return nil
-		},
-	)
+	}
+	color := func() string {
+		if selected() {
+			return ThemeAccent
+		}
+		return ThemeText
+	}
+	// 选中勾用预制矢量图标组件（OpComp 插槽，语义对齐原 opComp）。
+	SelectCheck := func(gxscene.Props) *gxscene.Instance {
+		if selected() {
+			return iconNode("check", 15, "primary")
+		}
+		return nil
+	}
+	return <div gx-role="select-option" flex-direction="row" align-items="center"
+		justify-content="space-between" gap="8" padding="6" border-radius={RadiusSmall}
+		transition="bg 140ms ease" onClick={onClick} bg={bg()} color={color()}>
+		<span font-size={FontBody}>{optionLabel(o)}</span>
+		<SelectCheck/>
+	</div>
 }
