@@ -148,6 +148,36 @@ func main() { util.add() }
 	}
 }
 
+// pub sig 字段的导出名应取字段名 count，而非 sig 关键字。
+// ScanExports 此前未走 sig 字段降级，把 `pub sig count` 误当 sig 关键字，
+// 产出错误的 sig→Sig 并漏掉真正的 count→Count，导致跨文件调用无法还原。
+func TestScanExportsSigField(t *testing.T) {
+	src := `package util
+pub type box struct {
+    pub sig count int
+    pub name string
+}
+`
+	got := ScanExports(src)
+	for k, want := range map[string]string{
+		"count":     "Count",
+		"box.count": "Count",
+		"Box.count": "Count",
+		"name":      "Name",
+		"box.name":  "Name",
+	} {
+		if got[k] != want {
+			t.Errorf("ScanExports[%q] = %q, want %q (full: %v)", k, got[k], want, got)
+		}
+	}
+	if _, bad := got["sig"]; bad {
+		t.Errorf("sig 关键字不应进入导出表: %v", got)
+	}
+	if _, bad := got["box.sig"]; bad {
+		t.Errorf("box.sig 不应进入导出表: %v", got)
+	}
+}
+
 func TestScanExportsFields(t *testing.T) {
 	src := `package util
 pub type box struct {

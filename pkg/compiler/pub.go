@@ -259,16 +259,21 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 // 这样 lib.box{value:9} 的字段能严格按被导入方 pub 声明还原，不做猜测。
 func ScanExports(src string) map[string]string {
 	toks := New(src).AllTokens()
-	names := map[string]string{}
-	// 字段级导出必须在 transformPub 之前扫原始 token（pub 与字段原名还在）。
-	for k, v := range scanFieldExports(toks) {
-		names[k] = v
+	// 统一跨文件符号分析：裸名导出以 Binder 的一次扫描（scanPubMarks +
+	// scanEnumPubExports）为权威来源，与主管线 restoreRefs 用同一套规则，
+	// 不再另起 transformEnum/transformPub 的旁路扫描。
+	// 两套实现曾对 `pub sig field` 结论不一致：旁路把 sig 关键字误当字段名
+	// （产出 sig→Sig 且漏掉 field），Binder 则正确登记 field→Field。
+	b := Bind(toks)
+	out := make(map[string]string, len(b.exportNames))
+	for k, v := range b.exportNames {
+		out[k] = v
 	}
-	// enum 也可以 pub：其类型名/成员名的导出映射由 transformEnum 记录。
-	toks = transformEnum(toks, names)
-	toks = transformPub(toks, names)
-	_ = toks // 仅需 names 副作用
-	return names
+	// 限定名 key（box.field / Box.field）由字段扫描补齐，供书写方 selector 查表。
+	for k, v := range scanFieldExports(toks) {
+		out[k] = v
+	}
+	return out
 }
 
 // scanFieldExports 扫描所有 `type X struct { pub field ... }`，为 pub 字段生成
@@ -303,7 +308,17 @@ func scanFieldExports(toks []Token) map[string]string {
 				continue
 			}
 			f := nextSig(toks, p+1)
-			if f < 0 || f >= close || toks[f].Kind != Ident || isGoKeyword(toks[f].Text) {
+			if f < 0 || f >= close {
+				continue
+			}
+			// `pub sig field T`：pub 修饰的是字段名 field，跳过 sig 关键字。
+			if toks[f].is("sig") {
+				f = nextSig(toks, f+1)
+				if f < 0 || f >= close {
+					continue
+				}
+			}
+			if toks[f].Kind != Ident || isGoKeyword(toks[f].Text) {
 				continue
 			}
 			field, up := toks[f].Text, upperFirst(toks[f].Text)
