@@ -19,6 +19,9 @@
 //   - Focus(node) 写入全局焦点 id（signal），边框/光标 getter 读它 → 自动重绘；
 //   - 全局 blink signal 由后台 goroutine 定期翻转，光标 getter 读它 → 光标闪烁；
 //   - InputChar/InputBackspace 读焦点节点当前 value、算新文本，派发其 onInput handler。
+//   - InputPreedit/ClearPreedit 管理输入法「组字态」（preedit/composition）：拼音等
+//     未上屏的临时串只在显示层可见，不进入 value/onInput，真正文字由 IME commit 经
+//     InputChar 落库。这样组字每敲一键都不会污染业务数据。
 //
 // GUI 层（如 GLFW 适配）只需在命中/键盘回调里调这几个函数，无需理解控件内部结构。
 package widgets
@@ -95,6 +98,7 @@ var (
 
 var focusToken = Signal.New(""   )// 当前聚焦输入框的 token；空串表示无焦点
 var blinkOn = Signal.New(true )// 光标是否可见
+var preeditText = Signal.New(""   )// 当前组字态文本（IME preedit，未上屏）；空串表示无组字
 
 // toggleBlink 经 UI Runtime 投递翻转光标状态。
 //
@@ -277,7 +281,8 @@ func Input(props gxscene.Props) *gxscene.Instance {
 		textColorSlot
 		cursorSlot
 		textSlot
-		valueSlot // 把当前值写回根 Props["value"]，供 GUI 层计算插入/退格后的新文本
+		valueSlot   // 把当前值写回根 Props["value"]，供 GUI 层计算插入/退格后的新文本
+		preeditSlot // 组字态文本插槽：未上屏的临时串（单独 span，带下划线，读者色）
 		inputSlot
 		iconSlot
 		nSlots
@@ -302,6 +307,10 @@ func Input(props gxscene.Props) *gxscene.Instance {
 	ops = append(ops,
 		// 文本：值非空显示值（亮色），否则显示占位符（灰）。
 		el("span"), attr("font-size", FontBody), dynAttr("color", textColorSlot), dynChild(textSlot), closeEl(),
+		// 组字态：IME 未上屏的临时串，带下划线、强调色，紧跟已提交文本之后。
+		// 空串时 span 无内容即不可见；它只读 preeditText，不参与 value/onInput。
+		el("span"), attr("font-size", FontBody), attr("text-decoration-line", "underline"),
+		dynAttr("color", textColorSlot), dynChild(preeditSlot), closeEl(),
 		// 光标：2px 宽的色块；未聚焦或非闪烁相位时用输入底同色隐藏。
 		el("span"), attr("width", "2"), attr("height", "13"), dynAttr("bg", cursorSlot), closeEl(),
 		closeEl(),
@@ -313,7 +322,19 @@ func Input(props gxscene.Props) *gxscene.Instance {
 		if v != "" {
 			return v
 		}
+		// 组字中（当前输入框聚焦且 preedit 非空）隐藏占位符，交给组字 span。
+		if focused() && preeditText() != "" {
+			return ""
+		}
 		return placeholder()
+	}
+	// preedit 仅对当前聚焦输入框可见；组字时即使 value 为空也让占位符让位，
+	// 避免 "占位符 + 组字串" 重叠。
+	preedit := func() string {
+		if !focused() {
+			return ""
+		}
+		return preeditText()
 	}
 
 	// 无前置图标时不声明 iconSlot，N 收敛到 inputSlot+1，避免空 getter 返回 nil
@@ -346,6 +367,7 @@ func Input(props gxscene.Props) *gxscene.Instance {
 		},
 		func() any { return text() },
 		func() any { return value() },
+		func() any { return preedit() },
 		func() any {
 			h := gxscene.Get[gxscene.Handler](props, "onInput")()
 			if h == nil {
@@ -387,13 +409,19 @@ func IsInput(n *gxscene.Node) bool {
 func Focus(n *gxscene.Node) {
 	if !IsInput(n) {
 		focusToken("")
+		preeditText("" )// 失焦即结束组字，避免残留串被下一个输入框读到
 		return
 	}
-	focusToken(fmt.Sprint(n.Props["gx-input-id"]))
+	id := fmt.Sprint(n.Props["gx-input-id"])
+	// 切换到不同输入框时清掉旧组字串；同一输入框重设焦点则保留（IME 组字中重绘不丢串）。
+	if id != focusToken() {
+		preeditText("")
+	}
+	focusToken(id)
 }
 
-// Blur 清空焦点。
-func Blur() { focusToken("" )}
+// Blur 清空焦点并结束组字。
+func Blur() { focusToken(""); preeditText("" )}
 
 // Focused 返回当前是否有聚焦输入框。
 func Focused() bool { return focusToken() != "" }
@@ -458,6 +486,23 @@ func dispatchText(n *gxscene.Node, next string) bool {
 	})
 	return true
 }
+
+// InputPreedit 更新当前焦点输入框的「组字态」（IME preedit/composition）文本。
+// 拼音等输入法在未上屏前每敲一键都会回调一次，此时文字只是候选预览：它只写入显示层
+// preedit signal，不碰 value/onInput——业务 signal 不会被未上屏的拼音污染。
+// 真正上屏时由 IME commit 调用 ClearPreedit 清掉预览，再经 InputChar 逐个 rune 落库。
+// text 为空串等价于 ClearPreedit（输入法取消组字 / unmark）。
+// 返回是否命中了焦点输入框（无焦点或 n 非输入框时不生效）。
+func InputPreedit(n *gxscene.Node, text string) bool {
+	if !IsInput(n) || !Focused() {
+		return false
+	}
+	preeditText(text)
+	return true
+}
+
+// ClearPreedit 清空组字态。IME 上屏、取消组字或失焦时调用。
+func ClearPreedit() { preeditText("" )}
 
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
 func InputChar(n *gxscene.Node, ch rune) bool {
