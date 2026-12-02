@@ -66,11 +66,19 @@ type Snapshot struct {
 }
 
 // Action 是一条 P1 交互指令（统一三端坐标系：CSS 像素，左上角原点）。
+//
+// 阶段 3（真实应用自动化）扩展：
+//   - NodeID 支持属性选择器（gx-name / class=xx / data-action=xx / data-index=N /
+//     text=xx / id=N），使 AI 脚本无需硬编码坐标即可定位真实应用节点；
+//   - 新增 longpress / drag / wait 动作及终点坐标与时长，覆盖复杂交互密集场景。
 type Action struct {
-	Kind   string  `json:"kind"`        // click | dblclick | input | scroll | wheel | key | focus | hover | resize | wait_idle
-	X      float64 `json:"x,omitempty"` // click/wheel/hover 的屏幕坐标
+	Kind   string  `json:"kind"`        // click | dblclick | longpress | drag | input | scroll | wheel | key | focus | hover | resize | wait | wait_idle
+	X      float64 `json:"x,omitempty"` // click/wheel/hover/drag 起点的屏幕坐标
 	Y      float64 `json:"y,omitempty"`
-	NodeID string  `json:"node_id,omitempty"` // 直接指定节点（input/focus/scroll）；为空则按坐标命中
+	NodeID string  `json:"node_id,omitempty"` // 选择器：id / gx-name / class=xx / data-action=xx / data-index=N / text=xx
+	ToNode string  `json:"to_node,omitempty"` // drag 终点选择器
+	ToX    float64 `json:"to_x,omitempty"`    // drag 终点坐标
+	ToY    float64 `json:"to_y,omitempty"`
 	Value  string  `json:"value,omitempty"`   // input 的文本 / key 的键名
 	DeltaX float64 `json:"dx,omitempty"`      // wheel 水平位移
 	DeltaY float64 `json:"dy,omitempty"`      // wheel 垂直位移
@@ -79,6 +87,7 @@ type Action struct {
 	Mods   string  `json:"mods,omitempty"`    // key 修饰键（如 "ctrl"）
 	W      int     `json:"w,omitempty"`       // resize 的新宽度
 	H      int     `json:"h,omitempty"`       // resize 的新高度
+	Ms     int     `json:"ms,omitempty"`      // longpress 持续时长 / wait 毫秒；0 取默认
 }
 
 // Assertion 是一条 P1 断言（backend-agnostic，基于 Snapshot 的树/矩形面）。

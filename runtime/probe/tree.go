@@ -19,6 +19,9 @@ var defaultPropKeys = []string{
 	"font-size", "font-weight", "text-align", "letter-spacing",
 	"border-radius", "border-width", "border-color",
 	"transform", "opacity", "overflow",
+	// 阶段 3：真实应用的稳定交互选择器（data-action/class/data-index 等）。
+	// 这些是 GX 编译器从源码属性直接透传的稳定标识，跨后端一致、不随帧变化。
+	"data-action", "data-index", "data-line", "data-testid", "role",
 }
 
 // BoxProvider 由后端实现：给出节点 ID 对应的布局盒与裁剪盒。
@@ -178,12 +181,62 @@ func FlattenTree(roots []*TreeNode) []*TreeNode {
 	return out
 }
 
-// FindNodes 按选择器在树中查找节点。选择器优先级：gx-name > 节点 ID > text 精确 > kind。
+// ParseSelector 解析属性选择器。支持 "key=value" 形式，key 为节点属性名
+// （class / data-action / data-index / data-testid / role 等任意属性），
+// 以及两个特例：text=xxx（节点文本精确）、id=xxx / gx-name=xxx（身份）。
+// 不含 "=" 的裸串返回 ok=false，由 FindNodes 走旧的兜底优先级语义。
+func ParseSelector(s string) (key, value string, ok bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", "", false
+	}
+	i := strings.IndexByte(s, '=')
+	if i <= 0 {
+		return "", "", false
+	}
+	key, value = strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+1:])
+	if key == "" || value == "" {
+		return "", "", false
+	}
+	return key, value, true
+}
+
+// FindNodes 按选择器在树中查找节点。
+//   - 属性选择器 "key=value"：优先按属性精确匹配（阶段 3 真实应用稳定定位）；
+//   - 裸串：按 gx-name > 节点 ID > text 精确 > kind 的优先级兜底。
 func FindNodes(roots []*TreeNode, selector string) []*TreeNode {
 	if selector == "" {
 		return nil
 	}
 	all := FlattenTree(roots)
+	if key, value, ok := ParseSelector(selector); ok {
+		var out []*TreeNode
+		for _, n := range all {
+			switch strings.ToLower(key) {
+			case "text":
+				if n.Text == value {
+					out = append(out, n)
+				}
+			case "id":
+				if n.ID == value {
+					out = append(out, n)
+				}
+			case "gx-name", "name":
+				if n.Name == value {
+					out = append(out, n)
+				}
+			case "kind":
+				if n.Kind == value {
+					out = append(out, n)
+				}
+			default:
+				if got, exists := n.Props[key]; exists && got == value {
+					out = append(out, n)
+				}
+			}
+		}
+		return out
+	}
 	var nameMatches, idMatches, textMatches, kindMatches []*TreeNode
 	for _, n := range all {
 		if n.Name != "" && n.Name == selector {
