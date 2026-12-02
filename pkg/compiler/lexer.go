@@ -106,6 +106,126 @@ func (l *Lexer) AllTokens() []Token {
 	return out
 }
 
+// scanUnterminated 在词法层预扫描源码，报告未闭合的块注释与字符串字面量。
+//
+// 背景：Lexer.AllTokens 遇到未闭合的 `/*` 或 `"` 会静默吞到 EOF，产物因此
+// 丢失后续代码且不带任何诊断——这是典型的"静默错误"。本函数在不改动 Lexer
+// API（AllTokens 签名被全仓大量调用）的前提下，用独立轻量扫描补齐诊断，
+// 由 compileWithMode 合并进 Analysis.diags（诊断化，不返回 error）。
+//
+// 只做确定形态判定，避免误报：
+//   - `/*` 未遇 `*/`（Go 块注释不嵌套）；
+//   - `"..."` / `'...'` 遇行尾或 EOF 仍未闭合（含转义处理）；
+//   - 反引号 raw string 可跨行，仅 EOF 未闭合时报告。
+func scanUnterminated(src string) []GXDiagnostic {
+	var out []GXDiagnostic
+	line, col := 1, 1
+	i := 0
+	advance := func() byte {
+		c := src[i]
+		i++
+		if c == '\r' {
+			if i < len(src) && src[i] == '\n' {
+				i++
+			}
+			line++
+			col = 1
+			return '\n'
+		}
+		if c == '\n' {
+			line++
+			col = 1
+		} else {
+			col++
+		}
+		return c
+	}
+	at := func(n int) byte {
+		if i+n >= len(src) {
+			return 0
+		}
+		return src[i+n]
+	}
+	for i < len(src) {
+		c := src[i]
+		// 行注释：吞到行尾，不检查闭合。
+		if c == '/' && at(1) == '/' {
+			for i < len(src) && src[i] != '\n' && src[i] != '\r' {
+				advance()
+			}
+			continue
+		}
+		// 块注释。
+		if c == '/' && at(1) == '*' {
+			start := Pos{Offset: i, Line: line, Col: col}
+			advance()
+			advance()
+			closed := false
+			for i < len(src) {
+				if src[i] == '*' && at(1) == '/' {
+					advance()
+					advance()
+					closed = true
+					break
+				}
+				advance()
+			}
+			if !closed {
+				out = append(out, GXDiagnostic{Pos: start, Code: "unterminated-comment", Message: "块注释 /* 未闭合，已到文件结尾"})
+			}
+			continue
+		}
+		// 解释型字符串 / rune：不能跨行。
+		if c == '"' || c == '\'' {
+			q := c
+			start := Pos{Offset: i, Line: line, Col: col}
+			advance()
+			closed := false
+			for i < len(src) {
+				ch := src[i]
+				if ch == '\n' || ch == '\r' {
+					break
+				}
+				if ch == '\\' {
+					advance()
+					if i < len(src) && src[i] != '\n' && src[i] != '\r' {
+						advance()
+					}
+					continue
+				}
+				advance()
+				if ch == q {
+					closed = true
+					break
+				}
+			}
+			if !closed {
+				out = append(out, GXDiagnostic{Pos: start, Code: "unterminated-string", Message: "字符串字面量未闭合（到行尾或文件结尾）"})
+			}
+			continue
+		}
+		// 反引号 raw string：可跨行，仅 EOF 未闭合。
+		if c == '`' {
+			start := Pos{Offset: i, Line: line, Col: col}
+			advance()
+			closed := false
+			for i < len(src) {
+				ch := advance()
+				if ch == '`' {
+					closed = true
+					break
+				}
+			}
+			if !closed {
+				out = append(out, GXDiagnostic{Pos: start, Code: "unterminated-string", Message: "原始字符串字面量未闭合，已到文件结尾"})
+			}
+			continue
+		}
+		advance()
+	}
+	return out
+}
+
 func (l *Lexer) next() Token {
 	p := l.pos()
 	c := l.peek()

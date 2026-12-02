@@ -93,6 +93,9 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	// 裸对象字面量补全（[]T{{...}} 里的省略类型元素被误判成 GX 对象字面量）。
 	// 其余 GX 变换（JSX / pub / 小写还原等）照常。默认关闭，行为零变化。
 	noCollections := hasNoCollectionsPragma(src)
+	// 词法层预扫描：未闭合块注释/字符串此前被 Lexer 静默吞到 EOF、无诊断。
+	// 诊断化追加（不返回 error），与 signal-cross-thread 等一样供 CLI/LSP 展示。
+	untermDiags := scanUnterminated(src)
 	toks := New(src).AllTokens()
 	// 错误传播运算符 `f()?` 由 transformQuestion 在 Analyze 之后统一 desugar。
 	// `?` 独占给错误传播：三元 ?: 不支持，变量 x? 报错——形态诊断都在该层完成。
@@ -140,6 +143,7 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 	toks = transformSignals(toks, bindings)
 	analysis := Analyze(toks) // desugar 之前的 GX 语义层（联合未擦除）
 	analysis.diags = append(crossThreadDiags, analysis.diags...)
+	analysis.diags = append(untermDiags, analysis.diags...)
 	// 错误传播 f()? → comma-ok 取错 + 提前 return。依赖 Analysis 定位当前函数
 	// 返回签名（FuncSigAtTok 按 token 下标），必须在 Analyze 之后、任何改变 token
 	// 下标的变换之前。下游变换用 Pos/名字定位，不受本层插入 token 影响。

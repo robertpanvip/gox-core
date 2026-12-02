@@ -232,3 +232,48 @@ func TestLexTemplateToken(t *testing.T) {
 		}
 	}
 }
+
+// 未闭合块注释/字符串不得静默吞到 EOF——Compile 应产出明确诊断。
+// 此前 Lexer 一直吞到 EOF 且无任何诊断，用户看到产物缺代码却无从得知原因。
+func resultHasDiagCode(res *Result, code string) bool {
+	if res == nil || res.Analysis == nil {
+		return false
+	}
+	return hasDiagCode(res.Analysis.Diagnostics(), code)
+}
+
+func TestLexUnterminatedBlockComment(t *testing.T) {
+	src := "package main\nfunc main() {\n\t/* 未闭合的注释\n\t_ = 1\n}\n"
+	res, err := Compile("unclosed.gx", src)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if !resultHasDiagCode(res, "unterminated-comment") {
+		t.Fatalf("未闭合块注释应产出 unterminated-comment 诊断, got %v",
+			res.Analysis.Diagnostics())
+	}
+}
+
+func TestLexUnterminatedString(t *testing.T) {
+	src := "package main\nfunc main() {\n\ts := \"未闭合\n}\n"
+	res, err := Compile("unclosed.gx", src)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if !resultHasDiagCode(res, "unterminated-string") {
+		t.Fatalf("未闭合字符串应产出 unterminated-string 诊断, got %v",
+			res.Analysis.Diagnostics())
+	}
+}
+
+// 正常闭合的注释/字符串不应误报。
+func TestLexTerminatedNoFalsePositive(t *testing.T) {
+	src := "package main\nfunc main() {\n\t/* ok */\n\ts := \"ok\"\n\t_ = s\n}\n"
+	res, err := Compile("closed.gx", src)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if resultHasDiagCode(res, "unterminated-comment") || resultHasDiagCode(res, "unterminated-string") {
+		t.Fatalf("正常注释/字符串不应误报: %v", res.Analysis.Diagnostics())
+	}
+}
