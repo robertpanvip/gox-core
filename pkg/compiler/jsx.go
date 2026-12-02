@@ -425,6 +425,7 @@ func (p *jsxParser) parseElement() *jsxNode {
 		if p.cur() == '>' {
 			p.advance()
 			p.parseChildren(n)
+			n.children = foldAttrConds(n.children)
 			return n
 		}
 		if p.cur() == '<' && isIdentStart(p.next()) {
@@ -605,6 +606,7 @@ func (p *jsxParser) parseCond() *jsxCond {
 		var kids []jsxChild
 		if p.cur() == '{' {
 			kids = p.parseCondBlock()
+			kids = foldAttrConds(kids)
 		}
 		c.branches = append(c.branches, jsxCondBranch{test: test, children: kids, pos: bpos})
 
@@ -622,6 +624,7 @@ func (p *jsxParser) parseCond() *jsxCond {
 			}
 			if p.cur() == '{' {
 				elseKids := p.parseCondBlock()
+				elseKids = foldAttrConds(elseKids)
 				c.branches = append(c.branches, jsxCondBranch{children: elseKids, pos: p.pos()})
 			}
 			break
@@ -684,6 +687,100 @@ func (p *jsxParser) parseCondBlock() []jsxChild {
 		}
 	}
 	return kids
+}
+
+// ---------------- JSX 属性指令：if / else-if / else 条件分支 ----------------
+//
+// 语法（写在兄弟元素上，第一项必须带 if）：
+//
+//	<Loading if={loading} />
+//	<Error else-if={failed} />
+//	<Content else />
+//
+// 语义等价于块语法：
+//
+//	if loading { <Loading/> } else if failed { <Error/> } else { <Content/> }
+//
+// 关键约束：if/else-if/else 是编译器指令，绝不能当普通 Props 传给组件。
+// 因此聚合时会把这三个属性从元素 attrs 中剔除，元素自身成为分支子树；
+// 整组兄弟转成 childCond，复用块语法的 OpBranch / BranchGetter 管线。
+
+// condDirectiveKind 返回元素上的条件指令名（if / else-if / else）；无指令返回空串。
+// 一个元素上多个指令只取第一个，其余在 attrDirBranch 里一并剔除。
+func condDirectiveKind(n *jsxNode) string {
+	for _, a := range n.attrs {
+		switch a.name {
+		case "if", "else-if", "else":
+			return a.name
+		}
+	}
+	return ""
+}
+
+// attrDirBranch 把一个带指令属性的元素转成一个条件分支。
+// 指令属性（含其表达式）从 attrs 中剔除——这是"if 不当 Props 传递"的保证；
+// 元素其余属性与子节点完整保留，作为该分支命中时渲染的子树。
+func attrDirBranch(n *jsxNode, pos Pos) jsxCondBranch {
+	test := ""
+	kept := make([]jsxAttr, 0, len(n.attrs))
+	for _, a := range n.attrs {
+		switch a.name {
+		case "if", "else-if":
+			test = a.value
+		case "else":
+			test = "" // else 兜底分支：test 为空
+		default:
+			kept = append(kept, a)
+		}
+	}
+	n.attrs = kept
+	return jsxCondBranch{
+		test:     test,
+		children: []jsxChild{{kind: childElement, node: n, pos: pos}},
+		pos:      pos,
+	}
+}
+
+// foldAttrConds 扫描一层 children，把带条件指令的连续兄弟元素聚合成一个
+// childCond。链中间的纯空白（换行/缩进排版残留）被丢弃；遇到非条件兄弟则
+// 链结束、原样保留。孤立的 else / else-if 也作为起始分支处理（宽松容错，
+// 不静默产出非法 Go）。
+func foldAttrConds(children []jsxChild) []jsxChild {
+	var out []jsxChild
+	for i := 0; i < len(children); {
+		c := children[i]
+		if c.kind != childElement || c.node == nil || condDirectiveKind(c.node) == "" {
+			out = append(out, c)
+			i++
+			continue
+		}
+		// 起始分支（正常是 if；孤立 else/else-if 也在此容错起步）。
+		cond := &jsxCond{pos: c.pos}
+		cond.branches = append(cond.branches, attrDirBranch(c.node, c.pos))
+		i++
+		for i < len(children) {
+			// 窥视：跳过分支间的纯空白排版残留。只有确认下一兄弟是条件指令
+			// 才真正消费这些空白；否则保留给主流程（避免吞掉有意义的文本）。
+			k := i
+			for k < len(children) && children[k].kind == childText && strings.TrimSpace(children[k].text) == "" {
+				k++
+			}
+			if k >= len(children) || children[k].kind != childElement || children[k].node == nil {
+				break
+			}
+			nd := condDirectiveKind(children[k].node)
+			if nd != "else-if" && nd != "else" {
+				break
+			}
+			cond.branches = append(cond.branches, attrDirBranch(children[k].node, children[k].pos))
+			i = k + 1
+			if nd == "else" {
+				break // else 是兜底，链到此结束
+			}
+		}
+		out = append(out, jsxChild{kind: childCond, cond: cond, pos: c.pos})
+	}
+	return out
 }
 
 // ---------------- JSX 文本 / 字面量规范化（scene 与解析共用） ----------------

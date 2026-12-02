@@ -314,8 +314,9 @@ func (l *Lexer) next() Token {
 		return t
 	}
 
-	// JSX：'<' 紧跟字母，且上下文不像比较表达式
-	if c == '<' && isIdentStart(l.peekAt(1)) && !l.prevCanEndExpr() {
+	// JSX：'<' 紧跟字母（元素）或紧跟 '>'（空名 Fragment <>），且上下文不像比较表达式。
+	// 注意 '<>' 在 Go 里不构成合法表达式，识别为 Fragment 不会产生歧义。
+	if c == '<' && (isIdentStart(l.peekAt(1)) || l.peekAt(1) == '>') && !l.prevCanEndExpr() {
 		raw, _ := l.scanJSX()
 		l.prev = ";" // 让后续 '<' 仍可判为 JSX 起始
 		return Token{Kind: JSX, Text: raw, Pos: p}
