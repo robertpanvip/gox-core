@@ -36,7 +36,9 @@ type typeGuard struct {
 	recvToks []Token // 被守卫者原始 token（单标识符或 selector 链）
 	recvPos  Pos
 	typeToks []Token // 目标类型 T 的原始 token（保留位置）
+	leadToks []Token // 守卫之前的 && 前置条件（nil 表示守卫在条件首位）
 	tailToks []Token // 复合条件 `&&` 尾部原始 token（nil 表示简单守卫）
+	negated  bool    // `if !(x is T)`：取反守卫，then 块不收窄
 }
 
 // parseSelectorChain 从 toks[p] 起解析 ident(.ident)+ selector 链，返回链尾下标。
@@ -58,35 +60,46 @@ func parseSelectorChain(toks []Token, p int, limit int) int {
 
 // parseTypeGuard 判断 toks[i] 是否为一个语法上可转换的 is 守卫。
 // 仅做 token 形态识别，不做类型判定；语义由 analysis.go 的 parseGuardAt 补全。
+//
+// 支持形态：
+//   - if x is T { } / if (x is T) { }
+//   - if <lead> && x is T { }（守卫前有前置条件；lead 不参与收窄替换）
+//   - if !(x is T) { }（取反；then 块不收窄）
+//   - if x is T && <tail> { }（尾部条件，tail 内 recv 读替换为收窄临时变量）
+//
+// 保持不转换（既有约定）：带括号的复合条件 `(x is T && ...)`、`||` 条件、
+// 一条 && 链上出现多个 is（引导拆分）。
 func parseTypeGuard(toks []Token, i int) (typeGuard, bool) {
 	if !toks[i].is("if") {
 		return typeGuard{}, false
 	}
-
 	p := nextSig(toks, i+1)
 	if p < 0 {
 		return typeGuard{}, false
 	}
-
-	// 可选括号：if (x is T) 或 if x is T
-	parenthesized := false
+	// 带括号形态沿用既有规则：括号内只接受简单守卫，复合条件保持原样。
 	if toks[p].Text == "(" {
-		parenthesized = true
-		p = nextSig(toks, p+1)
+		return parseParenTypeGuard(toks, i, p)
 	}
+	// 取反形态 `if !(x is T)`。
+	if toks[p].Text == "!" {
+		return parseNegatedTypeGuard(toks, i, p)
+	}
+	return parseBareTypeGuard(toks, i, p)
+}
+
+// parseParenTypeGuard 解析 `if (x is T) { }`：括号内只接受简单守卫，
+// `x is T && ...` 这类复合条件保持原样不转换（既有行为，见单测）。
+func parseParenTypeGuard(toks []Token, ifIdx, open int) (typeGuard, bool) {
+	p := nextSig(toks, open+1)
 	if p < 0 || toks[p].Kind != Ident || isGoKeyword(toks[p].Text) || toks[p].Text == "_" {
 		return typeGuard{}, false
 	}
-	// selector 守卫：b.val / o.inner.n —— 纯 ident(.ident)+ 链。
 	recvEnd := parseSelectorChain(toks, p, len(toks))
-
-	// 接受者后必须是 `is`
 	q := nextSig(toks, recvEnd+1)
 	if q < 0 || !toks[q].is("is") {
 		return typeGuard{}, false
 	}
-
-	// is 后必须是类型表达式
 	ts := nextSig(toks, q+1)
 	if ts < 0 {
 		return typeGuard{}, false
@@ -95,28 +108,130 @@ func parseTypeGuard(toks []Token, i int) (typeGuard, bool) {
 	if te <= ts {
 		return typeGuard{}, false
 	}
+	after := nextSig(toks, te)
+	if after < 0 || toks[after].Text != ")" {
+		return typeGuard{}, false
+	}
+	brace := nextSig(toks, after+1)
+	if brace < 0 || toks[brace].Text != "{" {
+		return typeGuard{}, false
+	}
+	return buildTypeGuard(toks, ifIdx, brace, p, recvEnd, ts, te, nil, nil, false)
+}
 
-	// 类型之后：')'（带括号）或 '{'（简单守卫）或 `&&`（复合条件），否则放弃。
+// parseNegatedTypeGuard 解析 `if !(x is T) { }`。取反后 then 分支内 recv 不是
+// T，无法收窄到具体类型，故不做块内 shadow 替换（negated=true）。
+func parseNegatedTypeGuard(toks []Token, ifIdx, bang int) (typeGuard, bool) {
+	open := nextSig(toks, bang+1)
+	if open < 0 || toks[open].Text != "(" {
+		return typeGuard{}, false
+	}
+	p := nextSig(toks, open+1)
+	if p < 0 || toks[p].Kind != Ident || isGoKeyword(toks[p].Text) || toks[p].Text == "_" {
+		return typeGuard{}, false
+	}
+	recvEnd := parseSelectorChain(toks, p, len(toks))
+	q := nextSig(toks, recvEnd+1)
+	if q < 0 || !toks[q].is("is") {
+		return typeGuard{}, false
+	}
+	ts := nextSig(toks, q+1)
+	if ts < 0 {
+		return typeGuard{}, false
+	}
+	te := typeEnd(toks, ts)
+	if te <= ts {
+		return typeGuard{}, false
+	}
+	closeIdx := nextSig(toks, te)
+	if closeIdx < 0 || toks[closeIdx].Text != ")" {
+		return typeGuard{}, false
+	}
+	brace := nextSig(toks, closeIdx+1)
+	if brace < 0 || toks[brace].Text != "{" {
+		return typeGuard{}, false
+	}
+	return buildTypeGuard(toks, ifIdx, brace, p, recvEnd, ts, te, nil, nil, true)
+}
+
+// parseBareTypeGuard 解析不带括号的守卫，支持前置 && 条件与尾部 && 条件。
+func parseBareTypeGuard(toks []Token, ifIdx, p int) (typeGuard, bool) {
+	// 扫描顶层定位 is 与最后一个顶层 &&；顶层 || 破坏收窄语义，放弃。
+	isIdx, lastAnd := -1, -1
+	depth := 0
+loop:
+	for k := p; k < len(toks); k++ {
+		t := toks[k]
+		if t.Kind == EOF {
+			break loop
+		}
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			if depth == 0 {
+				break loop
+			}
+			depth--
+		case "&&":
+			if depth == 0 {
+				lastAnd = k
+			}
+		case "||":
+			if depth == 0 {
+				return typeGuard{}, false
+			}
+		}
+		// is 也可能是普通变量名（Kind 同为 Ident），只有其后紧跟类型起始
+		// token 才是守卫关键字：`if is && x is int` 的第一个 is 后是 &&，跳过。
+		if t.is("is") && depth == 0 {
+			n := nextSig(toks, k+1)
+			if n >= 0 && isTypeStartTok(toks[n]) {
+				isIdx = k
+				break loop
+			}
+		}
+	}
+	if isIdx < 0 {
+		return typeGuard{}, false
+	}
+	recvStart := p
+	var lead []Token
+	if lastAnd >= 0 {
+		if lastAnd >= isIdx {
+			return typeGuard{}, false
+		}
+		lead = append([]Token(nil), toks[p:lastAnd]...)
+		recvStart = nextSig(toks, lastAnd+1)
+		if recvStart < 0 || recvStart >= isIdx {
+			return typeGuard{}, false
+		}
+	}
+	if toks[recvStart].Kind != Ident || isGoKeyword(toks[recvStart].Text) || toks[recvStart].Text == "_" {
+		return typeGuard{}, false
+	}
+	recvEnd := parseSelectorChain(toks, recvStart, isIdx)
+	if nextSig(toks, recvEnd+1) != isIdx {
+		return typeGuard{}, false
+	}
+	ts := nextSig(toks, isIdx+1)
+	if ts < 0 {
+		return typeGuard{}, false
+	}
+	te := typeEnd(toks, ts)
+	if te <= ts {
+		return typeGuard{}, false
+	}
 	after := nextSig(toks, te)
 	if after < 0 {
 		return typeGuard{}, false
 	}
+	var tail []Token
 	var brace int
-	tailStart := -1
-	if parenthesized {
-		if toks[after].Text != ")" {
-			return typeGuard{}, false
-		}
-		after = nextSig(toks, after+1)
-		if after < 0 {
-			return typeGuard{}, false
-		}
-	}
 	if toks[after].Text == "{" {
 		brace = after
 	} else if toks[after].Text == "&&" {
-		// 复合条件：`&&` 尾部直到块 '{'。尾部出现 `||`（破坏收窄语义）时放弃。
-		tailStart = after
+		tailStart := after
 		depth := 0
 		brace = -1
 		for k := after; k < len(toks); k++ {
@@ -125,7 +240,7 @@ func parseTypeGuard(toks []Token, i int) (typeGuard, bool) {
 				depth++
 			case ")", "]":
 				depth--
-			case "||":
+			case "||", "is":
 				if depth == 0 {
 					return typeGuard{}, false
 				}
@@ -141,11 +256,16 @@ func parseTypeGuard(toks []Token, i int) (typeGuard, bool) {
 		if brace < 0 {
 			return typeGuard{}, false
 		}
+		tail = append([]Token(nil), toks[tailStart:brace]...)
 	} else {
 		return typeGuard{}, false
 	}
+	return buildTypeGuard(toks, ifIdx, brace, recvStart, recvEnd, ts, te, lead, tail, false)
+}
 
-	recvToks := append([]Token(nil), toks[p:recvEnd+1]...)
+// buildTypeGuard 汇总解析结果，构造 typeGuard。
+func buildTypeGuard(toks []Token, ifIdx, brace, recvStart, recvEnd, ts, te int, lead, tail []Token, negated bool) (typeGuard, bool) {
+	recvToks := append([]Token(nil), toks[recvStart:recvEnd+1]...)
 	recvText := ""
 	for k, rt := range recvToks {
 		if rt.Kind != Ident {
@@ -159,20 +279,11 @@ func parseTypeGuard(toks []Token, i int) (typeGuard, bool) {
 	if recvText == "" {
 		return typeGuard{}, false
 	}
-
-	var tail []Token
-	if tailStart >= 0 {
-		tail = append([]Token(nil), toks[tailStart:brace]...)
-	}
-
 	return typeGuard{
-		start:    i,
-		end:      brace,
-		recv:     recvText,
-		recvToks: recvToks,
-		recvPos:  toks[p].Pos,
+		start: ifIdx, end: brace,
+		recv: recvText, recvToks: recvToks, recvPos: toks[recvStart].Pos,
 		typeToks: append([]Token(nil), toks[ts:te]...),
-		tailToks: tail,
+		leadToks: lead, tailToks: tail, negated: negated,
 	}, true
 }
 
@@ -274,11 +385,11 @@ func transformTypeGuard(in []Token, an *Analysis) []Token {
 		// comma-ok 的第一个返回值：条件整体（then 块或 && 尾部）用到 recv 才绑定
 		// 具名变量，否则用 '_' 丢弃，避免 Go 报「declared and not used」。
 		bindName := vName
-		if !g.CondUsesRecv {
+		if !g.CondUsesRecv || g.Negated {
 			bindName = "_"
 		}
 
-		// if <bind>, <ok> := <recv链>.(<T>); ok [&& tail] {
+		// if <bind>, <ok> := <recv链>.(<T>); [lead && ]<cond> [&& tail] {
 		out = append(out,
 			tokIdent("if", p), tokSpace(" ", p),
 			tokIdent(bindName, p), tokOp(",", p), tokSpace(" ", p),
@@ -290,7 +401,26 @@ func transformTypeGuard(in []Token, an *Analysis) []Token {
 		out = append(out, tokOp(".", p), tokOp("(", p))
 		out = append(out, g.TypeToks...)
 		out = append(out, tokOp(")", p), tokOp(";", p), tokSpace(" ", p))
-		if len(g.TailToks) > 0 {
+		// 前置 && 条件原样保留：断言尚未建立，lead 里的 recv 仍是擦除后的 any，
+		// 不能替换为收窄临时变量（如 `x != nil && x is int` 的 x != nil）。
+		if len(g.LeadToks) > 0 {
+			lead := g.LeadToks
+			// 原条件末尾通常带排版空格，去掉后再拼 ` && `，避免生成双空格。
+			for len(lead) > 0 {
+				k := lead[len(lead)-1].Kind
+				if k == Space || k == Newline {
+					lead = lead[:len(lead)-1]
+					continue
+				}
+				break
+			}
+			out = append(out, lead...)
+			out = append(out, tokSpace(" ", p), tokOp("&&", p), tokSpace(" ", p))
+		}
+		if g.Negated {
+			// 取反守卫：断言成功时不进入分支，生成 `; !ok {`，且不做收窄。
+			out = append(out, tokOp("!", p), tokIdent(okName, p), tokSpace(" ", p), tokOp("{", p))
+		} else if len(g.TailToks) > 0 {
 			// 复合条件：`ok && <tail>`，tail 内的 recv 读替换为收窄临时变量。
 			out = append(out, tokIdent(okName, p), tokSpace(" ", p))
 			out = append(out, rewriteTailRecv(g.TailToks, g.RecvToks, vName)...)
@@ -298,7 +428,7 @@ func transformTypeGuard(in []Token, an *Analysis) []Token {
 		} else {
 			out = append(out, tokIdent(okName, p), tokSpace(" ", p), tokOp("{", p))
 		}
-		if g.ThenUsesRecv && len(g.RecvToks) == 1 {
+		if !g.Negated && g.ThenUsesRecv && len(g.RecvToks) == 1 {
 			// 单标识符守卫：块首注入 `recv := __gx_v;` shadow。
 			out = append(out,
 				tokSpace(" ", p),
@@ -306,7 +436,7 @@ func transformTypeGuard(in []Token, an *Analysis) []Token {
 				tokIdent(vName, p), tokOp(";", p),
 			)
 		}
-		if g.ThenUsesRecv && len(g.RecvToks) > 1 {
+		if !g.Negated && g.ThenUsesRecv && len(g.RecvToks) > 1 {
 			// selector 守卫：then 块内的 recv 链读改走 pending 规则替换。
 			brace := jFromEndPos(in, i, g.EndPos)
 			if brace > i {

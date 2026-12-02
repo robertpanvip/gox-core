@@ -216,6 +216,13 @@ type Guard struct {
 	// 简单守卫（`if v is int {`）为 nil。desugar 生成 `; ok && <tail>`，
 	// tail 内的 recv 读取替换为收窄临时变量。
 	TailToks []Token
+	// LeadToks：守卫之前的 && 前置条件原始 token（从 if 后到守卫前的最后一个
+	// && 之前，不含该 &&）。desugar 生成 `; <lead> && <ok>`，lead 里的 recv
+	// 读不替换（断言尚未建立，recv 仍是擦除后的 any）。
+	LeadToks []Token
+	// Negated：`if !(x is T)`。then 分支内 recv 不是 T，无法收窄，故不做
+	// 块内 shadow 与收窄改写；生成 `; !ok`。
+	Negated bool
 	// CondUsesRecv：条件整体（then 块或 && 尾部）是否用到 recv。comma-ok 的
 	// 第一个返回值据此决定绑定具名变量还是 '_'。与 ThenUsesRecv 分开：
 	// `if v is int && len(v) > 0 { println("ok") }` 的 then 块不用 recv，
@@ -888,7 +895,9 @@ type parsedGuard struct {
 	recvToks []Token
 	recvPos  Pos
 	typeToks []Token
+	leadToks []Token
 	tailToks []Token
+	negated  bool
 	target   Type
 }
 
@@ -897,9 +906,17 @@ func parseGuardAt(toks []Token, i int) (parsedGuard, bool) {
 	if !ok {
 		return parsedGuard{}, false
 	}
+	// 联合目标（含括号形式 `x is (int|string)`）无法生成合法的 Go 单个类型
+	// 断言，交给 checkStrandedIs 报明确诊断，不在此静默产出非法代码。
+	for _, tt := range g.typeToks {
+		if tt.Text == "|" {
+			return parsedGuard{}, false
+		}
+	}
 	return parsedGuard{
 		start: g.start, end: g.end, recv: g.recv, recvPos: g.recvPos,
-		recvToks: g.recvToks, typeToks: g.typeToks, tailToks: g.tailToks,
+		recvToks: g.recvToks, typeToks: g.typeToks,
+		leadToks: g.leadToks, tailToks: g.tailToks, negated: g.negated,
 		target: typeFromTokens(g.typeToks, 0, len(g.typeToks)),
 	}, true
 }
@@ -917,6 +934,17 @@ func checkStrandedIs(toks []Token) error {
 		n := nextSig(toks, i+1)
 		// 中缀形态：前是标识符、后是类型起始 token
 		if p >= 0 && toks[p].Kind == Ident && n >= 0 && isTypeStartTok(toks[n]) {
+			// 联合目标 `x is int|string` 不被当前语法识别，残留 is 会落到这里。
+			// 给出比「复合条件」更准确的指引，避免误导用户拆分条件。
+			for j := n; j < len(toks); j++ {
+				tj := toks[j]
+				if tj.Kind == Newline || tj.Kind == Comment || tj.Text == "{" || tj.Text == ")" || tj.Text == ";" {
+					break
+				}
+				if tj.Text == "|" {
+					return fmt.Errorf("%d:%d: is 守卫暂不支持联合目标类型（如 x is int|string），请分别守卫各成员", toks[i].Pos.Line, toks[i].Pos.Col)
+				}
+			}
 			return fmt.Errorf("%d:%d: is 守卫仅支持 `if x is T` 简单形态，复合条件请拆分为独立守卫", toks[i].Pos.Line, toks[i].Pos.Col)
 		}
 	}
@@ -947,6 +975,25 @@ func (a *Analysis) collectGuards(toks []Token) {
 func (a *Analysis) processChain(toks []Token, start int, processed map[int]bool) {
 	g, ok := parseGuardAt(toks, start)
 	if !ok {
+		return
+	}
+	// 取反守卫 `if !(x is T)`：then 分支内 recv 必不是 T，无法收窄到具体类型。
+	// 只登记语法改写（生成 `; !ok`），不加入收窄数据流，也不参与 else 链排除，
+	// 避免把错误的「是 T」事实传播进 then 块。
+	if g.negated {
+		processed[start] = true
+		thenBrace := g.end
+		thenClose := matchDelim(toks, thenBrace, "{", "}")
+		if thenClose > thenBrace {
+			a.guards[keyOf(toks[start].Pos)] = Guard{
+				Pos: toks[start].Pos, EndPos: toks[thenBrace].Pos,
+				Recv: g.recv, RecvPos: g.recvPos,
+				Target: g.target, TypeToks: g.typeToks,
+				ThenUsesRecv: false, CondUsesRecv: false,
+				RecvToks: g.recvToks, TailToks: g.tailToks,
+				LeadToks: g.leadToks, Negated: true,
+			}
+		}
 		return
 	}
 	cur := a.narrowAt(g.recv, start, a.declaredTypeAt(g.recv, start), false)
@@ -999,6 +1046,7 @@ func (a *Analysis) processChain(toks []Token, start int, processed map[int]bool)
 			Target: target, TypeToks: g.typeToks,
 			ThenUsesRecv: thenUses, CondUsesRecv: condUses,
 			RecvToks: g.recvToks, TailToks: g.tailToks,
+			LeadToks: g.leadToks, Negated: false,
 		}
 
 		// 为后续 else-if / else 排除当前成员。

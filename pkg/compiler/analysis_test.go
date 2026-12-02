@@ -362,7 +362,8 @@ func f() {
 	}
 	assertNotContains(t, got, " is ", "守卫已消费，产物不应残留 is")
 
-	// 守卫不在条件首位（&& 之后）仍不支持：comma-ok 无法前置，保持明确报错。
+	// 守卫位于 && 链非首位现已支持：comma-ok 前置，lead 条件原样保留，
+	// 不替换 recv（v == 1 里的 v 仍是擦除后的 any）。
 	mid := `package main
 func f() {
     var v int | string = 1
@@ -371,8 +372,24 @@ func f() {
     }
 }
 `
-	if _, err := Compile("mid.gx", mid); err == nil {
-		t.Fatal("守卫不在条件首位应报错，而不是静默产出非法 Go")
+	midRes, err := Compile("mid.gx", mid)
+	if err != nil {
+		t.Fatalf("守卫不在条件首位应编译通过: %v", err)
+	}
+	containsAll(t, midRes.GoSource, "v.(int)", "v == 1", "&& __gx_ok_", "v := __gx_v_")
+	assertNo(t, midRes.GoSource, " is ", "守卫已消费")
+
+	// 仍不支持的形态（|| 破坏收窄语义）必须明确报错，不能静默产出非法 Go。
+	orSrc := `package main
+func f() {
+    var v int | string = 1
+    if v == 1 || v is int {
+        println(v)
+    }
+}
+`
+	if _, err := Compile("or.gx", orSrc); err == nil {
+		t.Fatal("|| 条件应报错，而不是静默产出非法 Go")
 	} else if !strings.Contains(err.Error(), "is 守卫仅支持") {
 		t.Errorf("错误信息应说明 is 限制, got %v", err)
 	}

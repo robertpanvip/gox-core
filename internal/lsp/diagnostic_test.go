@@ -65,12 +65,12 @@ func main() { println("ok") }
 
 func TestCompileErrorDiagnostic(t *testing.T) {
 	// 转译失败也应产出一条诊断供 LSP 展示（带「行:列」前缀时定位到出错行）。
-	// 守卫位于条件首位的 && 复合条件现已支持收窄（不再报错）；
-	// 改用守卫不在条件首位的形态触发 Compile 错误（comma-ok 无法前置，保持报错）。
+	// 守卫位于条件首位或非首位（&& 链上）现已支持收窄（不再报错）；
+	// 改用联合目标形态触发 Compile 错误（单个类型断言无法表达联合，保持报错）。
 	src := `package main
 func f() {
     var v int | string = 1
-    if v == 1 && v is int {
+    if v is (int|string) {
     }
 }
 `
