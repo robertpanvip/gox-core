@@ -104,45 +104,29 @@ func FilePicker(props gxscene.Props) *gxscene.Instance {
 		l = "选择文件"
 	}
 
-	const clickSlot = 0
-	ops := []gxscene.Op{
-		el("button"), attr("gx-role", "filepicker"),
-		attr("variant", "secondary"), attr("bg", ThemePanel),
-		attr("border", ThemeBorder), attr("border-width", HairlineWidth),
-		attr("border-radius", RadiusControl), attr("padding", "10"),
-		attr("color", accent),
+	// disabled 在 handler 内即时读取；opacity 用条件属性对齐原 `if disabled()` 快照。
+	dimOpacity := func() string {
+		if disabled() {
+			return "0.5"
+		}
+		return ""
 	}
-	if w := width(); w != "" {
-		ops = append(ops, attr("width", w))
+	onClick := func(ctx gxscene.EventContext) {
+		if disabled() {
+			return
+		}
+		paths, err := OpenFile(optsGet())
+		if err != nil || len(paths) == 0 {
+			if h := onCancel(); h != nil {
+				h(ctx)
+			}
+			return
+		}
+		if h := onPick(); h != nil {
+			h(withPaths(ctx, paths))
+		}
 	}
-	if disabled() {
-		ops = append(ops, attr("opacity", "0.5"))
-	}
-	// disabled 在 handler 内即时读取（见下），无需动态属性插槽。
-	ops = append(ops,
-		gxscene.Op{Code: gxscene.OpEvent, Key: "onClick", Slot: clickSlot},
-		gxscene.Op{Code: gxscene.OpChildText, Arg: l}, closeEl(),
-	)
-
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 1},
-		func() any {
-			return gxscene.Handler(func(ctx gxscene.EventContext) {
-				if disabled() {
-					return
-				}
-				paths, err := OpenFile(optsGet())
-				if err != nil || len(paths) == 0 {
-					if h := onCancel(); h != nil {
-						h(ctx)
-					}
-					return
-				}
-				if h := onPick(); h != nil {
-					h(withPaths(ctx, paths))
-				}
-			})
-		},
-	)
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"button",},gxscene.Op{Code:gxscene.OpAttr,Arg:"filepicker",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"secondary",Key:"variant",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"10",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:4,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:5,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"opacity",Slot:6,},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:7,},gxscene.Op{Code:gxscene.OpDynChild,Slot:8,},gxscene.Op{Code:gxscene.OpClose,},},N:9,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return accent }, func() any{ return width() }, func() any{ return dimOpacity() }, func() any{ return onClick }, func() any{ return l })
 }
 
 func withPaths(ctx gxscene.EventContext, paths []string) gxscene.EventContext {

@@ -147,46 +147,19 @@ func Terminal(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// 行数徽标（sig 驱动：每次输出刷新）。
-	ops := []gxscene.Op{
-		el("div"), attr("flex-direction", "column"), attr("gap", "0"),
-		attr("border-radius", RadiusCard), attr("overflow", "hidden"),
-		attr("border-width", HairlineWidth), attr("border", "#3a3f4b"),
-		attr("box-shadow", "0 1 4 rgba(0,0,0,0.25)"),
-		// 标题栏：traffic lights + 标题 + 行数
-		el("div"), attr("flex-direction", "row"), attr("gap", "8"), attr("padding", "6 10"),
-		attr("bg", "#2a2e37"), attr("align-items", "center"),
-		el("div"), attr("size", "8"), attr("bg", "#ff5f57"), attr("border-radius", "4"), closeEl(),
-		el("div"), attr("size", "8"), attr("bg", "#febc2e"), attr("border-radius", "4"), closeEl(),
-		el("div"), attr("size", "8"), attr("bg", "#28c840"), attr("border-radius", "4"), closeEl(),
-		el("span"), attr("font-size", FontFootnote), attr("weight", "bold"), attr("color", "#8b919e"),
-		dynChild(titleSlotIdx), closeEl(),
-		el("span"), attr("font-size", FontFootnote), attr("color", "#5d6470"),
-		dynChild(linesSlotIdx), closeEl(),
-		closeEl(),
-		// 内容区：深色底、等宽、pre 保留换行
-		el("div"), attr("bg", "#1d2129"), attr("padding", "8 10"),
-		attr("height", h), attr("overflow", "auto"),
-		attr("white-space", "pre"), attr("font-family", terminalFontFamily),
-		attr("font-size", FontFootnote), attr("color", "#a8d8b9"),
-		dynChild(textSlotIdx), closeEl(),
-		closeEl(),
+	linesText := func() string {
+		if st := state(); st != nil {
+			return fmt.Sprintf("%d 行", st.LineCount())
+		}
+		return ""
 	}
-
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 3},
-		func() any { return t },
-		func() any {
-			if st := state(); st != nil {
-				return fmt.Sprintf("%d 行", st.LineCount())
-			}
-			return ""
-		},
-		func() any {
-			if st := state(); st != nil {
-				return st.Text() // 方法读：Text 内部走 sig 读（避免 getter 闭包内跨变量 sig 字段推断缺口）
-			}
-			return ""
-		},
-	)
+	bodyText := func() string {
+		if st := state(); st != nil {
+			return st.Text() // 方法读：Text 内部走 sig 读（避免 getter 闭包内跨变量 sig 字段推断缺口）
+		}
+		return ""
+	}
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"hidden",Key:"overflow",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:1,},gxscene.Op{Code:gxscene.OpAttr,Arg:"#3a3f4b",Key:"border",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0 1 4 rgba(0,0,0,0.25)",Key:"box-shadow",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"gap",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6 10",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"#2a2e37",Key:"bg",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"#ff5f57",Key:"bg",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"border-radius",},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"#febc2e",Key:"bg",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"border-radius",},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"#28c840",Key:"bg",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"border-radius",},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:2,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpAttr,Arg:"#8b919e",Key:"color",},gxscene.Op{Code:gxscene.OpDynChild,Slot:3,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"#5d6470",Key:"color",},gxscene.Op{Code:gxscene.OpDynChild,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"#1d2129",Key:"bg",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8 10",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:6,},gxscene.Op{Code:gxscene.OpAttr,Arg:"auto",Key:"overflow",},gxscene.Op{Code:gxscene.OpAttr,Arg:"pre",Key:"white-space",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-family",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:8,},gxscene.Op{Code:gxscene.OpAttr,Arg:"#a8d8b9",Key:"color",},gxscene.Op{Code:gxscene.OpDynChild,Slot:9,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:10,}, func() any{ return RadiusCard }, func() any{ return HairlineWidth }, func() any{ return FontFootnote }, func() any{ return t }, func() any{ return FontFootnote }, func() any{ return linesText() }, func() any{ return h }, func() any{ return terminalFontFamily }, func() any{ return FontFootnote }, func() any{ return bodyText() })
 }
 
 // 终端面板的动态槽位（与 Terminal 中的 ops 序列严格对应）。

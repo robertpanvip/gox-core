@@ -241,9 +241,7 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 			}
 		}
 		if child == nil {
-			child = gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				el("div"), attr("width", "100"), attr("height", fmt.Sprintf("%g", itemHeight)), closeEl(),
-			}})
+			child = gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"100",Key:"width",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:0,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return fmt.Sprintf("%g", itemHeight) })
 		}
 
 		// 自动测量：订阅该项根节点的回流。For 在 per-item Owner 下调 render，
@@ -266,46 +264,18 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 		return child
 	}
 
-	forCtl := gxscene.NewFor(
-		func() []any {
-			idx := visibleIndices()
-			out := make([]any, len(idx))
-			for i, v := range idx {
-				out[i] = v
-			}
-			return out
-		},
-		func(v any) any { return v }, // index 作 key
-		func(v any) *gxscene.Instance { return render(v.(int)) },
-	)
+	// 外层 width/bg：创建时从 props 静态读取，有才写（对齐原 if append）。
+	vpWidth, _ := propStringVal(props, "width")
+	vpBg, _ := propStringVal(props, "bg")
+	scrollTop := func() string { return fmt.Sprintf("%g", effectiveScroll()) } // 含 jump
+	spacerHeight := func() string {
+		_, _, spacer := windowAt()
+		return fmt.Sprintf("%g", spacer)
+	}
 
 	// 外层：固定视口高度 + overflow:scroll；scroll-top 用 effectiveScroll（含锚定补偿）。
-	ops := []gxscene.Op{
-		el("div"),
-		attr("height", fmt.Sprintf("%g", viewportHeight)),
-		attr("overflow", "scroll"),
-	}
-	if v, ok := propStringVal(props, "width"); ok {
-		ops = append(ops, attr("width", v))
-	}
-	if v, ok := propStringVal(props, "bg"); ok {
-		ops = append(ops, attr("bg", v))
-	}
-	ops = append(ops, gxscene.Op{Code: gxscene.OpDynAttr, Key: "scroll-top", Slot: 0})
 	// spacer：高度 = 可见首项之前的累计高度（自动测量下随实测收敛）。
-	ops = append(ops, gxscene.Op{Code: gxscene.OpElem, Arg: "div"})
-	ops = append(ops, gxscene.Op{Code: gxscene.OpDynAttr, Key: "height", Slot: 1})
-	ops = append(ops, closeEl())
-	ops = append(ops, gxscene.Op{Code: gxscene.OpFor, Slot: 2}, closeEl())
-
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 3},
-		func() any { return fmt.Sprintf("%g", effectiveScroll()) }, // slot 0: scroll-top（含 jump）
-		func() any { // slot 1: spacer height
-			_, _, spacer := windowAt()
-			return fmt.Sprintf("%g", spacer)
-		},
-		func() any { return forCtl }, // slot 2: *For
-	)
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"scroll",Key:"overflow",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:1,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"bg",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"scroll-top",Slot:3,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:4,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpFor,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},},N:6,}, func() any{ return fmt.Sprintf("%g", viewportHeight) }, func() any{ return vpWidth }, func() any{ return vpBg }, func() any{ return scrollTop() }, func() any{ return spacerHeight() }, gxscene.ForGetterOfSignal[int](func() []int { return visibleIndices() },func(i int) any { return i },func(i func() int) *gxscene.Instance { return render(i()) }))
 }
 
 // measureSnap 与 scene.measureEpsilon 对齐：小于此高度的回填变化视为无变化。

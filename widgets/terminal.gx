@@ -145,46 +145,34 @@ func Terminal(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// 行数徽标（sig 驱动：每次输出刷新）。
-	ops := []gxscene.Op{
-		el("div"), attr("flex-direction", "column"), attr("gap", "0"),
-		attr("border-radius", RadiusCard), attr("overflow", "hidden"),
-		attr("border-width", HairlineWidth), attr("border", "#3a3f4b"),
-		attr("box-shadow", "0 1 4 rgba(0,0,0,0.25)"),
-		// 标题栏：traffic lights + 标题 + 行数
-		el("div"), attr("flex-direction", "row"), attr("gap", "8"), attr("padding", "6 10"),
-		attr("bg", "#2a2e37"), attr("align-items", "center"),
-		el("div"), attr("size", "8"), attr("bg", "#ff5f57"), attr("border-radius", "4"), closeEl(),
-		el("div"), attr("size", "8"), attr("bg", "#febc2e"), attr("border-radius", "4"), closeEl(),
-		el("div"), attr("size", "8"), attr("bg", "#28c840"), attr("border-radius", "4"), closeEl(),
-		el("span"), attr("font-size", FontFootnote), attr("weight", "bold"), attr("color", "#8b919e"),
-		dynChild(titleSlotIdx), closeEl(),
-		el("span"), attr("font-size", FontFootnote), attr("color", "#5d6470"),
-		dynChild(linesSlotIdx), closeEl(),
-		closeEl(),
-		// 内容区：深色底、等宽、pre 保留换行
-		el("div"), attr("bg", "#1d2129"), attr("padding", "8 10"),
-		attr("height", h), attr("overflow", "auto"),
-		attr("white-space", "pre"), attr("font-family", terminalFontFamily),
-		attr("font-size", FontFootnote), attr("color", "#a8d8b9"),
-		dynChild(textSlotIdx), closeEl(),
-		closeEl(),
+	linesText := func() string {
+		if st := state(); st != nil {
+			return fmt.sprintf("%d 行", st.LineCount())
+		}
+		return ""
 	}
-
-	return gxscene.render(gxscene.Template{Ops: ops, N: 3},
-		func() any { return t },
-		func() any {
-			if st := state(); st != nil {
-				return fmt.sprintf("%d 行", st.LineCount())
-			}
-			return ""
-		},
-		func() any {
-			if st := state(); st != nil {
-				return st.Text() // 方法读：Text 内部走 sig 读（避免 getter 闭包内跨变量 sig 字段推断缺口）
-			}
-			return ""
-		},
-	)
+	bodyText := func() string {
+		if st := state(); st != nil {
+			return st.Text() // 方法读：Text 内部走 sig 读（避免 getter 闭包内跨变量 sig 字段推断缺口）
+		}
+		return ""
+	}
+	return <div flex-direction="column" gap="0"
+		border-radius={RadiusCard} overflow="hidden"
+		border-width={HairlineWidth} border="#3a3f4b"
+		box-shadow="0 1 4 rgba(0,0,0,0.25)">
+		<div flex-direction="row" gap="8" padding="6 10"
+			bg="#2a2e37" align-items="center">
+			<div size="8" bg="#ff5f57" border-radius="4"/>
+			<div size="8" bg="#febc2e" border-radius="4"/>
+			<div size="8" bg="#28c840" border-radius="4"/>
+			<span font-size={FontFootnote} weight="bold" color="#8b919e">{t}</span>
+			<span font-size={FontFootnote} color="#5d6470">{linesText()}</span>
+		</div>
+		<div bg="#1d2129" padding="8 10" height={h} overflow="auto"
+			white-space="pre" font-family={terminalFontFamily}
+			font-size={FontFootnote} color="#a8d8b9">{bodyText()}</div>
+	</div>
 }
 
 // 终端面板的动态槽位（与 Terminal 中的 ops 序列严格对应）。

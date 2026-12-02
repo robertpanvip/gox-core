@@ -104,45 +104,32 @@ func FilePicker(props gxscene.Props) *gxscene.Instance {
 		l = "选择文件"
 	}
 
-	const clickSlot = 0
-	ops := []gxscene.Op{
-		el("button"), attr("gx-role", "filepicker"),
-		attr("variant", "secondary"), attr("bg", ThemePanel),
-		attr("border", ThemeBorder), attr("border-width", HairlineWidth),
-		attr("border-radius", RadiusControl), attr("padding", "10"),
-		attr("color", accent),
+	// disabled 在 handler 内即时读取；opacity 用条件属性对齐原 `if disabled()` 快照。
+	dimOpacity := func() string {
+		if disabled() {
+			return "0.5"
+		}
+		return ""
 	}
-	if w := width(); w != "" {
-		ops = append(ops, attr("width", w))
+	onClick := func(ctx gxscene.EventContext) {
+		if disabled() {
+			return
+		}
+		paths, err := OpenFile(optsGet())
+		if err != nil || len(paths) == 0 {
+			if h := onCancel(); h != nil {
+				h(ctx)
+			}
+			return
+		}
+		if h := onPick(); h != nil {
+			h(withPaths(ctx, paths))
+		}
 	}
-	if disabled() {
-		ops = append(ops, attr("opacity", "0.5"))
-	}
-	// disabled 在 handler 内即时读取（见下），无需动态属性插槽。
-	ops = append(ops,
-		gxscene.Op{Code: gxscene.opEvent, Key: "onClick", Slot: clickSlot},
-		gxscene.Op{Code: gxscene.opChildText, Arg: l}, closeEl(),
-	)
-
-	return gxscene.render(gxscene.Template{Ops: ops, N: 1},
-		func() any {
-			return gxscene.Handler(func(ctx gxscene.EventContext) {
-				if disabled() {
-					return
-				}
-				paths, err := OpenFile(optsGet())
-				if err != nil || len(paths) == 0 {
-					if h := onCancel(); h != nil {
-						h(ctx)
-					}
-					return
-				}
-				if h := onPick(); h != nil {
-					h(withPaths(ctx, paths))
-				}
-			})
-		},
-	)
+	return <button gx-role="filepicker" variant="secondary" bg={ThemePanel}
+		border={ThemeBorder} border-width={HairlineWidth}
+		border-radius={RadiusControl} padding="10" color={accent}
+		width?={width()} opacity?={dimOpacity()} onClick={onClick}>{l}</button>
 }
 
 func withPaths(ctx gxscene.EventContext, paths []string) gxscene.EventContext {

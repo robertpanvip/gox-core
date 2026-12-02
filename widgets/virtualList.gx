@@ -241,9 +241,7 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 			}
 		}
 		if child == nil {
-			child = gxscene.render(gxscene.Template{Ops: []gxscene.Op{
-				el("div"), attr("width", "100"), attr("height", fmt.sprintf("%g", itemHeight)), closeEl(),
-			}})
+			child = <div width="100" height={fmt.sprintf("%g", itemHeight)}/>
 		}
 
 		// 自动测量：订阅该项根节点的回流。For 在 per-item Owner 下调 render，
@@ -266,46 +264,22 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 		return child
 	}
 
-	forCtl := gxscene.newFor(
-		func() []any {
-			idx := visibleIndices()
-			out := make([]any, len(idx))
-			for i, v := range idx {
-				out[i] = v
-			}
-			return out
-		},
-		func(v any) any { return v }, // index 作 key
-		func(v any) *gxscene.Instance { return render(v.(int)) },
-	)
+	// 外层 width/bg：创建时从 props 静态读取，有才写（对齐原 if append）。
+	vpWidth, _ := propStringVal(props, "width")
+	vpBg, _ := propStringVal(props, "bg")
+	scrollTop := func() string { return fmt.sprintf("%g", effectiveScroll()) } // 含 jump
+	spacerHeight := func() string {
+		_, _, spacer := windowAt()
+		return fmt.sprintf("%g", spacer)
+	}
 
 	// 外层：固定视口高度 + overflow:scroll；scroll-top 用 effectiveScroll（含锚定补偿）。
-	ops := []gxscene.Op{
-		el("div"),
-		attr("height", fmt.sprintf("%g", viewportHeight)),
-		attr("overflow", "scroll"),
-	}
-	if v, ok := propStringVal(props, "width"); ok {
-		ops = append(ops, attr("width", v))
-	}
-	if v, ok := propStringVal(props, "bg"); ok {
-		ops = append(ops, attr("bg", v))
-	}
-	ops = append(ops, gxscene.Op{Code: gxscene.opDynAttr, Key: "scroll-top", Slot: 0})
 	// spacer：高度 = 可见首项之前的累计高度（自动测量下随实测收敛）。
-	ops = append(ops, gxscene.Op{Code: gxscene.opElem, Arg: "div"})
-	ops = append(ops, gxscene.Op{Code: gxscene.opDynAttr, Key: "height", Slot: 1})
-	ops = append(ops, closeEl())
-	ops = append(ops, gxscene.Op{Code: gxscene.opFor, Slot: 2}, closeEl())
-
-	return gxscene.render(gxscene.Template{Ops: ops, N: 3},
-		func() any { return fmt.sprintf("%g", effectiveScroll()) }, // slot 0: scroll-top（含 jump）
-		func() any { // slot 1: spacer height
-			_, _, spacer := windowAt()
-			return fmt.sprintf("%g", spacer)
-		},
-		func() any { return forCtl }, // slot 2: *For
-	)
+	return <div height={fmt.sprintf("%g", viewportHeight)} overflow="scroll"
+		width?={vpWidth} bg?={vpBg} scroll-top={scrollTop()}>
+		<div height={spacerHeight()}/>
+		<For each={visibleIndices()} key={(i int) => i}>{(i int) => render(i())}</For>
+	</div>
 }
 
 // measureSnap 与 scene.measureEpsilon 对齐：小于此高度的回填变化视为无变化。

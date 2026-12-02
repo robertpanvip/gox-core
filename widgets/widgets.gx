@@ -140,9 +140,6 @@ func Button(props gxscene.Props) *gxscene.Instance {
 	height := gxscene.get[string](props, "height")
 	icon := gxscene.get[string](props, "icon") // 可选前置矢量图标名
 
-	bgSlot, colorSlot, borderSlot := 0, 1, 2
-	clickSlot, labelSlot, iconSlot := 3, 4, 5
-
 	// 全部走主题 getter：主题切换时按钮自动重绘（浅色模式不再残留深色底）。
 	accentOf := tkTone("primary")
 	dangerOf := tkTone("danger")
@@ -185,54 +182,37 @@ func Button(props gxscene.Props) *gxscene.Instance {
 		}
 	}
 
-	ops := []gxscene.Op{
-		el("button"),
-		// macOS 控件高 28pt：固定 height + 对称 padding，紧凑对齐 HIG。
-		attr("padding", "7"), attr("border-radius", RadiusSmall),
-		attr("border-width", HairlineWidth), attr("font-size", FontBody), attr("weight", "bold"),
-		// icon + label 横向并排：显式 row，否则默认 column 会把图标与文字竖排。
-		attr("flex-direction", "row"), attr("gap", "5"),
-		attr("align-items", "center"), attr("justify-content", "center"),
-		attr("height", ControlHeight),
-		// 可点击控件统一 pointer 光标（Web 原生 button 默认是 default）。
-		attr("cursor", "pointer"),
-		dynAttr("bg", bgSlot), dynAttr("color", colorSlot), dynAttr("border", borderSlot),
+	// 实色按钮（primary/danger）图标用白，其它用正文色。
+	ButtonIcon := func(gxscene.Props) *gxscene.Instance {
+		tone := "text"
+		if v := variant(); v == "primary" || v == "danger" {
+			tone = "onaccent"
+		}
+		return iconNode(icon(), 15, tone)
 	}
-	n := 5
+	onClick := gxscene.get[gxscene.Handler](props, "onClick")()
 	hasIcon := icon() != ""
-	if hasIcon {
-		n = 6
+	// height：默认 ControlHeight；显式 height 覆盖（对齐原「先写默认、再条件 append」）。
+	heightVal := func() string {
+		if h := height(); h != "" {
+			return h
+		}
+		return ControlHeight
 	}
-	if w := width(); w != "" {
-		ops = append(ops, attr("width", w))
-	}
-	if h := height(); h != "" {
-		ops = append(ops, attr("height", h))
-	}
-	ops = append(ops, event("onClick", clickSlot))
-	if hasIcon {
-		ops = append(ops, gxscene.Op{Code: gxscene.opComp, Arg: "ButtonIcon", Slot: iconSlot})
-	}
-	ops = append(ops, dynChild(labelSlot), closeEl())
 
-	getters := []func() any{
-		func() any { return bgGetter() },
-		func() any { return colorGetter() },
-		func() any { return borderGetter() },
-		func() any { return gxscene.get[gxscene.Handler](props, "onClick")() },
-		func() any { return label() },
-	}
-	if hasIcon {
-		getters = append(getters, func() any {
-			// 实色按钮（primary/danger）图标用白，其它用正文色。
-			tone := "text"
-			if v := variant(); v == "primary" || v == "danger" {
-				tone = "onaccent"
-			}
-			return iconNode(icon(), 15, tone)
-		})
-	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: n}, getters...)
+	// macOS 控件高 28pt：固定 height + 对称 padding，紧凑对齐 HIG。
+	// width 空则不写（对齐原 if append）；icon + label 横向并排：
+	// 显式 row，否则默认 column 会把图标与文字竖排。
+	return <button padding="7" border-radius={RadiusSmall}
+		border-width={HairlineWidth} font-size={FontBody} weight="bold"
+		flex-direction="row" gap="5" align-items="center" justify-content="center"
+		height={heightVal()} cursor="pointer" width?={width()}
+		bg={bgGetter()} color={colorGetter()} border={borderGetter()} onClick={onClick}>
+		if hasIcon {
+			<ButtonIcon/>
+		}
+		{label()}
+	</button>
 }
 
 // ---------- Input ----------
@@ -273,46 +253,7 @@ func Input(props gxscene.Props) *gxscene.Instance {
 	textOf := tkText()
 	mutedOf := tkMuted()
 
-	const (
-		borderSlot = iota
-		bgSlot
-		textColorSlot
-		cursorSlot
-		textSlot
-		valueSlot   // 把当前值写回根 Props["value"]，供 GUI 层计算插入/退格后的新文本
-		preeditSlot // 组字态文本插槽：未上屏的临时串（单独 span，带下划线，读者色）
-		inputSlot
-		iconSlot
-		nSlots
-	)
-
 	hasIcon := icon() != ""
-	ops := []gxscene.Op{
-		el("input"),
-		attr("gx-input-id", focusID),
-		attr("border-radius", RadiusSmall),
-		// macOS 输入框高 28pt：固定 height + padding，13px 文字自然居中。
-		attr("border-width", HairlineWidth), attr("padding", "6"), attr("height", ControlHeight),
-		attr("flex-direction", "row"), attr("align-items", "center"), attr("width", w),
-		dynAttr("bg", bgSlot), dynAttr("border", borderSlot),
-		dynAttr("value", valueSlot),
-		event("onInput", inputSlot),
-	}
-	if hasIcon {
-		// 可选前置矢量图标（如 search），随主题用 muted 色。
-		ops = append(ops, gxscene.Op{Code: gxscene.opComp, Arg: "InputIcon", Slot: iconSlot})
-	}
-	ops = append(ops,
-		// 文本：值非空显示值（亮色），否则显示占位符（灰）。
-		el("span"), attr("font-size", FontBody), dynAttr("color", textColorSlot), dynChild(textSlot), closeEl(),
-		// 组字态：IME 未上屏的临时串，带下划线、强调色，紧跟已提交文本之后。
-		// 空串时 span 无内容即不可见；它只读 preeditText，不参与 value/onInput。
-		el("span"), attr("font-size", FontBody), attr("text-decoration-line", "underline"),
-		dynAttr("color", textColorSlot), dynChild(preeditSlot), closeEl(),
-		// 光标：2px 宽的色块；未聚焦或非闪烁相位时用输入底同色隐藏。
-		el("span"), attr("width", "2"), attr("height", "13"), dynAttr("bg", cursorSlot), closeEl(),
-		closeEl(),
-	)
 
 	focused := func() bool { return focusToken == focusID }
 	text := func() string {
@@ -334,47 +275,48 @@ func Input(props gxscene.Props) *gxscene.Instance {
 		}
 		return preeditText
 	}
-
-	// 无前置图标时不声明 iconSlot，N 收敛到 inputSlot+1，避免空 getter 返回 nil
-	// 被 embedValue 当子树解引用而崩溃。
-	n := nSlots
-	if !hasIcon {
-		n = inputSlot + 1
+	// 各动态属性 getter（对齐原插槽语义）。
+	border := func() string {
+		if focused() {
+			return accentOf()
+		}
+		return borderOf()
 	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: n},
-		func() any { // border
-			if focused() {
-				return accentOf()
-			}
-			return borderOf()
-		},
-		func() any { // bg
-			return inputBgOf()
-		},
-		func() any { // text color
-			if value() != "" {
-				return textOf()
-			}
-			return mutedOf()
-		},
-		func() any { // cursor bg
-			if focused() && blinkOn {
-				return accentOf()
-			}
-			return inputBgOf()
-		},
-		func() any { return text() },
-		func() any { return value() },
-		func() any { return preedit() },
-		func() any {
-			h := gxscene.get[gxscene.Handler](props, "onInput")()
-			if h == nil {
-				return gxscene.Handler(defaultOnInput)
-			}
-			return h
-		},
-		func() any { return iconNode(icon(), 15, "muted") },
-	)
+	textColor := func() string {
+		if value() != "" {
+			return textOf()
+		}
+		return mutedOf()
+	}
+	cursorBg := func() string {
+		if focused() && blinkOn {
+			return accentOf()
+		}
+		return inputBgOf()
+	}
+	onInputHandler := gxscene.get[gxscene.Handler](props, "onInput")()
+	if onInputHandler == nil {
+		onInputHandler = gxscene.Handler(defaultOnInput)
+	}
+	// 可选前置矢量图标（如 search），随主题用 muted 色（OpComp 插槽）。
+	InputIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(icon(), 15, "muted") }
+
+	// macOS 输入框高 28pt：固定 height + padding，13px 文字自然居中。
+	// value 写回根 Props，供 GUI 层计算插入/退格后的新文本。
+	// 组字态 span：IME 未上屏的临时串带下划线、强调色，紧跟已提交文本；
+	// 空串时不可见，只读 preeditText，不参与 value/onInput。
+	return <input gx-input-id={focusID} border-radius={RadiusSmall}
+		border-width={HairlineWidth} padding="6" height={ControlHeight}
+		flex-direction="row" align-items="center" width={w}
+		bg={inputBgOf()} border={border()} value={value()} onInput={onInputHandler}>
+		if hasIcon {
+			<InputIcon/>
+		}
+		<span font-size={FontBody} color={textColor()}>{text()}</span>
+		<span font-size={FontBody} text-decoration-line="underline"
+			color={textColor()}>{preedit()}</span>
+		<span width="2" height="13" bg={cursorBg()}/>
+	</input>
 }
 
 // BindInput 把 func(string) 包装成 Input 的 onInput Handler。
@@ -536,30 +478,15 @@ func Badge(props gxscene.Props) *gxscene.Instance {
 	toneOf := tkTone(tone())
 	panelOf := tkPanel()
 
-	const (
-		bgSlot = iota
-		colorSlot
-		labelSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("span"), attr("border-radius", RadiusPill),
-		attr("padding", "5"), attr("font-size", FontFootnote), attr("weight", "bold"),
-		attr("flex-direction", "row"), attr("align-items", "center"), attr("gap", "5"),
-		dynAttr("bg", bgSlot), dynAttr("color", colorSlot),
-	}
-	if dot() {
-		ops = append(ops,
-			el("span"), attr("width", "7"), attr("height", "7"),
-			attr("border-radius", "4"), dynAttr("bg", colorSlot), closeEl(),
-		)
-	}
-	ops = append(ops, dynChild(labelSlot), closeEl())
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any { return panelOf() },
-		func() any { return toneOf() },
-		func() any { return label() },
-	)
+	return <span border-radius={RadiusPill}
+		padding="5" font-size={FontFootnote} weight="bold"
+		flex-direction="row" align-items="center" gap="5"
+		bg={panelOf()} color={toneOf()}>
+		if dot() {
+			<span width="7" height="7" border-radius="4" bg={toneOf()}/>
+		}
+		{label()}
+	</span>
 }
 
 // Progress 预制进度条。props: value(0-100), width, tone, label。
@@ -578,55 +505,30 @@ func Progress(props gxscene.Props) *gxscene.Instance {
 	mutedOf := tkMuted()
 	trackOf := tkInput()
 
-	const (
-		fillSlot = iota
-		trackBgSlot
-		fillBgSlot
-		labelColorSlot
-		labelSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("flex-direction", "column"), attr("gap", "6"), attr("width", w),
-		el("span"), attr("font-size", FontCallout), attr("weight", "bold"),
-		dynAttr("color", labelColorSlot), dynChild(labelSlot), closeEl(),
-		// macOS 进度条：轨道 6px、圆角胶囊、强调色填充。
-		el("div"), attr("border-radius", RadiusPill), attr("height", "6"),
-		dynAttr("bg", trackBgSlot),
-		el("div"), attr("height", "6"), attr("border-radius", RadiusPill),
-		dynAttr("bg", fillBgSlot), dynAttr("width", fillSlot), closeEl(),
-		closeEl(), closeEl(),
+	fillWidth := func() string {
+		v := value()
+		if v < 0 {
+			v = 0
+		}
+		if v > 100 {
+			v = 100
+		}
+		return strconv.itoa(trackW * v / 100)
 	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			v := value()
-			if v < 0 {
-				v = 0
-			}
-			if v > 100 {
-				v = 100
-			}
-			return strconv.itoa(trackW * v / 100)
-		},
-		func() any { return trackOf() },
-		func() any { return accentOf() },
-		func() any { return mutedOf() },
-		func() any { return label() },
-	)
+	return <div flex-direction="column" gap="6" width={w}>
+		<span font-size={FontCallout} weight="bold" color={mutedOf()}>{label()}</span>
+		<div border-radius={RadiusPill} height="6" bg={trackOf()}>
+			<div height="6" border-radius={RadiusPill}
+				bg={accentOf()} width={fillWidth()}/>
+		</div>
+	</div>
 }
 
 // Divider 预制分隔线。props: width（默认 100% 由父撑开）。
 func Divider(props gxscene.Props) *gxscene.Instance {
 	width := gxscene.get[string](props, "width")
 	borderOf := tkBorder()
-	ops := []gxscene.Op{el("div"), attr("height", "1"), dynAttr("bg", 0)}
-	if w := width(); w != "" {
-		ops = append(ops, attr("width", w))
-	}
-	ops = append(ops, closeEl())
-	return gxscene.render(gxscene.Template{Ops: ops, N: 1},
-		func() any { return borderOf() },
-	)
+	return <div height="1" bg={borderOf()} width?={width()}/>
 }
 
 // Row 预制横向 flex 容器。props: gap, align, justify, children。

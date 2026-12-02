@@ -98,18 +98,12 @@ func (c *Context[T]) Provider(props gxscene.Props) *gxscene.Instance {
 
 	if inst == nil {
 		// 无有效子树时仍返回一个空容器，保持组件契约（总是返回 *Instance）。
-		inst = gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			el("div"), attr("gx-role", "context-provider"), closeEl(),
-		}})
-		return inst
+		return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"context-provider",Key:"gx-role",},gxscene.Op{Code:gxscene.OpClose,},},N:0,})
 	}
 
 	// 用一层透明容器承载子树，便于测试/调试识别 Provider 边界；
 	// 子树实例原样嫁接，不复制、不重建，保住其局部状态与响应式接线。
-	return gxscene.Render(gxscene.Template{
-		Ops: []gxscene.Op{el("div"), attr("gx-role", "context-provider"), dynChild(0), closeEl()},
-		N:   1,
-	}, func() any { return inst })
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"context-provider",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynChild,Slot:0,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return inst })
 }
 
 // makeCell 把 Provider 的 value prop 规整成响应式 valueCell。
