@@ -192,53 +192,30 @@ func TimePicker(props gxscene.Props) *gxscene.Instance {
 // 视觉对齐 macOS NSDatePicker：输入底 + 细描边 + 常规字重数字 + 控件高度，
 // 当前打开的段用强调色描边强调；不像按钮那样用粗重填充块和放大粗体。
 func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string, openSeg Signal.Signal[int], uid string) *gxscene.Instance {
-	const (
-		clickSlot = iota
-		textSlot
-		bgSlot
-		borderSlot
-		colorSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "time-segment"),
-		attr("gx-time-segment", fmt.sprintf("%d", seg)),
-		attr("width", width), attr("height", ControlHeight),
-		attr("border-width", HairlineWidth), attr("border-radius", RadiusControl),
-		attr("align-items", "center"), attr("justify-content", "center"),
-		gxscene.Op{Code: gxscene.opDynAttr, Key: "bg", Slot: bgSlot},
-		gxscene.Op{Code: gxscene.opDynAttr, Key: "border", Slot: borderSlot},
-		gxscene.Op{Code: gxscene.opEvent, Key: "onClick", Slot: clickSlot},
-		el("span"), attr("font-size", FontBody),
-		gxscene.Op{Code: gxscene.opDynAttr, Key: "color", Slot: colorSlot},
-		gxscene.Op{Code: gxscene.opDynChild, Slot: textSlot}, closeEl(),
-		closeEl(),
-	}
 	isOpen := func() bool { return openSeg() == int(seg)+1 }
 	textColor := tkText()
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			return gxscene.Handler(func(gxscene.EventContext) {
-				want := int(seg) + 1
-				if openSeg() == want {
-					openSeg(0)
-				} else {
-					openSeg(want)
-				}
-			})
-		},
-		func() any { return text() }, // 动态文本：value 变化时刷新
-		func() any { // 统一用输入底；打开段保持同底，靠描边区分（macOS 字段风格）
-			return ThemeInputBg
-		},
-		func() any { // 打开段描边强调色，其余常规细描边
-			if isOpen() {
-				return tone
-			}
-			return ThemeBorder
-		},
-		func() any { return textColor() }, // 数字用主题主文字色（深色主题下为浅色）
-	)
+	onClick := func(gxscene.EventContext) {
+		want := int(seg) + 1
+		if openSeg() == want {
+			openSeg(0)
+		} else {
+			openSeg(want)
+		}
+	}
+	// 打开段描边强调色，其余常规细描边；统一用输入底（macOS 字段风格）。
+	borderColor := func() string {
+		if isOpen() {
+			return tone
+		}
+		return ThemeBorder
+	}
+	return <div gx-role="time-segment" gx-time-segment={fmt.sprintf("%d", seg)}
+		width={width} height={ControlHeight}
+		border-width={HairlineWidth} border-radius={RadiusControl}
+		align-items="center" justify-content="center"
+		bg={ThemeInputBg} border={borderColor()} onClick={onClick}>
+		<span font-size={FontBody} color={textColor()}>{text()}</span>
+	</div>
 }
 
 // timePickerMenu 根据 openSeg 生成选项浮层。selector = openSeg（0 关闭）。
@@ -259,30 +236,13 @@ func timePickerMenu(openSeg Signal.Signal[int], onChange func() gxscene.Handler,
 // timeOptionsMenu 某个段的数字选项网格：用 For 列出该段全部取值，点击 → emit。
 func timeOptionsMenu(seg timeSegment, emit func(gxscene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *gxscene.Instance {
 	values := segmentValues(seg, hour12)
-	items := make([]any, len(values))
-	for i, n := range values {
-		items[i] = n
-	}
-	forCtl := gxscene.newFor(
-		func() []any { return items },
-		func(v any) any { return v },
-		func(v any) *gxscene.Instance {
-			return timeOptionItem(seg, v.(int), emit, tone)
-		},
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "timepicker-menu"),
-		attr("gx-placement", "bottom-start"),
-		attr("bg", ThemeMaterial), attr("border-radius", RadiusCard),
-		attr("border", ThemeHairline), attr("border-width", HairlineWidth),
-		attr("box-shadow", ShadowFloat), attr("padding", "4"),
-		attr("flex-wrap", "wrap"), attr("width", menuWidth(width)),
-		gxscene.Op{Code: gxscene.opFor, Slot: 0},
-		closeEl(),
-	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: 1},
-		func() any { return forCtl },
-	)
+	return <div gx-role="timepicker-menu" gx-placement="bottom-start"
+		bg={ThemeMaterial} border-radius={RadiusCard}
+		border={ThemeHairline} border-width={HairlineWidth}
+		box-shadow={ShadowFloat} padding="4" flex-wrap="wrap"
+		width={menuWidth(width)}>
+		<For each={values} key={(n int) => n}>{(n int) => timeOptionItem(seg, n(), emit, tone)}</For>
+	</div>
 }
 
 func menuWidth(segW string) string {
@@ -294,23 +254,11 @@ func menuWidth(segW string) string {
 }
 
 func timeOptionItem(seg timeSegment, n int, emit func(gxscene.EventContext, timeSegment, int), tone string) *gxscene.Instance {
-	const clickSlot = 0
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "time-option"),
-		attr("width", "40"), attr("padding", "6"),
-		attr("align-items", "center"), attr("justify-content", "center"),
-		attr("border-radius", RadiusSmall), attr("color", ThemeText),
-		attr("font-size", FontBody),
-		gxscene.Op{Code: gxscene.opEvent, Key: "onClick", Slot: clickSlot},
-		gxscene.Op{Code: gxscene.opChildText, Arg: fmt.sprintf("%02d", n)}, closeEl(),
-	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: 1},
-		func() any {
-			s := seg
-			v := n
-			return gxscene.Handler(func(ctx gxscene.EventContext) { emit(ctx, s, v) })
-		},
-	)
+	onClick := func(ctx gxscene.EventContext) { emit(ctx, seg, n) }
+	return <div gx-role="time-option" width="40" padding="6"
+		align-items="center" justify-content="center"
+		border-radius={RadiusSmall} color={ThemeText} font-size={FontBody}
+		onClick={onClick}>{fmt.sprintf("%02d", n)}</div>
 }
 
 // segmentValues 返回某段可选值。小时段 12 小时制为 1..12，否则 0..23；分/秒 0..59。

@@ -192,53 +192,24 @@ func TimePicker(props gxscene.Props) *gxscene.Instance {
 // 视觉对齐 macOS NSDatePicker：输入底 + 细描边 + 常规字重数字 + 控件高度，
 // 当前打开的段用强调色描边强调；不像按钮那样用粗重填充块和放大粗体。
 func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string, openSeg Signal.Signal[int], uid string) *gxscene.Instance {
-	const (
-		clickSlot = iota
-		textSlot
-		bgSlot
-		borderSlot
-		colorSlot
-		nSlots
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "time-segment"),
-		attr("gx-time-segment", fmt.Sprintf("%d", seg)),
-		attr("width", width), attr("height", ControlHeight),
-		attr("border-width", HairlineWidth), attr("border-radius", RadiusControl),
-		attr("align-items", "center"), attr("justify-content", "center"),
-		gxscene.Op{Code: gxscene.OpDynAttr, Key: "bg", Slot: bgSlot},
-		gxscene.Op{Code: gxscene.OpDynAttr, Key: "border", Slot: borderSlot},
-		gxscene.Op{Code: gxscene.OpEvent, Key: "onClick", Slot: clickSlot},
-		el("span"), attr("font-size", FontBody),
-		gxscene.Op{Code: gxscene.OpDynAttr, Key: "color", Slot: colorSlot},
-		gxscene.Op{Code: gxscene.OpDynChild, Slot: textSlot}, closeEl(),
-		closeEl(),
-	}
 	isOpen := func() bool { return openSeg() == int(seg)+1 }
 	textColor := tkText()
-	return gxscene.Render(gxscene.Template{Ops: ops, N: nSlots},
-		func() any {
-			return gxscene.Handler(func(gxscene.EventContext) {
-				want := int(seg) + 1
-				if openSeg() == want {
-					openSeg(0)
-				} else {
-					openSeg(want)
-				}
-			})
-		},
-		func() any { return text() }, // 动态文本：value 变化时刷新
-		func() any { // 统一用输入底；打开段保持同底，靠描边区分（macOS 字段风格）
-			return ThemeInputBg
-		},
-		func() any { // 打开段描边强调色，其余常规细描边
-			if isOpen() {
-				return tone
-			}
-			return ThemeBorder
-		},
-		func() any { return textColor() }, // 数字用主题主文字色（深色主题下为浅色）
-	)
+	onClick := func(gxscene.EventContext) {
+		want := int(seg) + 1
+		if openSeg() == want {
+			openSeg(0)
+		} else {
+			openSeg(want)
+		}
+	}
+	// 打开段描边强调色，其余常规细描边；统一用输入底（macOS 字段风格）。
+	borderColor := func() string {
+		if isOpen() {
+			return tone
+		}
+		return ThemeBorder
+	}
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"time-segment",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-time-segment",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:6,},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:7,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:8,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:9,},gxscene.Op{Code:gxscene.OpDynChild,Slot:10,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:11,}, func() any{ return fmt.Sprintf("%d", seg) }, func() any{ return width }, func() any{ return ControlHeight }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return ThemeInputBg }, func() any{ return borderColor() }, func() any{ return onClick }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return text() })
 }
 
 // timePickerMenu 根据 openSeg 生成选项浮层。selector = openSeg（0 关闭）。
@@ -259,30 +230,7 @@ func timePickerMenu(openSeg Signal.Signal[int], onChange func() gxscene.Handler,
 // timeOptionsMenu 某个段的数字选项网格：用 For 列出该段全部取值，点击 → emit。
 func timeOptionsMenu(seg timeSegment, emit func(gxscene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *gxscene.Instance {
 	values := segmentValues(seg, hour12)
-	items := make([]any, len(values))
-	for i, n := range values {
-		items[i] = n
-	}
-	forCtl := gxscene.NewFor(
-		func() []any { return items },
-		func(v any) any { return v },
-		func(v any) *gxscene.Instance {
-			return timeOptionItem(seg, v.(int), emit, tone)
-		},
-	)
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "timepicker-menu"),
-		attr("gx-placement", "bottom-start"),
-		attr("bg", ThemeMaterial), attr("border-radius", RadiusCard),
-		attr("border", ThemeHairline), attr("border-width", HairlineWidth),
-		attr("box-shadow", ShadowFloat), attr("padding", "4"),
-		attr("flex-wrap", "wrap"), attr("width", menuWidth(width)),
-		gxscene.Op{Code: gxscene.OpFor, Slot: 0},
-		closeEl(),
-	}
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 1},
-		func() any { return forCtl },
-	)
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"timepicker-menu",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"bottom-start",Key:"gx-placement",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"box-shadow",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"wrap",Key:"flex-wrap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:5,},gxscene.Op{Code:gxscene.OpFor,Slot:6,},gxscene.Op{Code:gxscene.OpClose,},},N:7,}, func() any{ return ThemeMaterial }, func() any{ return RadiusCard }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowFloat }, func() any{ return menuWidth(width) }, gxscene.ForGetterOfSignal[int](func() []int { return values },func(n int) any { return n },func(n func() int) *gxscene.Instance { return timeOptionItem(seg, n(), emit, tone) }))
 }
 
 func menuWidth(segW string) string {
@@ -294,23 +242,8 @@ func menuWidth(segW string) string {
 }
 
 func timeOptionItem(seg timeSegment, n int, emit func(gxscene.EventContext, timeSegment, int), tone string) *gxscene.Instance {
-	const clickSlot = 0
-	ops := []gxscene.Op{
-		el("div"), attr("gx-role", "time-option"),
-		attr("width", "40"), attr("padding", "6"),
-		attr("align-items", "center"), attr("justify-content", "center"),
-		attr("border-radius", RadiusSmall), attr("color", ThemeText),
-		attr("font-size", FontBody),
-		gxscene.Op{Code: gxscene.OpEvent, Key: "onClick", Slot: clickSlot},
-		gxscene.Op{Code: gxscene.OpChildText, Arg: fmt.Sprintf("%02d", n)}, closeEl(),
-	}
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 1},
-		func() any {
-			s := seg
-			v := n
-			return gxscene.Handler(func(ctx gxscene.EventContext) { emit(ctx, s, v) })
-		},
-	)
+	onClick := func(ctx gxscene.EventContext) { emit(ctx, seg, n) }
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"time-option",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"40",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:2,},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:3,},gxscene.Op{Code:gxscene.OpDynChild,Slot:4,},gxscene.Op{Code:gxscene.OpClose,},},N:5,}, func() any{ return RadiusSmall }, func() any{ return ThemeText }, func() any{ return FontBody }, func() any{ return onClick }, func() any{ return fmt.Sprintf("%02d", n) })
 }
 
 // segmentValues 返回某段可选值。小时段 12 小时制为 1..12，否则 0..23；分/秒 0..59。

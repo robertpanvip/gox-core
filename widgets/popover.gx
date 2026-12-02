@@ -100,128 +100,55 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 		return openGet()
 	}
 
-	// 插槽：0=trigger(OpComp), 1=浮层开关(OpBranch), 2=trigger 点击 toggle,
-	// 另 content 在 branch builder 内另建局部 slot（见下）。
-	const (
-		triggerSlot = iota
-		branchSlot
-		clickSlot
-		nSlots
-	)
-
-	ops := []gxscene.Op{
-		// 根透明包装
-		{Code: gxscene.opElem, Arg: "div"},
-		{Code: gxscene.opAttr, Key: "gx-role", Arg: "anchor"},
-		{Code: gxscene.opAttr, Key: "gx-anchor-id", Arg: uid},
-		{Code: gxscene.opAttr, Key: "flex-direction", Arg: "column"},
-		// trigger 包装层：挂 onClick → toggle 浮层。事件绑在这一层而非 trigger
-		// 子树内部，任何命中 trigger 子节点的点击都能冒泡至此（对齐 Tooltip 的
-		// hover 包装写法）。此前缺这一环，三端下拉框都点不开。
-		{Code: gxscene.opElem, Arg: "div"},
-		{Code: gxscene.opEvent, Key: "onClick", Slot: clickSlot},
-		{Code: gxscene.opComp, Arg: "PopoverTrigger", Slot: triggerSlot},
-		{Code: gxscene.opClose},
-		// 浮层开关分支
-		{Code: gxscene.opBranch, Slot: branchSlot},
-		{Code: gxscene.opClose},
-	}
-
-	// content getter 返回 *Instance；在 branch builder 内重建子树，其内部 signal 由
-	// Branch 的 CreateRoot + bindStructure 自动接线（见 branch.go Resolve）。
+	// OpComp 插槽，语义对齐原 opComp（trigger / content）。
 	buildContent := func() *gxscene.Instance {
-		v := contentGet()
-		if inst, ok := v.(*gxscene.Instance); ok {
+		if inst, ok := contentGet().(*gxscene.Instance); ok {
 			return inst
 		}
 		return nil
 	}
-	buildTrigger := func() *gxscene.Instance {
-		v := triggerGet()
-		if inst, ok := v.(*gxscene.Instance); ok {
+	PopoverTrigger := func(gxscene.Props) *gxscene.Instance {
+		if inst, ok := triggerGet().(*gxscene.Instance); ok {
 			return inst
 		}
 		return nil
+	}
+	PopoverContent := func(gxscene.Props) *gxscene.Instance { return buildContent() }
+	// trigger 点击 → toggle。同 Tooltip 的 setOpen(true/false)，这里取反当前态；
+	// setOpen 内部同时处理非受控 state 与受控 onOpenChange。
+	onTriggerClick := func(gxscene.EventContext) { setOpen(!isOpen()) }
+	onScrimClick := func(gxscene.EventContext) { setOpen(false) }
+	// placement/offset 有默认值（对齐原创建时快照）。
+	floatPlacement := func() string {
+		if v := placement(); v != "" {
+			return v
+		}
+		return "bottom-start"
+	}
+	floatOffset := func() string {
+		if v := offset(); v != "" {
+			return v
+		}
+		return "6"
 	}
 
-	// branch 选择器：open ? 1(浮层) : 0(空)
-	// 注意：OpBranch 插槽需要 *gxscene.Branch 控制器本身（不是 BranchGetter 的 getter），
-	// 由 Render 的 applyAll 在响应式接线时调用其 Resolve 动态挂载子树。
-	branch := gxscene.newBranch(
-		func() int {
-			if isOpen() {
-				return 1
-			}
-			return 0
-		},
-		// [0] 关闭：空子树
-		func() *gxscene.Instance { return nil },
-		// [1] 打开：遮罩 + 浮层
-		func() *gxscene.Instance {
-			p := "bottom-start"
-			if v := placement(); v != "" {
-				p = v
-			}
-			off := "6"
-			if v := offset(); v != "" {
-				off = v
-			}
-			var floatOps []gxscene.Op
+	// 根透明包装 + trigger 包装层：onClick 绑在这一层而非 trigger 子树内部，
+	// 任何命中 trigger 子节点的点击都能冒泡至此（对齐 Tooltip 的 hover 包装）。
+	// 浮层开关用 JSX if（生成 OpBranch），语义对齐原 newBranch。
+	// 遮罩点击关闭（noScrim 模式跳过——顶部菜单条场景用全局点击收起，
+	// 不挡住相邻顶级菜单的点击切换，桌面语义）。
+	return <div gx-role="anchor" gx-anchor-id={uid} flex-direction="column">
+		<div onClick={onTriggerClick}><PopoverTrigger/></div>
+		if isOpen() {
 			if !noScrim() {
-				// 遮罩：全屏，点击关闭（noScrim 模式跳过——顶部菜单条场景用
-				// 全局点击收起，不挡住相邻顶级菜单的点击切换，桌面语义）。
-				floatOps = append(floatOps,
-					gxscene.Op{Code: gxscene.opElem, Arg: "div"},
-					gxscene.Op{Code: gxscene.opAttr, Key: "gx-role", Arg: "scrim"},
-					gxscene.Op{Code: gxscene.opEvent, Key: "onClick", Slot: 0},
-					gxscene.Op{Code: gxscene.opClose},
-				)
+				<div gx-role="scrim" onClick={onScrimClick}/>
 			}
-			// 浮层内容
-			floatOps = append(floatOps,
-				gxscene.Op{Code: gxscene.opElem, Arg: "div"},
-				gxscene.Op{Code: gxscene.opAttr, Key: "gx-role", Arg: "popover"},
-				gxscene.Op{Code: gxscene.opAttr, Key: "gx-anchor", Arg: uid},
-				gxscene.Op{Code: gxscene.opAttr, Key: "gx-placement", Arg: p},
-				gxscene.Op{Code: gxscene.opAttr, Key: "gx-offset", Arg: off},
-				gxscene.Op{Code: gxscene.opAttr, Key: "bg", Arg: ThemeMaterial},
-				gxscene.Op{Code: gxscene.opAttr, Key: "border-radius", Arg: RadiusCard},
-				gxscene.Op{Code: gxscene.opAttr, Key: "border", Arg: ThemeHairline},
-				gxscene.Op{Code: gxscene.opAttr, Key: "border-width", Arg: HairlineWidth},
-				gxscene.Op{Code: gxscene.opAttr, Key: "box-shadow", Arg: ShadowFloat},
-				gxscene.Op{Code: gxscene.opAttr, Key: "flex-direction", Arg: "column"},
-				gxscene.Op{Code: gxscene.opAttr, Key: "padding", Arg: "6"},
-			)
-			if w := width(); w != "" {
-				floatOps = append(floatOps, gxscene.Op{Code: gxscene.opAttr, Key: "width", Arg: w})
-			}
-			// content 子树：用 OpComp 挂在浮层 div 下（在 builder 内静态构造，slot 0 局部于本 builder 的模板）
-			floatOps = append(floatOps,
-				gxscene.Op{Code: gxscene.opElem, Arg: "div"},
-				gxscene.Op{Code: gxscene.opComp, Arg: "PopoverContent", Slot: 1},
-				gxscene.Op{Code: gxscene.opClose},
-				gxscene.Op{Code: gxscene.opClose},
-			)
-			return gxscene.render(gxscene.Template{Ops: floatOps, N: 2},
-				// slot 0: scrim onClick → 关闭（事件 getter 返回 handler 原值）
-				func() any {
-					return gxscene.Handler(func(gxscene.EventContext) { setOpen(false) })
-				},
-				// slot 1: content 子树
-				func() any { return buildContent() },
-			)
-		},
-	)
-
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots},
-		// slot 0: trigger 子树
-		func() any { return buildTrigger() },
-		// slot 1: 分支控制器
-		func() any { return branch },
-		// slot 2: trigger 点击 → toggle。同 Tooltip 的 setOpen(true/false)，
-		// 这里取反当前态；setOpen 内部同时处理非受控 state 与受控 onOpenChange。
-		func() any {
-			return gxscene.Handler(func(gxscene.EventContext) { setOpen(!isOpen()) })
-		},
-	)
+			<div gx-role="popover" gx-anchor={uid} gx-placement={floatPlacement()}
+				gx-offset={floatOffset()} bg={ThemeMaterial} border-radius={RadiusCard}
+				border={ThemeHairline} border-width={HairlineWidth}
+				box-shadow={ShadowFloat} flex-direction="column" padding="6" width?={width()}>
+				<div><PopoverContent/></div>
+			</div>
+		}
+	</div>
 }

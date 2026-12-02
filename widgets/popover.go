@@ -102,128 +102,44 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 		return openGet()
 	}
 
-	// 插槽：0=trigger(OpComp), 1=浮层开关(OpBranch), 2=trigger 点击 toggle,
-	// 另 content 在 branch builder 内另建局部 slot（见下）。
-	const (
-		triggerSlot = iota
-		branchSlot
-		clickSlot
-		nSlots
-	)
-
-	ops := []gxscene.Op{
-		// 根透明包装
-		gxscene.Op{Code: gxscene.OpElem, Arg: "div"},
-		gxscene.Op{Code: gxscene.OpAttr, Key: "gx-role", Arg: "anchor"},
-		gxscene.Op{Code: gxscene.OpAttr, Key: "gx-anchor-id", Arg: uid},
-		gxscene.Op{Code: gxscene.OpAttr, Key: "flex-direction", Arg: "column"},
-		// trigger 包装层：挂 onClick → toggle 浮层。事件绑在这一层而非 trigger
-		// 子树内部，任何命中 trigger 子节点的点击都能冒泡至此（对齐 Tooltip 的
-		// hover 包装写法）。此前缺这一环，三端下拉框都点不开。
-		gxscene.Op{Code: gxscene.OpElem, Arg: "div"},
-		gxscene.Op{Code: gxscene.OpEvent, Key: "onClick", Slot: clickSlot},
-		gxscene.Op{Code: gxscene.OpComp, Arg: "PopoverTrigger", Slot: triggerSlot},
-		gxscene.Op{Code: gxscene.OpClose},
-		// 浮层开关分支
-		gxscene.Op{Code: gxscene.OpBranch, Slot: branchSlot},
-		gxscene.Op{Code: gxscene.OpClose},
-	}
-
-	// content getter 返回 *Instance；在 branch builder 内重建子树，其内部 signal 由
-	// Branch 的 CreateRoot + bindStructure 自动接线（见 branch.go Resolve）。
+	// OpComp 插槽，语义对齐原 opComp（trigger / content）。
 	buildContent := func() *gxscene.Instance {
-		v := contentGet()
-		if inst, ok := v.(*gxscene.Instance); ok {
+		if inst, ok := contentGet().(*gxscene.Instance); ok {
 			return inst
 		}
 		return nil
 	}
-	buildTrigger := func() *gxscene.Instance {
-		v := triggerGet()
-		if inst, ok := v.(*gxscene.Instance); ok {
+	PopoverTrigger := func(gxscene.Props) *gxscene.Instance {
+		if inst, ok := triggerGet().(*gxscene.Instance); ok {
 			return inst
 		}
 		return nil
 	}
+	PopoverContent := func(gxscene.Props) *gxscene.Instance { return buildContent() }
+	// trigger 点击 → toggle。同 Tooltip 的 setOpen(true/false)，这里取反当前态；
+	// setOpen 内部同时处理非受控 state 与受控 onOpenChange。
+	onTriggerClick := func(gxscene.EventContext) { setOpen(!isOpen()) }
+	onScrimClick := func(gxscene.EventContext) { setOpen(false) }
+	// placement/offset 有默认值（对齐原创建时快照）。
+	floatPlacement := func() string {
+		if v := placement(); v != "" {
+			return v
+		}
+		return "bottom-start"
+	}
+	floatOffset := func() string {
+		if v := offset(); v != "" {
+			return v
+		}
+		return "6"
+	}
 
-	// branch 选择器：open ? 1(浮层) : 0(空)
-	// 注意：OpBranch 插槽需要 *gxscene.Branch 控制器本身（不是 BranchGetter 的 getter），
-	// 由 Render 的 applyAll 在响应式接线时调用其 Resolve 动态挂载子树。
-	branch := gxscene.NewBranch(
-		func() int {
-			if isOpen() {
-				return 1
-			}
-			return 0
-		},
-		// [0] 关闭：空子树
-		func() *gxscene.Instance { return nil },
-		// [1] 打开：遮罩 + 浮层
-		func() *gxscene.Instance {
-			p := "bottom-start"
-			if v := placement(); v != "" {
-				p = v
-			}
-			off := "6"
-			if v := offset(); v != "" {
-				off = v
-			}
-			var floatOps []gxscene.Op
-			if !noScrim() {
-				// 遮罩：全屏，点击关闭（noScrim 模式跳过——顶部菜单条场景用
-				// 全局点击收起，不挡住相邻顶级菜单的点击切换，桌面语义）。
-				floatOps = append(floatOps,
-					gxscene.Op{Code: gxscene.OpElem, Arg: "div"},
-					gxscene.Op{Code: gxscene.OpAttr, Key: "gx-role", Arg: "scrim"},
-					gxscene.Op{Code: gxscene.OpEvent, Key: "onClick", Slot: 0},
-					gxscene.Op{Code: gxscene.OpClose},
-				)
-			}
-			// 浮层内容
-			floatOps = append(floatOps,
-				gxscene.Op{Code: gxscene.OpElem, Arg: "div"},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "gx-role", Arg: "popover"},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "gx-anchor", Arg: uid},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "gx-placement", Arg: p},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "gx-offset", Arg: off},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "bg", Arg: ThemeMaterial},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "border-radius", Arg: RadiusCard},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "border", Arg: ThemeHairline},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "border-width", Arg: HairlineWidth},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "box-shadow", Arg: ShadowFloat},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "flex-direction", Arg: "column"},
-				gxscene.Op{Code: gxscene.OpAttr, Key: "padding", Arg: "6"},
-			)
-			if w := width(); w != "" {
-				floatOps = append(floatOps, gxscene.Op{Code: gxscene.OpAttr, Key: "width", Arg: w})
-			}
-			// content 子树：用 OpComp 挂在浮层 div 下（在 builder 内静态构造，slot 0 局部于本 builder 的模板）
-			floatOps = append(floatOps,
-				gxscene.Op{Code: gxscene.OpElem, Arg: "div"},
-				gxscene.Op{Code: gxscene.OpComp, Arg: "PopoverContent", Slot: 1},
-				gxscene.Op{Code: gxscene.OpClose},
-				gxscene.Op{Code: gxscene.OpClose},
-			)
-			return gxscene.Render(gxscene.Template{Ops: floatOps, N: 2},
-				// slot 0: scrim onClick → 关闭（事件 getter 返回 handler 原值）
-				func() any {
-					return gxscene.Handler(func(gxscene.EventContext) { setOpen(false) })
-				},
-				// slot 1: content 子树
-				func() any { return buildContent() },
-			)
-		},
-	)
-
-	return gxscene.Render(gxscene.Template{Ops: ops, N: nSlots},
-		// slot 0: trigger 子树
-		func() any { return buildTrigger() },
-		// slot 1: 分支控制器
-		func() any { return branch },
-		// slot 2: trigger 点击 → toggle。同 Tooltip 的 setOpen(true/false)，
-		// 这里取反当前态；setOpen 内部同时处理非受控 state 与受控 onOpenChange。
-		func() any {
-			return gxscene.Handler(func(gxscene.EventContext) { setOpen(!isOpen()) })
-		},
-	)
+	// 根透明包装 + trigger 包装层：onClick 绑在这一层而非 trigger 子树内部，
+	// 任何命中 trigger 子节点的点击都能冒泡至此（对齐 Tooltip 的 hover 包装）。
+	// 浮层开关用 JSX if（生成 OpBranch），语义对齐原 newBranch。
+	// 遮罩点击关闭（noScrim 模式跳过——顶部菜单条场景用全局点击收起，
+	// 不挡住相邻顶级菜单的点击切换，桌面语义）。
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"anchor",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-anchor-id",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:1,},gxscene.Op{Code:gxscene.OpComp,Arg:"PopoverTrigger",Slot:2,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpBranch,Slot:3,},gxscene.Op{Code:gxscene.OpClose,},},N:4,}, func() any{ return uid }, func() any{ return onTriggerClick }, func() any{ return PopoverTrigger(gxscene.Props{}) }, gxscene.BranchGetter(func() int{if isOpen() { return 0 }
+return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpBranch,Slot:0,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"popover",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-anchor",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-placement",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-offset",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"box-shadow",Slot:8,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:9,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpComp,Arg:"PopoverContent",Slot:10,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:11,}, gxscene.BranchGetter(func() int{if !noScrim() { return 0 }
+return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"scrim",Key:"gx-role",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:0,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return onScrimClick }) }), func() any{ return uid }, func() any{ return floatPlacement() }, func() any{ return floatOffset() }, func() any{ return ThemeMaterial }, func() any{ return RadiusCard }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowFloat }, func() any{ return width() }, func() any{ return PopoverContent(gxscene.Props{}) }) }))
 }
