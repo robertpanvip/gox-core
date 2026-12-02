@@ -7,7 +7,7 @@ import (
 )
 
 func TestRenderModeValidation(t *testing.T) {
-	for _, m := range []RenderMode{RenderModeCPURaster, RenderModeGPUOffscreen, RenderModeNativeWindow} {
+	for _, m := range []RenderMode{RenderModeCPURaster, RenderModeGPUOffscreen, RenderModeNativeWindow, RenderModeDOMMirror} {
 		if !ValidRenderMode(m) {
 			t.Errorf("模式 %q 应合法", m)
 		}
@@ -17,6 +17,9 @@ func TestRenderModeValidation(t *testing.T) {
 	}
 	if RenderModeCPURaster == RenderModeGPUOffscreen {
 		t.Error("CPU 与 GPU 模式必须不同")
+	}
+	if RenderModeDOMMirror == RenderModeCPURaster || RenderModeDOMMirror == RenderModeGPUOffscreen {
+		t.Error("DOM 镜像模式必须与光栅/GPU 模式不同（Web 不冒充像素后端）")
 	}
 }
 

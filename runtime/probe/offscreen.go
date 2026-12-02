@@ -41,12 +41,17 @@ const (
 	// RenderModeNativeWindow 正常窗口模式（真实显示器/合成器）。保留用于
 	// 覆盖 Offscreen 无法覆盖的窗口生命周期路径。
 	RenderModeNativeWindow RenderMode = "native-window"
+	// RenderModeDOMMirror 结构化 DOM 镜像离屏模式（Web 后端）。
+	// 布局/事件/节点树来自真实浏览器 DOM 镜像（memDriver），但不产生光栅像素——
+	// 既不是 cpu-raster（无像素回读）也不是 gpu-offscreen（无 GPU）。
+	// 独立成模式，避免 Web 冒充光栅后端；视觉对比（L3）应标 UNSUPPORTED。
+	RenderModeDOMMirror RenderMode = "dom-mirror"
 )
 
 // ValidRenderMode 报告 m 是否为已知模式。
 func ValidRenderMode(m RenderMode) bool {
 	switch m {
-	case RenderModeCPURaster, RenderModeGPUOffscreen, RenderModeNativeWindow:
+	case RenderModeCPURaster, RenderModeGPUOffscreen, RenderModeNativeWindow, RenderModeDOMMirror:
 		return true
 	}
 	return false
