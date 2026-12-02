@@ -11,7 +11,7 @@ import (
 var _ = syncEffect
 
 func fieldControl() *gxscene.Instance {
-	return Input(gxscene.Props{"value": func() any { return "" }, "width": "200"})
+	return Input(InputProps{Value: signal.New(""), Id: signal.New(""), Placeholder: signal.New(""), Width: signal.New("200"), Tone: signal.New(""), Icon: signal.New("")})
 }
 
 func TestFormStructure(t *testing.T) {

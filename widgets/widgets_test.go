@@ -7,6 +7,14 @@ import (
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
+// testInputProps 构造一份字段齐全的 InputProps，避免手写漏 sig 字段导致 nil panic。
+func testInputProps(value signal.Signal[string]) InputProps {
+	return InputProps{
+		Value: value, Id: signal.New(""), Placeholder: signal.New(""),
+		Width: signal.New("240"), Tone: signal.New(""), Icon: signal.New(""),
+	}
+}
+
 // findKind 深度优先找第一个匹配 Kind 的节点。
 func findKind(n *gxscene.Node, kind string) *gxscene.Node {
 	if n == nil {
@@ -38,10 +46,10 @@ func countKind(n *gxscene.Node, kind string) int {
 }
 
 func TestButtonStructure(t *testing.T) {
-	btn := Button(gxscene.Props{
-		"label":   "GO",
-		"variant": "primary",
-		"onClick": gxscene.Handler(func(gxscene.EventContext) {}),
+	btn := Button(ButtonProps{
+		Label: signal.New("GO"), Variant: signal.New("primary"),
+		OnClick: gxscene.Handler(func(gxscene.EventContext) {}),
+		Width: signal.New(""), Height: signal.New(""), Icon: signal.New(""),
 	})
 	root := btn.Root()
 	n := findKind(root, "button")
@@ -69,7 +77,7 @@ func TestCardWithChildren(t *testing.T) {
 		{Code: gxscene.OpChildText, Arg: "BODY"},
 		{Code: gxscene.OpClose},
 	}, N: 0})
-	card := Card(gxscene.Props{"title": "HEAD", "children": func() any { return inner }})
+	card := Card(CardProps{Title: signal.New("HEAD"), Width: signal.New(""), Padding: "16", Tone: signal.New(""), Children: inner})
 	text := gxscene.TextBackend{}.Paint(card.Root())
 	if !containsStr(text, "HEAD") || !containsStr(text, "BODY") {
 		t.Errorf("卡片应含标题与子内容: %q", text)
@@ -81,7 +89,7 @@ func TestProgressClampAndWidth(t *testing.T) {
 		value int
 		want  string
 	}{{value: -5, want: "0"}, {value: 50, want: "150"}, {value: 200, want: "300"}} {
-		p := Progress(gxscene.Props{"value": func() any { return tc.value }, "width": "300"})
+		p := Progress(ProgressProps{Value: signal.New(tc.value), Width: signal.New("300"), Tone: signal.New(""), Label: signal.New("")})
 		root := p.Root()
 		// 进度条内层填充节点的 width 是动态属性，值为 trackW*value/100。
 		var fillWidth any
@@ -107,11 +115,7 @@ func TestProgressClampAndWidth(t *testing.T) {
 // onInput handler 回写 signal，Props["value"] 与显示文本随之更新。
 func TestInputControlledEdit(t *testing.T) {
 	text := signal.New("Hi")
-	inp := Input(gxscene.Props{
-		"value":   func() any { return text() },
-		"onInput": func() any { return BindInput(func(s string) { text(s) }) },
-		"width":   "240",
-	})
+	inp := Input(func() InputProps { p := testInputProps(text); p.OnInput = BindInput(func(s string) { text(s) }); p.Width = signal.New("240"); return p }())
 	root := inp.Root()
 	box := findKind(root, "input")
 	if box == nil {
@@ -147,10 +151,7 @@ func TestInputControlledEdit(t *testing.T) {
 // signal 回写正确，再逐 rune 退格能干净删掉整个汉字（不退成半个 UTF-8 字节）。
 func TestInputCharCJK(t *testing.T) {
 	text := signal.New("")
-	inp := Input(gxscene.Props{
-		"value":   func() any { return text() },
-		"onInput": func() any { return BindInput(func(s string) { text(s) }) },
-	})
+	inp := Input(func() InputProps { p := testInputProps(text); p.OnInput = BindInput(func(s string) { text(s) }); return p }())
 	box := findKind(inp.Root(), "input")
 	for _, r := range "中文" {
 		if !InputChar(box, r) {
@@ -178,10 +179,7 @@ func TestInputCharCJK(t *testing.T) {
 
 func TestInputBackspaceUnicode(t *testing.T) {
 	text := signal.New("你")
-	inp := Input(gxscene.Props{
-		"value":   func() any { return text() },
-		"onInput": func() any { return BindInput(func(s string) { text(s) }) },
-	})
+	inp := Input(func() InputProps { p := testInputProps(text); p.OnInput = BindInput(func(s string) { text(s) }); return p }())
 	box := findKind(inp.Root(), "input")
 	if !InputBackspace(box) {
 		t.Fatal("退格未处理")
@@ -196,8 +194,8 @@ func TestInputBackspaceUnicode(t *testing.T) {
 }
 
 func TestFocus(t *testing.T) {
-	a := Input(gxscene.Props{"value": func() any { return "" }})
-	b := Input(gxscene.Props{"value": func() any { return "" }})
+	a := Input(testInputProps(signal.New("")))
+	b := Input(testInputProps(signal.New("")))
 	ba, bb := findKind(a.Root(), "input"), findKind(b.Root(), "input")
 	sync := func() { a.Update(); b.Update() } // 模拟 app 聚合 effect 的 Update
 
@@ -233,11 +231,7 @@ func TestFocus(t *testing.T) {
 // 这是分散单测（TestFocus 只测聚焦、TestInputControlledEdit 只测输入）未覆盖的组合语义。
 func TestClickFocusThenTypeText(t *testing.T) {
 	text := signal.New("")
-	inp := Input(gxscene.Props{
-		"value":   func() any { return text() },
-		"onInput": func() any { return BindInput(func(s string) { text(s) }) },
-		"width":   "240",
-	})
+	inp := Input(func() InputProps { p := testInputProps(text); p.OnInput = BindInput(func(s string) { text(s) }); p.Width = signal.New("240"); return p }())
 	root := inp.Root()
 
 	// 模拟点击命中：命中的是挂了 onInput handler 的 input 根节点。

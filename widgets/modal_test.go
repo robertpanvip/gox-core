@@ -15,14 +15,14 @@ func syncEffect(f func()) signal.Computation {
 }
 
 func modalBody() *gxscene.Instance {
-	return Text(gxscene.Props{"value": func() any { return "确定要删除吗？" }})
+	return Text(TextProps{Value: signal.New("确定要删除吗？"), Tone: signal.New(""), Size: signal.New("14"), Weight: signal.New("normal"), Align: signal.New("")})
 }
 
 func modalActions() *gxscene.Instance {
 	return Row(gxscene.Props{"gap": Space2, "children": func() any {
 		return []any{
-			Button(gxscene.Props{"label": "取消"}),
-			Button(gxscene.Props{"label": "删除", "variant": "danger"}),
+			Button(ButtonProps{Label: signal.New("取消"), Variant: signal.New(""), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}),
+			Button(ButtonProps{Label: signal.New("删除"), Variant: signal.New("danger"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}),
 		}
 	}})
 }

@@ -51,8 +51,9 @@ func group(title string, w string, kids ...*gxscene.Instance) *gxscene.Instance 
 }
 
 func label(s string, size string, tone string) *gxscene.Instance {
-	return widgets.Text(gxscene.Props{
-		"value": func() any { return s }, "size": size, "tone": tone,
+	return widgets.Text(widgets.TextProps{
+		Value: signal.New(s), Size: signal.New(size), Tone: signal.New(tone),
+		Weight: signal.New("normal"), Align: signal.New(""),
 	})
 }
 
@@ -62,9 +63,9 @@ func sectionTitle(s string) *gxscene.Instance {
 
 // sectionTitleIcon 分区标题：可选前置矢量图标，复用预制图标系统。
 func sectionTitleIcon(s, iconName string) *gxscene.Instance {
-	txt := widgets.Text(gxscene.Props{
-		"value": func() any { return s }, "size": widgets.UseToken("font-headline")(),
-		"weight": "bold", "tone": "text",
+	txt := widgets.Text(widgets.TextProps{
+		Value: signal.New(s), Size: signal.New(widgets.UseToken("font-headline")()),
+		Weight: signal.New("bold"), Tone: signal.New("text"), Align: signal.New(""),
 	})
 	if iconName == "" {
 		return txt
@@ -101,8 +102,9 @@ func iconGallery(w string) *gxscene.Instance {
 				"children": func() any {
 					return toAny(
 						widgets.Icon(gxscene.Props{"name": n, "size": 22, "tone": "primary"}),
-						widgets.Text(gxscene.Props{
-							"value": func() any { return n }, "size": widgets.UseToken("font-footnote")(), "tone": "muted",
+						widgets.Text(widgets.TextProps{
+							Value: signal.New(n), Size: signal.New(widgets.UseToken("font-footnote")()),
+							Tone: signal.New("muted"), Weight: signal.New("normal"), Align: signal.New(""),
 						}),
 					)
 				},
@@ -138,7 +140,7 @@ func themeMixDemo(w string) *gxscene.Instance {
 						return toAny(
 							label(name, widgets.UseToken("font-headline")(), "text"),
 							label("accent "+accent+" · panel "+panelBg, widgets.UseToken("font-callout")(), "muted"),
-							widgets.Button(gxscene.Props{"label": "子按钮", "variant": "primary", "onClick": noop()}),
+							widgets.Button(widgets.ButtonProps{Label: signal.New("子按钮"), Variant: signal.New("primary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New(""), OnClick: noop()}),
 						)
 					},
 				})
@@ -163,15 +165,15 @@ func Build(W, H int) *gxscene.Instance {
 	sel := signal.New("")
 
 	btnRow := row("12",
-		widgets.Button(gxscene.Props{"label": "主操作", "variant": "primary", "icon": "plus", "onClick": noop()}),
-		widgets.Button(gxscene.Props{"label": "次要", "variant": "secondary", "icon": "download", "onClick": noop()}),
-		widgets.Button(gxscene.Props{"label": "危险", "variant": "danger", "icon": "trash", "onClick": noop()}),
+		widgets.Button(widgets.ButtonProps{Label: signal.New("主操作"), Variant: signal.New("primary"), Icon: signal.New("plus"), Width: signal.New(""), Height: signal.New(""), OnClick: noop()}),
+		widgets.Button(widgets.ButtonProps{Label: signal.New("次要"), Variant: signal.New("secondary"), Icon: signal.New("download"), Width: signal.New(""), Height: signal.New(""), OnClick: noop()}),
+		widgets.Button(widgets.ButtonProps{Label: signal.New("危险"), Variant: signal.New("danger"), Icon: signal.New("trash"), Width: signal.New(""), Height: signal.New(""), OnClick: noop()}),
 	)
 
-	inputField := widgets.Input(gxscene.Props{
-		"value": func() any { return text() }, "placeholder": "搜索…", "width": "360",
-		"icon":    "search",
-		"onInput": func() any { return widgets.BindInput(func(s string) { text(s) }) },
+	inputField := widgets.Input(widgets.InputProps{
+		Value: text, Placeholder: signal.New("搜索…"), Width: signal.New("360"),
+		Icon: signal.New("search"), Id: signal.New(""), Tone: signal.New("primary"),
+		OnInput: widgets.BindInput(func(s string) { text(s) }),
 	})
 
 	checks := col(str(W-48-40), "12",
@@ -220,9 +222,9 @@ func Build(W, H int) *gxscene.Instance {
 		"onChange": widgets.BindValue(func(v string) { sel(v) }),
 	})
 
-	progress := widgets.Progress(gxscene.Props{
-		"value": func() any { return int(volume()) }, "label": func() any { return "加载进度" },
-		"width": "300", "tone": "primary",
+	progress := widgets.Progress(widgets.ProgressProps{
+		Value: signal.Computed(func() int { return int(volume()) }), Label: signal.New("加载进度"),
+		Width: signal.New("300"), Tone: signal.New("primary"),
 	})
 
 	tabs := widgets.Tabs(gxscene.Props{
@@ -235,21 +237,21 @@ func Build(W, H int) *gxscene.Instance {
 		},
 	})
 
-	alert := widgets.Alert(gxscene.Props{
-		"title":   func() any { return "系统提示" },
-		"message": func() any { return "组件库已就绪，点击左侧控件体验交互。" },
-		"tone":    "info", "width": "360",
+	alert := widgets.Alert(widgets.AlertProps{
+		Title: signal.New("系统提示"),
+		Message: signal.New("组件库已就绪，点击左侧控件体验交互。"),
+		Tone: signal.New("info"), Width: signal.New("360"),
 	})
 
 	statRow := row("12",
-		widgets.Stat(gxscene.Props{"label": func() any { return "今日访问" }, "value": func() any { return "12,345" }, "delta": func() any { return "+8.2%" }, "tone": "green", "width": "170"}),
-		widgets.Stat(gxscene.Props{"label": func() any { return "转化率" }, "value": func() any { return "3.6%" }, "delta": func() any { return "-0.4%" }, "tone": "orange", "width": "170"}),
+		widgets.Stat(widgets.StatProps{Label: signal.New("今日访问"), Value: signal.New("12,345"), Delta: signal.New("+8.2%"), Tone: signal.New("green"), Width: signal.New("170")}),
+		widgets.Stat(widgets.StatProps{Label: signal.New("转化率"), Value: signal.New("3.6%"), Delta: signal.New("-0.4%"), Tone: signal.New("orange"), Width: signal.New("170")}),
 	)
 
 	tagRow := row("8",
-		widgets.Tag(gxscene.Props{"label": "已发布", "tone": "green"}),
-		widgets.Tag(gxscene.Props{"label": "草稿", "tone": "orange", "outline": func() any { return true }}),
-		widgets.Badge(gxscene.Props{"label": "12 条", "tone": "purple", "dot": func() any { return true }}),
+		widgets.Tag(widgets.TagProps{Label: signal.New("已发布"), Tone: signal.New("green"), Outline: signal.New(false)}),
+		widgets.Tag(widgets.TagProps{Label: signal.New("草稿"), Tone: signal.New("orange"), Outline: signal.New(true)}),
+		widgets.Badge(widgets.BadgeProps{Label: signal.New("12 条"), Tone: signal.New("purple"), Dot: signal.New(true)}),
 	)
 
 	avatarRow := row("8",
@@ -258,11 +260,9 @@ func Build(W, H int) *gxscene.Instance {
 		widgets.Avatar(gxscene.Props{"name": func() any { return "陈" }, "tone": "green", "size": 36}),
 	)
 
-	card := widgets.Card(gxscene.Props{
-		"title": func() any { return "项目概览" }, "width": str(W - 88),
-		"children": func() any {
-			return label("卡片内容 · 当前主题面板", widgets.UseToken("font-body")(), "text")
-		},
+	card := widgets.Card(widgets.CardProps{
+		Title: signal.New("项目概览"), Width: signal.New(str(W - 88)), Padding: "16",
+		Children: label("卡片内容 · 当前主题面板", widgets.UseToken("font-body")(), "text"),
 	})
 
 	table := widgets.Table(gxscene.Props{
@@ -281,8 +281,9 @@ func Build(W, H int) *gxscene.Instance {
 		"row-height": "32", "viewport-height": "120", "width": str(W - 88),
 	})
 
-	formInput := widgets.Input(gxscene.Props{
-		"value": func() any { return text() }, "placeholder": "项目名称", "width": str(W - 120),
+	formInput := widgets.Input(widgets.InputProps{
+		Value: text, Placeholder: signal.New("项目名称"), Width: signal.New(str(W - 120)),
+		Id: signal.New(""), Tone: signal.New("primary"), Icon: signal.New(""),
 	})
 	form := widgets.Form(gxscene.Props{
 		"title": func() any { return "新建项目" }, "width": str(W - 88),
@@ -301,15 +302,15 @@ func Build(W, H int) *gxscene.Instance {
 		"onSubmit": widgets.BindSubmit(func() {}),
 	})
 
-	emptyState := widgets.EmptyState(gxscene.Props{
-		"icon": "folder", "title": func() any { return "暂无内容" },
-		"description": func() any { return "空状态也遵循当前主题的层级与留白" },
-		"width":       str(W - 88),
+	emptyState := widgets.EmptyState(widgets.EmptyStateProps{
+		Icon: signal.New("folder"), Title: signal.New("暂无内容"),
+		Description: signal.New("空状态也遵循当前主题的层级与留白"),
+		Width: signal.New(str(W - 88)),
 	})
 	skeletonRow := row("16",
-		widgets.Skeleton(gxscene.Props{"width": "180", "height": "14"}),
-		widgets.Skeleton(gxscene.Props{"width": "120", "height": "14"}),
-		widgets.Skeleton(gxscene.Props{"width": "80", "height": "28", "radius": widgets.UseToken("radius-control")()}),
+		widgets.Skeleton(widgets.SkeletonProps{Tone: signal.New(""), Width: signal.New("180"), Height: signal.New("14"), Radius: signal.New(widgets.RadiusXSmall)}),
+		widgets.Skeleton(widgets.SkeletonProps{Tone: signal.New(""), Width: signal.New("120"), Height: signal.New("14"), Radius: signal.New(widgets.RadiusXSmall)}),
+		widgets.Skeleton(widgets.SkeletonProps{Tone: signal.New(""), Width: signal.New("80"), Height: signal.New("28"), Radius: signal.New(widgets.UseToken("radius-control")())}),
 	)
 	spinnerRow := row("20",
 		label("加载中", widgets.UseToken("font-body")(), "muted"),
@@ -324,7 +325,7 @@ func Build(W, H int) *gxscene.Instance {
 	tooltipState := widgets.NewPopoverState(true)
 	tooltip := widgets.Tooltip(gxscene.Props{
 		"state": tooltipState, "placement": "top",
-		"trigger": func() any { return widgets.Button(gxscene.Props{"label": "悬停我", "variant": "secondary"}) },
+		"trigger": func() any { return widgets.Button(widgets.ButtonProps{Label: signal.New("悬停我"), Variant: signal.New("secondary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}) },
 		"content": func() any { return label("轻量的 macOS 提示气泡", widgets.UseToken("font-callout")(), "text") },
 	})
 
@@ -333,7 +334,7 @@ func Build(W, H int) *gxscene.Instance {
 		"children": func() any {
 			return toAny(
 				col(str(W), "4",
-					widgets.Heading(gxscene.Props{"value": func() any { return "组件库 · Apple macOS" }, "level": 1}),
+					widgets.Heading(widgets.HeadingProps{Value: signal.New("组件库 · Apple macOS"), Level: signal.New(1), Tone: signal.New("")}),
 					label("预制控件 · 明暗双主题 · HIG 对齐", widgets.UseToken("font-body")(), "muted"),
 				),
 				group(str(W-48), str(W-48), sectionTitleIcon("按钮 Buttons", "cursor"), btnRow),

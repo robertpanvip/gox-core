@@ -28,8 +28,8 @@ func hasVectorIcon(n *gxscene.Node) bool {
 
 func TestAlertHasSemanticVectorIcon(t *testing.T) {
 	for _, tone := range []string{"info", "success", "warning", "danger"} {
-		inst := Alert(gxscene.Props{
-			"title": "提示", "message": "正文", "tone": tone, "width": "300",
+		inst := Alert(AlertProps{
+			Title: signal.New("提示"), Message: signal.New("正文"), Tone: signal.New(tone), Width: signal.New("300"),
 		})
 		if !hasVectorIcon(inst.Root()) {
 			t.Errorf("tone=%q 的 Alert 应含语义矢量图标", tone)
@@ -39,14 +39,14 @@ func TestAlertHasSemanticVectorIcon(t *testing.T) {
 
 func TestEmptyStateUsesVectorIcon(t *testing.T) {
 	// 传内置图标名 → 矢量 canvas；不再依赖 "◻" 之类的字体字符。
-	inst := EmptyState(gxscene.Props{
-		"icon": "folder", "title": "空", "description": "无内容",
+	inst := EmptyState(EmptyStateProps{
+		Icon: signal.New("folder"), Title: signal.New("空"), Description: signal.New("无内容"), Width: signal.New(""),
 	})
 	if !hasVectorIcon(inst.Root()) {
 		t.Error("EmptyState 应渲染矢量图标，而非文字占位")
 	}
 	// 不传 icon 时用默认 folder，同样有矢量图标。
-	def := EmptyState(gxscene.Props{"title": "空"})
+	def := EmptyState(EmptyStateProps{Icon: signal.New(""), Title: signal.New("空"), Description: signal.New(""), Width: signal.New("")})
 	if !hasVectorIcon(def.Root()) {
 		t.Error("EmptyState 默认图标应是矢量")
 	}
@@ -54,12 +54,15 @@ func TestEmptyStateUsesVectorIcon(t *testing.T) {
 
 func TestInputOptionalIcon(t *testing.T) {
 	// 无图标：不崩溃、无 canvas。
-	plain := Input(gxscene.Props{"value": func() any { return "" }})
+	plainEmptyInput := InputProps{Value: signal.New(""), Id: signal.New(""), Placeholder: signal.New(""), Width: signal.New("240"), Tone: signal.New(""), Icon: signal.New("")}
+	plain := Input(plainEmptyInput)
 	if hasVectorIcon(plain.Root()) {
 		t.Error("未传 icon 的 Input 不应有图标")
 	}
 	// 有图标：搜索矢量节点。
-	withIcon := Input(gxscene.Props{"value": func() any { return "" }, "icon": "search"})
+	withIconProps := plainEmptyInput
+	withIconProps.Icon = signal.New("search")
+	withIcon := Input(withIconProps)
 	if !hasVectorIcon(withIcon.Root()) {
 		t.Error("带 icon 的 Input 应渲染前置矢量图标")
 	}
@@ -70,17 +73,20 @@ func TestInputOptionalIcon(t *testing.T) {
 }
 
 func TestButtonOptionalIcon(t *testing.T) {
-	plain := Button(gxscene.Props{"label": "Go", "variant": "primary"})
+	baseBtn := ButtonProps{Label: signal.New("Go"), Variant: signal.New("primary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}
+	plain := Button(baseBtn)
 	if hasVectorIcon(plain.Root()) {
 		t.Error("未传 icon 的 Button 不应有图标")
 	}
-	withIcon := Button(gxscene.Props{"label": "Go", "variant": "primary", "icon": "plus"})
+	iconBtn := baseBtn
+	iconBtn.Icon = signal.New("plus")
+	withIcon := Button(iconBtn)
 	if !hasVectorIcon(withIcon.Root()) {
 		t.Error("带 icon 的 Button 应渲染矢量图标")
 	}
 	// -- 危险/次要按钮同样支持图标，不崩溃。
 	for _, v := range []string{"secondary", "danger", "ghost"} {
-		b := Button(gxscene.Props{"label": "Go", "variant": v, "icon": "trash"})
+		b := Button(ButtonProps{Label: signal.New("Go"), Variant: signal.New(v), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("trash")})
 		if !hasVectorIcon(b.Root()) {
 			t.Errorf("variant=%q 的带图标 Button 应渲染矢量图标", v)
 		}
@@ -124,7 +130,7 @@ func TestSpinnerUsesVectorIcon(t *testing.T) {
 
 func TestSkeletonHasVisibleFill(t *testing.T) {
 	// 无 tone 时骨架条用专用令牌色（不再是空串导致不可见）。
-	inst := Skeleton(gxscene.Props{"width": "180", "height": "14"})
+	inst := Skeleton(SkeletonProps{Tone: signal.New(""), Width: signal.New("180"), Height: signal.New("14"), Radius: signal.New(RadiusXSmall)})
 	inst.BindReactive(syncEffect)
 	if got := inst.Root().Props["bg"]; got == "" {
 		t.Error("Skeleton 默认底色不应为空（否则骨架条不可见）")

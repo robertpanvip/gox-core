@@ -8,7 +8,7 @@ import (
 )
 
 func newTimeInput() *gxscene.Instance {
-	return Input(gxscene.Props{"value": func() any { return "" }})
+	return Input(InputProps{Value: signal.New(""), Id: signal.New(""), Placeholder: signal.New(""), Width: signal.New("240"), Tone: signal.New(""), Icon: signal.New("")})
 }
 
 func TestTimePickerStructure(t *testing.T) {

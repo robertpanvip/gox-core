@@ -99,7 +99,7 @@ func TestLegacyThemeTokensFollowSetTheme(t *testing.T) {
 func TestTextUsesCurrentThemeToken(t *testing.T) {
 	SetTheme(LightTheme)
 	defer SetTheme(DarkTheme)
-	inst := Text(gxscene.Props{"value": "浅色文字", "tone": "muted"})
+	inst := Text(TextProps{Value: signal.New("浅色文字"), Tone: signal.New("muted"), Size: signal.New("14"), Weight: signal.New("normal"), Align: signal.New("")})
 	if got := findAttrDeep(inst.Root(), "color"); got != LightTheme.Muted {
 		t.Errorf("浅色主题 muted 文本颜色 = %q, want %q", got, LightTheme.Muted)
 	}
@@ -192,7 +192,7 @@ func TestUseTokenInsideProviderSubtree(t *testing.T) {
 		"value": LightTheme,
 		"children": func() any {
 			got = UseToken("shadow-card")()
-			return Text(gxscene.Props{"value": func() any { return "x" }, "size": FontBody})
+			return Text(TextProps{Value: signal.New("x"), Tone: signal.New(""), Size: signal.New(FontBody), Weight: signal.New("normal"), Align: signal.New("")})
 		},
 	})
 	if prov == nil {

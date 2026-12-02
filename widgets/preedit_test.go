@@ -11,10 +11,10 @@ import (
 func newPreeditInput(t *testing.T, initial string) (*signal.Signal[string], *gxscene.Instance, *gxscene.Node) {
 	t.Helper()
 	text := signal.New(initial)
-	inp := Input(gxscene.Props{
-		"value":       func() any { return text() },
-		"placeholder": func() any { return "占位" },
-		"onInput":     func() any { return BindInput(func(s string) { text(s) }) },
+	inp := Input(InputProps{
+		Value: text, Placeholder: signal.New("占位"),
+		OnInput: BindInput(func(s string) { text(s) }),
+		Id: signal.New(""), Width: signal.New("240"), Tone: signal.New(""), Icon: signal.New(""),
 	})
 	box := findKind(inp.Root(), "input")
 	if box == nil || !IsInput(box) {

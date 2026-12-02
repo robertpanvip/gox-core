@@ -133,13 +133,16 @@ func defaultOnInput(_ gxscene.EventContext) {}
 //	width   像素宽度（默认按内容）
 //	height  像素高度（默认按内容，padding 撑开）
 //	onClick Handler 事件
-func Button(props gxscene.Props) *gxscene.Instance {
-	label := gxscene.get[string](props, "label")
-	variant := gxscene.get[string](props, "variant")
-	width := gxscene.get[string](props, "width")
-	height := gxscene.get[string](props, "height")
-	icon := gxscene.get[string](props, "icon") // 可选前置矢量图标名
+type ButtonProps struct {
+	sig Label string
+	sig Variant string
+	sig Width string
+	sig Height string
+	sig Icon string
+	OnClick gxscene.Handler
+}
 
+func Button(props ButtonProps) *gxscene.Instance {
 	// 全部走主题 getter：主题切换时按钮自动重绘（浅色模式不再残留深色底）。
 	accentOf := tkTone("primary")
 	dangerOf := tkTone("danger")
@@ -150,7 +153,7 @@ func Button(props gxscene.Props) *gxscene.Instance {
 	borderOf := tkBorder()
 
 	bgGetter := func() any {
-		switch variant() {
+		switch props.Variant {
 		case "primary":
 			return accentOf()
 		case "danger":
@@ -162,7 +165,7 @@ func Button(props gxscene.Props) *gxscene.Instance {
 		}
 	}
 	colorGetter := func() any {
-		switch variant() {
+		switch props.Variant {
 		case "primary", "danger":
 			return onAccentOf() // 实色底配白字
 		default:
@@ -170,7 +173,7 @@ func Button(props gxscene.Props) *gxscene.Instance {
 		}
 	}
 	borderGetter := func() any {
-		switch variant() {
+		switch props.Variant {
 		case "primary":
 			return accentOf()
 		case "danger":
@@ -185,16 +188,15 @@ func Button(props gxscene.Props) *gxscene.Instance {
 	// 实色按钮（primary/danger）图标用白，其它用正文色。
 	ButtonIcon := func(gxscene.Props) *gxscene.Instance {
 		tone := "text"
-		if v := variant(); v == "primary" || v == "danger" {
+		if v := props.Variant; v == "primary" || v == "danger" {
 			tone = "onaccent"
 		}
-		return iconNode(icon(), 15, tone)
+		return iconNode(props.Icon, 15, tone)
 	}
-	onClick := gxscene.get[gxscene.Handler](props, "onClick")()
-	hasIcon := icon() != ""
+	hasIcon := props.Icon != ""
 	// height：默认 ControlHeight；显式 height 覆盖（对齐原「先写默认、再条件 append」）。
 	heightVal := func() string {
-		if h := height(); h != "" {
+		if h := props.Height; h != "" {
 			return h
 		}
 		return ControlHeight
@@ -206,12 +208,12 @@ func Button(props gxscene.Props) *gxscene.Instance {
 	return <button padding="7" border-radius={RadiusSmall}
 		border-width={HairlineWidth} font-size={FontBody} weight="bold"
 		flex-direction="row" gap="5" align-items="center" justify-content="center"
-		height={heightVal()} cursor="pointer" width?={width()}
-		bg={bgGetter()} color={colorGetter()} border={borderGetter()} onClick={onClick}>
+		height={heightVal()} cursor="pointer" width?={props.Width}
+		bg={bgGetter()} color={colorGetter()} border={borderGetter()} onClick={props.OnClick}>
 		if hasIcon {
 			<ButtonIcon/>
 		}
-		{label()}
+		{props.Label}
 	</button>
 }
 
@@ -230,34 +232,37 @@ func Button(props gxscene.Props) *gxscene.Instance {
 // id 是业务传入的稳定标识（HTML input 也有 id 概念）：Input 嵌在动态 children 插槽
 // 里会被反复重建，随机 token 每重建一次就变、焦点会丢；id 跨重建不变。未传 id 时
 // 才按组件序号兜底生成（这种情形下的焦点稳定性由调用方负责）。
-func Input(props gxscene.Props) *gxscene.Instance {
-	id := gxscene.get[string](props, "id")
-	focusID := id()
+type InputProps struct {
+	sig Id string
+	sig Value string
+	sig Placeholder string
+	sig Width string = "240"
+	sig Tone string
+	sig Icon string
+	OnInput gxscene.Handler
+}
+
+func Input(props InputProps) *gxscene.Instance {
+	focusID := props.Id
 	if focusID == "" {
 		focusID = "input-" + strconv.formatUint(inputSeq.Add(1), 10)
 	}
-	value := gxscene.get[string](props, "value")
-	placeholder := gxscene.get[string](props, "placeholder")
-	width := gxscene.get[string](props, "width")
-	tone := gxscene.get[string](props, "tone")
-	icon := gxscene.get[string](props, "icon") // 可选前置矢量图标名
-
-	w := width()
+	w := props.Width
 	if w == "" {
 		w = "240"
 	}
 	// 全部主题 getter：跟随明暗切换。
-	accentOf := tkTone(tone())
+	accentOf := tkTone(props.Tone)
 	inputBgOf := tkInput()
 	borderOf := tkBorder()
 	textOf := tkText()
 	mutedOf := tkMuted()
 
-	hasIcon := icon() != ""
+	hasIcon := props.Icon != ""
 
 	focused := func() bool { return focusToken == focusID }
 	text := func() string {
-		v := value()
+		v := props.Value
 		if v != "" {
 			return v
 		}
@@ -265,7 +270,7 @@ func Input(props gxscene.Props) *gxscene.Instance {
 		if focused() && preeditText != "" {
 			return ""
 		}
-		return placeholder()
+		return props.Placeholder
 	}
 	// preedit 仅对当前聚焦输入框可见；组字时即使 value 为空也让占位符让位，
 	// 避免 "占位符 + 组字串" 重叠。
@@ -283,7 +288,7 @@ func Input(props gxscene.Props) *gxscene.Instance {
 		return borderOf()
 	}
 	textColor := func() string {
-		if value() != "" {
+		if props.Value != "" {
 			return textOf()
 		}
 		return mutedOf()
@@ -294,12 +299,12 @@ func Input(props gxscene.Props) *gxscene.Instance {
 		}
 		return inputBgOf()
 	}
-	onInputHandler := gxscene.get[gxscene.Handler](props, "onInput")()
+	onInputHandler := props.OnInput
 	if onInputHandler == nil {
 		onInputHandler = gxscene.Handler(defaultOnInput)
 	}
 	// 可选前置矢量图标（如 search），随主题用 muted 色（OpComp 插槽）。
-	InputIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(icon(), 15, "muted") }
+	InputIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(props.Icon, 15, "muted") }
 
 	// macOS 输入框高 28pt：固定 height + padding，13px 文字自然居中。
 	// value 写回根 Props，供 GUI 层计算插入/退格后的新文本。
@@ -308,7 +313,7 @@ func Input(props gxscene.Props) *gxscene.Instance {
 	return <input gx-input-id={focusID} border-radius={RadiusSmall}
 		border-width={HairlineWidth} padding="6" height={ControlHeight}
 		flex-direction="row" align-items="center" width={w}
-		bg={inputBgOf()} border={border()} value={value()} onInput={onInputHandler}>
+		bg={inputBgOf()} border={border()} value={props.Value} onInput={onInputHandler}>
 		if hasIcon {
 			<InputIcon/>
 		}
@@ -470,43 +475,47 @@ func InputBackspace(n *gxscene.Node) bool {
 // Card 已迁移到 card.gx（GX 语言编写），编译产物为 card.go。
 
 // Badge 预制小徽章。props: label, tone, dot（是否前置圆点）。
-func Badge(props gxscene.Props) *gxscene.Instance {
-	label := gxscene.get[string](props, "label")
-	tone := gxscene.get[string](props, "tone")
-	dot := gxscene.get[bool](props, "dot")
+type BadgeProps struct {
+	sig Label string
+	sig Tone string
+	sig Dot bool
+}
 
-	toneOf := tkTone(tone())
+func Badge(props BadgeProps) *gxscene.Instance {
+	toneOf := tkTone(props.Tone)
 	panelOf := tkPanel()
 
 	return <span border-radius={RadiusPill}
 		padding="5" font-size={FontFootnote} weight="bold"
 		flex-direction="row" align-items="center" gap="5"
 		bg={panelOf()} color={toneOf()}>
-		if dot() {
+		if props.Dot {
 			<span width="7" height="7" border-radius="4" bg={toneOf()}/>
 		}
-		{label()}
+		{props.Label}
 	</span>
 }
 
 // Progress 预制进度条。props: value(0-100), width, tone, label。
-func Progress(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.get[int](props, "value")
-	width := gxscene.get[string](props, "width")
-	tone := gxscene.get[string](props, "tone")
-	label := gxscene.get[string](props, "label")
+type ProgressProps struct {
+	sig Value int
+	sig Width string = "300"
+	sig Tone string
+	sig Label string
+}
 
-	w := width()
+func Progress(props ProgressProps) *gxscene.Instance {
+	w := props.Width
 	if w == "" {
 		w = "300"
 	}
 	trackW, _ := strconv.atoi(w)
-	accentOf := tkTone(tone())
+	accentOf := tkTone(props.Tone)
 	mutedOf := tkMuted()
 	trackOf := tkInput()
 
 	fillWidth := func() string {
-		v := value()
+		v := props.Value
 		if v < 0 {
 			v = 0
 		}
@@ -516,7 +525,7 @@ func Progress(props gxscene.Props) *gxscene.Instance {
 		return strconv.itoa(trackW * v / 100)
 	}
 	return <div flex-direction="column" gap="6" width={w}>
-		<span font-size={FontCallout} weight="bold" color={mutedOf()}>{label()}</span>
+		<span font-size={FontCallout} weight="bold" color={mutedOf()}>{props.Label}</span>
 		<div border-radius={RadiusPill} height="6" bg={trackOf()}>
 			<div height="6" border-radius={RadiusPill}
 				bg={accentOf()} width={fillWidth()}/>
@@ -525,10 +534,13 @@ func Progress(props gxscene.Props) *gxscene.Instance {
 }
 
 // Divider 预制分隔线。props: width（默认 100% 由父撑开）。
-func Divider(props gxscene.Props) *gxscene.Instance {
-	width := gxscene.get[string](props, "width")
+type DividerProps struct {
+	sig Width string
+}
+
+func Divider(props DividerProps) *gxscene.Instance {
 	borderOf := tkBorder()
-	return <div height="1" bg={borderOf()} width?={width()}/>
+	return <div height="1" bg={borderOf()} width?={props.Width}/>
 }
 
 // Row 预制横向 flex 容器。props: gap, align, justify, children。

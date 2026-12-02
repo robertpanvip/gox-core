@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 import (
 	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
 )
@@ -14,28 +16,22 @@ import (
 //	size   字号（默认 14）
 //	weight normal/bold（默认 normal）
 //	align  left/center/right
-func Text(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.Get[string](props, "value")
-	tone := gxscene.Get[string](props, "tone")
-	size := gxscene.Get[string](props, "size")
-	weight := gxscene.Get[string](props, "weight")
-	align := gxscene.Get[string](props, "align")
+type TextProps struct {
+	Value Signal.Signal[string]
+	Tone Signal.Signal[string]
+	Size Signal.Signal[string] 
+	Weight Signal.Signal[string] 
+	Align Signal.Signal[string]
+}
 
-	sz := size()
-	if sz == "" {
-		sz = "14"
-	}
-	w := weight()
-	if w == "" {
-		w = "normal"
-	}
+func Text(props TextProps) *gxscene.Instance {
 	textColor := func() string {
-		if c := resolveColor(tone()); c != "" {
+		if c := resolveColor(props.Tone()); c != "" {
 			return c
 		}
 		return ThemeText
 	}
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"weight",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:2,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"text-align",Slot:3,},gxscene.Op{Code:gxscene.OpDynChild,Slot:4,},gxscene.Op{Code:gxscene.OpClose,},},N:5,}, func() any{ return sz }, func() any{ return w }, func() any{ return textColor() }, func() any{ return align() }, func() any{ return value() })
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"weight",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:2,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"text-align",Slot:3,},gxscene.Op{Code:gxscene.OpDynChild,Slot:4,},gxscene.Op{Code:gxscene.OpClose,},},N:5,}, func() any{ return props.Size() }, func() any{ return props.Weight() }, func() any{ return textColor() }, func() any{ return props.Align() }, func() any{ return props.Value() })
 }
 
 // resolveColor 把 tone 名解析为颜色；已是 #rrggbb/#rrggbbaa 的原样返回。
@@ -67,13 +63,15 @@ func resolveColor(tone string) string {
 }
 
 // Heading 预制标题。props: value, level(1/2/3), tone。
-func Heading(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.Get[string](props, "value")
-	level := gxscene.Get[int](props, "level")
-	tone := gxscene.Get[string](props, "tone")
+type HeadingProps struct {
+	Value Signal.Signal[string]
+	Level Signal.Signal[int]
+	Tone Signal.Signal[string]
+}
 
+func Heading(props HeadingProps) *gxscene.Instance {
 	sz := "18"
-	switch level() {
+	switch props.Level() {
 	case 1:
 		sz = "26"
 	case 2:
@@ -82,12 +80,12 @@ func Heading(props gxscene.Props) *gxscene.Instance {
 		sz = "16"
 	}
 	textColor := func() string {
-		if c := resolveColor(tone()); c != "" {
+		if c := resolveColor(props.Tone()); c != "" {
 			return c
 		}
 		return ThemeText
 	}
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynChild,Slot:2,},gxscene.Op{Code:gxscene.OpClose,},},N:3,}, func() any{ return sz }, func() any{ return textColor() }, func() any{ return value() })
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynChild,Slot:2,},gxscene.Op{Code:gxscene.OpClose,},},N:3,}, func() any{ return sz }, func() any{ return textColor() }, func() any{ return props.Value() })
 }
 
 // Avatar 预制头像（首字母圆形色块）。props:
@@ -129,22 +127,24 @@ func Avatar(props gxscene.Props) *gxscene.Instance {
 //	delta   string  变化量（如 "+12.5%"）
 //	tone    主数值/变化量颜色
 //	width   宽度
-func Stat(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.Get[string](props, "value")
-	label := gxscene.Get[string](props, "label")
-	delta := gxscene.Get[string](props, "delta")
-	tone := gxscene.Get[string](props, "tone")
-	width := gxscene.Get[string](props, "width")
+type StatProps struct {
+	Value Signal.Signal[string]
+	Label Signal.Signal[string]
+	Delta Signal.Signal[string]
+	Tone Signal.Signal[string]
+	Width Signal.Signal[string]
+}
 
-	accent := toneColor(tone())
-	hasDelta := delta() != ""
+func Stat(props StatProps) *gxscene.Instance {
+	accent := toneColor(props.Tone())
+	hasDelta := props.Delta() != ""
 	ops := []gxscene.Op{
 		el("div"), attr("gx-role", "stat"),
 		attr("bg", ThemePanel), attr("border", ThemeBorder), attr("border-width", HairlineWidth),
 		attr("border-radius", RadiusCard), attr("box-shadow", ShadowCard), attr("padding", "14"),
 		attr("flex-direction", "column"), attr("gap", "4"),
 	}
-	if w := width(); w != "" {
+	if w := props.Width(); w != "" {
 		ops = append(ops, attr("width", w))
 	}
 	ops = append(ops,
@@ -161,12 +161,12 @@ func Stat(props gxscene.Props) *gxscene.Instance {
 	ops = append(ops, closeEl())
 
 	getters := []func() any{
-		func() any { return label() },
-		func() any { return value() },
+		func() any { return props.Label() },
+		func() any { return props.Value() },
 	}
 	n := 2
 	if hasDelta {
-		getters = append(getters, func() any { return delta() })
+		getters = append(getters, func() any { return props.Delta() })
 		n = 3
 	}
 	return gxscene.Render(gxscene.Template{Ops: ops, N: n}, getters...)
@@ -175,24 +175,26 @@ func Stat(props gxscene.Props) *gxscene.Instance {
 // Tag 预制标签（彩色小 chip，与 Badge 不同：Tag 带实色背景）。props:
 //
 //	label string, tone 颜色, outline bool（描边风格）
-func Tag(props gxscene.Props) *gxscene.Instance {
-	label := gxscene.Get[string](props, "label")
-	tone := gxscene.Get[string](props, "tone")
-	outline := gxscene.Get[bool](props, "outline")
+type TagProps struct {
+	Label Signal.Signal[string]
+	Tone Signal.Signal[string]
+	Outline Signal.Signal[bool]
+}
 
+func Tag(props TagProps) *gxscene.Instance {
 	bg := func() string {
-		if outline() {
+		if props.Outline() {
 			return ThemeInputBg
 		}
-		return toneColor(tone())
+		return toneColor(props.Tone())
 	}
 	color := func() string {
-		if outline() {
-			return toneColor(tone())
+		if props.Outline() {
+			return toneColor(props.Tone())
 		}
 		return ThemeOnAccent
 	}
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpAttr,Arg:"tag",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"border-radius",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"12",Key:"font-size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpDynChild,Slot:4,},gxscene.Op{Code:gxscene.OpClose,},},N:5,}, func() any{ return bg() }, func() any{ return color() }, func() any{ return toneColor(tone()) }, func() any{ return HairlineWidth }, func() any{ return label() })
+	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpAttr,Arg:"tag",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"border-radius",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"12",Key:"font-size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpDynChild,Slot:4,},gxscene.Op{Code:gxscene.OpClose,},},N:5,}, func() any{ return bg() }, func() any{ return color() }, func() any{ return toneColor(props.Tone()) }, func() any{ return HairlineWidth }, func() any{ return props.Label() })
 }
 
 // Spinner 预制加载指示器。props: size(直径,默认 24), tone。

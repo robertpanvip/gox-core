@@ -132,29 +132,31 @@ func indexNthNewline(s string, nth int) int {
 //	height string          内容区高度（CSS 值，默认 "160"）
 //	title  string          标题（默认 "Console"）
 //	collapsed bool         初始收起（只显示标题栏）
-func Terminal(props gxscene.Props) *gxscene.Instance {
-	state := gxscene.Get[*TerminalState](props, "state")
-	height := gxscene.Get[string](props, "height")
-	title := gxscene.Get[string](props, "title")
+type TerminalProps struct {
+	State Signal.Signal[*TerminalState]
+	Height Signal.Signal[string] 
+	Title Signal.Signal[string] 
+}
 
-	h := height()
+func Terminal(props TerminalProps) *gxscene.Instance {
+	h := props.Height()
 	if h == "" {
 		h = "160"
 	}
-	t := title()
+	t := props.Title()
 	if t == "" {
 		t = "Console"
 	}
 
 	// 行数徽标（sig 驱动：每次输出刷新）。
 	linesText := func() string {
-		if st := state(); st != nil {
+		if st := props.State(); st != nil {
 			return fmt.Sprintf("%d 行", st.LineCount())
 		}
 		return ""
 	}
 	bodyText := func() string {
-		if st := state(); st != nil {
+		if st := props.State(); st != nil {
 			return st.Text() // 方法读：Text 内部走 sig 读（避免 getter 闭包内跨变量 sig 字段推断缺口）
 		}
 		return ""

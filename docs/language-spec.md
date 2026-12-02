@@ -577,11 +577,14 @@ struct 的字段可以声明为 `sig`，编译器生成一个 getter 字段（`S
 >
 > 4. **零值不可用，必须初始化**：`sig` 字段是函数类型（`Signal.Signal[T]`），Go 零值为
 >    `nil`，直接读取会触发 nil function panic。因此 `sig` 字段**必须初始化**，不能依赖零值。
->    两条受支持的构造路径都由编译器自动包装并覆盖全部 sig 字段：对象字面量
->    `CardProps{name: v}` 与 JSX props（档位表，见下文）；因此经这两条路径得到的实例
->    不会有 nil sig 字段。**已知边界**：`var p CardProps` 这种纯零值声明不会自动初始化
->    sig 字段，随后读 `p.name` 会 panic——需用户保证在读取前完成构造赋值。不要用复杂的
->    自动初始化包装对象去掩盖这一点，保持「显式标注 + 显式构造」的语义清晰。
+>    经编译器补全的构造路径会自动包装并覆盖全部 sig 字段：对象字面量 `CardProps{name: v}`、
+>    JSX props（档位表，见下文），以及**缺失的 sig 字段**——有默认值用默认值（包 `Signal.New`），
+>    无默认值补该类型的零值信号（`Signal.New("")` / `Signal.New(0)` / `Signal.New(false)` /
+>    `Signal.New(nil)`）。因此 `.gx` 源码里的构造与 JSX 调用不会有 nil sig 字段。
+>    **已知边界（手工 Go 构造）**：在手写 `.go`（测试、showcase 等外部 Go 调用点）里直接
+>    构造 `widgets.TextProps{Value: signal.New("x")}` 时，编译器补全不覆盖手写代码——
+>    未提供且无默认值的 sig 字段仍是 nil，读时 panic。**手工构造必须补全全部 sig 字段**
+>    （可用零值信号 `signal.New(zero)` 占位），或先构造完整实例再覆盖需要的字段。
 > 5. **struct 复制 = 字段值复制，sig 字段共享底层 Signal**：`a := CardProps{name: "A"};
 >    b := a` 之后 `a.name` 与 `b.name` **共享同一个 Signal**——这与 Go 复制一个含指针的
 >    struct 的直觉一致（函数闭包是多字段值，复制的是同一份引用）。改 `b.name` 会反映到
@@ -627,6 +630,38 @@ func main() {
   手写 `CardProps{name: v}` 与 JSX `<Card name={v}/>` 共用 `buildSignalFieldValue`，走同一套六档语义。派生档（档 4）是惰性求值的（首次读字段时才计算）。
 - **类型安全**：只有 receiver 类型已知、且该字段确为某 struct 的 sig 字段时才解包；普通字段、同名但非 sig 的字段、外部包符号都不受影响。JSX 插值里的 selector 补 `()` 也按 receiver 断言类型判定，不会因同文件别处有同名字段而误伤普通字段读取。
 - **与局部 sig 共存**：两者独立，互不干扰；降级在绑定表构建之前完成，避免 `sig` 关键字被局部逻辑误判。
+
+### 11.2 组件 props：强类型 struct 与 getter-map 两种契约
+
+组件函数有两种 props 签名，编译器按首个参数类型自动分流：
+
+```gx
+// A. 强类型 struct props（推荐）：固定属性集的组件
+type ButtonProps struct {
+    sig Label string            // 响应式字段
+    sig Variant string
+    OnClick gxscene.Handler     // 普通字段：一次性回调，非响应式
+}
+pub func Button(props ButtonProps) *gxscene.Instance { ... }
+
+// B. getter-map props：动态属性集的组件
+pub func Img(props gxscene.Props) *gxscene.Instance { ... }
+```
+
+**A 类（struct props）** 用于属性集合固定、编译期可知的组件。JSX 调用 `<Button label="Go" variant="primary"/>` 编译成 `Button(ButtonProps{Label: Signal.New("Go"), Variant: Signal.New("primary"), ...})`：
+
+- 属性名按大小写/kebab 规范化映射到 Go 字段名（`menu-width` → `MenuWidth`，`label` → `Label`），调用点仍写小写/kebab。
+- 字段大写导出后，外部 Go 包可直接构造 `widgets.ButtonProps{...}`；手工构造时需补全全部 sig 字段（见 11.1 边界 4）。
+- 需要响应式的属性标 `sig`，一次性值（回调 Handler、子节点 `*gxscene.Instance`、静态配置）用普通字段。
+- 字段默认值：`sig Width string = "240"` 表示缺失时补 `Signal.New("240")`；普通字段 `Padding string = "16"` 缺失时补字面量。
+
+**B 类（gxscene.Props map）** 是动态属性集的**正当用例**，不是待迁移的技术债。以下情形必须用 map，struct 无法表达：
+
+- **动态属性名遍历**：`for _, k := range []string{"src", "width", ...} { gxscene.get[string](props, k) }`（`Img`/`Canvas`/`Video`），属性名来自运行时列表，无法静态映射到固定字段。
+- **任意属性透传**：容器类组件把 bg/shadow/overflow/scroll-* 等一整批后端样式原样透传（`Row`/`Col`/`flexBox`），枚举成 struct 字段会固化 API、失去透传能力。
+- **多形态兼容 helper**：`optionsFrom(props, key)` / `boolGet(props, key, def)` 等从一个动态 map 里按 key 取 `bool`/`func() bool`/signal/`[]Option`/`[]any` 等多种书写形态，靠 `gxscene.Props` 的 `any` 值承载。
+
+**跨文件组件调用**：逐文件 `gox build a.gx` 时，编译器会预扫描同目录兄弟 `.gx` 的组件签名与 struct 契约并注入，使 `select.gx` 里 `<Popover/>` 这类跨文件调用也能命中对方的 struct props（生成 `Popover(PopoverProps{...})`），无需项目模式。项目模式（`gox build -root`）同样在包级预扫描注入。
 
 > Go 版本说明：需要 Go 1.27+ 只为 `runtime/list` 的泛型方法（集合链式特性）。不使用集合的 `.gx` 项目在更低版本的 Go 工具链上通常也能编译；工具链要求以官方发布为准。
 

@@ -13,18 +13,15 @@ package widgets
 //	children 子节点（gxscene.Child）
 import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
 
-pub func Card(props gxscene.Props) *gxscene.Instance {
-	title := gxscene.get[string](props, "title")
-	width := gxscene.get[string](props, "width")
-	padding := gxscene.get[string](props, "padding")
-	tone := gxscene.get[string](props, "tone")
-	children := gxscene.child(props)
+type CardProps struct {
+	sig Title string
+	sig Width string
+	Padding string = "16"
+	sig Tone string
+	Children *gxscene.Instance
+}
 
-	pad := padding()
-	if pad == "" {
-		pad = "16"
-	}
-
+pub func Card(props CardProps) *gxscene.Instance {
 	// 标题行 + 内容区。标题为空时仍保留空 span 占位，维持稳定的插槽结构。
 	return <div
      gx-role="card"
@@ -33,12 +30,12 @@ pub func Card(props gxscene.Props) *gxscene.Instance {
      border-width="1"
      border-radius={RadiusCard}
      box-shadow={ShadowCard}
-     padding={pad}
+     padding={props.Padding}
      flex-direction="column"
      gap="8"
-     width={width()}
+     width={props.Width}
  >
-     <span color={toneColor(tone())} font-size="12" weight="bold">{title()}</span>
-     <span>{children()}</span>
+     <span color={toneColor(props.Tone)} font-size="12" weight="bold">{props.Title}</span>
+     <span>{props.Children}</span>
  </div>
 }

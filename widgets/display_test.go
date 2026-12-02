@@ -4,26 +4,25 @@ import (
 	"testing"
 
 	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 func TestTextAndHeading(t *testing.T) {
-	txt := gxscene.TextBackend{}.Paint(Text(gxscene.Props{
-		"value": func() any { return "hello" },
-		"tone":  "success",
-		"size":  "16",
+	txt := gxscene.TextBackend{}.Paint(Text(TextProps{
+		Value: Signal.New("hello"), Tone: Signal.New("success"), Size: Signal.New("16"),
+		Weight: Signal.New("normal"), Align: Signal.New(""),
 	}).Root())
 	if !containsStr(txt, "hello") {
 		t.Errorf("Text 应渲染文本: %q", txt)
 	}
-	h := gxscene.TextBackend{}.Paint(Heading(gxscene.Props{
-		"value": func() any { return "标题" },
-		"level": 1,
+	h := gxscene.TextBackend{}.Paint(Heading(HeadingProps{
+		Value: Signal.New("标题"), Level: Signal.New(1), Tone: Signal.New(""),
 	}).Root())
 	if !containsStr(h, "标题") {
 		t.Errorf("Heading 应渲染标题: %q", h)
 	}
 	// level=1 字号 26
-	if got := findAttrDeep(Heading(gxscene.Props{"value": func() any { return "X" }, "level": 1}).Root(), "font-size"); got != "26" {
+	if got := findAttrDeep(Heading(HeadingProps{Value: Signal.New("X"), Level: Signal.New(1), Tone: Signal.New("")}).Root(), "font-size"); got != "26" {
 		t.Errorf("h1 字号 = %v, want 26", got)
 	}
 }
@@ -44,11 +43,9 @@ func TestAvatar(t *testing.T) {
 }
 
 func TestStat(t *testing.T) {
-	inst := Stat(gxscene.Props{
-		"label": func() any { return "访问量" },
-		"value": func() any { return "12,345" },
-		"delta": func() any { return "+8%" },
-		"tone":  "green",
+	inst := Stat(StatProps{
+		Label: Signal.New("访问量"), Value: Signal.New("12,345"), Delta: Signal.New("+8%"),
+		Tone: Signal.New("green"), Width: Signal.New(""),
 	})
 	txt := gxscene.TextBackend{}.Paint(inst.Root())
 	for _, s := range []string{"访问量", "12,345", "+8%"} {
@@ -62,9 +59,9 @@ func TestStat(t *testing.T) {
 }
 
 func TestStatNoDelta(t *testing.T) {
-	inst := Stat(gxscene.Props{
-		"label": func() any { return "L" },
-		"value": func() any { return "V" },
+	inst := Stat(StatProps{
+		Label: Signal.New("L"), Value: Signal.New("V"), Delta: Signal.New(""),
+		Tone: Signal.New(""), Width: Signal.New(""),
 	})
 	// 无 delta 时 N=2，不应报错且文本完整。
 	txt := gxscene.TextBackend{}.Paint(inst.Root())
@@ -74,10 +71,8 @@ func TestStatNoDelta(t *testing.T) {
 }
 
 func TestTag(t *testing.T) {
-	tag := Tag(gxscene.Props{
-		"label":   func() any { return "已发布" },
-		"tone":    "green",
-		"outline": func() any { return true },
+	tag := Tag(TagProps{
+		Label: Signal.New("已发布"), Tone: Signal.New("green"), Outline: Signal.New(true),
 	})
 	n := findByRole(tag.Root(), "tag")
 	if n == nil {
@@ -89,10 +84,9 @@ func TestTag(t *testing.T) {
 }
 
 func TestAlert(t *testing.T) {
-	inst := Alert(gxscene.Props{
-		"title":   func() any { return "注意" },
-		"message": func() any { return "这是一条警告" },
-		"tone":    "orange",
+	inst := Alert(AlertProps{
+		Title: Signal.New("注意"), Message: Signal.New("这是一条警告"),
+		Tone: Signal.New("orange"), Width: Signal.New(""),
 	})
 	txt := gxscene.TextBackend{}.Paint(inst.Root())
 	if !containsStr(txt, "注意") || !containsStr(txt, "这是一条警告") {
@@ -104,14 +98,14 @@ func TestAlert(t *testing.T) {
 }
 
 func TestEmptyStateAndSkeleton(t *testing.T) {
-	e := EmptyState(gxscene.Props{
-		"title": func() any { return "暂无数据" },
-		"desc":  func() any { return "稍后再来" },
+	e := EmptyState(EmptyStateProps{
+		Icon: Signal.New(""), Title: Signal.New("暂无数据"),
+		Description: Signal.New("稍后再来"), Width: Signal.New(""),
 	})
 	if findByRole(e.Root(), "empty") == nil {
 		t.Error("缺少 empty 角色节点")
 	}
-	s := Skeleton(gxscene.Props{"width": "120", "height": "20"})
+	s := Skeleton(SkeletonProps{Tone: Signal.New(""), Width: Signal.New("120"), Height: Signal.New("20"), Radius: Signal.New(RadiusXSmall)})
 	n := findByRole(s.Root(), "skeleton")
 	if n == nil {
 		t.Fatal("未生成 skeleton 节点")

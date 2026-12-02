@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // 内置终端面板（Console）回归：输出缓冲、环形裁剪、输出钩子、清屏与视图渲染。
@@ -73,7 +74,7 @@ func TestTerminalRunMark(t *testing.T) {
 func TestTerminalViewRenders(t *testing.T) {
 	st := NewTerminal()
 	st.Println("hello gx")
-	inst := Terminal(gxscene.Props{"state": st})
+	inst := Terminal(TerminalProps{State: signal.New(st), Height: signal.New("160"), Title: signal.New("Console")})
 	if inst == nil {
 		t.Fatal("Terminal 应返回实例")
 	}

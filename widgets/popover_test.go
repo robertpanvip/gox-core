@@ -17,7 +17,7 @@ func menuContent() *gxscene.Instance {
 }
 
 func triggerButton() *gxscene.Instance {
-	return Button(gxscene.Props{"label": "Open", "variant": "primary"})
+	return Button(ButtonProps{Label: signal.New("Open"), Variant: signal.New("primary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")})
 }
 
 func findByGxRole(n *gxscene.Node, role string) *gxscene.Node {
