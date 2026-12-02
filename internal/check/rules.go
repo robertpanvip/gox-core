@@ -122,6 +122,14 @@ func (v *visitor) exprType(e ast.Expr, env map[string]valueType) valueType {
 		if lt.Text == rt.Text {
 			return valueType{lt.Text, false}
 		}
+	case *ast.CompositeLit:
+		// 复合字面量 T{...} / []T{...} / map[K]V{...} 的类型由显式类型名确定。
+		// 此前不识别，导致 `x = P{1}` 赋给联合变量时被静默放过（union-assign 漏报）。
+		if x.Type != nil {
+			if n := typeExprName(x.Type); n != "" {
+				return valueType{n, false}
+			}
+		}
 	case *ast.IndexExpr:
 		// 索引结果类型无法从文本简单推断（slice/array/map 元素），放过
 	case *ast.StarExpr:
@@ -256,8 +264,44 @@ func (v *visitor) checkOneAssign(pos token.Pos, name string, union compiler.Type
 	if !known(val) || union.Accepts(val.Text, val.Untyped) {
 		return
 	}
+	// 联合成员含复合类型（struct{}/interface{}/[]/map/*）时，具名 struct 的复合
+	// 字面量（P{1}）经擦除后成员是匿名 `struct{...}`，文本与具名 P 不等价，
+	// 此处精确匹配会误报。这类场景交给 go build 做真正的类型判定，避免假阳性。
+	if unionHasCompositeMember(union) && isNamedCompositeValue(val, expr) {
+		return
+	}
 	v.report(pos, "union-assign", fmt.Sprintf(
 		"类型 %s 不能赋给变量 %s（联合类型 %s）", literalDisplay(val), name, union.String()))
+}
+
+// unionHasCompositeMember 报告联合类型是否含复合类型成员（擦除后的匿名结构等）。
+func unionHasCompositeMember(t compiler.Type) bool {
+	members := t.Members
+	if len(members) == 0 {
+		members = []compiler.Type{t}
+	}
+	for _, m := range members {
+		s := m.String()
+		if strings.Contains(s, "struct{") || strings.Contains(s, "interface{") ||
+			strings.HasPrefix(s, "[]") || strings.HasPrefix(s, "map[") ||
+			strings.HasPrefix(s, "*") {
+			return true
+		}
+	}
+	return false
+}
+
+// isNamedCompositeValue 判断值是否为具名 struct 的复合字面量（P{...}）。
+func isNamedCompositeValue(val valueType, expr ast.Expr) bool {
+	if val.Untyped {
+		return false
+	}
+	cl, ok := expr.(*ast.CompositeLit)
+	if !ok {
+		return false
+	}
+	_, named := cl.Type.(*ast.Ident)
+	return named
 }
 
 func literalDisplay(v valueType) string {

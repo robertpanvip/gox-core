@@ -241,3 +241,34 @@ func TestParseErrorEmptySource(t *testing.T) {
 		t.Fatalf("空源码不应产生 parse 噪音: %v", diags)
 	}
 }
+
+// 复合字面量赋给不兼容的联合类型应报 union-assign，不得静默放过。
+// exprType 此前不识别 *ast.CompositeLit，导致 P{1} 推断为空而被放过。
+func TestUnionAssignCompositeLitRejected(t *testing.T) {
+	src := `package main
+type P struct{ v int }
+func f() {
+    var x int | string
+    x = P{1}
+    _ = x
+}
+`
+	hasDiag(t, checkGx(t, src), "union-assign", "P")
+}
+
+// 联合成员本身含该 struct 时，复合字面量是兼容赋值，不应误报。
+func TestUnionAssignCompositeLitMemberOK(t *testing.T) {
+	src := `package main
+type P struct{ v int }
+func f() {
+    var x P | string
+    x = P{1}
+    _ = x
+}
+`
+	for _, d := range checkGx(t, src) {
+		if d.Code == "union-assign" {
+			t.Errorf("成员内的复合字面量不应误报: %v", d)
+		}
+	}
+}
