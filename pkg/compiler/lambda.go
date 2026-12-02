@@ -145,33 +145,88 @@ func isObjectLiteralBody(toks []Token, from, to int) bool {
 
 func lambdaBodyEnd(toks []Token, start int) int {
 	depth := 0
+	lastSig := -1 // 最近的非排版 token 下标（忽略 Space/Newline/Comment）
 	for i := start; i < len(toks); i++ {
 		t := toks[i]
 		switch t.Text {
 		case "(", "[", "{":
 			depth++
+			lastSig = i
+			continue
 		case ")", "]", "}":
 			if depth == 0 {
 				return i
 			}
 			depth--
-		case ",":
+			lastSig = i
+			continue
+		case ",", ";":
 			if depth == 0 {
 				return i
 			}
-		case ";":
-			if depth == 0 {
-				return i
-			}
+			lastSig = i
+			continue
 		}
-		if (t.Kind == Newline || t.Kind == Comment) && depth == 0 {
-			return i
+		if t.Kind == Space {
+			continue
+		}
+		if t.Kind == Newline || t.Kind == Comment {
+			// 多行支持：顶层换行/注释通常是语句结束，但若上一个有效 token 是
+			// 运算符/点号等「表达式未完结」标志，则只是续行排版，继续扫描，
+			// 让跨行表达式整体进入 body（如 `x => x +\n 1`）。
+			if depth == 0 && !lambdaBodyContinues(lastSig, toks) {
+				return i
+			}
+			continue
 		}
 		if t.Kind == EOF {
 			return i
 		}
+		lastSig = i
 	}
 	return len(toks)
+}
+
+// lambdaBodyContinues 判断换行/注释前的最后一个有效 token 是否表示表达式
+// 尚未完结（换行只是续行而非语句结束）。
+func lambdaBodyContinues(lastSig int, toks []Token) bool {
+	if lastSig < 0 {
+		return false
+	}
+	switch toks[lastSig].Text {
+	case "+", "-", "*", "/", "%",
+		"<", ">", "<=", ">=", "==", "!=", "&&", "||",
+		"=", ":=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
+		"&", "|", "^", "<<", ">>", "&^", ".", "?", ":":
+		return true
+	}
+	return false
+}
+
+// stripOuterParens 若 [start,end) 整体被一对圆括号包裹（首有效 token 为 '('，
+// 其配对 ')' 是末有效 token），返回内部区间 [innerStart, innerEnd)。
+// 用于多行 body `(\n x + 1\n)`：不剥括号时顶层运算符深度 >0，算术/字面量
+// 规则都不命中，返回类型会无谓降级 any。
+func stripOuterParens(toks []Token, start, end int) (int, int, bool) {
+	first := nextSigIn(toks, start, end)
+	if first < 0 || toks[first].Text != "(" {
+		return 0, 0, false
+	}
+	closeIdx := matchDelim(toks, first, "(", ")")
+	if closeIdx < 0 || closeIdx >= end {
+		return 0, 0, false
+	}
+	for i := closeIdx + 1; i < end; i++ {
+		k := toks[i].Kind
+		if k != Space && k != Newline && k != Comment {
+			return 0, 0, false
+		}
+	}
+	innerStart := nextSigIn(toks, first+1, closeIdx)
+	if innerStart < 0 {
+		return 0, 0, false
+	}
+	return innerStart, closeIdx, true
 }
 
 // parseLambdaParams 解析括号内的参数列表 [open+1, close)。
@@ -646,6 +701,13 @@ func inferExprType(toks []Token, start, end int, params []lambdaParam, sigTypes 
 	if start >= end {
 		return ""
 	}
+	// 剥掉包裹整个表达式的圆括号：多行 body 常写成 `(\n x + 1\n)` 形式，
+	// 不剥括号时顶层运算符深度 >0，算术/字面量规则都不命中而降级 any。
+	if is, ie, ok := stripOuterParens(toks, start, end); ok {
+		if t := inferExprType(toks, is, ie, params, sigTypes, b...); t != "" {
+			return t
+		}
+	}
 	// 单点 sig getter 调用（computed(() => count())）优先：从改写前采集的
 	// 声明类型表反查，避免降级 any。
 	if t := signalGetterResultType(toks, start, end, params, sigTypes); t != "" {
@@ -1015,27 +1077,26 @@ func transformLambdas(in []Token, an *Analysis, b *Bindings, sigTypes ...map[str
 		out = append(out, in[:l.paramOpen]...)
 		out = append(out, parts...)
 		rest := l.bodyTo
-		// JSX 跨行缩进的排版换行：当 lambda body 末尾是 JSX（如 `() => <div>\n...\n</div>`），
-		// lambdaBodyEnd 在 JSX 后的换行处停止，该换行落在生成的 `}` 与宿主闭括号之间，
-		// 形成 `f(func() any {...}\n)`——Go 要求参数列表换行前有 trailing comma，否则报
-		// "missing ',' before newline in argument list"。这段空白只是 JSX 的视觉缩进：
-		// 当且仅当换行后紧跟宿主调用闭合符号（`)` / `]` / `,`）时吞掉；后接标识符或
+		// 跨行缩进的排版换行：lambdaBodyEnd 在 body 末尾的换行处停止，该换行落在
+		// 生成的 `}` 与宿主闭括号之间，形成 `f(func() any {...}\n)`——Go 要求参数
+		// 列表换行前有 trailing comma，否则报 "missing ',' before newline in
+		// argument list"。多行支持后该形态也覆盖普通表达式 body（如
+		// `xs.map(x =>\n x * 2\n)`），不再限于 JSX。
+		// 仅当换行后紧跟宿主调用闭合符号（`)` / `]` / `,`）时吞掉；后接标识符或
 		// `}`（函数体/语句块结束）说明是真正的语句结束换行，保留——否则会把 return
 		// 语句与函数闭合括到同一行、破坏 golden 形态。
-		// 第十三轮 P3-D：lambdaBodyEnd 遇到 Comment 即截断，bodyTo 可能停在
-		// `</div> // 尾注` 的空格/注释处，而非紧邻 JSX。往前跳过排版空白/注释
-		// 确认 body 末尾确实是 JSX，再决定是否吞掉换行——否则带尾注的跨行形态
-		// 会把注释留在 `}` 与 `)` 之间，生成 `}// 尾注\n)` 报 missing ','。
+		// 往前跳过排版空白/注释确认 body 确实有内容，避免带尾注的跨行形态把注释
+		// 留在 `}` 与 `)` 之间生成 `}// 尾注\n)` 报 missing ','。
 		lastBody := l.bodyTo - 1
 		for lastBody >= l.bodyFrom &&
 			(in[lastBody].Kind == Space || in[lastBody].Kind == Newline || in[lastBody].Kind == Comment) {
 			lastBody--
 		}
-		if !l.blockBody && l.bodyTo > l.bodyFrom && lastBody >= l.bodyFrom && in[lastBody].Kind == JSX {
+		if !l.blockBody && l.bodyTo > l.bodyFrom && lastBody >= l.bodyFrom {
 			j := l.bodyTo
 			hasNL := false
-			// 第十三轮 P3-D：JSX 后排版区可能夹行注释（`</div> // 尾注` 再换行接
-			// `)`）。Comment 一并吞掉，否则它会把随后的 `)` 注释掉、丢失闭合括号。
+			// 排版区可能夹行注释（`</div> // 尾注` 再换行接 `)`）。Comment 一并
+			// 吞掉，否则它会把随后的 `)` 注释掉、丢失闭合括号。
 			for j < len(in) && (in[j].Kind == Space || in[j].Kind == Newline || in[j].Kind == Comment) {
 				if in[j].Kind == Newline {
 					hasNL = true
