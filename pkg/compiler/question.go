@@ -49,10 +49,10 @@ func qErr(t Token, msg string) error {
 type questionCalleeShape int
 
 const (
-	qUnknown      questionCalleeShape = iota // 签名查不到（外部函数/方法/闭包）：宽松放行
-	qTuple                                   // 二元元组 (T, error)
-	qSingleError                             // 单 error 返回
-	qVoid                                    // 无返回值
+	qUnknown     questionCalleeShape = iota // 签名查不到（外部函数/方法/闭包）：宽松放行
+	qTuple                                  // 二元元组 (T, error)
+	qSingleError                            // 单 error 返回
+	qVoid                                   // 无返回值
 )
 
 // questionCallee 从调用区间 [from,to) 提取被调函数名（最后一段标识符，跳过参数）。
@@ -172,6 +172,20 @@ func detectQuestionSites(toks []Token) ([]questionSite, error) {
 				break
 			}
 			stmtTo++
+		}
+
+		// 形态校验：`?` 必须是语句里最后一个有效 token，且一条语句只能有一个 `?`。
+		// desugar 是语句级的（整段 [stmtFrom,stmtTo) 替换为"取错+if return"），
+		// 若 `?` 后还有有效 token（use(a()?)、a()? + b()?），错切会生成非法 Go。
+		// 这类表达式形态不做半吊子 desugar，直接报清晰诊断引导拆成临时变量。
+		if tail := nextSig(toks, q+1); tail >= 0 && tail < stmtTo {
+			return nil, qErr(toks[q], "? 必须是语句的最后一个有效 token；表达式中的 ?（如 use(f()?) 或 f()? + g()?）请先拆成临时变量，如 v := f()?")
+		}
+		// 语句内（? 之前）若已存在另一个 `?`，同样拒绝。
+		for j := stmtFrom; j < q; j++ {
+			if toks[j].Kind == Operator && toks[j].Text == "?" {
+				return nil, qErr(toks[q], "一条语句只能有一个 ?；请先拆成多个临时变量")
+			}
 		}
 
 		out = append(out, questionSite{

@@ -251,3 +251,43 @@ func handle() error {
 		t.Fatal("单 error 函数用 x := f()? 应报错，但成功了")
 	}
 }
+
+// 一条语句出现多个 ?：语句级 desugar 会把两条语句的替换区间错切，生成残留
+// `!= nil` 的非法 Go（Compile 成功但 InvalidGo=true，属静默错误）。应报清晰诊断。
+func TestQuestionRejectMultipleInOneStmt(t *testing.T) {
+	src := `package main
+func a() (int, error) { return 1, nil }
+func b() (int, error) { return 2, nil }
+func handle() (int, error) {
+    x := a()? + b()?
+    return x, nil
+}
+`
+	_, err := CompileSource(src)
+	if err == nil {
+		t.Fatal("一条语句多个 ? 应报错，但成功了（会生成非法 Go）")
+	}
+	if !strings.Contains(err.Error(), "?") {
+		t.Fatalf("错误应提示 ?，实际: %v", err)
+	}
+}
+
+// ? 嵌在另一调用的实参中（use(a()?)）：desugar 会吃掉 use( 的闭括号，生成
+// 括号不闭合的非法 Go。应报清晰诊断引导先拆临时变量。
+func TestQuestionRejectNestedInCallArg(t *testing.T) {
+	src := `package main
+func a() (int, error) { return 1, nil }
+func use(x int) int { return x }
+func handle() (int, error) {
+    y := use(a()?)
+    return y, nil
+}
+`
+	_, err := CompileSource(src)
+	if err == nil {
+		t.Fatal("嵌套在调用实参中的 ? 应报错，但成功了（会生成非法 Go）")
+	}
+	if !strings.Contains(err.Error(), "?") {
+		t.Fatalf("错误应提示 ?，实际: %v", err)
+	}
+}
