@@ -159,21 +159,21 @@ func Terminal(props TerminalProps) *gxscene.Instance {
 		}
 		return ""
 	}
-	return <div flex-direction="column" gap="0"
-		border-radius={RadiusCard} overflow="hidden"
-		border-width={HairlineWidth} border="#3a3f4b"
-		box-shadow="0 1 4 rgba(0,0,0,0.25)">
-		<div flex-direction="row" gap="8" padding="6 10"
-			bg="#2a2e37" align-items="center">
-			<div size="8" bg="#ff5f57" border-radius="4"/>
-			<div size="8" bg="#febc2e" border-radius="4"/>
-			<div size="8" bg="#28c840" border-radius="4"/>
-			<span font-size={FontFootnote} weight="bold" color="#8b919e">{t}</span>
-			<span font-size={FontFootnote} color="#5d6470">{linesText()}</span>
+	return <div flexDirection="column" gap="0"
+		borderRadius={RadiusCard} overflow="hidden"
+		borderWidth={HairlineWidth} border="#3a3f4b"
+		boxShadow="0 1 4 rgba(0,0,0,0.25)">
+		<div flexDirection="row" gap="8" padding="6 10"
+			bg="#2a2e37" alignItems="center">
+			<div size="8" bg="#ff5f57" borderRadius="4"/>
+			<div size="8" bg="#febc2e" borderRadius="4"/>
+			<div size="8" bg="#28c840" borderRadius="4"/>
+			<span fontSize={FontFootnote} weight="bold" color="#8b919e">{t}</span>
+			<span fontSize={FontFootnote} color="#5d6470">{linesText()}</span>
 		</div>
 		<div bg="#1d2129" padding="8 10" height={h} overflow="auto"
-			white-space="pre" font-family={terminalFontFamily}
-			font-size={FontFootnote} color="#a8d8b9">{bodyText()}</div>
+			whiteSpace="pre" fontFamily={terminalFontFamily}
+			fontSize={FontFootnote} color="#a8d8b9">{bodyText()}</div>
 	</div>
 }
 

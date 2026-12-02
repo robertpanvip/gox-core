@@ -29,7 +29,7 @@ func Text(props TextProps) *gxscene.Instance {
 		}
 		return ThemeText
 	}
-	return <span font-size={props.Size} weight={props.Weight} color={textColor()} text-align?={props.Align}>{props.Value}</span>
+	return <span fontSize={props.Size} weight={props.Weight} color={textColor()} textAlign?={props.Align}>{props.Value}</span>
 }
 
 // resolveColor 把 tone 名解析为颜色；已是 #rrggbb/#rrggbbaa 的原样返回。
@@ -83,7 +83,7 @@ func Heading(props HeadingProps) *gxscene.Instance {
 		}
 		return ThemeText
 	}
-	return <span font-size={sz} weight="bold" color={textColor()}>{props.Value}</span>
+	return <span fontSize={sz} weight="bold" color={textColor()}>{props.Value}</span>
 }
 
 // Avatar 预制头像（首字母圆形色块）。props:
@@ -115,9 +115,9 @@ func Avatar(props gxscene.Props) *gxscene.Instance {
 		}
 		return n[:1]
 	}
-	return <div gx-role="avatar" width={d} height={d} border-radius={fmtNum(size / 2)}
-		align-items="center" justify-content="center" bg={bg()}>
-		<span font-size={fmtNum(size * 0.4)} weight="bold" color={ThemeOnAccent}>{label()}</span>
+	return <div gx-role="avatar" width={d} height={d} borderRadius={fmtNum(size / 2)}
+		alignItems="center" justifyContent="center" bg={bg()}>
+		<span fontSize={fmtNum(size * 0.4)} weight="bold" color={ThemeOnAccent}>{label()}</span>
 	</div>
 }
 
@@ -195,9 +195,9 @@ func Tag(props TagProps) *gxscene.Instance {
 		}
 		return ThemeOnAccent
 	}
-	return <span gx-role="tag" border-radius="6" padding="4"
-		font-size="12" weight="bold" bg={bg()} color={color()}
-		border={toneColor(props.Tone)} border-width={HairlineWidth}>{props.Label}</span>
+	return <span gx-role="tag" borderRadius="6" padding="4"
+		fontSize="12" weight="bold" bg={bg()} color={color()}
+		border={toneColor(props.Tone)} borderWidth={HairlineWidth}>{props.Label}</span>
 }
 
 // Spinner 预制加载指示器。props: size(直径,默认 24), tone。
@@ -215,7 +215,7 @@ func Spinner(props gxscene.Props) *gxscene.Instance {
 	// OpComp 插槽，语义对齐原 opComp（SpinnerIcon）。
 	SpinnerIcon := func(gxscene.Props) *gxscene.Instance { return iconNode("reload", size*0.85, toneName) }
 	return <span gx-role="spinner" width={fmtNum(size)} height={fmtNum(size)}
-		align-items="center" justify-content="center">
+		alignItems="center" justifyContent="center">
 		<SpinnerIcon/>
 	</span>
 }

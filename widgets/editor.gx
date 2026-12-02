@@ -1349,38 +1349,38 @@ func (s *EditorState) lineView(idx int) *gxscene.Instance {
         bg={s.lineRowBg(idx)}
         height={s.rowHeight(idx)}
         overflow="hidden"
-        flex-shrink="0"
-        flex-direction="row"
-        align-items="center"
+        flexShrink="0"
+        flexDirection="row"
+        alignItems="center"
     >
         <div
             bg={s.lineGutterColor(idx)}
             color={s.color("gutter")}
             width="42"
-            font-size="13"
+            fontSize="13"
             height="22"
-            line-height="22px"
-            margin-right="8"
-            flex-shrink="0"
-            text-align="right"
+            lineHeight="22px"
+            marginRight="8"
+            flexShrink="0"
+            textAlign="right"
         >
             {s.lineNumber(idx)}
         </div>
         <span
             class="gx-code-line"
             data-code={s.lineText(idx)}
-            gradient-text="1"
-            font-family={editorCodeFont}
-            white-space="pre"
-            font-size="14"
+            gradientText="1"
+            fontFamily={editorCodeFont}
+            whiteSpace="pre"
+            fontSize="14"
             height="22"
-            line-height="22px"
-            flex-shrink="0"
+            lineHeight="22px"
+            flexShrink="0"
             position="relative"
-            z-index="2"
+            zIndex="2"
             bg={s.lineCodeGradient(idx)}
-            rich-text={s.lineRichText(idx)}
-            selection-range={s.lineSelRange(idx)}
+            richText={s.lineRichText(idx)}
+            selectionRange={s.lineSelRange(idx)}
             style={{ selection: { bg: s.color("selectSolid"), color: s.color("selectFg") } }}
         >
             {s.lineText(idx)}
@@ -1397,7 +1397,7 @@ func (s *EditorState) selectionView(idx int) *gxscene.Instance {
         width={s.selRectWidth(idx)}
         height="22"
         bg={s.selRectBg(idx)}
-        z-index="1"
+        zIndex="1"
     />
 }
 
@@ -1427,9 +1427,9 @@ func Editor(st *EditorState) *gxscene.Instance {
         class="gx-editor"
         cursor="text"
         bg={st.color("bg")}
-        border-radius="8"
+        borderRadius="8"
         padding="6"
-        flex-direction="column"
+        flexDirection="column"
         gap="0"
         height={strconv.Itoa(st.viewH + 12)}
         position="relative"
@@ -1438,25 +1438,25 @@ func Editor(st *EditorState) *gxscene.Instance {
         {list}
         <div
             class="gx-preedit"
-            pointer-events="none"
+            pointerEvents="none"
             opacity={st.preeditOpacity()}
-            text-decoration-line="underline"
+            textDecorationLine="underline"
             color={st.color("caret")}
-            font-family={editorCodeFont}
-            white-space="pre"
-            font-size="14"
+            fontFamily={editorCodeFont}
+            whiteSpace="pre"
+            fontSize="14"
             height="22"
-            line-height="22px"
+            lineHeight="22px"
             position="absolute"
             left={st.preeditLeft()}
             top={st.caretTopVisible()}
-            z-index="5"
+            zIndex="5"
         >
             {st.preedit}
         </div>
         <div
             class="gx-caret"
-            pointer-events="none"
+            pointerEvents="none"
             opacity={st.caretOpacity()}
             animation={st.caretAnimation()}
             position="absolute"
@@ -1465,7 +1465,7 @@ func Editor(st *EditorState) *gxscene.Instance {
             width="2"
             height="22"
             bg={st.color("caret")}
-            z-index="6"
+            zIndex="6"
         />
     </div>
 }

@@ -276,7 +276,7 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 	// 外层：固定视口高度 + overflow:scroll；scroll-top 用 effectiveScroll（含锚定补偿）。
 	// spacer：高度 = 可见首项之前的累计高度（自动测量下随实测收敛）。
 	return <div height={fmt.sprintf("%g", viewportHeight)} overflow="scroll"
-		width?={vpWidth} bg?={vpBg} scroll-top={scrollTop()}>
+		width?={vpWidth} bg?={vpBg} scrollTop={scrollTop()}>
 		<div height={spacerHeight()}/>
 		<For each={visibleIndices()} key={(i int) => i}>{(i int) => render(i())}</For>
 	</div>

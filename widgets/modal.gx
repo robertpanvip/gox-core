@@ -151,23 +151,23 @@ func Modal(props gxscene.Props) *gxscene.Instance {
 		return "0"
 	}
 
-	return <div gx-modal-id={uid} flex-direction="column">
+	return <div gx-modal-id={uid} flexDirection="column">
 		if isOpen() {
 			<div gx-role="scrim" bg={scrim} onClick={onScrimClick}/>
 			<div gx-role="modal" width={w} bg={ThemeMaterial}
-				border-radius={RadiusModal} border={ThemeHairline}
-				border-width={HairlineWidth} box-shadow={ShadowModal}
-				padding={Space6} flex-direction="column" gap={Space4}>
-				<div flex-direction="row" align-items="center" justify-content="space-between">
-					<span font-size={FontTitle2} weight="bold"
+				borderRadius={RadiusModal} border={ThemeHairline}
+				borderWidth={HairlineWidth} boxShadow={ShadowModal}
+				padding={Space6} flexDirection="column" gap={Space4}>
+				<div flexDirection="row" alignItems="center" justifyContent="space-between">
+					<span fontSize={FontTitle2} weight="bold"
 						color={ThemeText}>{titleText()}</span>
 					<button gx-role="modal-close" width="26" height={ControlHeightSmall}
-						border-radius={RadiusPill} bg={ThemeFill} color={ThemeMuted}
-						font-size={FontBody} align-items="center" justify-content="center"
+						borderRadius={RadiusPill} bg={ThemeFill} color={ThemeMuted}
+						fontSize={FontBody} alignItems="center" justifyContent="center"
 						onClick={onCloseClick} opacity={closeOpacity()}>×</button>
 				</div>
-				<div flex-direction="column">{contentGet()}</div>
-				<div flex-direction="row" justify-content="flex-end"
+				<div flexDirection="column">{contentGet()}</div>
+				<div flexDirection="row" justifyContent="flex-end"
 					gap={Space2}>{actionsGet()}</div>
 			</div>
 		}
@@ -196,7 +196,7 @@ func Portal(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// portal 子树铺满画布作为定位上下文：子树用 absolute + inset 相对它定位。
-	return <div gx-portal-id={uid} flex-direction="column">
+	return <div gx-portal-id={uid} flexDirection="column">
 		if isOpen() {
 			<div gx-role="portal" position="absolute" top="0" left="0"
 				right="0" bottom="0">{children()}</div>

@@ -104,8 +104,8 @@ func Table(props gxscene.Props) *gxscene.Instance {
 			}
 		}
 		return <div gx-role="table-row" gx-row-index={strconv.itoa(index)}
-			flex-direction="row" align-items="center" height={fmt.sprintf("%g", rowHeight)}
-			border-bottom={ThemeBorder2} border-width={HairlineWidth}
+			flexDirection="row" alignItems="center" height={fmt.sprintf("%g", rowHeight)}
+			borderBottom={ThemeBorder2} borderWidth={HairlineWidth}
 			bg?={stripeBg()} onClick={onRowClick}>
 			<For each={items} key={(ci int) => ci}>{(ci int) => tableCell(cellText(row, ci()), cols[ci()], ci())}</For>
 		</div>
@@ -129,13 +129,13 @@ func Table(props gxscene.Props) *gxscene.Instance {
 	// macOS NSTableView：整表是一张带圆角与细描边的平面，overflow=hidden
 	// 让表头底与斑马纹都被圆角裁切，避免在四角溢出方角。不套阴影，
 	// 外层 group 已提供卡片层次。
-	return <div gx-role="table" flex-direction="column"
-		bg={ThemePanel} border-radius={RadiusCard}
-		border={ThemeBorder2} border-width={HairlineWidth}
+	return <div gx-role="table" flexDirection="column"
+		bg={ThemePanel} borderRadius={RadiusCard}
+		border={ThemeBorder2} borderWidth={HairlineWidth}
 		overflow="hidden" width?={width()}>
-		<div gx-role="table-head" flex-direction="row" align-items="center"
+		<div gx-role="table-head" flexDirection="row" alignItems="center"
 			height={fmt.sprintf("%g", rowHeight)} bg={ThemeFill}
-			border-bottom={ThemeBorder2} border-width={HairlineWidth}>
+			borderBottom={ThemeBorder2} borderWidth={HairlineWidth}>
 			<For each={headItems} key={(ci int) => ci}>{(ci int) => tableHeadCell(cols[ci()], onSort())}</For>
 		</div>
 		<TableBody/>
@@ -259,5 +259,5 @@ func tableCell(text string, col TableColumn, colIndex int) *gxscene.Instance {
 		textColor, weight = ThemeText, "bold"
 	}
 	return <div gx-role="table-cell" width={w} padding="8"
-		font-size={FontBody} weight={weight} color={textColor} text-align={align}>{text}</div>
+		fontSize={FontBody} weight={weight} color={textColor} textAlign={align}>{text}</div>
 }

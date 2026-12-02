@@ -1127,3 +1127,54 @@ func main() { _ = <div>{/* 这是注释 */}<span>x</span></div> }
 		t.Errorf("不应生成块注释 getter, got:\n%s", res.GoSource)
 	}
 }
+
+// 散装样式属性名在源码写 camelCase，编译期转回后端 kebab key。
+func TestJSXSceneCamelCaseStyleAttr(t *testing.T) {
+	out, err := CompileStage(`package main
+func main() {
+	s := "12"
+	_ = <div fontSize={s} textAlign="right" borderRadius?={s} gx-role="x" data-id="y">hi</div>
+}
+`, "jsxscene")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// camelCase 转 kebab（动态 / 静态 / 可选三种属性形态都覆盖）。
+	for _, want := range []string{
+		`Key:"font-size"`, `Key:"text-align"`, `Key:"border-radius"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("产物应包含 %q, got:\n%s", want, out)
+		}
+	}
+	// 已是 kebab / 全小写的 key 幂等，原样保留。
+	for _, want := range []string{`Key:"gx-role"`, `Key:"data-id"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("产物应保留 %q, got:\n%s", want, out)
+		}
+	}
+	// 不应出现未转换的 camelCase key。
+	for _, bad := range []string{`Key:"fontSize"`, `Key:"textAlign"`, `Key:"borderRadius"`} {
+		if strings.Contains(out, bad) {
+			t.Errorf("产物不应包含未转换的 %q, got:\n%s", bad, out)
+		}
+	}
+}
+
+// 事件属性名不参与 camel→kebab 转换（onClick 保持原样）。
+func TestJSXSceneEventAttrNotConverted(t *testing.T) {
+	out, err := CompileStage(`package main
+func main() {
+	_ = <button onClick={func(){}}>go</button>
+}
+`, "jsxscene")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `Key:"onClick"`) {
+		t.Errorf("事件名应原样保留 onClick, got:\n%s", out)
+	}
+	if strings.Contains(out, `Key:"on-click"`) {
+		t.Errorf("事件名不应转 kebab, got:\n%s", out)
+	}
+}

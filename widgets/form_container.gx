@@ -110,20 +110,20 @@ func Form(props gxscene.Props) *gxscene.Instance {
 	// 条件 title/submit 用 JSX if（生成 OpBranch，模板结构固定），对齐原动态 append 语义。
 	// 错误摘要节点始终存在、dynChild 返回标量文本，effect 可刷新。
 	return <div gx-role="form" gx-widget="form" gx-form-id={uid}
-		flex-direction="column" gap={g} bg={ThemePanel}
-		border-radius={RadiusCard} padding="16" width?={width()}>
+		flexDirection="column" gap={g} bg={ThemePanel}
+		borderRadius={RadiusCard} padding="16" width?={width()}>
 		if title() != "" {
-			<div gx-role="form-title" font-size={FontTitle3} weight="bold"
+			<div gx-role="form-title" fontSize={FontTitle3} weight="bold"
 				color={ThemeText}>{title()}</div>
 		}
 		<div><FormFields/></div>
-		<div gx-role="form-errors" flex-direction="column" gap="4">{errorsText()}</div>
+		<div gx-role="form-errors" flexDirection="column" gap="4">{errorsText()}</div>
 		if sl != "" {
-			<div gx-role="form-submit-wrap" flex-direction="row" justify-content="center">
+			<div gx-role="form-submit-wrap" flexDirection="row" justifyContent="center">
 				<button gx-role="form-submit" variant="primary" bg={ThemeAccent}
-					color={ThemeOnAccent} border-radius={RadiusControl}
-					height={ControlHeight} font-size={FontBody} padding="10" width="100"
-					flex-direction="row" align-items="center" justify-content="center"
+					color={ThemeOnAccent} borderRadius={RadiusControl}
+					height={ControlHeight} fontSize={FontBody} padding="10" width="100"
+					flexDirection="row" alignItems="center" justifyContent="center"
 					onClick={onSubmitClick}>{sl}</button>
 			</div>
 		}
@@ -185,11 +185,11 @@ func FormItem(props gxscene.Props) *gxscene.Instance {
 		}
 		return nil
 	}
-	return <div gx-role="form-item" flex-direction="column" gap="4"
+	return <div gx-role="form-item" flexDirection="column" gap="4"
 		width?={width()} gx-field?={name()}>
 		if label() != "" {
-			<div gx-role="form-label" flex-direction="row" gap="4"
-				font-size={FontBody} color={ThemeText}>
+			<div gx-role="form-label" flexDirection="row" gap="4"
+				fontSize={FontBody} color={ThemeText}>
 				{label()}
 				if required() {
 					<span color={toneColor("danger")}>*</span>
@@ -198,11 +198,11 @@ func FormItem(props gxscene.Props) *gxscene.Instance {
 		}
 		<div><FormItemControl/></div>
 		if hint() != "" {
-			<div gx-role="form-hint" font-size={FontCallout}
+			<div gx-role="form-hint" fontSize={FontCallout}
 				color={ThemeMuted}>{hint()}</div>
 		}
 		<div gx-role="form-field-error" color={toneColor("danger")}
-			font-size="12">{errorGet()}</div>
+			fontSize="12">{errorGet()}</div>
 	</div>
 }
 

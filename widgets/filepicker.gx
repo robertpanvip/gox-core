@@ -127,8 +127,8 @@ func FilePicker(props gxscene.Props) *gxscene.Instance {
 		}
 	}
 	return <button gx-role="filepicker" variant="secondary" bg={ThemePanel}
-		border={ThemeBorder} border-width={HairlineWidth}
-		border-radius={RadiusControl} padding="10" color={accent}
+		border={ThemeBorder} borderWidth={HairlineWidth}
+		borderRadius={RadiusControl} padding="10" color={accent}
 		width?={width()} opacity?={dimOpacity()} onClick={onClick}>{l}</button>
 }
 

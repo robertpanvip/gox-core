@@ -137,16 +137,16 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 	// 浮层开关用 JSX if（生成 OpBranch），语义对齐原 newBranch。
 	// 遮罩点击关闭（noScrim 模式跳过——顶部菜单条场景用全局点击收起，
 	// 不挡住相邻顶级菜单的点击切换，桌面语义）。
-	return <div gx-role="anchor" gx-anchor-id={uid} flex-direction="column">
+	return <div gx-role="anchor" gx-anchor-id={uid} flexDirection="column">
 		<div onClick={onTriggerClick}><PopoverTrigger/></div>
 		if isOpen() {
 			if !noScrim() {
 				<div gx-role="scrim" onClick={onScrimClick}/>
 			}
 			<div gx-role="popover" gx-anchor={uid} gx-placement={floatPlacement()}
-				gx-offset={floatOffset()} bg={ThemeMaterial} border-radius={RadiusCard}
-				border={ThemeHairline} border-width={HairlineWidth}
-				box-shadow={ShadowFloat} flex-direction="column" padding="6" width?={width()}>
+				gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusCard}
+				border={ThemeHairline} borderWidth={HairlineWidth}
+				boxShadow={ShadowFloat} flexDirection="column" padding="6" width?={width()}>
 				<div><PopoverContent/></div>
 			</div>
 		}

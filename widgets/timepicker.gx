@@ -211,10 +211,10 @@ func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string,
 	}
 	return <div gx-role="time-segment" gx-time-segment={fmt.sprintf("%d", seg)}
 		width={width} height={ControlHeight}
-		border-width={HairlineWidth} border-radius={RadiusControl}
-		align-items="center" justify-content="center"
+		borderWidth={HairlineWidth} borderRadius={RadiusControl}
+		alignItems="center" justifyContent="center"
 		bg={ThemeInputBg} border={borderColor()} onClick={onClick}>
-		<span font-size={FontBody} color={textColor()}>{text()}</span>
+		<span fontSize={FontBody} color={textColor()}>{text()}</span>
 	</div>
 }
 
@@ -237,9 +237,9 @@ func timePickerMenu(openSeg Signal.Signal[int], onChange func() gxscene.Handler,
 func timeOptionsMenu(seg timeSegment, emit func(gxscene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *gxscene.Instance {
 	values := segmentValues(seg, hour12)
 	return <div gx-role="timepicker-menu" gx-placement="bottom-start"
-		bg={ThemeMaterial} border-radius={RadiusCard}
-		border={ThemeHairline} border-width={HairlineWidth}
-		box-shadow={ShadowFloat} padding="4" flex-wrap="wrap"
+		bg={ThemeMaterial} borderRadius={RadiusCard}
+		border={ThemeHairline} borderWidth={HairlineWidth}
+		boxShadow={ShadowFloat} padding="4" flexWrap="wrap"
 		width={menuWidth(width)}>
 		<For each={values} key={(n int) => n}>{(n int) => timeOptionItem(seg, n(), emit, tone)}</For>
 	</div>
@@ -256,8 +256,8 @@ func menuWidth(segW string) string {
 func timeOptionItem(seg timeSegment, n int, emit func(gxscene.EventContext, timeSegment, int), tone string) *gxscene.Instance {
 	onClick := func(ctx gxscene.EventContext) { emit(ctx, seg, n) }
 	return <div gx-role="time-option" width="40" padding="6"
-		align-items="center" justify-content="center"
-		border-radius={RadiusSmall} color={ThemeText} font-size={FontBody}
+		alignItems="center" justifyContent="center"
+		borderRadius={RadiusSmall} color={ThemeText} fontSize={FontBody}
 		onClick={onClick}>{fmt.sprintf("%02d", n)}</div>
 }
 

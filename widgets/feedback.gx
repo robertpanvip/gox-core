@@ -27,13 +27,13 @@ func Alert(props AlertProps) *gxscene.Instance {
 	iconName := alertIconName(toneName)
 	// OpComp 插槽，语义对齐原 opComp（AlertIcon）。
 	AlertIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(iconName, 16, toneName) }
-	return <div gx-role="alert" bg={ThemePanel} border-radius={RadiusCard}
-		padding="12" flex-direction="column" gap="6" width?={props.Width}>
-		<div flex-direction="row" align-items="center" gap="8">
+	return <div gx-role="alert" bg={ThemePanel} borderRadius={RadiusCard}
+		padding="12" flexDirection="column" gap="6" width?={props.Width}>
+		<div flexDirection="row" alignItems="center" gap="8">
 			<AlertIcon/>
-			<span font-size={FontHeadline} weight="bold" color={accent}>{props.Title}</span>
+			<span fontSize={FontHeadline} weight="bold" color={accent}>{props.Title}</span>
 		</div>
-		<span font-size={FontBody} color={ThemeMuted}>{props.Message}</span>
+		<span fontSize={FontBody} color={ThemeMuted}>{props.Message}</span>
 	</div>
 }
 
@@ -73,11 +73,11 @@ func EmptyState(props EmptyStateProps) *gxscene.Instance {
 	}
 	// OpComp 插槽，语义对齐原 opComp（EmptyIcon）。
 	EmptyIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(iconName(), 40, "muted") }
-	return <div gx-role="empty" flex-direction="column" align-items="center"
-		justify-content="center" gap="8" padding="28" width?={props.Width}>
+	return <div gx-role="empty" flexDirection="column" alignItems="center"
+		justifyContent="center" gap="8" padding="28" width?={props.Width}>
 		<EmptyIcon/>
-		<span font-size={FontTitle2} weight="bold" color={ThemeText}>{props.Title}</span>
-		<span font-size={FontBody} color={ThemeMuted}>{props.Description}</span>
+		<span fontSize={FontTitle2} weight="bold" color={ThemeText}>{props.Title}</span>
+		<span fontSize={FontBody} color={ThemeMuted}>{props.Description}</span>
 	</div>
 }
 
@@ -101,5 +101,5 @@ func Skeleton(props SkeletonProps) *gxscene.Instance {
 		}
 		return fallback()
 	}
-	return <div gx-role="skeleton" bg={bg()} width?={props.Width} height={props.Height} border-radius={props.Radius}/>
+	return <div gx-role="skeleton" bg={bg()} width?={props.Width} height={props.Height} borderRadius={props.Radius}/>
 }

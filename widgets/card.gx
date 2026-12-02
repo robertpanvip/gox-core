@@ -27,15 +27,15 @@ pub func Card(props CardProps) *gxscene.Instance {
      gx-role="card"
      bg={ThemePanel}
      border={ThemeBorder}
-     border-width="1"
-     border-radius={RadiusCard}
-     box-shadow={ShadowCard}
+     borderWidth="1"
+     borderRadius={RadiusCard}
+     boxShadow={ShadowCard}
      padding={props.Padding}
-     flex-direction="column"
+     flexDirection="column"
      gap="8"
      width={props.Width}
  >
-     <span color={toneColor(props.Tone)} font-size="12" weight="bold">{props.Title}</span>
+     <span color={toneColor(props.Tone)} fontSize="12" weight="bold">{props.Title}</span>
      <span>{props.Children}</span>
  </div>
 }

@@ -607,23 +607,30 @@ func walkScene(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotCounter *
 			*getters = append(*getters, sceneGetter{expr: a.value, pos: a.pos})
 			continue
 		}
-		switch a.kind {
-		case attrBool:
-			*ops = append(*ops, sceneOp{code: "OpAttr", key: a.name, argQuote: strconv.Quote("true"), slot: -1})
-		case attrString:
-			*ops = append(*ops, sceneOp{code: "OpAttr", key: a.name, argQuote: normalizeStringLit(a.value), slot: -1})
-		case attrExpr:
-			s := *slotCounter
-			*slotCounter++
-			// 可选属性（name?={expr}）：值为空串/nil 时不写入，对齐底层
-			// `if w != "" { attr("width", w) }` 的结构语义，避免写空属性。
-			code := "OpDynAttr"
-			if a.optional {
-				code = "OpOptAttr"
-			}
-			*ops = append(*ops, sceneOp{code: code, key: a.name, slot: s})
-			*getters = append(*getters, sceneGetter{expr: a.value, pos: a.pos})
+	// 散装样式属性名在源码里统一写 camelCase（fontSize / textAlign /
+	// borderRadius），编译期转回后端约定的 kebab key（font-size / text-align /
+	// border-radius）。styleKeyCamelToKebab 对已是 kebab 的 key（gx-role /
+	// data-*）与全小写的 key（bg / width / color）幂等，故对所有散装属性
+	// 统一转换是安全的。事件 on*、ref、style 对象字面量已在上方分支各自
+	// continue，不走此处，不受影响。
+	attrKey := styleKeyCamelToKebab(a.name)
+	switch a.kind {
+	case attrBool:
+		*ops = append(*ops, sceneOp{code: "OpAttr", key: attrKey, argQuote: strconv.Quote("true"), slot: -1})
+	case attrString:
+		*ops = append(*ops, sceneOp{code: "OpAttr", key: attrKey, argQuote: normalizeStringLit(a.value), slot: -1})
+	case attrExpr:
+		s := *slotCounter
+		*slotCounter++
+		// 可选属性（name?={expr}）：值为空串/nil 时不写入，对齐底层
+		// `if w != "" { attr("width", w) }` 的结构语义，避免写空属性。
+		code := "OpDynAttr"
+		if a.optional {
+			code = "OpOptAttr"
 		}
+		*ops = append(*ops, sceneOp{code: code, key: attrKey, slot: s})
+		*getters = append(*getters, sceneGetter{expr: a.value, pos: a.pos})
+	}
 	}
 
 	walkSceneChildren(n, ops, getters, slotCounter, ctx)

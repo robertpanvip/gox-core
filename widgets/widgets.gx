@@ -205,9 +205,9 @@ func Button(props ButtonProps) *gxscene.Instance {
 	// macOS 控件高 28pt：固定 height + 对称 padding，紧凑对齐 HIG。
 	// width 空则不写（对齐原 if append）；icon + label 横向并排：
 	// 显式 row，否则默认 column 会把图标与文字竖排。
-	return <button padding="7" border-radius={RadiusSmall}
-		border-width={HairlineWidth} font-size={FontBody} weight="bold"
-		flex-direction="row" gap="5" align-items="center" justify-content="center"
+	return <button padding="7" borderRadius={RadiusSmall}
+		borderWidth={HairlineWidth} fontSize={FontBody} weight="bold"
+		flexDirection="row" gap="5" alignItems="center" justifyContent="center"
 		height={heightVal()} cursor="pointer" width?={props.Width}
 		bg={bgGetter()} color={colorGetter()} border={borderGetter()} onClick={props.OnClick}>
 		if hasIcon {
@@ -310,15 +310,15 @@ func Input(props InputProps) *gxscene.Instance {
 	// value 写回根 Props，供 GUI 层计算插入/退格后的新文本。
 	// 组字态 span：IME 未上屏的临时串带下划线、强调色，紧跟已提交文本；
 	// 空串时不可见，只读 preeditText，不参与 value/onInput。
-	return <input gx-input-id={focusID} border-radius={RadiusSmall}
-		border-width={HairlineWidth} padding="6" height={ControlHeight}
-		flex-direction="row" align-items="center" width={w}
+	return <input gx-input-id={focusID} borderRadius={RadiusSmall}
+		borderWidth={HairlineWidth} padding="6" height={ControlHeight}
+		flexDirection="row" alignItems="center" width={w}
 		bg={inputBgOf()} border={border()} value={props.Value} onInput={onInputHandler}>
 		if hasIcon {
 			<InputIcon/>
 		}
-		<span font-size={FontBody} color={textColor()}>{text()}</span>
-		<span font-size={FontBody} text-decoration-line="underline"
+		<span fontSize={FontBody} color={textColor()}>{text()}</span>
+		<span fontSize={FontBody} textDecorationLine="underline"
 			color={textColor()}>{preedit()}</span>
 		<span width="2" height="13" bg={cursorBg()}/>
 	</input>
@@ -485,12 +485,12 @@ func Badge(props BadgeProps) *gxscene.Instance {
 	toneOf := tkTone(props.Tone)
 	panelOf := tkPanel()
 
-	return <span border-radius={RadiusPill}
-		padding="5" font-size={FontFootnote} weight="bold"
-		flex-direction="row" align-items="center" gap="5"
+	return <span borderRadius={RadiusPill}
+		padding="5" fontSize={FontFootnote} weight="bold"
+		flexDirection="row" alignItems="center" gap="5"
 		bg={panelOf()} color={toneOf()}>
 		if props.Dot {
-			<span width="7" height="7" border-radius="4" bg={toneOf()}/>
+			<span width="7" height="7" borderRadius="4" bg={toneOf()}/>
 		}
 		{props.Label}
 	</span>
@@ -524,10 +524,10 @@ func Progress(props ProgressProps) *gxscene.Instance {
 		}
 		return strconv.itoa(trackW * v / 100)
 	}
-	return <div flex-direction="column" gap="6" width={w}>
-		<span font-size={FontCallout} weight="bold" color={mutedOf()}>{props.Label}</span>
-		<div border-radius={RadiusPill} height="6" bg={trackOf()}>
-			<div height="6" border-radius={RadiusPill}
+	return <div flexDirection="column" gap="6" width={w}>
+		<span fontSize={FontCallout} weight="bold" color={mutedOf()}>{props.Label}</span>
+		<div borderRadius={RadiusPill} height="6" bg={trackOf()}>
+			<div height="6" borderRadius={RadiusPill}
 				bg={accentOf()} width={fillWidth()}/>
 		</div>
 	</div>

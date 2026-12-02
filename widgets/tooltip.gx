@@ -83,15 +83,15 @@ func Tooltip(props gxscene.Props) *gxscene.Instance {
 		return "6"
 	}
 
-	return <div gx-role="tooltip-anchor" gx-anchor-id={uid} flex-direction="column">
+	return <div gx-role="tooltip-anchor" gx-anchor-id={uid} flexDirection="column">
 		<div onMouseEnter={onEnter} onMouseLeave={onLeave}>
 			<TooltipTrigger/>
 		</div>
 		if isOpen() {
 			<div gx-role="tooltip" gx-anchor={uid} gx-placement={floatPlacement()}
-				gx-offset={floatOffset()} bg={ThemeMaterial} border-radius={RadiusSmall}
-				border={ThemeHairline} border-width={HairlineWidth}
-				box-shadow={ShadowFloat} padding="6" flex-direction="column" width?={width()}>
+				gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusSmall}
+				border={ThemeHairline} borderWidth={HairlineWidth}
+				boxShadow={ShadowFloat} padding="6" flexDirection="column" width?={width()}>
 				<div><TooltipContent/></div>
 			</div>
 		}

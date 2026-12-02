@@ -97,17 +97,17 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 	// 下拉箭头用预制矢量图标组件（OpComp 插槽，语义对齐原 opComp）。
 	SelectChevron := func(gxscene.Props) *gxscene.Instance { return iconNode("chevron-down", 14, "muted") }
 	return <div gx-role="select-trigger" width={width} bg={ThemeInputBg}
-		border={ThemeBorder} border-width={HairlineWidth}
-		border-radius={RadiusControl} padding="6" height={ControlHeight}
-		flex-direction="row" align-items="center" justify-content="space-between"
+		border={ThemeBorder} borderWidth={HairlineWidth}
+		borderRadius={RadiusControl} padding="6" height={ControlHeight}
+		flexDirection="row" alignItems="center" justifyContent="space-between"
 		gap="8" opacity={opacity} color={textColor()}>
-		<span font-size={FontBody}>{labelOf()}</span>
+		<span fontSize={FontBody}>{labelOf()}</span>
 		<SelectChevron/>
 	</div>
 }
 
 func selectMenu(value func() string, options func() []Option, onChange func() gxscene.Handler, st *PopoverState, width string) *gxscene.Instance {
-	return <div gx-role="select-menu" flex-direction="column" gap="2" width={width} padding="4">
+	return <div gx-role="select-menu" flexDirection="column" gap="2" width={width} padding="4">
 		<For each={options()} key={(o Option) => o.Value}>{(o Option) => selectOptionItem(o(), value, onChange, st)}</For>
 	</div>
 }
@@ -141,10 +141,10 @@ func selectOptionItem(o Option, value func() string, onChange func() gxscene.Han
 		}
 		return nil
 	}
-	return <div gx-role="select-option" flex-direction="row" align-items="center"
-		justify-content="space-between" gap="8" padding="6" border-radius={RadiusSmall}
+	return <div gx-role="select-option" flexDirection="row" alignItems="center"
+		justifyContent="space-between" gap="8" padding="6" borderRadius={RadiusSmall}
 		transition="bg 140ms ease" onClick={onClick} bg={bg()} color={color()}>
-		<span font-size={FontBody}>{optionLabel(o)}</span>
+		<span fontSize={FontBody}>{optionLabel(o)}</span>
 		<SelectCheck/>
 	</div>
 }
