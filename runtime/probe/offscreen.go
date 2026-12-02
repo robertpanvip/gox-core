@@ -12,12 +12,12 @@
 //   - GPU Offscreen：真实 GPU 离屏 RenderTarget + readback，不得用 CPU 结果冒充。
 //
 // 关键约束（来自架构评审，写在这里防止后续实现走偏）：
-//   1. 不为了 Offscreen 再实现一套 Layout；
-//   2. 不创建独立的 Mock Renderer；
-//   3. 不绕过组件生命周期与响应式调度（必须走 gxapp.Render → drawNow → bindReactive）；
-//   4. GPU 测试必须走真实 GPU 绘制路径；
-//   5. 测试期固定时钟、字体、DPI、窗口尺寸；
-//   6. Offscreen 与正常窗口模式共享同一套后端绘制逻辑。
+//  1. 不为了 Offscreen 再实现一套 Layout；
+//  2. 不创建独立的 Mock Renderer；
+//  3. 不绕过组件生命周期与响应式调度（必须走 gxapp.Render → drawNow → bindReactive）；
+//  4. GPU 测试必须走真实 GPU 绘制路径；
+//  5. 测试期固定时钟、字体、DPI、窗口尺寸；
+//  6. Offscreen 与正常窗口模式共享同一套后端绘制逻辑。
 package probe
 
 import (
@@ -74,11 +74,11 @@ func (d DeterminismConfig) FixedClock() time.Time {
 
 // OffscreenConfig 是一次离屏运行的环境声明。
 type OffscreenConfig struct {
-	Mode        RenderMode         `json:"mode"`
-	Determinism DeterminismConfig  `json:"determinism"`
-	Width       int                `json:"width"`
-	Height      int                `json:"height"`
-	App         string             `json:"app,omitempty"`
+	Mode        RenderMode        `json:"mode"`
+	Determinism DeterminismConfig `json:"determinism"`
+	Width       int               `json:"width"`
+	Height      int               `json:"height"`
+	App         string            `json:"app,omitempty"`
 }
 
 // Normalize 补齐默认视口（800×600）并把 CPU 作为缺失模式的默认值。
@@ -103,7 +103,7 @@ func (c OffscreenConfig) Normalize() OffscreenConfig {
 // DrawOpTrace 是最近一帧一条绘制指令的后端无关表示。
 // 它是由后端 DrawLog 翻译而来，不重新计算绘制，只做结构化投影。
 type DrawOpTrace struct {
-	Kind   string  `json:"kind"`              // rect/text/image/grad/clip/...
+	Kind   string  `json:"kind"` // rect/text/image/grad/clip/...
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`
 	W      float64 `json:"w"`
@@ -125,11 +125,15 @@ type HitTrace struct {
 // FrameTrace 是一帧的绘制轨迹摘要。完整 DrawOp 只在首帧/请求帧展开，
 // 避免长会话 Trace 体积爆炸。
 type FrameTrace struct {
-	Index    int            `json:"index"`
-	OpCount  int            `json:"op_count"`
-	HitCount int            `json:"hit_count"`
-	Ops      []DrawOpTrace  `json:"ops,omitempty"`
-	Hits     []HitTrace     `json:"hits,omitempty"`
+	Index    int           `json:"index"`
+	OpCount  int           `json:"op_count"`
+	HitCount int           `json:"hit_count"`
+	Ops      []DrawOpTrace `json:"ops,omitempty"`
+	Hits     []HitTrace    `json:"hits,omitempty"`
+	// OpsPlaceholder=true 表示 Ops 是按真实指令计数投影的占位记录
+	// （后端尚未逐条导出指令内容），不能用于定位具体图元；OpCount 仍是真实计数。
+	// 架构整改阶段 2 要求：占位数据必须显式声明，不得伪装成真实 Trace。
+	OpsPlaceholder bool `json:"ops_placeholder,omitempty"`
 }
 
 // RenderTrace 是一次离屏会话累计的渲染轨迹。AI 据此观察"绘制确实发生、
@@ -141,11 +145,32 @@ type RenderTrace struct {
 }
 
 // ResourceStats 是后端资源状态（诊断渲染是否正常/是否泄漏）。
+//
+// 架构整改阶段 2：FramesDrawn 必须与 PipelineOps 分离。此前 GPU driver 把
+// "GPU 管线 prepare/draw 活动次数"当作 FramesDrawn，一帧多次 draw 会让帧数
+// 虚高，性能报告失真。语义约定：
+//   - FramesPresented：真正提交呈现的帧数（帧提交点 +1）；
+//   - PipelineOps：pipeline prepare/draw 调用次数（可 >> 帧数）；
+//   - FramesDrawn：兼容旧字段，等价于 FramesPresented；新代码优先用前者。
 type ResourceStats struct {
-	FramesDrawn  int `json:"frames_drawn"`
-	FontsCached  int `json:"fonts_cached,omitempty"`
-	TextureCount int `json:"texture_count,omitempty"`
-	CacheHits    int `json:"cache_hits,omitempty"`
+	FramesDrawn     int `json:"frames_drawn"`
+	FramesPresented int `json:"frames_presented,omitempty"`
+	PipelineOps     int `json:"pipeline_ops,omitempty"`
+	FontsCached     int `json:"fonts_cached,omitempty"`
+	TextureCount    int `json:"texture_count,omitempty"`
+	CacheHits       int `json:"cache_hits,omitempty"`
+	// TraceComplete 表示 Trace 是否来自真实逐条绘制指令（false 表示为计数投影的占位数据）。
+	TraceComplete bool `json:"trace_complete,omitempty"`
+}
+
+// Normalize 兼容旧实现：只填了 FramesDrawn 时，把它投影到 FramesPresented。
+func (r *ResourceStats) Normalize() {
+	if r.FramesPresented == 0 && r.FramesDrawn > 0 {
+		r.FramesPresented = r.FramesDrawn
+	}
+	if r.FramesDrawn == 0 && r.FramesPresented > 0 {
+		r.FramesDrawn = r.FramesPresented
+	}
 }
 
 // ---- 真实应用注册表 ----
@@ -160,13 +185,13 @@ type ResourceStats struct {
 //   - "gx"：GX 场景树应用，可离屏；
 //   - "tui"：终端字符 UI（如 gox-term/bubbletea），不产生场景树，不可离屏。
 type AppBlueprint struct {
-	Name     string     `json:"name"`
-	Title    string     `json:"title"`
-	Width    int        `json:"width"`
-	Height   int        `json:"height"`
-	Kind     string     `json:"kind"`
-	Note     string     `json:"note,omitempty"`
-	Build    func() any `json:"-"`
+	Name   string     `json:"name"`
+	Title  string     `json:"title"`
+	Width  int        `json:"width"`
+	Height int        `json:"height"`
+	Kind   string     `json:"kind"`
+	Note   string     `json:"note,omitempty"`
+	Build  func() any `json:"-"`
 	// UnsupportedReason 非空表示已知无法在 Offscreen 运行，须列出原因并保留其他模式。
 	UnsupportedReason string `json:"unsupported_reason,omitempty"`
 }

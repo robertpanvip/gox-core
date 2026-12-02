@@ -772,6 +772,28 @@ func (h *HeadlessWindow) ShouldClose() bool { return false }
 // 编译期断言：内置 Headless 窗口参与 Host 轮询主循环。
 var _ HostedWindow = (*HeadlessWindow)(nil)
 
+// WindowResizer 是窗口的可选能力（架构整改阶段 2）：支持真实尺寸变更的
+// 窗口实现它。Host / Probe 驱动通过类型断言探测；不支持者不应被静默"改配置"
+// 冒充 resize——那样会绕过布局重算与条件分支，窄屏折叠等场景测不出来。
+// 桌面窗口（GLFW/wgpu/GPUI）实现时须重建 surface 并触发一帧重绘。
+type WindowResizer interface {
+	Resize(width, height int) error
+}
+
+// Resize 实现 WindowResizer：更新实际生效的窗口配置，使后续 Draw 使用新视口。
+// Headless 窗口无物理 surface，尺寸变更即配置变更；真实布局重算由 App 下一帧
+// Render/Update 完成（走生产链路，不另造测试树）。
+func (h *HeadlessWindow) Resize(width, height int) error {
+	if width <= 0 || height <= 0 {
+		return fmt.Errorf("gxapp: 非法窗口尺寸 %dx%d", width, height)
+	}
+	h.cfg.Width = width
+	h.cfg.Height = height
+	return nil
+}
+
+var _ WindowResizer = (*HeadlessWindow)(nil)
+
 // Close 实现 Window。
 func (h *HeadlessWindow) Close() error {
 	h.opened = false

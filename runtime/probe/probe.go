@@ -11,6 +11,7 @@
 package probe
 
 import (
+	"strings"
 	"sync/atomic"
 
 	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -37,62 +38,62 @@ type Rect struct {
 type TreeNode struct {
 	ID       string            `json:"id"`
 	Parent   string            `json:"parent,omitempty"`
-	Kind     string            `json:"kind"`             // div/span/text/#root/#frag...
-	Text     string            `json:"text,omitempty"`   // 仅文本节点
-	Name     string            `json:"name,omitempty"`   // gx-name 属性（稳定选择器）
-	Props    map[string]string `json:"props,omitempty"`  // 关键样式/属性快照
-	Rect     *Rect             `json:"rect,omitempty"`   // 布局结果（P0 布局信息）
-	Clip     *Rect             `json:"clip,omitempty"`   // 祖先 overflow 裁剪盒
+	Kind     string            `json:"kind"`            // div/span/text/#root/#frag...
+	Text     string            `json:"text,omitempty"`  // 仅文本节点
+	Name     string            `json:"name,omitempty"`  // gx-name 属性（稳定选择器）
+	Props    map[string]string `json:"props,omitempty"` // 关键样式/属性快照
+	Rect     *Rect             `json:"rect,omitempty"`  // 布局结果（P0 布局信息）
+	Clip     *Rect             `json:"clip,omitempty"`  // 祖先 overflow 裁剪盒
 	Children []*TreeNode       `json:"children,omitempty"`
 }
 
 // Snapshot 是一次 P0 观测的完整产物：截图 + 结构化节点树 + 视口。
 // 这是 AI 观察 UI 的原子单位，也是 Golden Diff 的基线。
 type Snapshot struct {
-	Backend   string      `json:"backend"`             // skia / rust / web
-	Viewport  Rect        `json:"viewport"`            // 视口尺寸
-	PNGPath   string      `json:"png,omitempty"`       // 截图文件路径（若请求）
-	PNGSha256 string      `json:"sha256,omitempty"`    // 截图内容哈希（便于精确 diff）
-	Tree      []*TreeNode `json:"tree,omitempty"`      // 结构化节点树（森林）
-	Frames    int         `json:"frames,omitempty"`    // 已绘制帧数
-	Error     string      `json:"error,omitempty"`     // 局部失败说明
+	Backend   string      `json:"backend"`          // skia / rust / web
+	Viewport  Rect        `json:"viewport"`         // 视口尺寸
+	PNGPath   string      `json:"png,omitempty"`    // 截图文件路径（若请求）
+	PNGSha256 string      `json:"sha256,omitempty"` // 截图内容哈希（便于精确 diff）
+	Tree      []*TreeNode `json:"tree,omitempty"`   // 结构化节点树（森林）
+	Frames    int         `json:"frames,omitempty"` // 已绘制帧数
+	Error     string      `json:"error,omitempty"`  // 局部失败说明
 
 	// Offscreen 观测面（P0）：绘制轨迹与资源状态，让 AI 能验证"真实绘制确实发生"
 	// 及后端资源健康，而不只依赖最终截图。仅实现 AppDriver 的后端填充。
-	Trace     *RenderTrace    `json:"trace,omitempty"`
-	Resources *ResourceStats  `json:"resources,omitempty"`
-	Mode      RenderMode      `json:"mode,omitempty"`
+	Trace     *RenderTrace   `json:"trace,omitempty"`
+	Resources *ResourceStats `json:"resources,omitempty"`
+	Mode      RenderMode     `json:"mode,omitempty"`
 }
 
 // Action 是一条 P1 交互指令（统一三端坐标系：CSS 像素，左上角原点）。
 type Action struct {
-	Kind  string `json:"kind"`            // click | dblclick | input | scroll | wheel | key | focus | hover | resize | wait_idle
-	X     float64 `json:"x,omitempty"`    // click/wheel/hover 的屏幕坐标
-	Y     float64 `json:"y,omitempty"`
-	NodeID string `json:"node_id,omitempty"` // 直接指定节点（input/focus/scroll）；为空则按坐标命中
-	Value string `json:"value,omitempty"` // input 的文本 / key 的键名
-	DeltaX float64 `json:"dx,omitempty"`  // wheel 水平位移
-	DeltaY float64 `json:"dy,omitempty"`  // wheel 垂直位移
-	Top   float64 `json:"top,omitempty"`  // scroll 的 scrollTop
-	Left  float64 `json:"left,omitempty"` // scroll 的 scrollLeft
-	Mods  string `json:"mods,omitempty"`  // key 修饰键（如 "ctrl"）
-	W     int    `json:"w,omitempty"`     // resize 的新宽度
-	H     int    `json:"h,omitempty"`     // resize 的新高度
+	Kind   string  `json:"kind"`        // click | dblclick | input | scroll | wheel | key | focus | hover | resize | wait_idle
+	X      float64 `json:"x,omitempty"` // click/wheel/hover 的屏幕坐标
+	Y      float64 `json:"y,omitempty"`
+	NodeID string  `json:"node_id,omitempty"` // 直接指定节点（input/focus/scroll）；为空则按坐标命中
+	Value  string  `json:"value,omitempty"`   // input 的文本 / key 的键名
+	DeltaX float64 `json:"dx,omitempty"`      // wheel 水平位移
+	DeltaY float64 `json:"dy,omitempty"`      // wheel 垂直位移
+	Top    float64 `json:"top,omitempty"`     // scroll 的 scrollTop
+	Left   float64 `json:"left,omitempty"`    // scroll 的 scrollLeft
+	Mods   string  `json:"mods,omitempty"`    // key 修饰键（如 "ctrl"）
+	W      int     `json:"w,omitempty"`       // resize 的新宽度
+	H      int     `json:"h,omitempty"`       // resize 的新高度
 }
 
 // Assertion 是一条 P1 断言（backend-agnostic，基于 Snapshot 的树/矩形面）。
 type Assertion struct {
-	Kind  string  `json:"kind"`            // text | rect | attrs | exists | count | node
-	Text  string  `json:"text,omitempty"`  // text：文本节点包含
-	Node  string  `json:"node,omitempty"`  // 目标：gx-name / 节点 ID / kind（按 kind 匹配第一个）
-	Attr  string  `json:"attr,omitempty"`  // attrs：属性名
-	Value string  `json:"value,omitempty"` // attrs/rect/text 的期望值
-	X     *float64 `json:"x,omitempty"`    // rect 期望坐标（指针区分未给）
+	Kind  string   `json:"kind"`            // text | rect | attrs | exists | count | node
+	Text  string   `json:"text,omitempty"`  // text：文本节点包含
+	Node  string   `json:"node,omitempty"`  // 目标：gx-name / 节点 ID / kind（按 kind 匹配第一个）
+	Attr  string   `json:"attr,omitempty"`  // attrs：属性名
+	Value string   `json:"value,omitempty"` // attrs/rect/text 的期望值
+	X     *float64 `json:"x,omitempty"`     // rect 期望坐标（指针区分未给）
 	Y     *float64 `json:"y,omitempty"`
 	W     *float64 `json:"w,omitempty"`
 	H     *float64 `json:"h,omitempty"`
-	Count *int    `json:"count,omitempty"` // count：期望节点数
-	Tol   float64 `json:"tol,omitempty"`   // 数值容差，默认 1
+	Count *int     `json:"count,omitempty"` // count：期望节点数
+	Tol   float64  `json:"tol,omitempty"`   // 数值容差，默认 1
 }
 
 // AssertResult 是单条断言结果。
@@ -121,11 +122,11 @@ type DiffEntry struct {
 type DiffResult struct {
 	Kind     DiffKind    `json:"kind"`
 	Equal    bool        `json:"equal"`
-	Total    int         `json:"total,omitempty"`    // 比较总数（像素数/节点数）
-	Mismatch int         `json:"mismatch,omitempty"` // 不一致数
-	Ratio    float64     `json:"ratio,omitempty"`    // mismatch/total
+	Total    int         `json:"total,omitempty"`     // 比较总数（像素数/节点数）
+	Mismatch int         `json:"mismatch,omitempty"`  // 不一致数
+	Ratio    float64     `json:"ratio,omitempty"`     // mismatch/total
 	MaxDelta float64     `json:"max_delta,omitempty"` // 像素最大通道差
-	Entries  []DiffEntry `json:"entries,omitempty"`  // 前 N 条差异
+	Entries  []DiffEntry `json:"entries,omitempty"`   // 前 N 条差异
 	Error    string      `json:"error,omitempty"`
 }
 
@@ -144,13 +145,29 @@ type Capabilities struct {
 	Focus      bool   `json:"focus"`
 	Notes      string `json:"notes,omitempty"`
 
+	// ---- 平台输入能力（架构整改阶段 2）----
+	// 未支持的能力必须显式为 false，并在 Unsupported 中给出原因；
+	// 不允许把 Unsupported 当成 Pass。
+	Keyboard      bool `json:"keyboard,omitempty"`
+	Mouse         bool `json:"mouse,omitempty"`
+	Touch         bool `json:"touch,omitempty"`
+	IME           bool `json:"ime,omitempty"`
+	NativeWindow  bool `json:"native_window,omitempty"`
+	GPU           bool `json:"gpu,omitempty"`
+	PixelReadback bool `json:"pixel_readback,omitempty"`
+
+	// InputPath 声明 Apply 的事件路径，决定测试能证明什么：
+	//   - "native-translation"：经过 Backend 原生输入转换（坐标→命中→事件→Host 分发）
+	//   - "synthetic-tree"：直接向场景树派发合成事件，未经过原生链路
+	// 只有 native-translation 可宣称"验证了完整 Backend 输入链路"。
+	InputPath string `json:"input_path,omitempty"`
+
 	// ---- Offscreen / Headless 能力声明（P0 基础设施）----
 	// Headless：无真实显示器/桌面环境即可运行。
 	Headless bool `json:"headless"`
 	// Offscreen：完整布局+绘制且不呈现到真实屏幕，可读取渲染结果。
 	Offscreen bool `json:"offscreen"`
 	// RenderModes 明确列出本后端支持的离屏模式（cpu-raster / gpu-offscreen）。
-	// CPU 通过不代表 GPU 正确——两种模式分别声明、分别测试，不得相互替代。
 	RenderModes []RenderMode `json:"render_modes,omitempty"`
 	// AppLoading：能否加载真实 GX 应用（实现 AppDriver.LoadApp）。
 	AppLoading bool `json:"app_loading"`
@@ -158,6 +175,46 @@ type Capabilities struct {
 	Readback bool `json:"readback"`
 	// Unsupported 列出本后端明确无法在 Offscreen 下运行的能力及原因。
 	Unsupported []string `json:"unsupported,omitempty"`
+}
+
+// Supports 报告能力声明是否包含指定能力名（大小写不敏感）。
+// 用于 CLI/AI 在测试前判定"这是 Unsupported 而不是 Fail/Skip"。
+func (c Capabilities) Supports(name string) bool {
+	switch strings.ToLower(name) {
+	case "screenshot":
+		return c.Screenshot
+	case "tree":
+		return c.Tree
+	case "layout":
+		return c.Layout
+	case "click":
+		return c.Click
+	case "input":
+		return c.Input
+	case "scroll":
+		return c.Scroll
+	case "key", "keyboard":
+		return c.Key || c.Keyboard
+	case "focus":
+		return c.Focus
+	case "touch":
+		return c.Touch
+	case "ime":
+		return c.IME
+	case "native_window":
+		return c.NativeWindow
+	case "gpu":
+		return c.GPU
+	case "pixel_readback", "readback":
+		return c.PixelReadback || c.Readback
+	case "offscreen":
+		return c.Offscreen
+	case "headless":
+		return c.Headless
+	case "app_loading":
+		return c.AppLoading
+	}
+	return false
 }
 
 // Driver 是 backend-agnostic 探针驱动接口。三端各实现一个。
@@ -188,7 +245,7 @@ type SnapshotOpts struct {
 // Scene 是场景描述（可 JSON 序列化，供 CLI/AI 声明式构造 UI）。
 // 与 threeway cases.json 的 node 结构一致，便于复用既有用例。
 type Scene struct {
-	Viewport []int    `json:"viewport"` // [w,h]
+	Viewport []int     `json:"viewport"` // [w,h]
 	Root     SceneNode `json:"root"`
 }
 

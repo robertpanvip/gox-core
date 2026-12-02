@@ -22,3 +22,6 @@ internal/typecheck/embedstd/_srcs/*
 !/cmd/gox-lsp/
 __pycache__/
 *.pyc
+
+# 测试脚本生成的临时工具二进制（scripts/rebuild_generated.sh）
+.gox-rebuild-bin
