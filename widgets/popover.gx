@@ -100,10 +100,12 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 		return openGet()
 	}
 
-	// 插槽：0=trigger(OpComp), 1=浮层开关(OpBranch), 2=content(OpComp 在 branch builder 内另建，见下)。
+	// 插槽：0=trigger(OpComp), 1=浮层开关(OpBranch), 2=trigger 点击 toggle,
+	// 另 content 在 branch builder 内另建局部 slot（见下）。
 	const (
 		triggerSlot = iota
 		branchSlot
+		clickSlot
 		nSlots
 	)
 
@@ -113,8 +115,11 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 		{Code: gxscene.opAttr, Key: "gx-role", Arg: "anchor"},
 		{Code: gxscene.opAttr, Key: "gx-anchor-id", Arg: uid},
 		{Code: gxscene.opAttr, Key: "flex-direction", Arg: "column"},
-		// trigger 子组件挂在此 div 下
+		// trigger 包装层：挂 onClick → toggle 浮层。事件绑在这一层而非 trigger
+		// 子树内部，任何命中 trigger 子节点的点击都能冒泡至此（对齐 Tooltip 的
+		// hover 包装写法）。此前缺这一环，三端下拉框都点不开。
 		{Code: gxscene.opElem, Arg: "div"},
+		{Code: gxscene.opEvent, Key: "onClick", Slot: clickSlot},
 		{Code: gxscene.opComp, Arg: "PopoverTrigger", Slot: triggerSlot},
 		{Code: gxscene.opClose},
 		// 浮层开关分支
@@ -213,5 +218,10 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 		func() any { return buildTrigger() },
 		// slot 1: 分支控制器
 		func() any { return branch },
+		// slot 2: trigger 点击 → toggle。同 Tooltip 的 setOpen(true/false)，
+		// 这里取反当前态；setOpen 内部同时处理非受控 state 与受控 onOpenChange。
+		func() any {
+			return gxscene.Handler(func(gxscene.EventContext) { setOpen(!isOpen()) })
+		},
 	)
 }

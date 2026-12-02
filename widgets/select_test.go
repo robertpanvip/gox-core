@@ -88,3 +88,48 @@ func TestSelectClosedNoMenu(t *testing.T) {
 		t.Error("关闭时也应有触发器")
 	}
 }
+
+// TestSelectTriggerClickOpens 锁定真实交互路径：初始关闭，点击 trigger
+// 子树（文字节点）应冒泡到锚点包装层把浮层打开。此前 Select/Popover 的
+// trigger 包装层未挂 onClick，导致三端下拉框都点不开（测试一直用初始展开
+// 绕过）。本测试从关闭态出发，必须点击后才出现菜单。
+func TestSelectTriggerClickOpens(t *testing.T) {
+	st := NewPopoverState(false)
+	value := signal.New("")
+	inst := Select(gxscene.Props{
+		"value":    func() any { return value() },
+		"options":  []string{"苹果", "香蕉", "橙子"},
+		"onChange": BindValue(func(v string) { value(v) }),
+		"state":    func() any { return st },
+	})
+	inst.BindReactive(signal.Effect)
+	root := inst.Root()
+
+	trig := findByRole(root, "select-trigger")
+	if trig == nil {
+		t.Fatal("缺少 select-trigger")
+	}
+	if findByRole(root, "select-menu") != nil {
+		t.Fatal("初始关闭态不应有菜单")
+	}
+
+	// 点击 trigger 内的最深子节点，验证事件冒泡到包装层也能打开。
+	leaf := deepestChild(trig)
+	leaf.DispatchBubble("onClick", gxscene.EventContext{
+		Synthetic: &gxscene.SyntheticEvent{Type: gxscene.EvClick, NativeName: "onClick"},
+	})
+	inst.Update()
+	if !st.IsOpen() {
+		t.Fatal("点击 trigger 后浮层应打开，但 state 仍为关闭")
+	}
+	if findByRole(inst.Root(), "select-menu") == nil {
+		t.Fatal("点击 trigger 后应出现 select-menu 菜单子树")
+	}
+}
+
+func deepestChild(n *gxscene.Node) *gxscene.Node {
+	for len(n.Children) > 0 {
+		n = n.Children[0]
+	}
+	return n
+}
