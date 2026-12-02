@@ -100,3 +100,38 @@ func main() {
 	got := compileOK(t, "lamchain.gx", src)
 	containsAll(t, got, `func() int {return outers[0].Inner.N}`)
 }
+
+// 一元逻辑非 !expr 的返回类型应为 bool，此前 inferExprType 不认一元运算符，
+// 也不把 ! 当作比较运算符，导致降级 any。
+func TestLambdaResultUnaryNot(t *testing.T) {
+	src := `package main
+func main() {
+	f := (x bool) => !x
+	_ = f
+}
+`
+	got := compileOK(t, "lamnot.gx", src)
+	containsAll(t, got, `func(x bool) bool {return !x}`)
+	assertNotContains(t, got, `func(x bool) any`, "一元 ! 应推断 bool，不应降级 any")
+}
+
+// 方法调用 recv.Method() 的返回类型应从方法签名推断。此前只支持本文件
+// 具名函数调用 calledFuncResult 与字段访问，方法调用降级 any。
+func TestLambdaResultMethodCall(t *testing.T) {
+	src := `package main
+type P struct{ v int }
+func (p P) Val() int { return p.v }
+func (p P) Label() string { return "p" }
+func main() {
+	f := (p P) => p.Val()
+	g := (p P) => p.Label()
+	_, _ = f, g
+}
+`
+	got := compileOK(t, "lammethod.gx", src)
+	containsAll(t, got,
+		`func(p P) int {return p.Val()}`,
+		`func(p P) string {return p.Label()}`,
+	)
+	assertNotContains(t, got, `func(p P) any`, "方法调用应按方法签名推断返回类型，不应降级 any")
+}

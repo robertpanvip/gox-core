@@ -651,6 +651,11 @@ func inferExprType(toks []Token, start, end int, params []lambdaParam, sigTypes 
 	if t := signalGetterResultType(toks, start, end, params, sigTypes); t != "" {
 		return t
 	}
+	// 一元逻辑非：body 以 `!` 起始（!x / !flag）结果恒为 bool。
+	// 用 token Text 精确匹配 `!`（`!=` 是独立 token，不会误命中）。
+	if first := nextSigIn(toks, start, end); first >= 0 && toks[first].Text == "!" {
+		return "bool"
+	}
 	// 顶层二元比较 → bool
 	depth := 0
 	for i := start; i < end; i++ {
@@ -774,6 +779,13 @@ func inferExprTypeFromBindings(toks []Token, start, end int, params []lambdaPara
 		return t
 	}
 
+	// 形态 1b：方法调用 recv.Method(...)。形如 `p.Val()`：首标识符是 receiver
+	// （须为已知类型——lambda 参数或绑定变量），其后 `.Method(`。方法签名按方法名
+	// 收集在 b.funcSigs，取首个返回类型。要求 receiver 类型已知，避免跨包同名方法误判。
+	if t := methodCallResultType(toks, first, end, params, b); t != "" {
+		return t
+	}
+
 	// 形态 2：链式访问 recv.field / recv[i].field / recv.a.b。基础类型来源：
 	// lambda 参数注解优先，其次 Bindings 里的绑定变量类型（如 users := []User{...}）。
 	recvName := toks[first].Text
@@ -853,6 +865,55 @@ func inferExprTypeFromBindings(toks []Token, start, end int, params []lambdaPara
 		return ""
 	}
 	return base
+}
+
+// methodCallResultType 识别 `recv.Method(args)` 形态的方法调用，返回其首个返回类型。
+// 保守条件：首标识符是已知类型的 receiver（lambda 参数注解优先，其次 Bindings
+// 绑定变量），其后紧跟 `.Method(`；方法签名按方法名从 b.funcSigs 反查。
+// receiver 类型未知时放弃（避免把跨包同名方法/裸调用误判）。指针返回剥 '*'。
+func methodCallResultType(toks []Token, first, end int, params []lambdaParam, b *Bindings) string {
+	if b == nil || first < 0 || toks[first].Kind != Ident || isGoKeyword(toks[first].Text) {
+		return ""
+	}
+	dot := nextSigIn(toks, first+1, end)
+	if dot < 0 || toks[dot].Text != "." {
+		return ""
+	}
+	method := nextSigIn(toks, dot+1, end)
+	if method < 0 || toks[method].Kind != Ident || isGoKeyword(toks[method].Text) {
+		return ""
+	}
+	lp := nextSigIn(toks, method+1, end)
+	if lp < 0 || toks[lp].Text != "(" {
+		return ""
+	}
+	if rp := matchDelim(toks, lp, "(", ")"); rp < 0 {
+		return ""
+	}
+
+	// receiver 必须类型已知：lambda 参数注解 → Bindings 绑定变量。
+	recv := toks[first].Text
+	recvType := ""
+	for _, p := range params {
+		if p.name == recv && p.typeText != "" {
+			recvType = p.typeText
+			break
+		}
+	}
+	if recvType == "" {
+		if bd := b.ResolveAt(recv, toks[first].Pos); bd != nil {
+			recvType = bd.Type
+		}
+	}
+	if recvType == "" || recvType == "any" {
+		return ""
+	}
+
+	rt := b.FuncResult(toks[method].Text)
+	if rt == "" {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(rt, "*"))
 }
 
 // sliceElemTypeText 从 `[]T` / `[N]T` / `[][]T` / `*[]T` 提取元素类型文本。
