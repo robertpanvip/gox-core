@@ -139,3 +139,66 @@ func main() {
 		"if outer()", "if inner()", "return 0", "return 1",
 	)
 }
+
+// if={...} 表达式形态覆盖：属性指令的表达式经 readBraced + lexExprScene
+// 解析，与块语法共用同一改写路径。这里锁定各类形态的编译产物与 sig 补 ()。
+func TestIfDirectiveExprForms(t *testing.T) {
+	cases := []struct {
+		name string
+		expr string
+		want string // selector 中期望的条件片段（含 sig 补 ()）
+	}{
+		{"纯 sig 读", "loading", "if loading()"},
+		{"比较", "n > 0", "if n() > 0"},
+		{"逻辑与", "a && b", "if a() && b()"},
+		{"逻辑或", "a || b", "if a() || b()"},
+		{"取反", "!loading", "if !loading()"},
+		{"括号组合", "(a || b) && c", "if (a() || b()) && c()"},
+		{"算术比较", "n + 1 > 2", "if n() + 1 > 2"},
+		{"常量 true", "true", "if true"},
+		{"常量相等", "1 == 1", "if 1 == 1"},
+		{"函数调用", "len(xs) > 0", "if len(xs()) > 0"},
+		{"map 索引", `m["k"]`, `if m()["k"]`},
+		{"slice 索引", "xs[0] == 1", "if xs()[0] == 1"},
+		{"selector 链", "cfg.deep.flag", "if cfg().deep.flag"},
+		{"小于比较（属性路径特有风险）", "a < b", "if a() < b()"},
+		{"链式比较", "a < b < c", "if a() < b() < c()"},
+		{"字符串含尖括号", `name == "a<b"`, `if name() == "a<b"`},
+		{"map 字面量（含花括号）", `map[string]bool{"k": true}["k"]`, `if map[string]bool{"k": true}["k"]`},
+		{"多行续行", "n > 0 &&\n b", "if n() > 0 &&\n b()"},
+	}
+	prelude := `package main
+type Deep struct { flag bool }
+type Cfg struct { deep Deep }
+func main() {
+	sig loading = true
+	sig a = 1
+	sig b = 2
+	sig c = 3
+	sig n = 1
+	sig xs = []int{1}
+	sig m = map[string]bool{}
+	sig name = "x"
+	sig cfg = Cfg{}
+`
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := prelude + "\t_ = <div><span if={" + tc.expr + "}>x</span><b else>y</b></div>\n}\n"
+			got := compileOK(t, "ifexpr.gx", src)
+			// 抓取 selector 里第一个条件片段，确认表达式原文与 sig 改写都正确。
+			i := strings.Index(got, "BranchGetter(func() int{")
+			if i < 0 {
+				t.Fatalf("未生成 BranchGetter:\n---\n%s\n---", got)
+			}
+			rest := got[i:]
+			j := strings.Index(rest, "return 0")
+			if j < 0 {
+				t.Fatalf("未找到分支 return 0:\n---\n%s\n---", got)
+			}
+			sel := rest[:j]
+			if !strings.Contains(sel, tc.want) {
+				t.Errorf("selector %q 应包含 %q\n---\n%s\n---", sel, tc.want, got)
+			}
+		})
+	}
+}
