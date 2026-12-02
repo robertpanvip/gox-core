@@ -41,6 +41,15 @@ type For struct {
 	sink     *changeSink // 所属实例树的变更缓冲，传给各列表项子实例
 	bctx     *bindCtx    // 统一接线上下文，传给新建的列表项子树
 	scope    Owner       // 建树期捕获的 Owner；列表项重建时恢复它以继承 Context
+
+	// keysBuf / seenBuf 是 keysForItems 跨 Resolve 复用的缓冲。短路检测与完整
+	// diff 共用 keysForItems，原先每次调用都 make 一个 len(items) 的切片与 map，
+	// 即使「列表无变化」命中短路也白分配近 len 个对象（10k 列表约 9778 allocs）。
+	// 复用后稳态无变化 Resolve 接近零分配。二者与 order/entries 同域，依赖
+	// UI Runtime 单线程契约；返回值中的 key 已被值拷进 order/newList，不持有
+	// 这些缓冲的底层数组，故覆盖安全。
+	keysBuf []any
+	seenBuf map[any]int
 }
 
 type forEntry struct {
@@ -63,8 +72,18 @@ type dupKey struct {
 // keysForItems 计算每个元素的最终 key（含重复 key 唯一化），并返回是否存在重复。
 // 短路检测与完整 diff 共用它，保证两条路径对 key 的判定一致。
 func (f *For) keysForItems(items []any) (keys []any, hasDup bool) {
-	keys = make([]any, len(items))
-	seen := make(map[any]int, len(items))
+	// 复用缓冲：容量足够时仅重切片并 clear，避免每次 make 一个 len(items) 的
+	// 切片与 map。key 判定逻辑（含 dupKey 唯一化）与之前完全一致——短路检测
+	// 和完整 diff 都走本函数，两条路径的 key 规则不会漂移。
+	if cap(f.keysBuf) < len(items) {
+		f.keysBuf = make([]any, len(items))
+	}
+	keys = f.keysBuf[:len(items)]
+	if f.seenBuf == nil {
+		f.seenBuf = make(map[any]int, len(items))
+	}
+	seen := f.seenBuf
+	clear(seen)
 	for i, item := range items {
 		k := item
 		if f.indexKey {
@@ -150,14 +169,23 @@ func keyAny[T any](key func(T) any) func(any) any {
 // render 的签名是 func(func(T) *Instance)：参数是元素值的 getter，子树 getter 经它读值。
 // 泛型在编译期保留 T 的类型安全，内部擦除成 any 复用同一套 keyed 机制。
 func ForGetterOfSignal[T any](each func() []T, key func(T) any, render func(func() T) *Instance) func() any {
+	// buf 跨 Resolve 复用：原先每次 each 都 make([]any, len(src)) 全量复制一遍
+	// 列表，10k 列表每次白分配一个切片。容量足够时仅重切片，稳态零 make。
+	// 语义安全：Resolve 只读 items（比对 value、逐项值拷进 newList），不持有
+	// 该切片的底层数组；每个工厂实例的 buf 独立，且遵循 UI Runtime 单线程契约。
+	var buf []any
 	f := NewForSignal(
 		func() []any {
 			src := each()
-			out := make([]any, len(src))
-			for i, x := range src {
-				out[i] = x
+			if cap(buf) < len(src) {
+				buf = make([]any, len(src))
+			} else {
+				buf = buf[:len(src)]
 			}
-			return out
+			for i, x := range src {
+				buf[i] = x
+			}
+			return buf
 		},
 		keyAny(key),
 		func(get func() any) *Instance {
@@ -194,14 +222,20 @@ func ForGetter(each func() []any, key func(any) any, render func(any) *Instance)
 // Deprecated: 值快照模式同 key 值变化需重建整项子树。编译器仅在 item 逃逸到组件
 // props 等无法用 item signal 的场景回退到此工厂；常规场景请用 ForGetterOfSignal。
 func ForGetterOf[T any](each func() []T, key func(T) any, render func(T) *Instance) func() any {
+	// 同 ForGetterOfSignal：复用 []any 缓冲，避免每次 Resolve 全量 make 复制。
+	var buf []any
 	f := NewFor(
 		func() []any {
 			src := each()
-			out := make([]any, len(src))
-			for i, x := range src {
-				out[i] = x
+			if cap(buf) < len(src) {
+				buf = make([]any, len(src))
+			} else {
+				buf = buf[:len(src)]
 			}
-			return out
+			for i, x := range src {
+				buf[i] = x
+			}
+			return buf
 		},
 		keyAny(key),
 		func(v any) *Instance {
@@ -241,22 +275,19 @@ func (f *For) Resolve() *Instance {
 		value any
 	}
 
-	// 计算最终 keys（含重复 key 唯一化）；短路与完整 diff 共用，避免判定不一致。
-	keys, _ := f.keysForItems(items)
-
-	// 短路：先比长度，再直接遍历 items 比对 key 顺序与每项值，全程不构造 newList。
-	// 常见场景是"别的 signal 变了触发 each 重算，但列表本身没变"——命中即复用
-	// 上次 root，省掉 make([]kv)、order/children 重建与 root Instance 分配。
-	// 只有检测失败（列表确实变了）才构造 newList 走完整 diff 路径。
+	// 短路：先比长度，再按 f.order 中已存的 key（含 dupKey 唯一化）定位 entry，
+	// 只比对每项 value。全程不计算 key、不构造 keys/newList，命中即零分配复用
+	// 上次 root。常见场景是"别的 signal 变了触发 each 重算，但列表本身没变"。
+	//
+	// 为什么不重算 key：key 是 item 的纯函数，value 全相等则 key 必然全相等；
+	// 而 f.order[i] 已是上次唯一化后的 key，可精确定位 entry（重复 key 场景也
+	// 正确）。重算 key 会让 int 型 key 每次装箱分配（>127 无法用小整数缓存），
+	// 这正是 10k 无变化 Resolve 仍近万分配的根因。完整 diff 路径仍统一走
+	// keysForItems（见下方），两条路径对"是否变化"的判定一致。
 	if f.lastRoot != nil && len(items) == len(f.order) {
 		unchanged := true
 		for i, item := range items {
-			k := keys[i]
-			if !equalValue(f.order[i], k) {
-				unchanged = false
-				break
-			}
-			entry, ok := f.entries[k]
+			entry, ok := f.entries[f.order[i]]
 			if !ok || !equalValue(entry.value, item) {
 				unchanged = false
 				break
@@ -266,6 +297,9 @@ func (f *For) Resolve() *Instance {
 			return f.lastRoot
 		}
 	}
+
+	// 确认列表有变化后，才计算最终 keys（含重复 key 唯一化）并装配完整 diff。
+	keys, _ := f.keysForItems(items)
 
 	// 复用上面算好的 keys 装配 newList（重复 key 已唯一化，每项独立身份）。
 	newList := make([]kv, len(items))
