@@ -224,6 +224,70 @@ func TestFocus(t *testing.T) {
 	}
 }
 
+// TestClickFocusThenTypeText 端到端验证「点击输入框聚焦 → 逐字键入 → signal 回写 →
+// 显示文本更新」的完整链路，模拟 desktop-demo / skia-gallery dispatcher 的调用序列：
+//
+//	click → Focus(findNode(nid))          // GPUI/rust 回传的是挂 onInput 的 input 根 nid
+//	key   → InputChar(FocusedInputIn(root), ch)
+//
+// 这是分散单测（TestFocus 只测聚焦、TestInputControlledEdit 只测输入）未覆盖的组合语义。
+func TestClickFocusThenTypeText(t *testing.T) {
+	text := signal.New("")
+	inp := Input(gxscene.Props{
+		"value":   func() any { return text() },
+		"onInput": func() any { return BindInput(func(s string) { text(s) }) },
+		"width":   "240",
+	})
+	root := inp.Root()
+
+	// 模拟点击命中：命中的是挂了 onInput handler 的 input 根节点。
+	box := findKind(root, "input")
+	if box == nil || !IsInput(box) {
+		t.Fatal("未生成可聚焦的 input 节点")
+	}
+
+	// click → Focus(nid 对应节点)
+	Focus(box)
+	inp.Update()
+	if !Focused() {
+		t.Fatal("点击输入框后应聚焦")
+	}
+	if got := findKind(inp.Root(), "input").Props["border"]; got != ThemeAccent {
+		t.Errorf("聚焦边框 = %v, want %v", got, ThemeAccent)
+	}
+
+	// key × N → InputChar(FocusedInputIn(root), ch)，每轮重新按 gx-input-id 找回，
+	// 验证组件被 signal 重建后焦点仍稳定命中（真实 app 每敲一键都会重绘）。
+	for _, ch := range "Alice" {
+		focused := FocusedInputIn(inp.Root())
+		if focused == nil {
+			t.Fatalf("键入 %q 时 FocusedInputIn 未找回焦点输入框", ch)
+		}
+		if !InputChar(focused, ch) {
+			t.Fatalf("InputChar(%q) 未处理", ch)
+		}
+		inp.Update()
+	}
+
+	if got := text(); got != "Alice" {
+		t.Errorf("键入后 signal = %q, want Alice", got)
+	}
+	if got := findKind(inp.Root(), "input").Props["value"]; got != "Alice" {
+		t.Errorf("显示 value = %v, want Alice", got)
+	}
+
+	// 点其他区域 → Focus(nil) 失焦；失焦后键入不应改写 signal。
+	Focus(nil)
+	inp.Update()
+	if Focused() {
+		t.Error("Focus(nil) 后不应处于聚焦态")
+	}
+	InputChar(FocusedInputIn(inp.Root()), 'X')
+	if got := text(); got != "Alice" {
+		t.Errorf("失焦后键入不应改写 signal, got %q", got)
+	}
+}
+
 func containsStr(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {
