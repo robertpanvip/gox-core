@@ -35,6 +35,11 @@ package widgets
 //	onPick       Handler                确认回传，用 BindPick 包装；Data["paths"]=选中路径
 //	onCancel     Handler                取消回传
 //	maskClosable bool                   点遮罩关闭（默认 false，贴近 Apple 模态）
+//	type         string                 "modal" 窗内遮罩（默认）/ "window" 独立新窗口内容根
+//
+// type=window 与 Modal 组件同语义：面板铺满整扇窗口、无 scrim/无圆角阴影/无固定宽，
+// 由宿主层 app.OpenFilePickerWindow 用 handle.Render 渲染成新窗口。自绘形态下也
+// 可直接铺满任意容器。
 import (
 	"os"
 	"path/filepath"
@@ -100,7 +105,7 @@ func NewAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerStat
 	// 后置赋值会变成对 nil Signal 的调用而 panic。
 	s := &AppleFilePickerState{
 		isOpen:       Signal.New(false),
-		dir:          Signal.LockedGetterShared("sf:abs:3676",func() string { return abs },
+		dir:          Signal.LockedGetterShared("sf:abs:4031",func() string { return abs },
 func(__v string) { abs = __v },
 ),
 		query:        Signal.New(""),
@@ -632,6 +637,8 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 	onPick := scene.Get[scene.Handler](props, "onPick")
 	onCancel := scene.Get[scene.Handler](props, "onCancel")
 	maskClose := boolGet(props, "maskClosable", false)
+	typeGet := scene.Get[string](props, "type")
+	isWindow := func() bool { return typeGet() == "window" }
 
 	st := stateGet()
 	if st == nil {
@@ -672,9 +679,71 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 		}
 	}
 
-	// 根容器 flexGrow 铺满视口（GPUI 根挂在 size_full 容器里）+ flex 居中：
-	// GPUI 后端不像 Skia 那样对 gx-role=modal 做画布级居中，故由组件层承担。
-	// scrim absolute inset0 脱流铺满，modal 作为唯一在流子节点被 flex 居中。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"apple-filepicker",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpBranch,Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, scene.BranchGetter(func() int{if st.Open() { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"box-shadow",Slot:8,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynChild,Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:13,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:14,}, func() any{ return ThemeScrim }, func() any{ return onScrim }, func() any{ return w }, func() any{ return h }, func() any{ return ThemeBg }, func() any{ return RadiusModal }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowModal }, func() any{ return fpTitleBar(st, t, cancel) }, func() any{ return fpToolbar(st) }, func() any{ return fpSidebar(st) }, func() any{ return fpFileList(st, confirm) }, func() any{ return fpFooter(st, confirm, cancel) }) }))
+	// 根容器 flexGrow 铺满视口（GPUI 根挂在 size_full 容器里）。
+	// modal 形态：flex 居中 + scrim 脱流铺满，modal 作为唯一在流子节点被居中
+	// （GPUI 后端不像 Skia 那样做画布级居中，故由组件层承担）。
+	// window 形态：与 Modal.type=window 同语义——面板 flexGrow 铺满整扇窗口，
+	// 无 scrim、无圆角/阴影/边框/固定宽高，直接作为新窗口的内容根。
+	panelWidth := func() string {
+		if isWindow() {
+			return ""
+		}
+		return w
+	}
+	panelHeight := func() string {
+		// window 形态由 helper 传入窗口高度，给 fp-file-list 一个明确的高度
+		// 约束，让 overflow=scroll 生效、底部按钮钉在窗口底部（GPUI 后端对
+		// 纯 flexGrow 的高度约束支持不完整）。未传高度时靠 flexGrow 兜底。
+		return h
+	}
+	panelRadius := func() string {
+		if isWindow() {
+			return ""
+		}
+		return RadiusModal
+	}
+	panelShadow := func() string {
+		if isWindow() {
+			return ""
+		}
+		return ShadowModal
+	}
+	panelBorder := func() string {
+		if isWindow() {
+			return ""
+		}
+		return ThemeHairline
+	}
+	panelBorderWidth := func() string {
+		if isWindow() {
+			return ""
+		}
+		return HairlineWidth
+	}
+	panelGrow := func() string {
+		if isWindow() {
+			if h != "" {
+				return "" // 有明确高度时不必靠 flexGrow 撑高
+			}
+			return "1"
+		}
+		return ""
+	}
+	rootAlign := func() string {
+		if isWindow() {
+			return ""
+		}
+		return "center"
+	}
+	rootJustify := func() string {
+		if isWindow() {
+			return ""
+		}
+		return "center"
+	}
+	// window 形态常开（窗口打开即可见），不受 isOpen 门控；modal 形态沿用开关。
+	panelVisible := func() bool { return isWindow() || st.Open() }
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"apple-filepicker",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpOptAttr,Key:"align-items",Slot:0,},scene.Op{Code:scene.OpOptAttr,Key:"justify-content",Slot:1,},scene.Op{Code:scene.OpBranch,Slot:2,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return rootAlign() }, func() any{ return rootJustify() }, scene.BranchGetter(func() int{if panelVisible() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpBranch,Slot:0,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpOptAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpOptAttr,Key:"flex-grow",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpOptAttr,Key:"border-radius",Slot:5,},scene.Op{Code:scene.OpOptAttr,Key:"border",Slot:6,},scene.Op{Code:scene.OpOptAttr,Key:"border-width",Slot:7,},scene.Op{Code:scene.OpOptAttr,Key:"box-shadow",Slot:8,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynChild,Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:13,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:14,}, scene.BranchGetter(func() int{if !isWindow() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:2,}, func() any{ return ThemeScrim }, func() any{ return onScrim }) }), func() any{ return panelWidth() }, func() any{ return panelHeight() }, func() any{ return panelGrow() }, func() any{ return ThemeBg }, func() any{ return panelRadius() }, func() any{ return panelBorder() }, func() any{ return panelBorderWidth() }, func() any{ return panelShadow() }, func() any{ return fpTitleBar(st, t, cancel) }, func() any{ return fpToolbar(st) }, func() any{ return fpSidebar(st) }, func() any{ return fpFileList(st, confirm) }, func() any{ return fpFooter(st, confirm, cancel) }) }))
 }

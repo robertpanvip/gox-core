@@ -36,6 +36,18 @@ import Signal "github.com/robertpanvip/gox-core/runtime/signal"
 //	})
 //	st.Open() // 业务在别处打开
 //
+// type 字段（呈现形态，默认 "modal"）：
+//
+//	"modal"  —— 视口居中的窗内遮罩对话框（scrim + 圆角/阴影面板），默认行为。
+//	"window" —— 独立新窗口的内容根：无 scrim、无圆角/阴影/固定宽，面板 flexGrow
+//	            铺满整扇窗口。组件仍是纯场景树、不自己开 OS 窗口，由宿主层
+//	            app.OpenModalWindow 用 handle.Render 渲染成一扇新窗口，关闭时
+//	            宿主 CloseWindow。纯场景树模式下 type=window 等价于"无遮罩铺满容器"。
+//
+// 因为 FilePicker / AppleFilePicker 都是"modal 形态"的对话框，把 type 语义放在
+// Modal 协议层后，任何基于 modal 的对话框都能复用同一套 window 呈现，而不必
+// 各自重画一遍。
+//
 // ESC 关闭：GUI 层在键盘回调里调用 Modal.HandleKey(state, key)；
 // 组件不直接监听键盘，保持 host / 后端零侵入（与 Input 的 InputChar 对称）。
 import (
@@ -92,6 +104,7 @@ func ModalHandleKey(s *ModalState, key string) bool {
 //	closable       bool（显示右上角关闭按钮，默认 true）
 //	maskClosable   bool（点遮罩关闭，默认 false——Apple 模态通常需显式操作）
 //	scrim          string（遮罩色，默认 ThemeScrim）
+//	type           string（"modal" 窗内遮罩 / "window" 独立新窗口内容根，默认 "modal"）
 func Modal(props scene.Props) *scene.Instance {
 	// 唯一 id 写入根 attr：既便于外部引用，也让模板编译缓存按实例区分骨架，
 	// 避免同结构模板（如 Portal）共用 slot 骨架导致的动态插槽绑定错位。
@@ -103,6 +116,7 @@ func Modal(props scene.Props) *scene.Instance {
 	actionsGet := scene.Get[any](props, "actions")
 	width := scene.Get[string](props, "width")
 	scrimColor := scene.Get[string](props, "scrim")
+	typeGet := scene.Get[string](props, "type")
 
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
@@ -131,6 +145,48 @@ func Modal(props scene.Props) *scene.Instance {
 	maskCloseGet := boolGet(props, "maskClosable", false)
 	hasTitle := title() != ""
 
+	// type=window：面板作为独立新窗口的内容根——铺满窗口，去掉模态专属的
+	// 圆角/阴影/固定宽与 scrim。用 getter 表达差异，模板结构保持恒定。
+	isWindow := func() bool { return typeGet() == "window" }
+	panelWidth := func() string {
+		if isWindow() {
+			return ""
+		}
+		return w
+	}
+	panelGrow := func() string {
+		if isWindow() {
+			return "1"
+		}
+		return ""
+	}
+	panelRadius := func() string {
+		if isWindow() {
+			return ""
+		}
+		return RadiusModal
+	}
+	panelShadow := func() string {
+		if isWindow() {
+			return ""
+		}
+		return ShadowModal
+	}
+	panelBorder := func() string {
+		if isWindow() {
+			return ""
+		}
+		return ThemeHairline
+	}
+	panelBorderWidth := func() string {
+		if isWindow() {
+			return ""
+		}
+		return HairlineWidth
+	}
+	borderOf := panelBorder
+	borderWidthOf := panelBorderWidth
+
 	// 模板结构恒定（与 props 无关）：scrim + panel + 标题栏 + 关闭按钮 +
 	// 内容区 + 操作区始终存在，有无由 getter 返回空值控制显隐。JSX if 分支
 	// 生成 OpBranch，语义对齐原 newBranch。
@@ -153,8 +209,9 @@ func Modal(props scene.Props) *scene.Instance {
 		return "0"
 	}
 
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"gx-modal-id",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpBranch,Slot:1,},scene.Op{Code:scene.OpClose,},},N:2,}, func() any{ return uid }, scene.BranchGetter(func() int{if isOpen() { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"box-shadow",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"padding",Slot:8,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"gap",Slot:9,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"space-between",Key:"justify-content",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"button",},scene.Op{Code:scene.OpAttr,Arg:"modal-close",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"26",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:13,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:15,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:16,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:17,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:18,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:19,},scene.Op{Code:scene.OpChildText,Arg:"×",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynChild,Slot:20,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"flex-end",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"gap",Slot:21,},scene.Op{Code:scene.OpDynChild,Slot:22,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:23,}, func() any{ return scrim }, func() any{ return onScrimClick }, func() any{ return w }, func() any{ return ThemeMaterial }, func() any{ return RadiusModal }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowModal }, func() any{ return Space6 }, func() any{ return Space4 }, func() any{ return FontTitle2 }, func() any{ return ThemeText }, func() any{ return titleText() }, func() any{ return ControlHeightSmall }, func() any{ return RadiusPill }, func() any{ return ThemeFill }, func() any{ return ThemeMuted }, func() any{ return FontBody }, func() any{ return onCloseClick }, func() any{ return closeOpacity() }, func() any{ return contentGet() }, func() any{ return Space2 }, func() any{ return actionsGet() }) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"gx-modal-id",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"flex-grow",Slot:1,},scene.Op{Code:scene.OpBranch,Slot:2,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return uid }, func() any{ return panelGrow() }, scene.BranchGetter(func() int{if isOpen() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpBranch,Slot:0,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpOptAttr,Key:"flex-grow",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpOptAttr,Key:"border-radius",Slot:4,},scene.Op{Code:scene.OpOptAttr,Key:"border",Slot:5,},scene.Op{Code:scene.OpOptAttr,Key:"border-width",Slot:6,},scene.Op{Code:scene.OpOptAttr,Key:"box-shadow",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"padding",Slot:8,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"gap",Slot:9,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"space-between",Key:"justify-content",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"button",},scene.Op{Code:scene.OpAttr,Arg:"modal-close",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"26",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:13,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:15,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:16,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:17,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:18,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:19,},scene.Op{Code:scene.OpChildText,Arg:"×",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynChild,Slot:20,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"flex-end",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"gap",Slot:21,},scene.Op{Code:scene.OpDynChild,Slot:22,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:23,}, scene.BranchGetter(func() int{if !isWindow() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:2,}, func() any{ return scrim }, func() any{ return onScrimClick }) }), func() any{ return panelWidth() }, func() any{ return panelGrow() }, func() any{ return ThemeMaterial }, func() any{ return panelRadius() }, func() any{ return borderOf() }, func() any{ return borderWidthOf() }, func() any{ return panelShadow() }, func() any{ return Space6 }, func() any{ return Space4 }, func() any{ return FontTitle2 }, func() any{ return ThemeText }, func() any{ return titleText() }, func() any{ return ControlHeightSmall }, func() any{ return RadiusPill }, func() any{ return ThemeFill }, func() any{ return ThemeMuted }, func() any{ return FontBody }, func() any{ return onCloseClick }, func() any{ return closeOpacity() }, func() any{ return contentGet() }, func() any{ return Space2 }, func() any{ return actionsGet() }) }))
 }
 
 // Portal 构造一个"传送门"：子树被提升到浮层层，脱离父级 overflow 裁剪与 flex 流，

@@ -34,6 +34,18 @@ package widgets
 //	})
 //	st.Open() // 业务在别处打开
 //
+// type 字段（呈现形态，默认 "modal"）：
+//
+//	"modal"  —— 视口居中的窗内遮罩对话框（scrim + 圆角/阴影面板），默认行为。
+//	"window" —— 独立新窗口的内容根：无 scrim、无圆角/阴影/固定宽，面板 flexGrow
+//	            铺满整扇窗口。组件仍是纯场景树、不自己开 OS 窗口，由宿主层
+//	            app.OpenModalWindow 用 handle.Render 渲染成一扇新窗口，关闭时
+//	            宿主 CloseWindow。纯场景树模式下 type=window 等价于"无遮罩铺满容器"。
+//
+// 因为 FilePicker / AppleFilePicker 都是"modal 形态"的对话框，把 type 语义放在
+// Modal 协议层后，任何基于 modal 的对话框都能复用同一套 window 呈现，而不必
+// 各自重画一遍。
+//
 // ESC 关闭：GUI 层在键盘回调里调用 Modal.HandleKey(state, key)；
 // 组件不直接监听键盘，保持 host / 后端零侵入（与 Input 的 InputChar 对称）。
 import (
@@ -90,6 +102,7 @@ func ModalHandleKey(s *ModalState, key string) bool {
 //	closable       bool（显示右上角关闭按钮，默认 true）
 //	maskClosable   bool（点遮罩关闭，默认 false——Apple 模态通常需显式操作）
 //	scrim          string（遮罩色，默认 ThemeScrim）
+//	type           string（"modal" 窗内遮罩 / "window" 独立新窗口内容根，默认 "modal"）
 func Modal(props scene.Props) *scene.Instance {
 	// 唯一 id 写入根 attr：既便于外部引用，也让模板编译缓存按实例区分骨架，
 	// 避免同结构模板（如 Portal）共用 slot 骨架导致的动态插槽绑定错位。
@@ -101,6 +114,7 @@ func Modal(props scene.Props) *scene.Instance {
 	actionsGet := scene.get[any](props, "actions")
 	width := scene.get[string](props, "width")
 	scrimColor := scene.get[string](props, "scrim")
+	typeGet := scene.get[string](props, "type")
 
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
@@ -129,6 +143,48 @@ func Modal(props scene.Props) *scene.Instance {
 	maskCloseGet := boolGet(props, "maskClosable", false)
 	hasTitle := title() != ""
 
+	// type=window：面板作为独立新窗口的内容根——铺满窗口，去掉模态专属的
+	// 圆角/阴影/固定宽与 scrim。用 getter 表达差异，模板结构保持恒定。
+	isWindow := func() bool { return typeGet() == "window" }
+	panelWidth := func() string {
+		if isWindow() {
+			return ""
+		}
+		return w
+	}
+	panelGrow := func() string {
+		if isWindow() {
+			return "1"
+		}
+		return ""
+	}
+	panelRadius := func() string {
+		if isWindow() {
+			return ""
+		}
+		return RadiusModal
+	}
+	panelShadow := func() string {
+		if isWindow() {
+			return ""
+		}
+		return ShadowModal
+	}
+	panelBorder := func() string {
+		if isWindow() {
+			return ""
+		}
+		return ThemeHairline
+	}
+	panelBorderWidth := func() string {
+		if isWindow() {
+			return ""
+		}
+		return HairlineWidth
+	}
+	borderOf := panelBorder
+	borderWidthOf := panelBorderWidth
+
 	// 模板结构恒定（与 props 无关）：scrim + panel + 标题栏 + 关闭按钮 +
 	// 内容区 + 操作区始终存在，有无由 getter 返回空值控制显隐。JSX if 分支
 	// 生成 OpBranch，语义对齐原 newBranch。
@@ -151,12 +207,15 @@ func Modal(props scene.Props) *scene.Instance {
 		return "0"
 	}
 
-	return <div gx-modal-id={uid} flexDirection="column">
+	return <div gx-modal-id={uid} flexDirection="column" flexGrow={panelGrow()}>
 		if isOpen() {
-			<div gx-role="scrim" bg={scrim} onClick={onScrimClick}/>
-			<div gx-role="modal" width={w} bg={ThemeMaterial}
-				borderRadius={RadiusModal} border={ThemeHairline}
-				borderWidth={HairlineWidth} boxShadow={ShadowModal}
+			if !isWindow() {
+				<div gx-role="scrim" bg={scrim} onClick={onScrimClick}/>
+			}
+			<div gx-role="modal" width?={panelWidth()} flexGrow?={panelGrow()}
+				bg={ThemeMaterial}
+				borderRadius?={panelRadius()} border?={borderOf()}
+				borderWidth?={borderWidthOf()} boxShadow?={panelShadow()}
 				padding={Space6} flexDirection="column" gap={Space4}>
 				<div flexDirection="row" alignItems="center" justifyContent="space-between">
 					<span fontSize={FontTitle2} weight="bold"
