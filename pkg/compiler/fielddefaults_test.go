@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,16 +25,12 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "Card(genDCardProps(CardProps{") {
-		t.Fatalf("应补全为 Card(genDCardProps(CardProps{...}, mask)), got:\n%s", out)
+	// 普通默认字段只有 1 个（<=5 阈值），回退调用点内联，不生成函数。
+	if !strings.Contains(out, `Card(CardProps{title:Signal.New("Hi"),width:"200",padding:Signal.New("16"),})`) {
+		t.Fatalf("缺失字段应在调用点内联默认值，got:\n%s", out)
 	}
-	// 普通字段默认值：集中到 applyDefaults 函数，字面量不再内联。
-	if !strings.Contains(out, `a.width = "200"`) {
-		t.Errorf("缺失的普通字段默认值应集中在 applyDefaults 函数 a.width=\"200\", got:\n%s", out)
-	}
-	// 生成一次的函数签名 + mask 判断。
-	if !strings.Contains(out, "func genDCardProps(a CardProps, assigned uint64) CardProps") {
-		t.Errorf("应生成一次 applyDefaults 函数, got:\n%s", out)
+	if strings.Contains(out, "genDCardProps") {
+		t.Errorf("字段数 <=5 不应生成 applyDefaults 函数, got:\n%s", out)
 	}
 	// sig 字段默认值：保持内联包 Signal.New（不进 applyDefaults、不占 mask）。
 	if !strings.Contains(out, `padding:Signal.New`) || !strings.Contains(out, `New("16")`) {
@@ -64,13 +61,12 @@ func main() {
 	if strings.Contains(out, `label:"OK"`) {
 		t.Errorf("显式字段不应被默认值覆盖, got:\n%s", out)
 	}
-	// 显式字段置 mask=1，applyDefaults 跳过、保留 "Go"。
-	if !strings.Contains(out, "genDBtnProps(BtnProps{label:\"Go\",},1)") {
-		t.Errorf("显式 label 应置 mask=1 并保留, got:\n%s", out)
+	// 字段数 2（<=5 阈值）走内联：显式 label 保留，缺失 width 内联默认值。
+	if !strings.Contains(out, `Btn(BtnProps{label:"Go",width:"100",})`) {
+		t.Errorf("应内联默认值并保留显式 label, got:\n%s", out)
 	}
-	// 缺失字段 width 的默认值集中在函数里。
-	if !strings.Contains(out, `a.width = "100"`) {
-		t.Errorf("缺失字段默认值应集中在 applyDefaults a.width=\"100\", got:\n%s", out)
+	if strings.Contains(out, "genDBtnProps") {
+		t.Errorf("字段数 <=5 不应生成 applyDefaults 函数, got:\n%s", out)
 	}
 }
 
@@ -155,6 +151,9 @@ type P struct {
 	a string = "A"
 	b string = "B"
 	c string = "C"
+	d string = "D"
+	e string = "E"
+	f string = "F"
 }
 func C(props P) *gxscene.Instance { return nil }
 func main() {
@@ -167,7 +166,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	// 三普通默认字段按序 bit0/1/2（name 是必填 sig，不占 mask）；
+	// 六个普通默认字段（>5 阈值）才生成函数；按序 bit0..5（name 是 sig 不占 mask）；
 	// 全缺失 mask=0，仅 b 显式 mask=2，a(空串)+c 显式 mask=1|4=5。
 	for _, want := range []string{
 		"genDP(P{name:Signal.New(\"n\"),},0)",
@@ -178,10 +177,12 @@ func main() {
 			t.Errorf("应含调用点 %q, got:\n%s", want, out)
 		}
 	}
-	// 函数体：三位判断 + 默认值。
+	// 函数体：六位判断 + 默认值。
 	for _, want := range []string{
 		`a.a = "A"`, `a.b = "B"`, `a.c = "C"`,
+		`a.d = "D"`, `a.e = "E"`, `a.f = "F"`,
 		"uint64(1)<<0", "uint64(1)<<1", "uint64(1)<<2",
+		"uint64(1)<<3", "uint64(1)<<4", "uint64(1)<<5",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("applyDefaults 函数应含 %q, got:\n%s", want, out)
@@ -194,7 +195,12 @@ func TestApplyDefaultsNameConflict(t *testing.T) {
 	_, err := CompileScene("adconflict.gx", `package main
 import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
 type P struct {
-	width string = "200"
+	a string = "A"
+	b string = "B"
+	c string = "C"
+	d string = "D"
+	e string = "E"
+	f string = "F"
 }
 func genDP(a P, mask uint64) P { return a }
 func C(props P) *gxscene.Instance { return nil }
@@ -207,6 +213,44 @@ func main() {
 	}
 	if !strings.Contains(err.Error(), "重名") {
 		t.Errorf("错误应提示重名, got: %v", err)
+	}
+}
+
+// applyDefaults 阈值：普通默认字段 <=5 内联、>5 才生成函数（边界 5/6）。
+func TestApplyDefaultsFieldThreshold(t *testing.T) {
+	for _, c := range []struct {
+		n        int
+		wantFunc bool
+	}{
+		{1, false}, {5, false}, {6, true}, {7, true},
+	} {
+		var fields strings.Builder
+		for i := 0; i < c.n; i++ {
+			fmt.Fprintf(&fields, "\tf%d string = \"v%d\"\n", i, i)
+		}
+		src := "package main\nimport gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" +
+			"type P struct {\n" + fields.String() + "}\n" +
+			"func C(props P) *gxscene.Instance { return nil }\nfunc main() { _ = <C/> }\n"
+		res, err := CompileScene("adth.gx", src)
+		if err != nil {
+			t.Fatalf("n=%d: %v", c.n, err)
+		}
+		out := res.GoSource
+		hasFunc := strings.Contains(out, "func genDP(")
+		if hasFunc != c.wantFunc {
+			t.Errorf("n=%d: wantFunc=%v got=%v\n%s", c.n, c.wantFunc, hasFunc, out)
+		}
+		if hasFunc {
+			// 函数路径：调用点应是 genDP(P{...},0)，无内联默认值。
+			if !strings.Contains(out, "genDP(P{},0)") {
+				t.Errorf("n=%d: 函数路径调用点应有 mask=0, got:\n%s", c.n, out)
+			}
+		} else {
+			// 内联路径：调用点应内联 f0 默认值，且无函数。
+			if !strings.Contains(out, `f0:"v0"`) {
+				t.Errorf("n=%d: 内联路径应内联默认值, got:\n%s", c.n, out)
+			}
+		}
 	}
 }
 

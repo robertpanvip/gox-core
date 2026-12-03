@@ -18,7 +18,8 @@ package compiler
 //     Signal.New（需要保鲜 signal 对象，无法用零值判断）。
 //   - bit 按 struct 字段声明顺序分配给普通默认字段，调用点与函数生成同源
 //     （buildApplyDefaultLayout），保证位号一致。
-//   - 普通默认字段 > 64 个返回错误（uint64 装不下）。
+//   - 普通默认字段 <=5 个时不生成函数，回退调用点内联（小数量下更快更小）；
+//     >5 个才集中成函数。> 64 个返回错误（uint64 装不下）。
 //   - 函数名带 genD 前缀 + 类型名；生成前扫描顶层声明，撞名报错，
 //     不静默改名（避免调用点失配）。
 //   - 函数只在 struct 定义所在文件生成（inject 时对 collectStructTypes 的结果
@@ -32,6 +33,11 @@ import (
 
 const applyDefaultsFuncPrefix = "genD"
 const maxApplyDefaultBits = 64
+
+// minApplyDefaultFields 是改用集中函数的最少普通默认字段数。
+// 少于此阈值（即 <=5 个）时回退到调用点内联：实测小字段数下函数调用
+// 开销与固定函数体比内联更慢、产物也更大；字段多时集中函数才省体积。
+const minApplyDefaultFields = 6
 
 // applyDefaultSlot 是一个「有默认值的普通字段」及其 mask 位号。
 type applyDefaultSlot struct {
@@ -65,7 +71,12 @@ func buildApplyDefaultLayout(info *structInfo) *applyDefaultLayout {
 		}
 		lay.fields = append(lay.fields, applyDefaultSlot{name: fname, bit: len(lay.fields), def: fd})
 	}
-	if len(lay.fields) == 0 && !lay.overflow {
+	if lay.overflow {
+		return lay // 留给上层报错（uint64 装不下）
+	}
+	// 字段少时集中函数的固定开销不划算：返回 nil 让调用点走内联、
+	// inject 不生成函数。两处都按 lay==nil 分流，天然一致。
+	if len(lay.fields) < minApplyDefaultFields {
 		return nil
 	}
 	return lay

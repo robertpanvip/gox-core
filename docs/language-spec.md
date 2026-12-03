@@ -654,7 +654,9 @@ pub func Img(props gxscene.Props) *gxscene.Instance { ... }
 - 字段大写导出后，外部 Go 包可直接构造 `widgets.ButtonProps{...}`；手工构造时需补全全部 sig 字段（见 11.1 边界 4）。
 - 需要响应式的属性标 `sig`，一次性值（回调 Handler、子节点 `*gxscene.Instance`、静态配置）用普通字段。
 - 字段默认值：`sig Width string = "240"` 表示缺失时补 `Signal.New("240")`；普通字段 `Padding string = "16"` 缺失时补字面量。
-- **普通字段默认值的生成策略（applyDefaults + bitmask）**：sig 字段的默认值仍在调用点内联 `Signal.New(...)`（需保鲜 signal 对象）；**普通值类型字段**的默认值则集中到每个 struct 生成一次的函数里，避免"调用点数 × 默认字段数"的重复膨胀：
+- **普通字段默认值的生成策略（applyDefaults + bitmask）**：sig 字段的默认值仍在调用点内联 `Signal.New(...)`（需保鲜 signal 对象）。**普通值类型字段**按默认值个数分两种：
+  - **≤5 个**：直接内联到调用点的对象字面量（`Card(CardProps{Padding:"16",...})`）。字段少时集中函数的固定开销不划算，实测内联更快、产物也更小。
+  - **>5 个**：集中到每个 struct 生成一次的函数里，避免"调用点数 × 默认字段数"的重复膨胀：
 
   ```go
   func genDCardProps(a CardProps, assigned uint64) CardProps {

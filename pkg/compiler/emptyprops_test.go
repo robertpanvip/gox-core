@@ -53,14 +53,12 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
+	// 2 个普通默认字段（<=5 阈值）走调用点内联，不生成函数。
 	containsAll(t, out,
-		`C(genDCProps(CProps{},0))`,
-		`func genDCProps(a CProps, assigned uint64) CProps`,
-		`a.width = "200"`,
-		`a.label = "x"`,
+		`C(CProps{width:"200",label:"x",})`,
 	)
-	if strings.Contains(out, "C({})") {
-		t.Errorf("不应残留裸空字面量实参：\n%s", out)
+	if strings.Contains(out, "genDCProps") || strings.Contains(out, "C({})") {
+		t.Errorf("应内联默认值且不残留裸字面量/函数：\n%s", out)
 	}
 	assertParsesGo(t, out)
 }
@@ -82,13 +80,12 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
+	// 1 个普通默认字段（<=5 阈值）走内联：sig 内联 Signal.New，普通字段内联默认值。
 	containsAll(t, out,
-		`C(genDCProps(CProps{title:Signal.New("hi"),},0))`,
-		`a.width = "200"`,
+		`C(CProps{title:Signal.New("hi"),width:"200",})`,
 	)
-	// sig 字段不进 applyDefaults、不占 mask 位。
-	if strings.Contains(out, `a.title`) {
-		t.Errorf("sig 字段不应出现在 applyDefaults 里：\n%s", out)
+	if strings.Contains(out, "genDCProps") {
+		t.Errorf("字段数 <=5 不应生成 applyDefaults 函数：\n%s", out)
 	}
 	assertParsesGo(t, out)
 }
