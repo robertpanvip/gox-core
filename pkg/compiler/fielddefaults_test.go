@@ -24,15 +24,15 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "Card(gxApplyDefaultsCardProps(CardProps{") {
-		t.Fatalf("应补全为 Card(gxApplyDefaultsCardProps(CardProps{...}, mask)), got:\n%s", out)
+	if !strings.Contains(out, "Card(GADCardProps(CardProps{") {
+		t.Fatalf("应补全为 Card(GADCardProps(CardProps{...}, mask)), got:\n%s", out)
 	}
 	// 普通字段默认值：集中到 applyDefaults 函数，字面量不再内联。
 	if !strings.Contains(out, `a.width = "200"`) {
 		t.Errorf("缺失的普通字段默认值应集中在 applyDefaults 函数 a.width=\"200\", got:\n%s", out)
 	}
 	// 生成一次的函数签名 + mask 判断。
-	if !strings.Contains(out, "func gxApplyDefaultsCardProps(a CardProps, assigned uint64) CardProps") {
+	if !strings.Contains(out, "func GADCardProps(a CardProps, assigned uint64) CardProps") {
 		t.Errorf("应生成一次 applyDefaults 函数, got:\n%s", out)
 	}
 	// sig 字段默认值：保持内联包 Signal.New（不进 applyDefaults、不占 mask）。
@@ -65,7 +65,7 @@ func main() {
 		t.Errorf("显式字段不应被默认值覆盖, got:\n%s", out)
 	}
 	// 显式字段置 mask=1，applyDefaults 跳过、保留 "Go"。
-	if !strings.Contains(out, "gxApplyDefaultsBtnProps(BtnProps{label:\"Go\",},1)") {
+	if !strings.Contains(out, "GADBtnProps(BtnProps{label:\"Go\",},1)") {
 		t.Errorf("显式 label 应置 mask=1 并保留, got:\n%s", out)
 	}
 	// 缺失字段 width 的默认值集中在函数里。
@@ -170,9 +170,9 @@ func main() {
 	// 三普通默认字段按序 bit0/1/2（name 是必填 sig，不占 mask）；
 	// 全缺失 mask=0，仅 b 显式 mask=2，a(空串)+c 显式 mask=1|4=5。
 	for _, want := range []string{
-		"gxApplyDefaultsP(P{name:Signal.New(\"n\"),},0)",
-		"gxApplyDefaultsP(P{name:Signal.New(\"n\"),b:\"X\",},2)",
-		"gxApplyDefaultsP(P{name:Signal.New(\"n\"),a:\"\",c:\"Z\",},5)",
+		"GADP(P{name:Signal.New(\"n\"),},0)",
+		"GADP(P{name:Signal.New(\"n\"),b:\"X\",},2)",
+		"GADP(P{name:Signal.New(\"n\"),a:\"\",c:\"Z\",},5)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("应含调用点 %q, got:\n%s", want, out)
@@ -196,7 +196,7 @@ import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
 type P struct {
 	width string = "200"
 }
-func gxApplyDefaultsP(a P, mask uint64) P { return a }
+func GADP(a P, mask uint64) P { return a }
 func C(props P) *gxscene.Instance { return nil }
 func main() {
 	_ = <C/>

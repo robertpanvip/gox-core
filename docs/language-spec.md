@@ -657,15 +657,15 @@ pub func Img(props gxscene.Props) *gxscene.Instance { ... }
 - **普通字段默认值的生成策略（applyDefaults + bitmask）**：sig 字段的默认值仍在调用点内联 `Signal.New(...)`（需保鲜 signal 对象）；**普通值类型字段**的默认值则集中到每个 struct 生成一次的函数里，避免"调用点数 × 默认字段数"的重复膨胀：
 
   ```go
-  func gxApplyDefaultsCardProps(a CardProps, assigned uint64) CardProps {
+  func GADCardProps(a CardProps, assigned uint64) CardProps {
       if assigned&(uint64(1)<<0) == 0 { a.Padding = "16" }
       return a
   }
   // 调用点：显式赋值的普通字段置 mask 位，函数跳过、保留显式值（含空串/零值）。
-  Card(gxApplyDefaultsCardProps(CardProps{...}, mask))
+  Card(GADCardProps(CardProps{...}, mask))
   ```
 
-  bit 按 struct 字段声明顺序分配（仅普通默认字段占），>64 个报错；函数名带 `gxApplyDefaults` 前缀 + 类型名，撞已有声明则编译报错（不静默改名）；函数只在 struct 定义所在文件生成，跨文件调用点经包级契约只生成调用。手工 Go 构造不经编译器，仍需自行决定是否调用该函数。
+  bit 按 struct 字段声明顺序分配（仅普通默认字段占），>64 个报错；函数名带 `GAD` 前缀 + 类型名，撞已有声明则编译报错（不静默改名）；函数只在 struct 定义所在文件生成，跨文件调用点经包级契约只生成调用。手工 Go 构造不经编译器，仍需自行决定是否调用该函数。
 
 **B 类（gxscene.Props map）** 是动态属性集的**正当用例**，不是待迁移的技术债。以下情形必须用 map，struct 无法表达：
 
