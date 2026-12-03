@@ -110,26 +110,43 @@ const (
 	svgCursor = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3 L5 19 L10 14 L13.5 21 L16.5 19.5 L13 13 L20 12 Z"/></svg>`
 	svgCommand = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 A2 2 0 1 0 7 5 L7 19 A2 2 0 1 0 9 17 L15 17 A2 2 0 1 0 17 19 L17 5 A2 2 0 1 0 15 7 Z"/></svg>`
 	// ---- 文件类型（供文件选择器按扩展名选用）----
-	svgFileC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M16.5 12.5 A4 4 0 1 0 16.5 17.5"/></svg>`
-	svgFileCss = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M10 12 C8 12 8 14 8 15.5 C8 17 7 18 9 18 M14 12 C16 12 16 14 16 15.5 C16 17 17 18 15 18 M12 12 L11 18"/></svg>`
-	svgFileCsv = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><rect x="8" y="12" width="8" height="6" rx="1"/><path d="M8 14 L16 14 M11 14 L11 18"/></svg>`
-	svgFileDb = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><ellipse cx="12" cy="12.5" rx="4" ry="1.5"/><path d="M8 12.5 L8 17 C8 17.8 9.8 18.5 12 18.5 C14.2 18.5 16 17.8 16 17 L16 12.5"/></svg>`
-	svgFileGo = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8 12 L16 12 M8 12 L8 17 M16 12 L16 17 M8 17 L11 17 M14.5 14.5 L17 14.5"/></svg>`
-	svgFileHtml = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M10.5 13 L8 15.5 L10.5 18 M15.5 13 L18 15.5 L15.5 18 M13.5 12 L12.5 19"/></svg>`
-	svgFileImg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><circle cx="10" cy="13" r="1.3"/><path d="M8 18 L11.5 14.5 L14.5 18"/></svg>`
-	svgFileJava = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M9 12 A3 3 0 0 0 9 18 L15 18 A2 2 0 0 0 15 14 L9 14 M11 9 C10 10 13 10 11 11"/></svg>`
-	svgFileJs = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M14 14.5 A2 2 0 1 1 12 17 L12 17.5 M16.5 15 L16.5 17.5 M8 12 L8 17 M8 14.5 L10.5 14.5"/></svg>`
-	svgFileJson = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M10 12 C8 12 8 14 8 15 C8 16 7 17 8.5 17 M14 12 C16 12 16 14 16 15 C16 16 17 17 15.5 17"/></svg>`
-	svgFileMd = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 17 L8.5 12 L11 15 L13.5 12 L13.5 17 M16.5 11 L16.5 17 M14.5 15 L16.5 17 L18.5 15"/></svg>`
-	svgFilePdf = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 12 L8.5 18 M8.5 12 L11 12 A1.8 1.8 0 0 1 11 15.5 L8.5 15.5 M14 12 L16.5 12 M15.25 12 L15.25 18"/></svg>`
-	svgFilePy = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M12 11 C9 11 9 14 12 14 L13 14 C16 14 16 17 13 17 L10 17 M10.5 11.5 L10.5 12 M14.5 16.5 L14.5 16"/></svg>`
-	svgFileRust = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 18 L8.5 12 L13 12 A2 2 0 0 1 13 16 L8.5 16 M12.5 16 L16 18"/></svg>`
-	svgFileSh = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8 12.5 L11 15 L8 17.5 M13 17.5 L17 17.5"/></svg>`
-	svgFileShell = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8 12.5 L11 15 L8 17.5 M13 17.5 L17 17.5"/></svg>`
-	svgFileTs = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8 12 L10.5 12 M9.25 12 L9.25 17 M13 12 L17 12 M15 12 L15 17"/></svg>`
-	svgFileTxt = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 12 L16 12 M8.5 15 L16 15 M8.5 18 L13 18"/></svg>`
-	svgFileXml = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 12 L11 15 L8.5 18 M15.5 12 L13 15 L15.5 18"/></svg>`
-	svgFileZip = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M12 11 L12 18 M9 12 L12 12 M12 12 L15 12 M9 15 L12 15 M12 15 L15 15"/></svg>`
+	svgFileJava = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#e76f00"/><path d="M7.5 9.5 h8 v3.5 a4 4 0 0 1 -8 0 z M15.5 10 h1.1 a1.6 1.6 0 0 1 0 3.2 h-1.1" fill="#fff"/></svg>`
+	svgFileMd = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#4a90d9"/><path d="M7 16 V8.5 l5 5 5 -5 V16" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`
+	svgFileGo = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#00add8"/><path d="M16 9.5 a3.6 3.6 0 1 0 0 5.2 v-2.1 h-3.2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFilePy = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#3776ab"/><path d="M14 8.5 c-4.5 0 -4.5 3.5 -1 3.5 h1 c3.5 0 3.5 3.5 -1 3.5 h-3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="10" cy="9.6" r="0.9" fill="#fff"/><circle cx="14" cy="15" r="0.9" fill="#fff"/></svg>`
+	svgFileJs = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#f0c800"/><path d="M13.5 8.5 v5 a2.3 2.3 0 1 1 -3.2 0" fill="none" stroke="#2b2b2b" stroke-width="2.2" stroke-linecap="round"/><path d="M16 8.5 h-2.4 v5.2" fill="none" stroke="#2b2b2b" stroke-width="2.2" stroke-linecap="round"/></svg>`
+	svgFileTs = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#3178c6"/><path d="M7.5 9 h9 M12 9 v7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`
+	svgFileJson = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#f5a623"/><path d="M10.6 8.5 c-2 0 -1.6 2 -1.6 3.5 s-0.4 3.5 -1.6 3.5 M13.4 8.5 c2 0 1.6 2 1.6 3.5 s0.4 3.5 1.6 3.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`
+	svgFileHtml = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#e34f26"/><path d="M10 10 l-3 2 3 2 M14 10 l3 2 -3 2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileCss = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#1572b6"/><path d="M10 9.5 h5.5 M9.5 13 h5.5 M12 8 l-1 8 M15 8 l-1 8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>`
+	svgFileRust = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#b7410e"/><path d="M9 16 V8.5 h3.5 a2.3 2.3 0 0 1 0 4.6 H9 M12 13.1 L15.5 16" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileC = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#5c6bc0"/><path d="M15.5 9.8 a4 4 0 1 0 0 4.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`
+	svgFileShell = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#3aa657"/><path d="M7.5 10 l3 2 -3 2 M12.5 15 h4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileSh = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#3aa657"/><path d="M7.5 10 l3 2 -3 2 M12.5 15 h4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileImg = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#9c27b0"/><circle cx="9.5" cy="10" r="1.4" fill="#fff"/><path d="M6.5 16 l4 -4 3 3 2 -2 2 3 z" fill="#fff"/></svg>`
+	svgFileZip = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#c49000"/><path d="M7.5 9 h9 v7 h-9 z M7.5 11.2 h9 M10.5 9 v7" fill="none" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/></svg>`
+	svgFilePdf = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#e53935"/><path d="M9 16 V8.5 h3.6 a2.4 2.4 0 0 1 0 4.8 H9" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileTxt = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#607d8b"/><path d="M8 9 h8 M8 12 h8 M8 15 h5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`
+	svgFileXml = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#e37933"/><path d="M10 9.5 l-2.5 2.5 2.5 2.5 M14 9.5 l2.5 2.5 -2.5 2.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileCsv = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#2e9e5b"/><rect x="7.5" y="9" width="9" height="6.5" rx="1" fill="none" stroke="#fff" stroke-width="1.6"/><path d="M7.5 11.2 h9 M12 9 v6.5" fill="none" stroke="#fff" stroke-width="1.3"/></svg>`
+	svgFileDb = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#455a64"/><ellipse cx="12" cy="9.5" rx="4" ry="1.6" fill="#fff"/><path d="M8 9.5 v5.5 a4 1.6 0 0 0 8 0 v-5.5" fill="none" stroke="#fff" stroke-width="1.6"/></svg>`
+	svgFileFolder = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#4a90d9"/><path d="M5.5 8 h4 l1.6 2 h7.4 v7 h-13 z" fill="#fff"/></svg>`
+	svgFileVue = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#42b883"/><path d="M6.5 8.5 L12 16 L17.5 8.5 M9.5 8.5 L12 12 L14.5 8.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFilePhp = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#777bb4"/><path d="M9 16 V8.5 h3.6 a2.4 2.4 0 0 1 0 4.8 H9 M7.5 9.2 c1.5 -1 3 -1 4.5 0" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileRuby = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#cc342d"/><path d="M12 8 l4 3 -4 5 -4 -5 z" fill="#fff"/><path d="M8.5 11 h7" fill="none" stroke="#cc342d" stroke-width="1"/></svg>`
+	svgFileSwift = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#f05138"/><path d="M6.5 13.2 c3.8 -5 8.8 -4.6 11 -2.2 -2 -0.2 -3 0.8 -3.4 2 0.5 1 -0.6 3 -3 3 -2.4 0 -3.8 -1.2 -4.6 -2.8 z" fill="#fff"/></svg>`
+	svgFileKt = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#a97bff"/><path d="M9 8.5 v7 M15.5 8.5 L9 12 l6.5 3.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileDoc = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#2b579a"/><path d="M7.5 9 l1.3 6 3.2 -4 3.2 4 1.3 -6" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileXls = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#1d6f42"/><path d="M8.5 9 l7 6 M15.5 9 l-7 6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`
+	svgFilePpt = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#b7472a"/><path d="M9 16 V8.5 h3.6 a2.4 2.4 0 0 1 0 4.8 H9 M12.6 7.8 v1.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileAudio = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#e91e63"/><circle cx="9" cy="15" r="2" fill="#fff"/><circle cx="15" cy="13.5" r="2" fill="#fff"/><path d="M11 15 V9 l6 -1.5 V13.5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg>`
+	svgFileVideo = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#8e24aa"/><path d="M9 8.5 l7 3.5 -7 3.5 z" fill="#fff"/></svg>`
+	svgFileFont = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#455a64"/><path d="M7.5 16 l4.5 -7 4.5 7 M9.2 13 h5.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileBinary = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#546e7a"/><rect x="8" y="8" width="8" height="8" rx="1.6" fill="none" stroke="#fff" stroke-width="1.8"/><path d="M10 11 h4 M10 13 h4" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`
+	svgFileYml = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#cb171e"/><path d="M7.5 9 l4.5 4 4.5 -4 M12 13 v3.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileGit = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#f05033"/><circle cx="9" cy="8.5" r="1.6" fill="#fff"/><circle cx="9" cy="15.5" r="1.6" fill="#fff"/><circle cx="15.5" cy="11" r="1.6" fill="#fff"/><path d="M9 10.1 v4.8 M10.4 9.2 c2 0 3 0.8 3.5 1.4" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`
+	svgFileBook = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#00897b"/><path d="M6.5 9 c2 -1 3.8 -1 5.5 0 v7 c-1.7 -1 -3.5 -1 -5.5 0 z M17.5 9 c-2 -1 -3.8 -1 -5.5 0 v7 c1.7 -1 3.5 -1 5.5 0 z" fill="#fff"/></svg>`
+	svgFileDesign = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#7e57c2"/><path d="M12 7.5 l4.5 4.5 -4.5 4.5 -4.5 -4.5 z" fill="#fff"/><circle cx="12" cy="12" r="1.6" fill="#7e57c2"/></svg>`
 
 )
 
@@ -605,102 +622,187 @@ const (
 
 // ---- 文件类型具名组件 ----
 
-// IconFileC file-c 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileC(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileC, props)
-}
-
-// IconFileCss file-css 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileCss(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileCss, props)
-}
-
-// IconFileCsv file-csv 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileCsv(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileCsv, props)
-}
-
-// IconFileDb file-db 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileDb(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileDb, props)
-}
-
-// IconFileGo file-go 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileGo(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileGo, props)
-}
-
-// IconFileHtml file-html 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileHtml(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileHtml, props)
-}
-
-// IconFileImg file-img 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileImg(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileImg, props)
-}
-
-// IconFileJava file-java 文件类型图标。size 默认 20；color/tone 决定颜色。
+// IconFileJava file-java 文件类型图标（彩色卡片，size 默认 20）。
  func IconFileJava(props scene.Props) *scene.Instance {
 	return iconFromSVG(svgFileJava, props)
 }
 
-// IconFileJs file-js 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileJs(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileJs, props)
-}
-
-// IconFileJson file-json 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileJson(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileJson, props)
-}
-
-// IconFileMd file-md 文件类型图标。size 默认 20；color/tone 决定颜色。
+// IconFileMd file-md 文件类型图标（彩色卡片，size 默认 20）。
  func IconFileMd(props scene.Props) *scene.Instance {
 	return iconFromSVG(svgFileMd, props)
 }
 
-// IconFilePdf file-pdf 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFilePdf(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFilePdf, props)
+// IconFileGo file-go 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileGo(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileGo, props)
 }
 
-// IconFilePy file-py 文件类型图标。size 默认 20；color/tone 决定颜色。
+// IconFilePy file-py 文件类型图标（彩色卡片，size 默认 20）。
  func IconFilePy(props scene.Props) *scene.Instance {
 	return iconFromSVG(svgFilePy, props)
 }
 
-// IconFileRust file-rust 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileRust(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileRust, props)
+// IconFileJs file-js 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileJs(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileJs, props)
 }
 
-// IconFileSh file-sh 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileSh(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileSh, props)
-}
-
-// IconFileShell file-shell 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileShell(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileShell, props)
-}
-
-// IconFileTs file-ts 文件类型图标。size 默认 20；color/tone 决定颜色。
+// IconFileTs file-ts 文件类型图标（彩色卡片，size 默认 20）。
  func IconFileTs(props scene.Props) *scene.Instance {
 	return iconFromSVG(svgFileTs, props)
 }
 
-// IconFileTxt file-txt 文件类型图标。size 默认 20；color/tone 决定颜色。
+// IconFileJson file-json 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileJson(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileJson, props)
+}
+
+// IconFileHtml file-html 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileHtml(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileHtml, props)
+}
+
+// IconFileCss file-css 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileCss(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileCss, props)
+}
+
+// IconFileRust file-rust 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileRust(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileRust, props)
+}
+
+// IconFileC file-c 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileC(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileC, props)
+}
+
+// IconFileShell file-shell 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileShell(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileShell, props)
+}
+
+// IconFileSh file-sh 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileSh(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileSh, props)
+}
+
+// IconFileImg file-img 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileImg(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileImg, props)
+}
+
+// IconFileZip file-zip 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileZip(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileZip, props)
+}
+
+// IconFilePdf file-pdf 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFilePdf(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFilePdf, props)
+}
+
+// IconFileTxt file-txt 文件类型图标（彩色卡片，size 默认 20）。
  func IconFileTxt(props scene.Props) *scene.Instance {
 	return iconFromSVG(svgFileTxt, props)
 }
 
-// IconFileXml file-xml 文件类型图标。size 默认 20；color/tone 决定颜色。
+// IconFileXml file-xml 文件类型图标（彩色卡片，size 默认 20）。
  func IconFileXml(props scene.Props) *scene.Instance {
 	return iconFromSVG(svgFileXml, props)
 }
 
-// IconFileZip file-zip 文件类型图标。size 默认 20；color/tone 决定颜色。
- func IconFileZip(props scene.Props) *scene.Instance {
-	return iconFromSVG(svgFileZip, props)
+// IconFileCsv file-csv 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileCsv(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileCsv, props)
+}
+
+// IconFileDb file-db 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileDb(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileDb, props)
+}
+
+// IconFileFolder file-folder 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileFolder(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileFolder, props)
+}
+
+// IconFileVue file-vue 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileVue(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileVue, props)
+}
+
+// IconFilePhp file-php 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFilePhp(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFilePhp, props)
+}
+
+// IconFileRuby file-ruby 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileRuby(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileRuby, props)
+}
+
+// IconFileSwift file-swift 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileSwift(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileSwift, props)
+}
+
+// IconFileKt file-kt 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileKt(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileKt, props)
+}
+
+// IconFileDoc file-doc 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileDoc(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileDoc, props)
+}
+
+// IconFileXls file-xls 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileXls(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileXls, props)
+}
+
+// IconFilePpt file-ppt 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFilePpt(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFilePpt, props)
+}
+
+// IconFileAudio file-audio 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileAudio(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileAudio, props)
+}
+
+// IconFileVideo file-video 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileVideo(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileVideo, props)
+}
+
+// IconFileFont file-font 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileFont(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileFont, props)
+}
+
+// IconFileBinary file-binary 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileBinary(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileBinary, props)
+}
+
+// IconFileYml file-yml 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileYml(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileYml, props)
+}
+
+// IconFileGit file-git 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileGit(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileGit, props)
+}
+
+// IconFileBook file-book 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileBook(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileBook, props)
+}
+
+// IconFileDesign file-design 文件类型图标（彩色卡片，size 默认 20）。
+ func IconFileDesign(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileDesign, props)
 }

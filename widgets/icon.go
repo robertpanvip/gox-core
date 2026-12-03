@@ -41,12 +41,16 @@ func parseIconProps(props scene.Props) IconOptions {
 	o.Color = scene.Get[string](props, "color")()
 	if o.Color == "" {
 		tone := scene.Get[string](props, "tone")()
-		if tone == "" {
-			tone = "primary"
-		}
-		o.Color = semanticToneColor(tone)
-		if o.Color == "" {
-			o.Color = appleToneColor(tone)
+		// tone="original"：不注入覆盖色，保留 SVG 自带的品牌色 + 白色符号
+		// （彩色文件类型图标专用；普通单色图标仍走语义色解析）。
+		if tone != "original" {
+			if tone == "" {
+				tone = "primary"
+			}
+			o.Color = semanticToneColor(tone)
+			if o.Color == "" {
+				o.Color = appleToneColor(tone)
+			}
 		}
 	}
 	if v := gxicon.NumString(scene.Prop(props, "stroke-width")()); v != "" {

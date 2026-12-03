@@ -60,7 +60,11 @@ func TestFileTypeIcons(t *testing.T) {
 	names := []string{
 		"file-java", "file-md", "file-go", "file-py", "file-js", "file-ts",
 		"file-json", "file-html", "file-css", "file-rust", "file-c", "file-shell",
-		"file-img", "file-zip", "file-pdf", "file-txt", "file-xml", "file-csv", "file-db",
+		"file-sh", "file-img", "file-zip", "file-pdf", "file-txt", "file-xml",
+		"file-csv", "file-db", "file-folder", "file-vue", "file-php", "file-ruby",
+		"file-swift", "file-kt", "file-doc", "file-xls", "file-ppt", "file-audio",
+		"file-video", "file-font", "file-binary", "file-yml", "file-git", "file-book",
+		"file-design",
 	}
 	for _, name := range names {
 		ops, err := IconOps(name, "", ParseOptions{Size: 16, Color: "#0a84ff", StrokeWidth: 1.6})
@@ -80,6 +84,8 @@ func TestFileExtensionAliases(t *testing.T) {
 		".js": "file-js", ".ts": "file-ts", ".json": "file-json", ".html": "file-html",
 		".css": "file-css", ".rs": "file-rust", ".pdf": "file-pdf", ".png": "file-img",
 		".zip": "file-zip", ".csv": "file-csv", ".db": "file-db",
+		".vue": "file-vue", ".docx": "file-doc", ".mp3": "file-audio", ".mp4": "file-video",
+		".yaml": "file-yml", ".gitignore": "file-git", ".fig": "file-design",
 	}
 	for ext, want := range cases {
 		svg, ok := Lookup(ext)
