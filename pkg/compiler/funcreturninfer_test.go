@@ -264,3 +264,63 @@ func main() {
 `)
 	containsAll(t, got, "func(x int) int")
 }
+
+// ------ 返回 lambda：推断的是函数类型，不是 body 结果类型 ------
+
+func TestFuncReturnInferReturnLambdaGetter(t *testing.T) {
+	// 用户的原始场景：sig n + return () => n。lambda body 返回 n 的值(int)，
+	// 但被 return 的是 lambda 这个函数值，外层应推断为 func() int。
+	// 含 Signal import，friTypeCheck 的 importer 解析不了 GX 模块路径，
+	// 用 compileOK 做语法校验即可（类型合法性由 go build 端到端覆盖）。
+	got := compileOK(t, "fri_lamgetter.gx", `package main
+func makeGetter() {
+	sig n = 5
+	return () => n
+}
+func main() { _ = makeGetter() }
+`)
+	containsAll(t, got, "func makeGetter() func() int {")
+}
+
+func TestFuncReturnInferReturnLambdaWithParam(t *testing.T) {
+	// 回归：曾错误地把 lambda body 的 int 当成整个函数返回类型，
+	// 生成 `func makeInc() int { return func(x int) int {...} }` 非法 Go。
+	got := friCompileOK(t, "fri_lamparam.gx", `package main
+func makeInc() { return (x int) => x + 1 }
+func main() { _ = makeInc() }
+`)
+	containsAll(t, got, "func makeInc() func(x int) int {")
+}
+
+func TestFuncReturnInferReturnFuncLiteral(t *testing.T) {
+	got := friCompileOK(t, "fri_funclit.gx", `package main
+func makeInc() { return func(x int) int { return x + 1 } }
+func main() { _ = makeInc() }
+`)
+	containsAll(t, got, "func makeInc() func(x int) int {")
+}
+
+func TestFuncReturnInferReturnLambdaBool(t *testing.T) {
+	got := friCompileOK(t, "fri_lambool.gx", `package main
+func mk() { return () => 1 > 2 }
+func main() { _ = mk() }
+`)
+	containsAll(t, got, "func mk() func() bool {")
+}
+
+func TestFuncReturnInferMultiBranchLambda(t *testing.T) {
+	got := friCompileOK(t, "fri_lambranch.gx", `package main
+func mk(b bool) { if b { return () => 1 }; return () => 2 }
+func main() { _ = mk(true) }
+`)
+	containsAll(t, got, "func mk(b bool) func() int {")
+}
+
+func TestFuncReturnInferDirectSigValue(t *testing.T) {
+	// 对照：直接返回 sig 值（非 lambda）仍推断为值类型 int。
+	got := compileOK(t, "fri_directsig.gx", `package main
+func getN() { sig n = 5; return n }
+func main() { _ = getN() }
+`)
+	containsAll(t, got, "func getN() int {")
+}

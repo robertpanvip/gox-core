@@ -477,12 +477,22 @@ func pair() { return 1, "a" }             // → func pair() (int, string) { ...
 
 推断能力与 Lambda 的表达式推断共用一套（字面量 / 算术 / 比较 / `len` / 字符串 / 本文件函数调用 / 已知类型字段链 / 方法调用）。多个 `return` 类型必须一致，多返回值按顶层逗号切分后逐项推断。无 `return` 或全部裸 `return` 视为 `void`，不补全。
 
+**返回 lambda / func 字面量时推断的是函数类型**，不是 body 的结果类型——因为 `return` 出去的是一个函数值：
+
+```gx
+func makeGetter() { sig n = 5; return () => n }  // → func makeGetter() func() int { ... }
+func makeInc() { return (x int) => x + 1 }       // → func makeInc() func(x int) int { ... }
+func wrap() { return func(x int) int { return x+1 } } // → func wrap() func(x int) int { ... }
+```
+
+注意与「直接返回 sig 值」区分：`return n` 推断为值类型 `int`（`n` 读时自动补 `()` 为 `n()`），`return () => n` 推断为函数类型 `func() int`。
+
 **必须显式写返回类型的情况**（否则给带坐标的编译诊断，而非静默降级 `any`）：
 
 - **递归 / 互递归**（函数直接或间接调用自身）：与 TS 一致，无法静态推断，须写 `func fib(n int) int {...}`。
 - **类型不一致**：多个 `return` 推断出不同类型（如一支 `int` 一支 `string`）。
 - **裸 `return` 与带值 `return` 混用**。
-- **推断不出**：如 `return nil`、`return f()`（f 返回类型未知）、返回 lambda 等——须显式标注。
+- **推断不出**：如 `return nil`、`return f()`（f 返回类型未知）等——须显式标注。
 
 链式调用可正常推断：`func a(x int) { return x+1 }` 与 `func b(x int) { return a(x) }` 会按依赖顺序先推断 `a` 再推断 `b`。补全后签名同步进符号表，`?` 错误传播等下游特性可立即看到补全的签名。
 

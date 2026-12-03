@@ -379,6 +379,92 @@ func returnExprEnd(toks []Token, from, limit int) int {
 	return limit
 }
 
+// inferLambdaExprType 推断 [from,to) 是否是一个 lambda 表达式（箭头 `=>` 或
+// func 字面量），若是则返回其【函数类型】文本如 `func() int` / `func(x int) int`。
+// 关键点：lambda 作为值被 return 时，其类型是函数类型，而非 body 的结果类型。
+// 无法解析或推断不完整时返回 ""，交回调用方走 inferExprType。
+func inferLambdaExprType(toks []Token, from, to int, outerParams []lambdaParam, an *Analysis, b *Bindings, sigTypes map[string]string) string {
+	if from >= to {
+		return ""
+	}
+	// 形态 1：箭头 lambda —— 段内找 '=>'（Operator kind，避免误命中 >= 等）。
+	arrow := -1
+	for i := from; i < to; i++ {
+		if toks[i].Text == "=>" && toks[i].Kind == Operator {
+			arrow = i
+			break
+		}
+	}
+	if arrow >= 0 {
+		l := parseLambdaAt(toks, arrow)
+		if l == nil || l.bodyTo > to {
+			return ""
+		}
+		// 用现有 lambda 推断链得到参数类型与 body 结果类型。
+		inferLambdaTypes(toks, l, an, b, sigTypes)
+		var ps []string
+		for _, p := range l.params {
+			t := p.typeText
+			if t == "" || t == "any" {
+				t = "any"
+			}
+			// Go 函数类型的参数形如 `func(x int) int`：名字在前、类型在后。
+			ps = append(ps, p.name+" "+t)
+		}
+		res := l.bodyResult
+		if res == "" || res == "any" {
+			return ""
+		}
+		if res == "void" {
+			return "func(" + strings.Join(ps, ", ") + ")"
+		}
+		return "func(" + strings.Join(ps, ", ") + ") " + res
+	}
+	// 形态 2：func 字面量 `func(...) T {...}` / `func(...) {...}`。
+	if !toks[from].is("func") {
+		return ""
+	}
+	open, close, ok := funcParamParens(toks, from)
+	if !ok || close > to {
+		return ""
+	}
+	var ps []string
+	for _, seg := range splitTopLevelSegs(toks, open+1, close) {
+		pinfo := parseParamSeg(toks, seg[0], seg[1])
+		if pinfo.nameIdx < 0 || pinfo.typeStart < 0 {
+			continue
+		}
+		te := typeRangeEnd(toks, pinfo.typeStart)
+		if te > seg[1] {
+			te = seg[1]
+		}
+		if te > pinfo.typeStart {
+			// 名字在前、类型在后（Go: func(x int) int）。
+			ps = append(ps, toks[pinfo.nameIdx].Text+" "+exprText(toks, pinfo.typeStart, te))
+		}
+	}
+	res := funcLitResultType(toks, from, to)
+	if res == "" {
+		// 无显式返回类型的 func 字面量：尝试从函数体 return 推断（递归复用）。
+		fb := findFuncBodyBrace(toks, close)
+		if fb < 0 || fb >= to {
+			return ""
+		}
+		fe := matchDelim(toks, fb, "{", "}")
+		if fe <= fb || fe > to {
+			return ""
+		}
+		inner := collectReturnExprs(toks, fb, fe)
+		psAsLambda := funcParamsAsLambdaParams(toks, open, close)
+		inferred, diag := inferReturnType(toks, inner, psAsLambda, an, b, sigTypes)
+		if diag != nil || inferred == "" {
+			return ""
+		}
+		res = inferred
+	}
+	return "func(" + strings.Join(ps, ", ") + ") " + res
+}
+
 // inferReturnType 从所有 return 语句推断统一返回类型。
 // 返回值 "" 表示全是裸 return（void）；diag 非 nil 表示有诊断（不一致或推断失败）。
 func inferReturnType(toks []Token, rets []returnExprInfo, params []lambdaParam, an *Analysis, b *Bindings, sigTypes map[string]string) (string, *GXDiagnostic) {
@@ -398,7 +484,16 @@ func inferReturnType(toks []Token, rets []returnExprInfo, params []lambdaParam, 
 		var parts []string
 		ok := true
 		for _, seg := range r.segs {
-			te := inferExprType(toks, seg[0], seg[1], params, sigTypes, b)
+			// 表达式本身就是 lambda（箭头或 func 字面量）时，其类型是「函数类型」
+			// func(params) result，而不是 body 的结果类型——不能拿 body 的 int
+			// 当整个 lambda 的类型，否则会生成 `func f() int { return func() int{...} }`
+			// 这种非法 Go。用现有 lambda 推断能力拼出完整函数签名。
+			var te string
+			if lt := inferLambdaExprType(toks, seg[0], seg[1], params, an, b, sigTypes); lt != "" {
+				te = lt
+			} else {
+				te = inferExprType(toks, seg[0], seg[1], params, sigTypes, b)
+			}
 			te = strings.TrimSpace(te)
 			if te == "" || te == "any" || te == "unknown" {
 				ok = false
