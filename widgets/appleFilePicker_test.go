@@ -259,6 +259,165 @@ func TestAppleFilePickerFileIconMapping(t *testing.T) {
 	}
 }
 
+// fireRowClick 带修饰键触发行点击（Finder 多选交互）。
+func fireRowClick(t *testing.T, n *scene.Node, mods scene.Modifier) {
+	t.Helper()
+	h := n.Handler("onClick")
+	if h == nil {
+		t.Fatal("行未绑定 onClick")
+	}
+	fn, ok := h.(scene.Handler)
+	if !ok {
+		t.Fatalf("onClick handler 类型错误: %T", h)
+	}
+	fn(scene.EventContext{Synthetic: &scene.SyntheticEvent{
+		Type: scene.EvClick, NativeName: "onClick", Mods: mods,
+	}})
+}
+
+// rowForName 在已绑定的 picker 里按显示名找 fp-row 节点。
+func rowForName(t *testing.T, root *scene.Node, name string) *scene.Node {
+	t.Helper()
+	for _, r := range collectByGxRole(root, "fp-row") {
+		if containsStr(scene.TextBackend{}.Paint(r), name) {
+			return r
+		}
+	}
+	t.Fatalf("未找到行 %q", name)
+	return nil
+}
+
+func TestAppleFilePickerSingleSelectUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a.png", "b.png", "c.png"} {
+		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0644)
+	}
+	st := NewAppleFilePickerState(dir, FileOptions{}) // 单选
+	st.Show()
+	fp := bindPicker(st, scene.Props{"state": st})
+	root := fp.Root()
+
+	// 单选下点两行：只保留最后一项，SelectedPaths 恒为 1 项。
+	fireRowClick(t, rowForName(t, root, "a.png"), scene.ModMeta)
+	fireRowClick(t, rowForName(t, root, "b.png"), 0)
+	if st.Selected() != filepath.Join(dir, "b.png") {
+		t.Errorf("单选主选中 = %q", st.Selected())
+	}
+	if paths := st.SelectedPaths(); len(paths) != 1 || paths[0] != filepath.Join(dir, "b.png") {
+		t.Errorf("单选回传 = %v, want 仅 b.png", paths)
+	}
+	if st.Multiple() {
+		t.Error("单选模式 Multiple 应为 false")
+	}
+}
+
+func TestAppleFilePickerMultiSelectToggleReplaceRange(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a.png", "b.png", "c.png", "d.png"} {
+		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0644)
+	}
+	st := NewAppleFilePickerState(dir, FileOptions{Multiple: true})
+	st.Show()
+	fp := bindPicker(st, scene.Props{"state": st})
+	root := fp.Root()
+	rowA := rowForName(t, root, "a.png")
+	rowB := rowForName(t, root, "b.png")
+	rowC := rowForName(t, root, "c.png")
+
+	// 普通单击 a → 只选 a。
+	fireRowClick(t, rowA, 0)
+	if paths := st.SelectedPaths(); len(paths) != 1 || paths[0] != filepath.Join(dir, "a.png") {
+		t.Fatalf("普通单击后 = %v, want [a]", paths)
+	}
+
+	// ⌘ 单击 b → a、b 都选中（切换加入，不替换）。
+	fireRowClick(t, rowB, scene.ModMeta)
+	paths := st.SelectedPaths()
+	if len(paths) != 2 {
+		t.Fatalf("⌘单击后 = %v, want 2 项", paths)
+	}
+	if !st.IsSelected(filepath.Join(dir, "a.png")) || !st.IsSelected(filepath.Join(dir, "b.png")) {
+		t.Errorf("⌘单击未保留 a 并加入 b: %v", paths)
+	}
+
+	// ⌘ 单击 b 再按一次 → 取消 b，只剩 a。
+	fireRowClick(t, rowB, scene.ModCtrl)
+	if paths := st.SelectedPaths(); len(paths) != 1 || paths[0] != filepath.Join(dir, "a.png") {
+		t.Errorf("⌘再单击取消 = %v, want [a]", paths)
+	}
+
+	// Shift 单击 c → 从锚点 b 到 c 的区间并入（b、c）。
+	fireRowClick(t, rowB, 0) // 先把锚点设为 b（普通单击替换）
+	fireRowClick(t, rowC, scene.ModShift)
+	paths = st.SelectedPaths()
+	if len(paths) != 2 || !st.IsSelected(filepath.Join(dir, "b.png")) || !st.IsSelected(filepath.Join(dir, "c.png")) {
+		t.Errorf("Shift 区间 = %v, want [b c]", paths)
+	}
+
+	// 普通单击 d → 替换，只剩 d。
+	fireRowClick(t, rowForName(t, root, "d.png"), 0)
+	if paths := st.SelectedPaths(); len(paths) != 1 || paths[0] != filepath.Join(dir, "d.png") {
+		t.Errorf("普通单击替换 = %v, want [d]", paths)
+	}
+}
+
+func TestAppleFilePickerMultiSelectConfirmPaths(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a.png", "b.png"} {
+		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0644)
+	}
+	st := NewAppleFilePickerState(dir, FileOptions{Multiple: true})
+	st.Show()
+	var picked []string
+	fp := bindPicker(st, scene.Props{
+		"state":  st,
+		"onPick": BindPick(func(paths []string) { picked = paths }),
+	})
+	root := fp.Root()
+	fireRowClick(t, rowForName(t, root, "a.png"), 0)
+	fireRowClick(t, rowForName(t, root, "b.png"), scene.ModMeta)
+	fireHandler(t, findByGxRole(root, "fp-confirm"), "onClick")
+
+	if len(picked) != 2 {
+		t.Fatalf("多选回传数量 = %d, want 2: %v", len(picked), picked)
+	}
+	want := map[string]bool{filepath.Join(dir, "a.png"): true, filepath.Join(dir, "b.png"): true}
+	for _, p := range picked {
+		if !want[p] {
+			t.Errorf("回传了非选中路径 %q", p)
+		}
+	}
+	if st.Open() {
+		t.Error("确认后应关闭")
+	}
+	// 多选导航后应清空选中集。
+	st.Show()
+	st.SetSelected(filepath.Join(dir, "a.png"))
+	st.SetQuery("zzz-no-match") // 触发 scan；选中保留（搜索不清）
+	if len(st.SelectedPaths()) != 1 {
+		t.Errorf("搜索不应清空选中, got %v", st.SelectedPaths())
+	}
+}
+
+func TestAppleFilePickerMultiSelectFooterHint(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a.png", "b.png"} {
+		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0644)
+	}
+	st := NewAppleFilePickerState(dir, FileOptions{Multiple: true})
+	st.Show()
+	fp := bindPicker(st, scene.Props{"state": st})
+	root := fp.Root()
+	fireRowClick(t, rowForName(t, root, "a.png"), 0)
+	fireRowClick(t, rowForName(t, root, "b.png"), scene.ModMeta)
+	// 重新绑定让 footer 的 hint 动态槽位重解析。
+	fp2 := bindPicker(st, scene.Props{"state": st})
+	txt := scene.TextBackend{}.Paint(fp2.Root())
+	if !containsStr(txt, "已选择 2 项") {
+		t.Errorf("多选底部提示未显示数量: %q", txt)
+	}
+}
+
 // collectByGxRole 返回所有匹配 role 的节点（findByGxRole 只返回首个）。
 func collectByGxRole(n *scene.Node, role string) []*scene.Node {
 	var out []*scene.Node

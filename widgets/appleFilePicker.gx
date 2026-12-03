@@ -64,18 +64,22 @@ type pickerFavorite struct {
 // AppleFilePickerState 持有文件选择器的响应式状态与导航历史。
 // sig 字段读时建依赖、写时经 Signal.batch 触发重绘；entries/history 是普通缓存。
 type AppleFilePickerState struct {
-	sig isOpen    bool
-	sig dir       string
-	sig query     string
-	sig selected  string
-	sig scrollTop float64
-	sig rev       float64 // 数据版本号：scan 后 +1，驱动 Entries/Dir/Selected getter 重算
+	sig isOpen       bool
+	sig dir          string
+	sig query        string
+	sig selected     string   // 主选中项（单选结果 / 多选锚点，Shift 范围起点）
+	sig selectedPaths []string // 多选集合；单选模式下恒为 0 或 1 项
+	sig scrollTop    float64
+	sig rev          float64 // 数据版本号：scan 后 +1，驱动 Entries/Dir/Selected getter 重算
 
 	entries  []pickerEntry
 	history  []string
 	histPos  int
 	opts     FileOptions
 }
+
+// Multiple 报告当前是否多选模式（对齐 FileOptions.Multiple）。
+func (s *AppleFilePickerState) Multiple() bool { return s.opts.Multiple }
 
 // NewAppleFilePickerState 创建状态。root 为空时用当前用户主目录。
 func NewAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerState {
@@ -95,15 +99,16 @@ func NewAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerStat
 	// sig 字段必须在字面量里初始化（GX 编译器包装成 Signal.New）；
 	// 后置赋值会变成对 nil Signal 的调用而 panic。
 	s := &AppleFilePickerState{
-		isOpen:    false,
-		dir:       abs,
-		query:     "",
-		selected:  "",
-		scrollTop: 0.0,
-		rev:       0.0,
-		opts:      opts,
-		history:   []string{abs},
-		histPos:   0,
+		isOpen:       false,
+		dir:          abs,
+		query:        "",
+		selected:     "",
+		selectedPaths: []string{},
+		scrollTop:    0.0,
+		rev:          0.0,
+		opts:         opts,
+		history:      []string{abs},
+		histPos:      0,
 	}
 	s.scan()
 	return s
@@ -116,6 +121,31 @@ func (s *AppleFilePickerState) Dir() string           { return s.dir }
 func (s *AppleFilePickerState) Query() string         { return s.query }
 func (s *AppleFilePickerState) Selected() string      { return s.selected }
 func (s *AppleFilePickerState) ScrollTop() float64    { return s.scrollTop }
+
+// SelectedPaths 返回确认时应回传的路径列表（对齐 FilePicker 的 []string 契约）。
+// 单选模式返回 0 或 1 项；多选模式返回完整选中集。
+func (s *AppleFilePickerState) SelectedPaths() []string {
+	if !s.opts.Multiple {
+		if s.selected == "" {
+			return []string{}
+		}
+		return []string{s.selected}
+	}
+	return s.selectedPaths
+}
+
+// IsSelected 报告路径是否被选中（行高亮用；单选看 selected，多选看集合）。
+func (s *AppleFilePickerState) IsSelected(path string) bool {
+	if !s.opts.Multiple {
+		return s.selected == path
+	}
+	for i := 0; i < len(s.selectedPaths); i = i + 1 {
+		if s.selectedPaths[i] == path {
+			return true
+		}
+	}
+	return false
+}
 func (s *AppleFilePickerState) Entries() []pickerEntry {
 	_ = s.rev
 	return s.entries
@@ -134,8 +164,99 @@ func (s *AppleFilePickerState) SetQuery(q string) {
 	Signal.batch(() => { s.rev = s.rev + 1; s.scrollTop = 0 })
 }
 
+// SetSelected 设置主选中项。单选模式即唯一结果；多选模式为"普通单击替换选择"，
+// 同时把集合收缩为仅此项，并把它设为 Shift 范围锚点。
 func (s *AppleFilePickerState) SetSelected(path string) {
-	Signal.batch(() => { s.selected = path })
+	if !s.opts.Multiple {
+		Signal.batch(() => { s.selected = path })
+		return
+	}
+	next := []string{}
+	if path != "" {
+		next = append(next, path)
+	}
+	Signal.batch(() => {
+		s.selected = path
+		s.selectedPaths = next
+	})
+}
+
+// ToggleSelected 在多选模式下切换某项（⌘/Ctrl 单击）；单选模式退化为 SetSelected。
+func (s *AppleFilePickerState) ToggleSelected(path string) {
+	if !s.opts.Multiple {
+		s.SetSelected(path)
+		return
+	}
+	next := []string{}
+	found := false
+	for i := 0; i < len(s.selectedPaths); i = i + 1 {
+		p := s.selectedPaths[i]
+		if p == path {
+			found = true
+		} else {
+			next = append(next, p)
+		}
+	}
+	if !found {
+		next = append(next, path)
+	}
+	Signal.batch(() => {
+		s.selectedPaths = next
+		s.selected = path
+	})
+}
+
+// SelectRange 在多选模式下选择从锚点（selected）到 path 的连续区间（Shift 单击）；
+// 区间按当前entries顺序，合并进已有集合。单选模式退化为 SetSelected。
+func (s *AppleFilePickerState) SelectRange(path string) {
+	if !s.opts.Multiple {
+		s.SetSelected(path)
+		return
+	}
+	anchor := s.selected
+	a, b := -1, -1
+	for i := 0; i < len(s.entries); i = i + 1 {
+		if s.entries[i].Path == anchor {
+			a = i
+		}
+		if s.entries[i].Path == path {
+			b = i
+		}
+	}
+	if a < 0 {
+		a = b
+	}
+	if b < 0 {
+		b = a
+	}
+	// 先保留已有选择，再并入区间（去重）。
+	next := []string{}
+	inNext := func(p string) bool {
+		for i := 0; i < len(next); i = i + 1 {
+			if next[i] == p {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(s.selectedPaths); i = i + 1 {
+		if !inNext(s.selectedPaths[i]) {
+			next = append(next, s.selectedPaths[i])
+		}
+	}
+	if a >= 0 && b >= 0 {
+		lo, hi := a, b
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		for i := lo; i <= hi; i = i + 1 {
+			p := s.entries[i].Path
+			if !inNext(p) {
+				next = append(next, p)
+			}
+		}
+	}
+	Signal.batch(() => { s.selectedPaths = next })
 }
 
 func (s *AppleFilePickerState) SetScrollTop(v float64) {
@@ -161,7 +282,7 @@ func (s *AppleFilePickerState) Navigate(path string) {
 	}
 	s.dir = abs
 	s.scan()
-	Signal.batch(() => { s.rev = s.rev + 1; s.selected = ""; s.scrollTop = 0 })
+	Signal.batch(() => { s.rev = s.rev + 1; s.selected = ""; s.selectedPaths = []string{}; s.scrollTop = 0 })
 }
 
 func (s *AppleFilePickerState) Back() {
@@ -186,7 +307,7 @@ func (s *AppleFilePickerState) applyHist() {
 	}
 	s.dir = s.history[s.histPos]
 	s.scan()
-	Signal.batch(() => { s.rev = s.rev + 1; s.selected = ""; s.scrollTop = 0 })
+	Signal.batch(() => { s.rev = s.rev + 1; s.selected = ""; s.selectedPaths = []string{}; s.scrollTop = 0 })
 }
 
 // scan 真实读盘：目录优先、按名排序（os.ReadDir 已排序，两遍扫描分目录/文件），
@@ -466,7 +587,7 @@ func fpColumnHeader() *scene.Instance {
 
 func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
 	textOf := tkText()
-	selected := func() bool { return st.Selected() == e.Path }
+	selected := func() bool { return st.IsSelected(e.Path) }
 	bg := func() string {
 		if selected() {
 			return ThemeAccent
@@ -479,14 +600,47 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 		}
 		return textOf()
 	}
-	onClick := func(scene.EventContext) { st.SetSelected(e.Path) }
+	// Finder 交互：普通单击替换选择；⌘/Ctrl 单击切换；Shift 单击选连续区间。
+	// 单选模式忽略修饰键，退化为 SetSelected。
+	onClick := func(ctx scene.EventContext) {
+		if !st.Multiple() {
+			st.SetSelected(e.Path)
+			return
+		}
+		mods := scene.modifier(0)
+		if ctx.Synthetic != nil {
+			mods = ctx.Synthetic.Mods
+		}
+		if mods.has(scene.modShift) {
+			st.SelectRange(e.Path)
+		} else if mods.has(scene.modCtrl) || mods.has(scene.modMeta) {
+			st.ToggleSelected(e.Path)
+		} else {
+			st.SetSelected(e.Path)
+		}
+	}
 	onDblClick := func(ctx scene.EventContext) {
 		if e.IsDir {
 			st.Navigate(e.Path)
-		} else {
+			return
+		}
+		if !st.Multiple() {
 			st.SetSelected(e.Path)
 			confirm(ctx)
+			return
 		}
+		// 多选：双击文件把该项并入选中集后确认整组；带修饰键时不确认（交给 onClick）。
+		mods := scene.modifier(0)
+		if ctx.Synthetic != nil {
+			mods = ctx.Synthetic.Mods
+		}
+		if mods.has(scene.modCtrl) || mods.has(scene.modMeta) || mods.has(scene.modShift) {
+			return
+		}
+		if !st.IsSelected(e.Path) {
+			st.SetSelected(e.Path)
+		}
+		confirm(ctx)
 	}
 	icon, tone := fpFileIcon(e.Name, e.IsDir)
 	// 选中行背景是强调色，图标与文字统一用 onaccent，保证在任意主题下可读。
@@ -518,11 +672,14 @@ func fpFileList(st *AppleFilePickerState, confirm func(scene.EventContext)) *sce
 func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)) *scene.Instance {
 	hintOf := tkText()
 	hint := func() string {
-		p := st.Selected()
-		if p == "" {
+		paths := st.SelectedPaths()
+		if len(paths) == 0 {
 			return "未选择"
 		}
-		return "已选择 " + filepath.Base(p)
+		if len(paths) == 1 {
+			return "已选择 " + filepath.Base(paths[0])
+		}
+		return "已选择 " + strconv.itoa(len(paths)) + " 项"
 	}
 	return <div gx-role="fp-footer" flexDirection="row" alignItems="center"
 		justifyContent="space-between" height="56" padding="12" bg={ThemePanel}
@@ -573,13 +730,13 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 		}
 	}
 	confirm := func(ctx scene.EventContext) {
-		path := st.Selected()
-		if path == "" {
+		paths := st.SelectedPaths()
+		if len(paths) == 0 {
 			return
 		}
 		st.Close()
 		if cb := onPick(); cb != nil {
-			cb(withPaths(ctx, []string{path}))
+			cb(withPaths(ctx, paths))
 		}
 	}
 	onScrim := func(scene.EventContext) {

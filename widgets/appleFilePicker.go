@@ -67,7 +67,8 @@ type AppleFilePickerState struct {
 	isOpen Signal.Signal[bool]
 	dir Signal.Signal[string]
 	query Signal.Signal[string]
-	selected Signal.Signal[string]
+	selected Signal.Signal[string]   // 主选中项（单选结果 / 多选锚点，Shift 范围起点）
+	selectedPaths Signal.Signal[[]string] // 多选集合；单选模式下恒为 0 或 1 项
 	scrollTop Signal.Signal[float64]
 	rev Signal.Signal[float64] // 数据版本号：scan 后 +1，驱动 Entries/Dir/Selected getter 重算
 
@@ -76,6 +77,9 @@ type AppleFilePickerState struct {
 	histPos  int
 	opts     FileOptions
 }
+
+// Multiple 报告当前是否多选模式（对齐 FileOptions.Multiple）。
+func (s *AppleFilePickerState) Multiple() bool { return s.opts.Multiple }
 
 // NewAppleFilePickerState 创建状态。root 为空时用当前用户主目录。
 func NewAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerState {
@@ -95,17 +99,18 @@ func NewAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerStat
 	// sig 字段必须在字面量里初始化（GX 编译器包装成 Signal.New）；
 	// 后置赋值会变成对 nil Signal 的调用而 panic。
 	s := &AppleFilePickerState{
-		isOpen:    Signal.New(false),
-		dir:       Signal.LockedGetterShared("sf:abs:3352",func() string { return abs },
+		isOpen:       Signal.New(false),
+		dir:          Signal.LockedGetterShared("sf:abs:3676",func() string { return abs },
 func(__v string) { abs = __v },
 ),
-		query:     Signal.New(""),
-		selected:  Signal.New(""),
-		scrollTop: Signal.New(0.0),
-		rev:       Signal.New(0.0),
-		opts:      opts,
-		history:   []string{abs},
-		histPos:   0,
+		query:        Signal.New(""),
+		selected:     Signal.New(""),
+		selectedPaths: Signal.New([]string{}),
+		scrollTop:    Signal.New(0.0),
+		rev:          Signal.New(0.0),
+		opts:         opts,
+		history:      []string{abs},
+		histPos:      0,
 	}
 	s.scan()
 	return s
@@ -118,6 +123,31 @@ func (s *AppleFilePickerState) Dir() string           { return s.dir() }
 func (s *AppleFilePickerState) Query() string         { return s.query() }
 func (s *AppleFilePickerState) Selected() string      { return s.selected() }
 func (s *AppleFilePickerState) ScrollTop() float64    { return s.scrollTop() }
+
+// SelectedPaths 返回确认时应回传的路径列表（对齐 FilePicker 的 []string 契约）。
+// 单选模式返回 0 或 1 项；多选模式返回完整选中集。
+func (s *AppleFilePickerState) SelectedPaths() []string {
+	if !s.opts.Multiple {
+		if s.selected() == "" {
+			return []string{}
+		}
+		return []string{s.selected()}
+	}
+	return s.selectedPaths()
+}
+
+// IsSelected 报告路径是否被选中（行高亮用；单选看 selected，多选看集合）。
+func (s *AppleFilePickerState) IsSelected(path string) bool {
+	if !s.opts.Multiple {
+		return s.selected() == path
+	}
+	for i := 0; i < len(s.selectedPaths()); i = i + 1 {
+		if s.selectedPaths()[i] == path {
+			return true
+		}
+	}
+	return false
+}
 func (s *AppleFilePickerState) Entries() []pickerEntry {
 	_ = s.rev()
 	return s.entries
@@ -136,8 +166,99 @@ func (s *AppleFilePickerState) SetQuery(q string) {
 	Signal.Batch(func() { s.rev( s.rev() + 1); s.scrollTop( 0 )})
 }
 
+// SetSelected 设置主选中项。单选模式即唯一结果；多选模式为"普通单击替换选择"，
+// 同时把集合收缩为仅此项，并把它设为 Shift 范围锚点。
 func (s *AppleFilePickerState) SetSelected(path string) {
-	Signal.Batch(func() { s.selected( path )})
+	if !s.opts.Multiple {
+		Signal.Batch(func() { s.selected( path )})
+		return
+	}
+	next := []string{}
+	if path != "" {
+		next = append(next, path)
+	}
+	Signal.Batch(func() {
+		s.selected( path)
+		s.selectedPaths( next)
+	})
+}
+
+// ToggleSelected 在多选模式下切换某项（⌘/Ctrl 单击）；单选模式退化为 SetSelected。
+func (s *AppleFilePickerState) ToggleSelected(path string) {
+	if !s.opts.Multiple {
+		s.SetSelected(path)
+		return
+	}
+	next := []string{}
+	found := false
+	for i := 0; i < len(s.selectedPaths()); i = i + 1 {
+		p := s.selectedPaths()[i]
+		if p == path {
+			found = true
+		} else {
+			next = append(next, p)
+		}
+	}
+	if !found {
+		next = append(next, path)
+	}
+	Signal.Batch(func() {
+		s.selectedPaths( next)
+		s.selected( path)
+	})
+}
+
+// SelectRange 在多选模式下选择从锚点（selected）到 path 的连续区间（Shift 单击）；
+// 区间按当前entries顺序，合并进已有集合。单选模式退化为 SetSelected。
+func (s *AppleFilePickerState) SelectRange(path string) {
+	if !s.opts.Multiple {
+		s.SetSelected(path)
+		return
+	}
+	anchor := s.selected()
+	a, b := -1, -1
+	for i := 0; i < len(s.entries); i = i + 1 {
+		if s.entries[i].Path == anchor {
+			a = i
+		}
+		if s.entries[i].Path == path {
+			b = i
+		}
+	}
+	if a < 0 {
+		a = b
+	}
+	if b < 0 {
+		b = a
+	}
+	// 先保留已有选择，再并入区间（去重）。
+	next := []string{}
+	inNext := func(p string) bool {
+		for i := 0; i < len(next); i = i + 1 {
+			if next[i] == p {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(s.selectedPaths()); i = i + 1 {
+		if !inNext(s.selectedPaths()[i]) {
+			next = append(next, s.selectedPaths()[i])
+		}
+	}
+	if a >= 0 && b >= 0 {
+		lo, hi := a, b
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		for i := lo; i <= hi; i = i + 1 {
+			p := s.entries[i].Path
+			if !inNext(p) {
+				next = append(next, p)
+			}
+		}
+	}
+	Signal.Batch(func() { s.selectedPaths( next )})
 }
 
 func (s *AppleFilePickerState) SetScrollTop(v float64) {
@@ -163,7 +284,7 @@ func (s *AppleFilePickerState) Navigate(path string) {
 	}
 	s.dir( abs)
 	s.scan()
-	Signal.Batch(func() { s.rev( s.rev() + 1); s.selected( ""); s.scrollTop( 0 )})
+	Signal.Batch(func() { s.rev( s.rev() + 1); s.selected( ""); s.selectedPaths( []string{}); s.scrollTop( 0 )})
 }
 
 func (s *AppleFilePickerState) Back() {
@@ -188,7 +309,7 @@ func (s *AppleFilePickerState) applyHist() {
 	}
 	s.dir( s.history[s.histPos])
 	s.scan()
-	Signal.Batch(func() { s.rev( s.rev() + 1); s.selected( ""); s.scrollTop( 0 )})
+	Signal.Batch(func() { s.rev( s.rev() + 1); s.selected( ""); s.selectedPaths( []string{}); s.scrollTop( 0 )})
 }
 
 // scan 真实读盘：目录优先、按名排序（os.ReadDir 已排序，两遍扫描分目录/文件），
@@ -418,7 +539,7 @@ func fpColumnHeader() *scene.Instance {
 
 func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
 	textOf := tkText()
-	selected := func() bool { return st.Selected() == e.Path }
+	selected := func() bool { return st.IsSelected(e.Path) }
 	bg := func() string {
 		if selected() {
 			return ThemeAccent
@@ -431,14 +552,47 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 		}
 		return textOf()
 	}
-	onClick := func(scene.EventContext) { st.SetSelected(e.Path) }
+	// Finder 交互：普通单击替换选择；⌘/Ctrl 单击切换；Shift 单击选连续区间。
+	// 单选模式忽略修饰键，退化为 SetSelected。
+	onClick := func(ctx scene.EventContext) {
+		if !st.Multiple() {
+			st.SetSelected(e.Path)
+			return
+		}
+		mods := scene.Modifier(0)
+		if ctx.Synthetic != nil {
+			mods = ctx.Synthetic.Mods
+		}
+		if mods.Has(scene.ModShift) {
+			st.SelectRange(e.Path)
+		} else if mods.Has(scene.ModCtrl) || mods.Has(scene.ModMeta) {
+			st.ToggleSelected(e.Path)
+		} else {
+			st.SetSelected(e.Path)
+		}
+	}
 	onDblClick := func(ctx scene.EventContext) {
 		if e.IsDir {
 			st.Navigate(e.Path)
-		} else {
+			return
+		}
+		if !st.Multiple() {
 			st.SetSelected(e.Path)
 			confirm(ctx)
+			return
 		}
+		// 多选：双击文件把该项并入选中集后确认整组；带修饰键时不确认（交给 onClick）。
+		mods := scene.Modifier(0)
+		if ctx.Synthetic != nil {
+			mods = ctx.Synthetic.Mods
+		}
+		if mods.Has(scene.ModCtrl) || mods.Has(scene.ModMeta) || mods.Has(scene.ModShift) {
+			return
+		}
+		if !st.IsSelected(e.Path) {
+			st.SetSelected(e.Path)
+		}
+		confirm(ctx)
 	}
 	icon, tone := fpFileIcon(e.Name, e.IsDir)
 	// 选中行背景是强调色，图标与文字统一用 onaccent，保证在任意主题下可读。
@@ -457,11 +611,14 @@ func fpFileList(st *AppleFilePickerState, confirm func(scene.EventContext)) *sce
 func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)) *scene.Instance {
 	hintOf := tkText()
 	hint := func() string {
-		p := st.Selected()
-		if p == "" {
+		paths := st.SelectedPaths()
+		if len(paths) == 0 {
 			return "未选择"
 		}
-		return "已选择 " + filepath.Base(p)
+		if len(paths) == 1 {
+			return "已选择 " + filepath.Base(paths[0])
+		}
+		return "已选择 " + strconv.Itoa(len(paths)) + " 项"
 	}
 	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-footer",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"space-between",Key:"justify-content",},scene.Op{Code:scene.OpAttr,Arg:"56",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-top",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-top-width",Slot:2,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-cancel",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:9,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:10,},scene.Op{Code:scene.OpChildText,Arg:"取消",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-confirm",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:11,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:13,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:14,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:15,},scene.Op{Code:scene.OpChildText,Arg:"打开",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:16,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontCallout }, func() any{ return hintOf() }, func() any{ return hint() }, func() any{ return RadiusSmall }, func() any{ return ThemeFill }, func() any{ return ThemeText }, func() any{ return FontBody }, func() any{ return cancel }, func() any{ return RadiusSmall }, func() any{ return ThemeAccent }, func() any{ return ThemeOnAccent }, func() any{ return FontBody }, func() any{ return confirm })
 }
@@ -500,13 +657,13 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 		}
 	}
 	confirm := func(ctx scene.EventContext) {
-		path := st.Selected()
-		if path == "" {
+		paths := st.SelectedPaths()
+		if len(paths) == 0 {
 			return
 		}
 		st.Close()
 		if cb := onPick(); cb != nil {
-			cb(withPaths(ctx, []string{path}))
+			cb(withPaths(ctx, paths))
 		}
 	}
 	onScrim := func(scene.EventContext) {
