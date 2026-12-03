@@ -1,6 +1,6 @@
 // Package widgets 是 skia 后端预制的 GX 控件库。
 //
-// 它是一组「组件函数」——签名为 func(gxscene.Props) *gxscene.Instance，与 GX
+// 它是一组「组件函数」——签名为 func(scene.Props) *scene.Instance，与 GX
 // 编译器对大写组件名的调用约定完全一致。因此 GX 侧只需：
 //
 //	import widgets "github.com/robertpanvip/gox-core/widgets"
@@ -9,7 +9,7 @@
 // 全部外观（配色、圆角、描边、间距、字号）都预制在这里，业务 JSX 只描述语义。
 // 包名小写在 GX 侧书写，编译器按 Go 来源约定还原为大写导出名（button → Button）。
 //
-// 本包只依赖 host 的 gxscene / signal，不依赖 skia 绘制代码——它产出的是「带样式
+// 本包只依赖 host 的 scene / signal，不依赖 skia 绘制代码——它产出的是「带样式
 // 属性的场景树」，任何理解这些 additive 属性的后端都能绘制。因此核心 runtime 零改动。
 //
 // Input 的焦点与键盘输入也封装在本包：
@@ -34,7 +34,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // ---- 预制主题（Apple HIG，默认深色，SetTheme 可整体切换）----
@@ -124,7 +124,7 @@ func init() {
 }
 
 // defaultOnInput 让 Input 在没有 onInput 回调时也能安全派发（丢弃输入）。
-func defaultOnInput(_ gxscene.EventContext) {}
+func defaultOnInput(_ scene.EventContext) {}
 
 // ---------- Button ----------
 
@@ -141,10 +141,10 @@ type ButtonProps struct {
 	Width Signal.Signal[string]
 	Height Signal.Signal[string]
 	Icon Signal.Signal[string]
-	OnClick gxscene.Handler
+	OnClick scene.Handler
 }
 
-func Button(props ButtonProps) *gxscene.Instance {
+func Button(props ButtonProps) *scene.Instance {
 	// 全部走主题 getter：主题切换时按钮自动重绘（浅色模式不再残留深色底）。
 	accentOf := tkTone("primary")
 	dangerOf := tkTone("danger")
@@ -188,7 +188,7 @@ func Button(props ButtonProps) *gxscene.Instance {
 	}
 
 	// 实色按钮（primary/danger）图标用白，其它用正文色。
-	ButtonIcon := func(gxscene.Props) *gxscene.Instance {
+	ButtonIcon := func(scene.Props) *scene.Instance {
 		tone := "text"
 		if v := props.Variant(); v == "primary" || v == "danger" {
 			tone = "onaccent"
@@ -207,8 +207,8 @@ func Button(props ButtonProps) *gxscene.Instance {
 	// macOS 控件高 28pt：固定 height + 对称 padding，紧凑对齐 HIG。
 	// width 空则不写（对齐原 if append）；icon + label 横向并排：
 	// 显式 row，否则默认 column 会把图标与文字竖排。
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"button",},gxscene.Op{Code:gxscene.OpAttr,Arg:"7",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:2,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"5",Key:"gap",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"pointer",Key:"cursor",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:7,},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:8,},gxscene.Op{Code:gxscene.OpBranch,Slot:9,},gxscene.Op{Code:gxscene.OpDynChild,Slot:10,},gxscene.Op{Code:gxscene.OpClose,},},N:11,}, func() any{ return RadiusSmall }, func() any{ return HairlineWidth }, func() any{ return FontBody }, func() any{ return heightVal() }, func() any{ return props.Width() }, func() any{ return bgGetter() }, func() any{ return colorGetter() }, func() any{ return borderGetter() }, func() any{ return props.OnClick }, gxscene.BranchGetter(func() int{if hasIcon { return 0 }
-return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpComp,Arg:"ButtonIcon",Slot:0,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return ButtonIcon(gxscene.Props{}) }) }), func() any{ return props.Label() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"button",},scene.Op{Code:scene.OpAttr,Arg:"7",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"5",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"pointer",Key:"cursor",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:7,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:8,},scene.Op{Code:scene.OpBranch,Slot:9,},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpClose,},},N:11,}, func() any{ return RadiusSmall }, func() any{ return HairlineWidth }, func() any{ return FontBody }, func() any{ return heightVal() }, func() any{ return props.Width() }, func() any{ return bgGetter() }, func() any{ return colorGetter() }, func() any{ return borderGetter() }, func() any{ return props.OnClick }, scene.BranchGetter(func() int{if hasIcon { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpComp,Arg:"ButtonIcon",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return ButtonIcon(scene.Props{}) }) }), func() any{ return props.Label() })
 }
 
 // ---------- Input ----------
@@ -233,10 +233,10 @@ type InputProps struct {
 	Width Signal.Signal[string] 
 	Tone Signal.Signal[string]
 	Icon Signal.Signal[string]
-	OnInput gxscene.Handler
+	OnInput scene.Handler
 }
 
-func Input(props InputProps) *gxscene.Instance {
+func Input(props InputProps) *scene.Instance {
 	focusID := props.Id()
 	if focusID == "" {
 		focusID = "input-" + strconv.FormatUint(inputSeq.Add(1), 10)
@@ -295,25 +295,25 @@ func Input(props InputProps) *gxscene.Instance {
 	}
 	onInputHandler := props.OnInput
 	if onInputHandler == nil {
-		onInputHandler = gxscene.Handler(defaultOnInput)
+		onInputHandler = scene.Handler(defaultOnInput)
 	}
 	// 可选前置矢量图标（如 search），随主题用 muted 色（OpComp 插槽）。
-	InputIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(props.Icon(), 15, "muted") }
+	InputIcon := func(scene.Props) *scene.Instance { return iconNode(props.Icon(), 15, "muted") }
 
 	// macOS 输入框高 28pt：固定 height + padding，13px 文字自然居中。
 	// value 写回根 Props，供 GUI 层计算插入/退格后的新文本。
 	// 组字态 span：IME 未上屏的临时串带下划线、强调色，紧跟已提交文本；
 	// 空串时不可见，只读 preeditText，不参与 value/onInput。
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"input",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-input-id",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:2,},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"value",Slot:7,},gxscene.Op{Code:gxscene.OpEvent,Key:"onInput",Slot:8,},gxscene.Op{Code:gxscene.OpBranch,Slot:9,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:10,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:11,},gxscene.Op{Code:gxscene.OpDynChild,Slot:12,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:13,},gxscene.Op{Code:gxscene.OpAttr,Arg:"underline",Key:"text-decoration-line",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:14,},gxscene.Op{Code:gxscene.OpDynChild,Slot:15,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpAttr,Arg:"2",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"13",Key:"height",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:16,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:17,}, func() any{ return focusID }, func() any{ return RadiusSmall }, func() any{ return HairlineWidth }, func() any{ return ControlHeight }, func() any{ return w }, func() any{ return inputBgOf() }, func() any{ return border() }, func() any{ return props.Value() }, func() any{ return onInputHandler }, gxscene.BranchGetter(func() int{if hasIcon { return 0 }
-return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpComp,Arg:"InputIcon",Slot:0,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return InputIcon(gxscene.Props{}) }) }), func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return text() }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return preedit() }, func() any{ return cursorBg() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"input",},scene.Op{Code:scene.OpDynAttr,Key:"gx-input-id",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"value",Slot:7,},scene.Op{Code:scene.OpEvent,Key:"onInput",Slot:8,},scene.Op{Code:scene.OpBranch,Slot:9,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"underline",Key:"text-decoration-line",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:14,},scene.Op{Code:scene.OpDynChild,Slot:15,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:16,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:17,}, func() any{ return focusID }, func() any{ return RadiusSmall }, func() any{ return HairlineWidth }, func() any{ return ControlHeight }, func() any{ return w }, func() any{ return inputBgOf() }, func() any{ return border() }, func() any{ return props.Value() }, func() any{ return onInputHandler }, scene.BranchGetter(func() int{if hasIcon { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpComp,Arg:"InputIcon",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return InputIcon(scene.Props{}) }) }), func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return text() }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return preedit() }, func() any{ return cursorBg() })
 }
 
 // BindInput 把 func(string) 包装成 Input 的 onInput Handler。
 // 新文本从 EventContext.Synthetic.Data["text"] 取出后回调 fn——业务侧写：
 //
 //	<widgets.input value={text} onInput={widgets.bindInput(func(s string) { text = s })}/>
-func BindInput(fn func(string)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindInput(fn func(string)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		s := ""
 		if ctx.Synthetic != nil {
 			if v, ok := ctx.Synthetic.Data["text"]; ok {
@@ -325,7 +325,7 @@ func BindInput(fn func(string)) gxscene.Handler {
 }
 
 // IsInput 报告节点是否是预制输入框（带焦点 id 标记）。
-func IsInput(n *gxscene.Node) bool {
+func IsInput(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}
@@ -335,7 +335,7 @@ func IsInput(n *gxscene.Node) bool {
 
 // Focus 把节点设为当前焦点输入框；非输入框则清空焦点。
 // 写焦点 id 会触发订阅了边框/光标 getter 的 effect 重绘。
-func Focus(n *gxscene.Node) {
+func Focus(n *scene.Node) {
 	if !IsInput(n) {
 		focusToken("")
 		preeditText("" )// 失焦即结束组字，避免残留串被下一个输入框读到
@@ -358,14 +358,14 @@ func Focused() bool { return focusToken() != "" }
 // FocusedInputIn 从当前帧场景树里找回焦点输入框节点。
 // 用稳定的 gx-input-id 而非裸指针定位，嵌在动态插槽里的组件被重建后仍能命中；
 // GUI 层每次按键时调用它。
-func FocusedInputIn(root *gxscene.Node) *gxscene.Node {
+func FocusedInputIn(root *scene.Node) *scene.Node {
 	id := focusToken()
 	if id == "" {
 		return nil
 	}
-	var found *gxscene.Node
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var found *scene.Node
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
 		if found != nil || n == nil {
 			return
 		}
@@ -384,7 +384,7 @@ func FocusedInputIn(root *gxscene.Node) *gxscene.Node {
 }
 
 // inputValue 读输入框节点当前显示的值（由动态属性插槽写入 Props）。
-func inputValue(n *gxscene.Node) string {
+func inputValue(n *scene.Node) string {
 	if n == nil || n.Props == nil {
 		return ""
 	}
@@ -393,7 +393,7 @@ func inputValue(n *gxscene.Node) string {
 }
 
 // dispatchText 计算新文本并派发节点上的 onInput handler。
-func dispatchText(n *gxscene.Node, next string) bool {
+func dispatchText(n *scene.Node, next string) bool {
 	if n == nil {
 		return false
 	}
@@ -401,13 +401,13 @@ func dispatchText(n *gxscene.Node, next string) bool {
 	if h == nil {
 		return false
 	}
-	fn, ok := h.(gxscene.Handler)
+	fn, ok := h.(scene.Handler)
 	if !ok {
 		return false
 	}
-	fn(gxscene.EventContext{
-		Synthetic: &gxscene.SyntheticEvent{
-			Type:       gxscene.EvInput,
+	fn(scene.EventContext{
+		Synthetic: &scene.SyntheticEvent{
+			Type:       scene.EvInput,
 			NativeName: "onInput",
 			Target:     n,
 			Data:       map[string]any{"text": next},
@@ -422,7 +422,7 @@ func dispatchText(n *gxscene.Node, next string) bool {
 // 真正上屏时由 IME commit 调用 ClearPreedit 清掉预览，再经 InputChar 逐个 rune 落库。
 // text 为空串等价于 ClearPreedit（输入法取消组字 / unmark）。
 // 返回是否命中了焦点输入框（无焦点或 n 非输入框时不生效）。
-func InputPreedit(n *gxscene.Node, text string) bool {
+func InputPreedit(n *scene.Node, text string) bool {
 	if !IsInput(n) || !Focused() {
 		return false
 	}
@@ -434,7 +434,7 @@ func InputPreedit(n *gxscene.Node, text string) bool {
 func ClearPreedit() { preeditText("" )}
 
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
-func InputChar(n *gxscene.Node, ch rune) bool {
+func InputChar(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -442,7 +442,7 @@ func InputChar(n *gxscene.Node, ch rune) bool {
 }
 
 // InputBackspace 删除焦点输入框末尾一个字符（按 rune），返回是否处理。
-func InputBackspace(n *gxscene.Node) bool {
+func InputBackspace(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -465,12 +465,12 @@ type BadgeProps struct {
 	Dot Signal.Signal[bool]
 }
 
-func Badge(props BadgeProps) *gxscene.Instance {
+func Badge(props BadgeProps) *scene.Instance {
 	toneOf := tkTone(props.Tone())
 	panelOf := tkPanel()
 
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"5",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:1,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"5",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:3,},gxscene.Op{Code:gxscene.OpBranch,Slot:4,},gxscene.Op{Code:gxscene.OpDynChild,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},},N:6,}, func() any{ return RadiusPill }, func() any{ return FontFootnote }, func() any{ return panelOf() }, func() any{ return toneOf() }, gxscene.BranchGetter(func() int{if props.Dot() { return 0 }
-return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpAttr,Arg:"7",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"7",Key:"height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"border-radius",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return toneOf() }) }), func() any{ return props.Label() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"5",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"5",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:3,},scene.Op{Code:scene.OpBranch,Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return RadiusPill }, func() any{ return FontFootnote }, func() any{ return panelOf() }, func() any{ return toneOf() }, scene.BranchGetter(func() int{if props.Dot() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"7",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"7",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return toneOf() }) }), func() any{ return props.Label() })
 }
 
 // Progress 预制进度条。props: value(0-100), width, tone, label。
@@ -481,7 +481,7 @@ type ProgressProps struct {
 	Label Signal.Signal[string]
 }
 
-func Progress(props ProgressProps) *gxscene.Instance {
+func Progress(props ProgressProps) *scene.Instance {
 	w := props.Width()
 	if w == "" {
 		w = "300"
@@ -501,7 +501,7 @@ func Progress(props ProgressProps) *gxscene.Instance {
 		}
 		return strconv.Itoa(trackW * v / 100)
 	}
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:1,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:2,},gxscene.Op{Code:gxscene.OpDynChild,Slot:3,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"height",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:5,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"height",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:8,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:9,}, func() any{ return w }, func() any{ return FontCallout }, func() any{ return mutedOf() }, func() any{ return props.Label() }, func() any{ return RadiusPill }, func() any{ return trackOf() }, func() any{ return RadiusPill }, func() any{ return accentOf() }, func() any{ return fillWidth() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:2,},scene.Op{Code:scene.OpDynChild,Slot:3,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:8,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:9,}, func() any{ return w }, func() any{ return FontCallout }, func() any{ return mutedOf() }, func() any{ return props.Label() }, func() any{ return RadiusPill }, func() any{ return trackOf() }, func() any{ return RadiusPill }, func() any{ return accentOf() }, func() any{ return fillWidth() })
 }
 
 // Divider 预制分隔线。props: width（默认 100% 由父撑开）。
@@ -509,18 +509,18 @@ type DividerProps struct {
 	Width Signal.Signal[string]
 }
 
-func Divider(props DividerProps) *gxscene.Instance {
+func Divider(props DividerProps) *scene.Instance {
 	borderOf := tkBorder()
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"1",Key:"height",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:1,},gxscene.Op{Code:gxscene.OpClose,},},N:2,}, func() any{ return borderOf() }, func() any{ return props.Width() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpClose,},},N:2,}, func() any{ return borderOf() }, func() any{ return props.Width() })
 }
 
 // Row 预制横向 flex 容器。props: gap, align, justify, children。
-func Row(props gxscene.Props) *gxscene.Instance {
+func Row(props scene.Props) *scene.Instance {
 	return flexBox(props, "row")
 }
 
 // Col 预制纵向 flex 容器。props: gap, align, justify, children。
-func Col(props gxscene.Props) *gxscene.Instance {
+func Col(props scene.Props) *scene.Instance {
 	return flexBox(props, "column")
 }
 
@@ -535,14 +535,14 @@ var flexStyleKeys = []string{
 	"overflow", "scroll-top", "scroll-left", "flex-wrap", "align-content", "row-gap", "column-gap",
 }
 
-func flexBox(props gxscene.Props, dir string) *gxscene.Instance {
-	gap := gxscene.Get[string](props, "gap")
-	align := gxscene.Get[string](props, "align")
-	justify := gxscene.Get[string](props, "justify")
-	width := gxscene.Get[string](props, "width")
-	children := gxscene.Child(props)
+func flexBox(props scene.Props, dir string) *scene.Instance {
+	gap := scene.Get[string](props, "gap")
+	align := scene.Get[string](props, "align")
+	justify := scene.Get[string](props, "justify")
+	width := scene.Get[string](props, "width")
+	children := scene.Child(props)
 
-	ops := []gxscene.Op{el("div"), attr("flex-direction", dir)}
+	ops := []scene.Op{el("div"), attr("flex-direction", dir)}
 	if g := gap(); g != "" {
 		ops = append(ops, attr("gap", g))
 	}
@@ -564,7 +564,7 @@ func flexBox(props gxscene.Props, dir string) *gxscene.Instance {
 		}
 	}
 	ops = append(ops, dynChild(0), closeEl())
-	return gxscene.Render(gxscene.Template{Ops: ops, N: 1},
+	return scene.Render(scene.Template{Ops: ops, N: 1},
 		func() any { return children() },
 	)
 }

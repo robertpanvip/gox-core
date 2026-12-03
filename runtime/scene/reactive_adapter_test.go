@@ -1,10 +1,10 @@
-package gxscene_test
+package scene_test
 
 import (
 	"sync/atomic"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -12,24 +12,24 @@ import (
 // 这里用一个「委托给默认实现 + 计数」的适配器，证明 scene 不再硬编码 signal 包。
 func TestReplaceReactiveAdapterRunsScene(t *testing.T) {
 	var rootCount, signalCount atomic.Int64
-	def := gxscene.DefaultReactiveAdapter
-	custom := gxscene.ReactiveAdapter{
+	def := scene.DefaultReactiveAdapter
+	custom := scene.ReactiveAdapter{
 		Effect: def.Effect, // effect 委托默认（否则大量接线语义要重写）
-		Root: func(f func(o gxscene.Owner)) gxscene.Owner {
+		Root: func(f func(o scene.Owner)) scene.Owner {
 			rootCount.Add(1)
 			return def.Root(f)
 		},
-		NewSignal: func(v any) gxscene.Signal {
+		NewSignal: func(v any) scene.Signal {
 			signalCount.Add(1)
 			return def.NewSignal(v)
 		},
 	}
-	old := gxscene.SetReactiveAdapter(custom)
-	defer gxscene.SetReactiveAdapter(old)
+	old := scene.SetReactiveAdapter(custom)
+	defer scene.SetReactiveAdapter(old)
 
 	// signal 化 For（走 NewSignal + Root）+ 普通 Branch（走 Root）。
 	items := signal.New([]int{1, 2})
-	f := gxscene.NewForSignal(
+	f := scene.NewForSignal(
 		func() []any {
 			out := []any{}
 			for _, v := range items() {
@@ -38,16 +38,16 @@ func TestReplaceReactiveAdapterRunsScene(t *testing.T) {
 			return out
 		},
 		func(v any) any { return v },
-		func(getItem func() any) *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "li"},
-				{Code: gxscene.OpDynChild, Slot: 0},
-				{Code: gxscene.OpClose},
+		func(getItem func() any) *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "li"},
+				{Code: scene.OpDynChild, Slot: 0},
+				{Code: scene.OpClose},
 			}, N: 1}, func() any { return getItem() })
 		},
 	)
-	view := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "ul"}, {Code: gxscene.OpFor, Slot: 0}, {Code: gxscene.OpClose},
+	view := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "ul"}, {Code: scene.OpFor, Slot: 0}, {Code: scene.OpClose},
 	}, N: 1}, func() any { return f })
 	view.BindReactive(signal.Effect)
 
@@ -65,7 +65,7 @@ func TestReplaceReactiveAdapterRunsScene(t *testing.T) {
 
 // 确认 scene 的默认适配器仍等价于直接用 signal 包（行为不回归）。
 func TestDefaultReactiveAdapterMatchesSignal(t *testing.T) {
-	a := gxscene.DefaultReactiveAdapter
+	a := scene.DefaultReactiveAdapter
 	s := a.NewSignal(1)
 	if got := s(); got != 1 {
 		t.Fatalf("默认 NewSignal 初值应为 1, got %v", got)

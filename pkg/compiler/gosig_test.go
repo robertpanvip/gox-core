@@ -22,13 +22,13 @@ func TestGoSigGeneric(t *testing.T) {
 // TestQualifyExternalType 验证包内类型加前缀、已限定类型保留、指针/切片递归处理。
 func TestQualifyExternalType(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"WindowConfig", "gxapp.WindowConfig"},
-		{"*WindowConfig", "*gxapp.WindowConfig"},
-		{"gxscene.Instance", "gxscene.Instance"},
-		{"[]WindowConfig", "[]gxapp.WindowConfig"},
+		{"WindowConfig", "app.WindowConfig"},
+		{"*WindowConfig", "*app.WindowConfig"},
+		{"scene.Instance", "scene.Instance"},
+		{"[]WindowConfig", "[]app.WindowConfig"},
 	}
 	for _, c := range cases {
-		if got := qualifyExternalType(c.in, "gxapp"); got != c.want {
+		if got := qualifyExternalType(c.in, "app"); got != c.want {
 			t.Errorf("qualifyExternalType(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}

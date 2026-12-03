@@ -95,7 +95,7 @@ box-shadow: "offsetX offsetY blur spread color"
 
 ## 8. img 与 canvas 原语（两端原生实现）
 
-组件库分层：`div`/`img`/`canvas`/虚拟滚动/`popover` 属**后端原生层**（性能优先，各后端用各自渲染栈实现）；`button`/`card`/`input` 等属 **GX 通用组件层**（`gox/widgets`，后端无关，纯 gxscene 场景树组合）。后者由前者组合而成，一套组件在两端渲染。
+组件库分层：`div`/`img`/`canvas`/虚拟滚动/`popover` 属**后端原生层**（性能优先，各后端用各自渲染栈实现）；`button`/`card`/`input` 等属 **GX 通用组件层**（`gox/widgets`，后端无关，纯 scene 场景树组合）。后者由前者组合而成，一套组件在两端渲染。
 
 ### img
 
@@ -192,7 +192,7 @@ Context/Provider 是 Go API（`widgets` 包），在 `.gx` 源码里平铺直用
 两个 GX 约定（踩坑点）：
 
 - **顶层声明用 `var` 不用 `let`**：`var scoreCtx = widgets.NewContext[int](0)`；`let` 只在函数内。泛型调用 `NewContext[int]` 编译器原样保留。
-- **Props 用带引号 key + 带类型变量再传**：`p := gxscene.Props{"value": ..., "children": ...}; ctx.provider(p)`。裸 key（`value:`）会被 `transformCompositeFields` 当成结构体字段名还原成大写；对象字面量直接作为方法调用参数时编译器无法推断目标类型（函数形式 `gxapp.open({...})` 可以，方法形态不行）。包级函数形式的 `ThemeProvider` 可直接写 `<widgets.ThemeProvider value={...}>...</widgets.ThemeProvider>`。
+- **Props 用带引号 key + 带类型变量再传**：`p := scene.Props{"value": ..., "children": ...}; ctx.provider(p)`。裸 key（`value:`）会被 `transformCompositeFields` 当成结构体字段名还原成大写；对象字面量直接作为方法调用参数时编译器无法推断目标类型（函数形式 `app.open({...})` 可以，方法形态不行）。包级函数形式的 `ThemeProvider` 可直接写 `<widgets.ThemeProvider value={...}>...</widgets.ThemeProvider>`。
 - 动态插槽里写 `score()`（带括号）才读取并登记依赖；写 `score`（函数值）是快照，不会随 context/sig 更新。
 
 ### 10.2 跨文件共享 Context
@@ -214,7 +214,7 @@ Context **可以跨文件共享**，且共享的是同一个响应式实例（�
 
 ## 11. 窗口外观配置（无边框 / 透明 / 置顶 / 图标 / 鼠标穿透）
 
-`gxapp.WindowConfig` 新增外观字段，两端各自实现：
+`app.WindowConfig` 新增外观字段，两端各自实现：
 
 | 字段 | 类型 | 语义 |
 |---|---|---|
@@ -253,12 +253,12 @@ Context **可以跨文件共享**，且共享的是同一个响应式实例（�
 
 GX 语法本是 Go 的超集——`.gx` 里既能写 JSX，也能直接写原生 Go。组件因此分两种写法，同包混编、测试零改动：
 
-- **JSX 写法**（如 `card.gx`）：`pub func` + JSX + `gxscene.get`。属性/文本/子节点编译成 `OpAttr`/`OpChildText`/`OpDynChild`+getter，事件 `onXxx={...}` 编译成 `OpEvent`，`if`/`<For>` 编译成 `OpBranch`/`OpFor`。适合纯展示/布局组件。
-- **原生 Go 写法**（其余大多数组件）：手写 `gxscene.Op` 数组 + 事件/focus/浮层等命令式逻辑，整段放进 `.gx` 原样透传。适合依赖 `Owner/CreateRoot`（Context/Theme Provider）、稳定 `*Branch` 对象（Tooltip/TimePicker/Select 浮层）、焦点状态机（Input）等 JSX 抽象层不覆盖的运行时底层能力。
+- **JSX 写法**（如 `card.gx`）：`pub func` + JSX + `scene.get`。属性/文本/子节点编译成 `OpAttr`/`OpChildText`/`OpDynChild`+getter，事件 `onXxx={...}` 编译成 `OpEvent`，`if`/`<For>` 编译成 `OpBranch`/`OpFor`。适合纯展示/布局组件。
+- **原生 Go 写法**（其余大多数组件）：手写 `scene.Op` 数组 + 事件/focus/浮层等命令式逻辑，整段放进 `.gx` 原样透传。适合依赖 `Owner/CreateRoot`（Context/Theme Provider）、稳定 `*Branch` 对象（Tooltip/TimePicker/Select 浮层）、焦点状态机（Input）等 JSX 抽象层不覆盖的运行时底层能力。
 
 ### 组件库源码遵循 GX 大小写规范
 
-组件库 `.gx` 是 GX 源码，同样遵守 `agent.md` §1 的大小写分流：**外部 Go 包的函数/方法/opcode 常量写小写**（`gxscene.get` / `gxscene.render` / `gxscene.opElem` / `signal.new` / `fmt.sprintf`），由编译器 `upperFirst` 还原成 Go 导出名；**类型名与全大写缩写保持大写**（`gxscene.Props` / `gxscene.Instance` / `gxscene.Op` / `signal.Signal` / `atomic.Uint64`）；**本包导出的组件/API 名**（`Button` / `Text` / `NewContext`）是 Go 包对外契约与 JSX 组件约定，保持大写；注释描述的是 Go API 真实名字，也保留大写。从 Go 机械迁移的组件曾把外部符号原样带成大写，现已统一改小写——产物逐字节不变（纯源码风格），并由 `pkg/compiler/widgets_lowercase_test.go` 锁定。
+组件库 `.gx` 是 GX 源码，同样遵守 `agent.md` §1 的大小写分流：**外部 Go 包的函数/方法/opcode 常量写小写**（`scene.get` / `scene.render` / `scene.opElem` / `signal.new` / `fmt.sprintf`），由编译器 `upperFirst` 还原成 Go 导出名；**类型名与全大写缩写保持大写**（`scene.Props` / `scene.Instance` / `scene.Op` / `signal.Signal` / `atomic.Uint64`）；**本包导出的组件/API 名**（`Button` / `Text` / `NewContext`）是 Go 包对外契约与 JSX 组件约定，保持大写；注释描述的是 Go API 真实名字，也保留大写。从 Go 机械迁移的组件曾把外部符号原样带成大写，现已统一改小写——产物逐字节不变（纯源码风格），并由 `pkg/compiler/widgets_lowercase_test.go` 锁定。
 
 ### 切片提升改为按需（默认行为）
 
@@ -270,7 +270,7 @@ GX 语法本是 Go 的超集——`.gx` 里既能写 JSX，也能直接写原生
 
 | 被跳过的变换 | 不跳过时的破坏 |
 |---|---|
-| 裸对象字面量补全 | `[]gxscene.Op{{Code:...},...}` 里省略类型的元素被误判成 GX 对象字面量，补成 `struct{...}{...}` 后无法赋回 `[]Op` |
+| 裸对象字面量补全 | `[]scene.Op{{Code:...},...}` 里省略类型的元素被误判成 GX 对象字面量，补成 `struct{...}{...}` 后无法赋回 `[]Op` |
 | 集合变换（链式方法还原 / 切片提升 / 融合 / 接收者包装） | 兜底：即使源码出现链式调用也不 desugar |
 
 其余 GX 变换（JSX / `pub` / 小写符号还原 / import 注入等）照常进行。**默认无此标记**，普通 `.gx` 应用行为零变化。回归测试见 `pkg/compiler/nocollections_test.go`。
@@ -351,7 +351,7 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 
 ## 15. 事件：统一合成事件与三端派发
 
-事件名走 `on*` 属性**无条件透传**（任何 `onFoo` 都进 `Node.Handlers`，前端不校验、不白名单）。三端把平台原生事件映射成统一的 `gxscene.SyntheticEvent` 后冒泡派发，业务 handler 只读合成对象即可跨后端复用，不碰原生对象。
+事件名走 `on*` 属性**无条件透传**（任何 `onFoo` 都进 `Node.Handlers`，前端不校验、不白名单）。三端把平台原生事件映射成统一的 `scene.SyntheticEvent` 后冒泡派发，业务 handler 只读合成对象即可跨后端复用，不碰原生对象。
 
 ### 标准事件表与字段
 

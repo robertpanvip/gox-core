@@ -9,7 +9,7 @@ import (
 func compileStyleJSX(t *testing.T, styleExpr string) *Result {
 	t.Helper()
 	src := "package main\n" +
-		"import gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" +
+		"import scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" +
 		"func main() {\n" +
 		"    idx := 0\n" +
 		"    lineGutterColor := func(i int) string { return \"#fff\" }\n" +
@@ -45,7 +45,7 @@ func TestStyleObjCamelKeysAndValues(t *testing.T) {
 		`FontSize:"12"`,
 		`TextAlign:"right"`,
 		`Padding:"4"`,
-		"gxscene.Style{",
+		"scene.Style{",
 	} {
 		if !strings.Contains(res.GoSource, want) {
 			t.Errorf("产物缺少 %q\n%s", want, res.GoSource)
@@ -60,11 +60,11 @@ func TestStyleObjCamelKeysAndValues(t *testing.T) {
 }
 
 func TestStyleObjPseudoNested(t *testing.T) {
-	// 伪状态用单词 key（hover），值对象递归成 Hover: &gxscene.Style{...}。
+	// 伪状态用单词 key（hover），值对象递归成 Hover: &scene.Style{...}。
 	res := compileStyleJSX(t, `style={{hover: {bg: "#eee", fontSize: 14}, bg: "#fff"}}`)
 	assertNoDiag(t, res)
 	for _, want := range []string{
-		`Hover:&gxscene.Style{`,
+		`Hover:&scene.Style{`,
 		`Bg:"#eee"`,
 		`FontSize:"14"`,
 		`Bg:"#fff"`,
@@ -77,11 +77,11 @@ func TestStyleObjPseudoNested(t *testing.T) {
 
 func TestStyleObjSelectionPseudoElement(t *testing.T) {
 	// selection 是伪元素子表（::selection），单词 key 映射到 Selection 字段，
-	// 与 hover 伪状态一样递归成 &gxscene.Style{...}，但协议键走双冒号。
+	// 与 hover 伪状态一样递归成 &scene.Style{...}，但协议键走双冒号。
 	res := compileStyleJSX(t, `style={{selection: {bg: "#b4d5fe", color: "#fff"}, bg: "#fff"}}`)
 	assertNoDiag(t, res)
 	for _, want := range []string{
-		`Selection:&gxscene.Style{`,
+		`Selection:&scene.Style{`,
 		`Bg:"#b4d5fe"`,
 		`Color:"#fff"`,
 		`Bg:"#fff"`,
@@ -95,8 +95,8 @@ func TestStyleObjSelectionPseudoElement(t *testing.T) {
 func TestStyleObjEmpty(t *testing.T) {
 	res := compileStyleJSX(t, `style={{}}`)
 	assertNoDiag(t, res)
-	if !strings.Contains(res.GoSource, "gxscene.Style{}") {
-		t.Errorf("空对象应生成 gxscene.Style{}\n%s", res.GoSource)
+	if !strings.Contains(res.GoSource, "scene.Style{}") {
+		t.Errorf("空对象应生成 scene.Style{}\n%s", res.GoSource)
 	}
 }
 
@@ -104,7 +104,7 @@ func TestStyleObjJSONCompatible(t *testing.T) {
 	// 带引号 key 的 JSON 写法同样映射到强类型 struct 字段；伪状态用单词 key。
 	res := compileStyleJSX(t, `style={{"bg":"#fff","hover":{"bg":"#eee"}}}`)
 	assertNoDiag(t, res)
-	for _, want := range []string{`Bg:"#fff"`, `Hover:&gxscene.Style{`, `Bg:"#eee"`} {
+	for _, want := range []string{`Bg:"#fff"`, `Hover:&scene.Style{`, `Bg:"#eee"`} {
 		if !strings.Contains(res.GoSource, want) {
 			t.Errorf("JSON 写法应映射到字段 %q:\n%s", want, res.GoSource)
 		}

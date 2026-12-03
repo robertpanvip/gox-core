@@ -15,7 +15,7 @@ import (
     "strconv"
     Rope "github.com/robertpanvip/gox-core/runtime/rope"
     Signal "github.com/robertpanvip/gox-core/runtime/signal"
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 const editorDefaultSource = "// 用 GX 写的编辑器，试着输入 GX 代码\nsig count = 0\nfunc main() {\n    count = count + 1\n}"
@@ -1311,15 +1311,15 @@ func (s *EditorState) lineCodeGradient(idx int) string {
 // lineRichText 把一行 token 编码成结构化富文本（每段带主题语法色），供 Web/Skia
 // 后端走富文本分段着色通道。与 lineCodeGradient 并存：gradient 给只认标量 props
 // 的 Rust 后端，rich-text 给能消费结构化分段的 Web/Skia，三端语法高亮同源。
-func (s *EditorState) lineRichText(idx int) gxscene.RichText {
+func (s *EditorState) lineRichText(idx int) scene.RichText {
     _ = s.rowVersion(idx)
-    if idx < 0 || idx >= len(s.tokenCache) { return gxscene.RichText{} }
+    if idx < 0 || idx >= len(s.tokenCache) { return scene.RichText{} }
     s.ensureLineParsed(idx)
     toks := s.tokenCache[idx]
-    out := gxscene.RichText{}
+    out := scene.RichText{}
     for _, t := range toks {
         if t.Text == "" { continue }
-        out = append(out, gxscene.RichSpan{ Text: t.Text, Color: s.color(t.Color) })
+        out = append(out, scene.RichSpan{ Text: t.Text, Color: s.color(t.Color) })
     }
     return out
 }
@@ -1342,7 +1342,7 @@ func (s *EditorState) rowHeight(idx int) int {
 
 var editorRowIDs = indices(24)
 
-func (s *EditorState) lineView(idx int) *gxscene.Instance {
+func (s *EditorState) lineView(idx int) *scene.Instance {
     return <div
         class="gx-editor-row"
         data-line={strconv.itoa(idx)}
@@ -1388,7 +1388,7 @@ func (s *EditorState) lineView(idx int) *gxscene.Instance {
     </div>
 }
 
-func (s *EditorState) selectionView(idx int) *gxscene.Instance {
+func (s *EditorState) selectionView(idx int) *scene.Instance {
     return <div
         class="gx-sel"
         position="absolute"
@@ -1408,15 +1408,15 @@ func (s *EditorState) selectionView(idx int) *gxscene.Instance {
 // 走显式 height 模式（零回流）；场景树里只存在可见行 + overscan，节点数与文档
 // 行数解耦——几千行文档也只建约 20 个行节点。scrollTop 受控于 EditorState，
 // 光标移出视口时由 ensureCursorVisible 自动滚动跟随。
-func Editor(st *EditorState) *gxscene.Instance {
+func Editor(st *EditorState) *scene.Instance {
     if st == nil { st = NewEditorState("") }
     st.palette = newEditorPalette()
-    list := VirtualList(gxscene.Props{
+    list := VirtualList(scene.Props{
         "count":           func() any { return st.lineCount },
         "item-height":     editorRowHeight,
         "viewport-height": func() any { return st.viewH },
         "scroll-top":      func() any { return st.scrollTop },
-        "render-item":     func(i int) *gxscene.Instance { return st.lineView(i) },
+        "render-item":     func(i int) *scene.Instance { return st.lineView(i) },
         "on-scroll":       func(v any) { if !st.programmaticScroll { if f, ok := v.(float64); ok { st.SetScrollTop(f) } } },
         "overscan":        editorOverscan,
         "bg":              st.color("bg"),

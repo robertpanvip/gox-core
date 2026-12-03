@@ -1,10 +1,10 @@
-package gxapp_test
+package app_test
 
 import (
 	"testing"
 
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	appapi "github.com/robertpanvip/gox-core/runtime/app"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -20,11 +20,11 @@ import (
 // TestAppCloseSurvivesCleanupPanic：组件 cleanup panic 不阻断窗口关闭兜底。
 func TestAppCloseSurvivesCleanupPanic(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return "close-panic" })
 
 	if err := app.Render(func() any { return inst }); err != nil {
@@ -80,11 +80,11 @@ func TestAppCloseSurvivesCleanupPanic(t *testing.T) {
 // 幂等返回一致结果（守护新隔离逻辑不改变正常路径）。
 func TestAppCloseIdempotentWithoutPanic(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return "ok" })
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)

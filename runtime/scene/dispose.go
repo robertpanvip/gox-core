@@ -5,7 +5,7 @@
 // ——被跳过的清单已从容器上摘除，中断即永久泄漏。语义与 signal/app 包的销毁
 // 隔离一致：单点捕获收集，全部释放完毕后统一上报（单异常保真 re-panic，多个
 // 汇总为 disposeError）。三层各自独立实现以保持包自洽。
-package gxscene
+package scene
 
 import (
 	"fmt"

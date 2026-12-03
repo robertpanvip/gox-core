@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 import (
 	"sort"
@@ -12,7 +12,7 @@ import (
 //   - 返回 *ComputedStyle 而不是裸 props map：业务用 getPropertyValue("bg") 读值，
 //     不接触 Node/Props 内部结构，也不接触 NodeID；
 //   - 数据源有两级：后端可选能力注入的真实计算样式（含默认值/继承/动画插值，
-//     由 gxapp 从实现了 ComputedStyler 的窗口注入）优先；未注入时回退到场景节点
+//     由 app 从实现了 ComputedStyler 的窗口注入）优先；未注入时回退到场景节点
 //     Props 里已展平的声明样式（纯 scene / headless 零改动）；
 //   - 快照语义：每次调用生成一份字符串快照，不随后续属性更新自动变化（与
 //     BoundingClientRect 一致）；需要最新值再调一次即可。
@@ -110,7 +110,7 @@ func normalizePseudo(p string) string {
 // 相同的合语义），让业务能读到 hover/active 下的实际颜色等。
 //
 // 数据源优先级：
-//  1. gxapp 注入的 ComputedStyler（后端可提供含默认值/动画插值的权威值）；
+//  1. app 注入的 ComputedStyler（后端可提供含默认值/动画插值的权威值）；
 //  2. 回退到节点 Props 里已展平的声明样式——headless / 纯 scene 零改动。
 //
 // nil / 已销毁句柄返回空快照，不返回 nil（调用方可安全地链式取值）。

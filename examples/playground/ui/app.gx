@@ -9,7 +9,7 @@ import (
     "strconv"
     demos "github.com/robertpanvip/gox-core-playground/ui/demos"
     Signal "github.com/robertpanvip/gox-core/runtime/signal"
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
     widgets "github.com/robertpanvip/gox-core/widgets"
 )
 
@@ -23,7 +23,7 @@ var editorState = widgets.NewEditorState("")
 pub func Ed() *widgets.EditorState { return editorState }
 
 // Editor 构造编辑器视图（替代原 ui.Editor()）。
-func Editor() *gxscene.Instance { return widgets.Editor(editorState) }
+func Editor() *scene.Instance { return widgets.Editor(editorState) }
 
 // Indices 生成 [0,n) 索引切片（<For> 逐行/逐项渲染用）。
 func Indices(n int) []int {
@@ -35,7 +35,7 @@ func Indices(n int) []int {
 // ---- 运行态：Run 按钮解释源码后的预览实例与错误 ----
 // 装配层（web wasm / desktop）调用 RunCurrent 解释当前源码，把结果存这里；
 // 预览槽读 runInstance 决定渲染解释结果还是预编译 demo。
-var runInstance *gxscene.Instance
+var runInstance *scene.Instance
 var runErr = ""
 var runStamp = 0     // 每次 Run 自增，驱动预览 getter 重算
 pub sig runningSig = false
@@ -64,7 +64,7 @@ pub func TriggerRun() {
 }
 
 // SetRunResult 由装配层在解释完成后调用；inst=nil 表示回落到预编译 demo。
-pub func SetRunResult(inst *gxscene.Instance, err string) {
+pub func SetRunResult(inst *scene.Instance, err string) {
     runInstance = inst
     runErr = err
     runStamp = runStamp + 1
@@ -125,21 +125,21 @@ pub sig sampleIndex = 0
 func buildSamples() []sample {
     return []sample{
     // @@BEGIN-GENERATED-SAMPLES@@
-        sample{name: "01 Hello GX", group: "基础", tag: "sig 裸读", desc: "声明信号，JSX 里直接读，编译器自动补调用", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// sig 声明 + 裸读（编译器自动补 ()）\nsig name = \"GX\"\nfunc view() *gxscene.Instance {\n    return <div>Hello, {name}!</div>\n}"},
-        sample{name: "02 Counter", group: "基础", tag: "事件 / 样式", desc: "事件传函数原值，样式收进 style 结构体", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 事件传函数原值 + sig 读写 + 样式进 style struct\nsig count = 0\nfunc inc() {\n    count = count + 1\n}\nfunc view() *gxscene.Instance {\n    return <button onClick={inc} style={{ background: \"#3b82f6\", padding: 10 }}>Count: {count}</button>\n}"},
-        sample{name: "03 For 列表", group: "基础", tag: "For / getter", desc: "keyed 列表，item 用 t() 读实时值", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// For + item getter（t() 读值）+ 样式进 style struct\nsig todos = []string{\"a\", \"b\", \"c\"}\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <For each={todos}>{(t string) => <span>{t()}</span>}</For>\n    </div>\n}"},
-        sample{name: "04 样式卡片", group: "基础", tag: "Style struct", desc: "驼峰 key + hover 伪状态单词 key", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// style={{...}} 强类型 struct + 驼峰 key + 伪状态单词 key\nfunc view() *gxscene.Instance {\n    return <div\n        style={{\n            background: \"#0b1020\",\n            padding: 20,\n            borderRadius: 12,\n            flexDirection: \"column\",\n            gap: 8,\n            hover: { background: \"#1e293b\" },\n        }}\n    >\n        <b style={{ color: \"#7dd3fc\", fontSize: 24 }}>Card</b>\n        <span style={{ color: \"#94a3b8\" }}>用 GX style struct 写的样式</span>\n    </div>\n}"},
-        sample{name: "05 computed", group: "响应式", tag: "computed / batch", desc: "派生信号 + 批量合并写入", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n    Signal \"github.com/robertpanvip/gox-core/runtime/signal\"\n)\n\n// Signal.computed 派生 + Signal.batch 合并 + 事件传函数原值\nsig price = 10\nsig qty = 2\nvar total = Signal.computed(() => price * qty)\nfunc bump() {\n    Signal.batch(() => {\n        price = price + 1\n        qty = qty + 1\n    })\n}\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <span>Total: {total}</span>\n        <button onClick={bump}>加价加量</button>\n    </div>\n}"},
-        sample{name: "06 条件分支", group: "响应式", tag: "if / else", desc: "JSX 内条件编译成细粒度 Branch", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// JSX 条件分支：if/else 编译成细粒度 Branch，条件变化只换分支子树\nsig on = true\nfunc toggle() { on = !on }\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={toggle} style={{ background: \"#3b82f6\", padding: 8, borderRadius: 6 }}>\n            切换分支\n        </button>\n        <div style={{ padding: 16, borderRadius: 8 }}>\n            if on {\n                <b style={{ color: \"#4ec9b0\", fontSize: 18 }}>ON · 分支 A</b>\n            } else {\n                <b style={{ color: \"#f87171\", fontSize: 18 }}>OFF · 分支 B</b>\n            }\n        </div>\n    </div>\n}\n"},
-        sample{name: "07 列表增删", group: "响应式", tag: "sig []T", desc: "切片增删，For 自动增删对应节点", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// sig 切片增删 + For 响应式列表 + item getter（t() 读值）\nsig items = []string{\"alpha\", \"beta\"}\nfunc add() { items = append(items, \"item\") }\nfunc clear() { items = []string{} }\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <div style={{ flexDirection: \"row\", gap: 8 }}>\n            <button onClick={add} style={{ padding: 8, borderRadius: 6 }}>添加</button>\n            <button onClick={clear} style={{ padding: 8, borderRadius: 6 }}>清空</button>\n        </div>\n        <For each={items}>\n            {(t string) => <div style={{ color: \"#9cdcfe\", padding: 4 }}>{t()}</div>}\n        </For>\n    </div>\n}\n"},
-        sample{name: "08 枚举", group: "语言特性", tag: "enum", desc: "类型 / 常量 / String / Parse，三种拼写", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// enum 枚举：类型 + 常量 + String() + Parse<T>()，三种拼写指向同一符号\npub enum color string { red = \"#ef4444\", green = \"#22c55e\", blue = \"#3b82f6\" }\nsig idx = 0\nfunc next() { idx = (idx + 1) % 3 }\nfunc view() *gxscene.Instance {\n    cs := []color{colorRed, colorGreen, colorBlue}\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={next} style={{ padding: 8 }}>换色</button>\n        <div style={{ background: string(cs[idx]), padding: 20, borderRadius: 8, color: \"#fff\" }}>\n            {cs[idx]}\n        </div>\n    </div>\n}\n"},
-        sample{name: "09 模板字符串", group: "语言特性", tag: "模板 / 默认值", desc: "反引号插值 + 尾部参数默认值", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 模板字符串（反引号内插值）+ 参数默认值（尾部缺失参数自动补全）\nfunc greet(name string = \"GX\", mark string = \"!\") string {\n    return `你好, ${name}${mark}`\n}\nsig who = \"world\"\nfunc fullText() string { return greet(who) }\nfunc defaultText() string { return greet() }\nfunc change() { who = \"GX\" }\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={change} style={{ padding: 8 }}>换名字</button>\n        <span style={{ color: \"#c3e88d\", fontSize: 16 }}>{fullText()}</span>\n        <span style={{ color: \"#858585\" }}>{defaultText()}</span>\n    </div>\n}\n"},
-        sample{name: "10 对象解构", group: "语言特性", tag: "解构", desc: "var { x, y } = p 逐字段取值", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 对象解构：{ x, y } := p 逐字段取值\ntype point struct { x int; y int }\nfunc coord() point { return point{x: 3, y: 4} }\nfunc view() *gxscene.Instance {\n    p := coord()\n    var { x, y } = p\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <span style={{ color: \"#9cdcfe\" }}>x = {x}</span>\n        <span style={{ color: \"#c3e88d\" }}>y = {y}</span>\n        <span style={{ color: \"#858585\" }}>sum = {x + y}</span>\n    </div>\n}\n"},
-        sample{name: "11 联合类型", group: "语言特性", tag: "union / is", desc: "擦除为 any 的语法便利层 + 类型守卫", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n    \"fmt\"\n)\n\n// 联合类型 int | string + is 守卫（擦除为 any 的语法便利层）\ntype value = int | string\nfunc show(v int | string) string {\n    if v is string { return fmt.sprint(\"str:\", v) }\n    return fmt.sprint(\"int:\", v)\n}\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <span style={{ color: \"#9cdcfe\" }}>{show(7)}</span>\n        <span style={{ color: \"#c3e88d\" }}>{show(\"gx\")}</span>\n    </div>\n}\n"},
-        sample{name: "12 组件", group: "语言特性", tag: "props / sig 字段", desc: "pub func 组件，props 的 sig 字段保鲜", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 组件：pub func 返回场景树，props 的 sig 字段保鲜（读到的是实时值）\ntype cardProps struct {\n    sig title string\n}\npub func card(p cardProps) *gxscene.Instance {\n    return <div style={{ background: \"#1e293b\", padding: 12, borderRadius: 8 }}>\n        <b style={{ color: \"#7dd3fc\" }}>{p.title}</b>\n    </div>\n}\nsig text = \"Hello\"\nfunc change() { text = \"Changed\" }\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={change} style={{ padding: 8 }}>改标题</button>\n        <Card title={text}/>\n    </div>\n}\n"},
-        sample{name: "13 事件签名", group: "语言特性", tag: "EventContext", desc: "具名函数 / 箭头 / func 字面量 / 带 ctx", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 事件传函数原值：具名函数 / 箭头 / func 字面量 / 带 EventContext 签名\nsig last = \"none\"\nfunc named() { last = \"named\" }\nfunc onCtx(e gxscene.EventContext) { if e.Synthetic != nil { last = string(e.Synthetic.Type) } }\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <button onClick={named} style={{ padding: 8 }}>具名函数</button>\n        <button onClick={() => last = \"arrow\"} style={{ padding: 8 }}>箭头</button>\n        <button onClick={func() { last = \"literal\" }} style={{ padding: 8 }}>func 字面量</button>\n        <button onClick={onCtx} style={{ padding: 8 }}>带 ctx</button>\n        <span style={{ color: \"#c3e88d\" }}>last: {last}</span>\n    </div>\n}\n"},
-        sample{name: "14 struct sig", group: "语言特性", tag: "字段响应式", desc: "显式标注的字段才响应，构造后读实时值", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// struct sig 字段：显式标注才响应，构造后读到的是实时值\ntype state struct {\n    sig count int\n}\nsig source = 0\nfunc bump() { source = source + 1 }\nfunc view() *gxscene.Instance {\n    s := state{count: source}\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={bump} style={{ padding: 8 }}>+1</button>\n        <span style={{ color: \"#9cdcfe\" }}>count: {s.count}</span>\n    </div>\n}\n"},
-        sample{name: "15 集合链式", group: "语言特性", tag: "List[T]", desc: "[]T 提升为 List，filter/map/reduce", source: "package main\n\nimport (\n    gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 集合链式：[]T 提升为 List[T]，filter/map/reduce 可换型\nsig nums = []int{1, 2, 3, 4, 5}\nfunc shuffle() { nums = []int{2, 4, 6, 8} }\nfunc view() *gxscene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={shuffle} style={{ padding: 8 }}>换数据</button>\n        <span>偶数个数: {len(nums.filter(func(n int) bool { return n % 2 == 0 }))}</span>\n    </div>\n}\n"},
+        sample{name: "01 Hello GX", group: "基础", tag: "sig 裸读", desc: "声明信号，JSX 里直接读，编译器自动补调用", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// sig 声明 + 裸读（编译器自动补 ()）\nsig name = \"GX\"\nfunc view() *scene.Instance {\n    return <div>Hello, {name}!</div>\n}"},
+        sample{name: "02 Counter", group: "基础", tag: "事件 / 样式", desc: "事件传函数原值，样式收进 style 结构体", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 事件传函数原值 + sig 读写 + 样式进 style struct\nsig count = 0\nfunc inc() {\n    count = count + 1\n}\nfunc view() *scene.Instance {\n    return <button onClick={inc} style={{ background: \"#3b82f6\", padding: 10 }}>Count: {count}</button>\n}"},
+        sample{name: "03 For 列表", group: "基础", tag: "For / getter", desc: "keyed 列表，item 用 t() 读实时值", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// For + item getter（t() 读值）+ 样式进 style struct\nsig todos = []string{\"a\", \"b\", \"c\"}\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <For each={todos}>{(t string) => <span>{t()}</span>}</For>\n    </div>\n}"},
+        sample{name: "04 样式卡片", group: "基础", tag: "Style struct", desc: "驼峰 key + hover 伪状态单词 key", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// style={{...}} 强类型 struct + 驼峰 key + 伪状态单词 key\nfunc view() *scene.Instance {\n    return <div\n        style={{\n            background: \"#0b1020\",\n            padding: 20,\n            borderRadius: 12,\n            flexDirection: \"column\",\n            gap: 8,\n            hover: { background: \"#1e293b\" },\n        }}\n    >\n        <b style={{ color: \"#7dd3fc\", fontSize: 24 }}>Card</b>\n        <span style={{ color: \"#94a3b8\" }}>用 GX style struct 写的样式</span>\n    </div>\n}"},
+        sample{name: "05 computed", group: "响应式", tag: "computed / batch", desc: "派生信号 + 批量合并写入", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n    Signal \"github.com/robertpanvip/gox-core/runtime/signal\"\n)\n\n// Signal.computed 派生 + Signal.batch 合并 + 事件传函数原值\nsig price = 10\nsig qty = 2\nvar total = Signal.computed(() => price * qty)\nfunc bump() {\n    Signal.batch(() => {\n        price = price + 1\n        qty = qty + 1\n    })\n}\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <span>Total: {total}</span>\n        <button onClick={bump}>加价加量</button>\n    </div>\n}"},
+        sample{name: "06 条件分支", group: "响应式", tag: "if / else", desc: "JSX 内条件编译成细粒度 Branch", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// JSX 条件分支：if/else 编译成细粒度 Branch，条件变化只换分支子树\nsig on = true\nfunc toggle() { on = !on }\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={toggle} style={{ background: \"#3b82f6\", padding: 8, borderRadius: 6 }}>\n            切换分支\n        </button>\n        <div style={{ padding: 16, borderRadius: 8 }}>\n            if on {\n                <b style={{ color: \"#4ec9b0\", fontSize: 18 }}>ON · 分支 A</b>\n            } else {\n                <b style={{ color: \"#f87171\", fontSize: 18 }}>OFF · 分支 B</b>\n            }\n        </div>\n    </div>\n}\n"},
+        sample{name: "07 列表增删", group: "响应式", tag: "sig []T", desc: "切片增删，For 自动增删对应节点", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// sig 切片增删 + For 响应式列表 + item getter（t() 读值）\nsig items = []string{\"alpha\", \"beta\"}\nfunc add() { items = append(items, \"item\") }\nfunc clear() { items = []string{} }\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <div style={{ flexDirection: \"row\", gap: 8 }}>\n            <button onClick={add} style={{ padding: 8, borderRadius: 6 }}>添加</button>\n            <button onClick={clear} style={{ padding: 8, borderRadius: 6 }}>清空</button>\n        </div>\n        <For each={items}>\n            {(t string) => <div style={{ color: \"#9cdcfe\", padding: 4 }}>{t()}</div>}\n        </For>\n    </div>\n}\n"},
+        sample{name: "08 枚举", group: "语言特性", tag: "enum", desc: "类型 / 常量 / String / Parse，三种拼写", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// enum 枚举：类型 + 常量 + String() + Parse<T>()，三种拼写指向同一符号\npub enum color string { red = \"#ef4444\", green = \"#22c55e\", blue = \"#3b82f6\" }\nsig idx = 0\nfunc next() { idx = (idx + 1) % 3 }\nfunc view() *scene.Instance {\n    cs := []color{colorRed, colorGreen, colorBlue}\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={next} style={{ padding: 8 }}>换色</button>\n        <div style={{ background: string(cs[idx]), padding: 20, borderRadius: 8, color: \"#fff\" }}>\n            {cs[idx]}\n        </div>\n    </div>\n}\n"},
+        sample{name: "09 模板字符串", group: "语言特性", tag: "模板 / 默认值", desc: "反引号插值 + 尾部参数默认值", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 模板字符串（反引号内插值）+ 参数默认值（尾部缺失参数自动补全）\nfunc greet(name string = \"GX\", mark string = \"!\") string {\n    return `你好, ${name}${mark}`\n}\nsig who = \"world\"\nfunc fullText() string { return greet(who) }\nfunc defaultText() string { return greet() }\nfunc change() { who = \"GX\" }\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={change} style={{ padding: 8 }}>换名字</button>\n        <span style={{ color: \"#c3e88d\", fontSize: 16 }}>{fullText()}</span>\n        <span style={{ color: \"#858585\" }}>{defaultText()}</span>\n    </div>\n}\n"},
+        sample{name: "10 对象解构", group: "语言特性", tag: "解构", desc: "var { x, y } = p 逐字段取值", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 对象解构：{ x, y } := p 逐字段取值\ntype point struct { x int; y int }\nfunc coord() point { return point{x: 3, y: 4} }\nfunc view() *scene.Instance {\n    p := coord()\n    var { x, y } = p\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <span style={{ color: \"#9cdcfe\" }}>x = {x}</span>\n        <span style={{ color: \"#c3e88d\" }}>y = {y}</span>\n        <span style={{ color: \"#858585\" }}>sum = {x + y}</span>\n    </div>\n}\n"},
+        sample{name: "11 联合类型", group: "语言特性", tag: "union / is", desc: "擦除为 any 的语法便利层 + 类型守卫", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n    \"fmt\"\n)\n\n// 联合类型 int | string + is 守卫（擦除为 any 的语法便利层）\ntype value = int | string\nfunc show(v int | string) string {\n    if v is string { return fmt.sprint(\"str:\", v) }\n    return fmt.sprint(\"int:\", v)\n}\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <span style={{ color: \"#9cdcfe\" }}>{show(7)}</span>\n        <span style={{ color: \"#c3e88d\" }}>{show(\"gx\")}</span>\n    </div>\n}\n"},
+        sample{name: "12 组件", group: "语言特性", tag: "props / sig 字段", desc: "pub func 组件，props 的 sig 字段保鲜", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 组件：pub func 返回场景树，props 的 sig 字段保鲜（读到的是实时值）\ntype cardProps struct {\n    sig title string\n}\npub func card(p cardProps) *scene.Instance {\n    return <div style={{ background: \"#1e293b\", padding: 12, borderRadius: 8 }}>\n        <b style={{ color: \"#7dd3fc\" }}>{p.title}</b>\n    </div>\n}\nsig text = \"Hello\"\nfunc change() { text = \"Changed\" }\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={change} style={{ padding: 8 }}>改标题</button>\n        <Card title={text}/>\n    </div>\n}\n"},
+        sample{name: "13 事件签名", group: "语言特性", tag: "EventContext", desc: "具名函数 / 箭头 / func 字面量 / 带 ctx", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 事件传函数原值：具名函数 / 箭头 / func 字面量 / 带 EventContext 签名\nsig last = \"none\"\nfunc named() { last = \"named\" }\nfunc onCtx(e scene.EventContext) { if e.Synthetic != nil { last = string(e.Synthetic.Type) } }\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 6 }}>\n        <button onClick={named} style={{ padding: 8 }}>具名函数</button>\n        <button onClick={() => last = \"arrow\"} style={{ padding: 8 }}>箭头</button>\n        <button onClick={func() { last = \"literal\" }} style={{ padding: 8 }}>func 字面量</button>\n        <button onClick={onCtx} style={{ padding: 8 }}>带 ctx</button>\n        <span style={{ color: \"#c3e88d\" }}>last: {last}</span>\n    </div>\n}\n"},
+        sample{name: "14 struct sig", group: "语言特性", tag: "字段响应式", desc: "显式标注的字段才响应，构造后读实时值", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// struct sig 字段：显式标注才响应，构造后读到的是实时值\ntype state struct {\n    sig count int\n}\nsig source = 0\nfunc bump() { source = source + 1 }\nfunc view() *scene.Instance {\n    s := state{count: source}\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={bump} style={{ padding: 8 }}>+1</button>\n        <span style={{ color: \"#9cdcfe\" }}>count: {s.count}</span>\n    </div>\n}\n"},
+        sample{name: "15 集合链式", group: "语言特性", tag: "List[T]", desc: "[]T 提升为 List，filter/map/reduce", source: "package main\n\nimport (\n    scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n)\n\n// 集合链式：[]T 提升为 List[T]，filter/map/reduce 可换型\nsig nums = []int{1, 2, 3, 4, 5}\nfunc shuffle() { nums = []int{2, 4, 6, 8} }\nfunc view() *scene.Instance {\n    return <div style={{ flexDirection: \"column\", gap: 8 }}>\n        <button onClick={shuffle} style={{ padding: 8 }}>换数据</button>\n        <span>偶数个数: {len(nums.filter(func(n int) bool { return n % 2 == 0 }))}</span>\n    </div>\n}\n"},
     // @@END-GENERATED-SAMPLES@@
     }
 }
@@ -172,7 +172,7 @@ pub func prevSample() { loadSample(sampleIndex - 1) }
 // 否则回落到当前示例的预编译运行版。装配层在 Run / 切换示例时会调用
 // app.Render 重建整棵树，因此这里返回的新实例会被正确挂载（不受
 // OpDynChild 常驻语义影响——那是同一棵树内多次求值才需担心）。
-func demoPreview() *gxscene.Instance {
+func demoPreview() *scene.Instance {
     if runInstance != nil { return runInstance }
     return demos.View(sampleIndex)
 }
@@ -211,7 +211,7 @@ func sampleRowFg(i int) string {
     return textColor()
 }
 
-func sampleRow(i int) *gxscene.Instance {
+func sampleRow(i int) *scene.Instance {
     xs := samples()
     if i >= len(xs) { return <div/> }
     s := xs[i]
@@ -229,12 +229,12 @@ func sampleRow(i int) *gxscene.Instance {
         }}
         onClick={() => loadSample(i)}
     >
-        {widgets.Text(gxscene.Props{"value": s.name, "size": widgets.FontBody, "weight": "bold", "tone": sampleRowFg(i)})}
+        {widgets.Text(scene.Props{"value": s.name, "size": widgets.FontBody, "weight": "bold", "tone": sampleRowFg(i)})}
         <div style={{ color: groupColor(s.group), fontSize: widgets.FontFootnote }}>{s.group + " · " + s.tag}</div>
     </div>
 }
 
-func sampleList() *gxscene.Instance {
+func sampleList() *scene.Instance {
     return <div style={{ flexDirection: "column", gap: 4, height: 500, overflow: "auto" }}>
         <For each={Indices(len(samples()))}>{(i int) => sampleRow(i())}</For>
     </div>
@@ -242,29 +242,29 @@ func sampleList() *gxscene.Instance {
 
 // ---- 工具栏 ----
 
-func toolbarButton(label string, icon string, variant string, fn func()) *gxscene.Instance {
-    return widgets.Button(gxscene.Props{
+func toolbarButton(label string, icon string, variant string, fn func()) *scene.Instance {
+    return widgets.Button(scene.Props{
         "label": label,
         "icon": icon,
         "variant": variant,
         "width": "96",
-        "onClick": gxscene.Handler(func(e gxscene.EventContext) { fn() }),
+        "onClick": scene.Handler(func(e scene.EventContext) { fn() }),
     })
 }
 
-func toolbar() *gxscene.Instance {
+func toolbar() *scene.Instance {
     return <div style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
         {toolbarButton("上一个", "chevron-left", "secondary", prevSample)}
         {toolbarButton("下一个", "chevron-right", "secondary", nextSample)}
         {toolbarButton("运行", "play", "primary", TriggerRun)}
         {toolbarButton("主题", "moon", "secondary", ToggleTheme)}
-        {widgets.Text(gxscene.Props{"value": EditorStatus(), "size": widgets.FontFootnote, "tone": "muted"})}
+        {widgets.Text(scene.Props{"value": EditorStatus(), "size": widgets.FontFootnote, "tone": "muted"})}
     </div>
 }
 
 // ---- 主界面 ----
 
-pub func Playground() *gxscene.Instance {
+pub func Playground() *scene.Instance {
     n := len(samples())
     return <div
         style={{
@@ -290,8 +290,8 @@ pub func Playground() *gxscene.Instance {
                 gap: 4,
             }}
         >
-            {widgets.Heading(gxscene.Props{"value": "GX Playground", "level": 2, "tone": "text"})}
-            {widgets.Text(gxscene.Props{
+            {widgets.Heading(scene.Props{"value": "GX Playground", "level": 2, "tone": "text"})}
+            {widgets.Text(scene.Props{
                 "value": "用 GX 写 GX · 桌面与网页同源 · " + strconv.Itoa(n) + " 个示例 · 内建 LSP · Run 解释当前源码",
                 "size": widgets.FontCallout, "tone": "muted",
             })}
@@ -300,7 +300,7 @@ pub func Playground() *gxscene.Instance {
             <div
                 style={{ background: panelBg(), padding: 12, borderRadius: widgets.RadiusCard, width: 240, flexDirection: "column", gap: 8, borderWidth: widgets.HairlineWidth, border: borderColor(), boxShadow: cardShadow() }}
             >
-                {widgets.Text(gxscene.Props{"value": "示例  /  " + strconv.Itoa(n), "size": widgets.FontFootnote, "weight": "bold", "tone": "muted"})}
+                {widgets.Text(scene.Props{"value": "示例  /  " + strconv.Itoa(n), "size": widgets.FontFootnote, "weight": "bold", "tone": "muted"})}
                 {sampleList()}
             </div>
             <div style={{ flexDirection: "column", gap: 8, width: 660 }}>
@@ -318,7 +318,7 @@ pub func Playground() *gxscene.Instance {
                     <div style={{ color: accentColor(), fontSize: widgets.FontBody, weight: "bold" }}>
                         ⬤ 实时预览
                     </div>
-                    {widgets.Text(gxscene.Props{
+                    {widgets.Text(scene.Props{
                         "value": samples()[sampleIndex].name + " · " + samples()[sampleIndex].desc,
                         "size": widgets.FontFootnote, "tone": "muted",
                     })}
@@ -330,7 +330,7 @@ pub func Playground() *gxscene.Instance {
                 </div>
                 <div style={{ color: RunInfoColor(), fontSize: widgets.FontFootnote }}>{RunInfo()}</div>
                 <div style={{ flexDirection: "column", gap: 4 }}>
-                    {widgets.Terminal(gxscene.Props{"state": consoleState, "height": "140", "title": "Console · println 输出"})}
+                    {widgets.Terminal(scene.Props{"state": consoleState, "height": "140", "title": "Console · println 输出"})}
                 </div>
             </div>
         </div>

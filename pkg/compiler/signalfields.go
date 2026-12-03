@@ -809,8 +809,8 @@ func containerElemType(typeText string) string {
 
 // containerElemTypeKeepQualifier 从容器类型文本剥出元素类型。
 //
-// keepQualifier 控制是否保留元素类型的包限定名前缀（如 gxscene.Op 中的 "gxscene."）：
-//   - true（对象字面量期望类型下推用）：必须保留限定名，否则 []gxscene.Op{{...}} 的
+// keepQualifier 控制是否保留元素类型的包限定名前缀（如 scene.Op 中的 "scene."）：
+//   - true（对象字面量期望类型下推用）：必须保留限定名，否则 []scene.Op{{...}} 的
 //     内层 {Code: ...} 会把期望类型误判成裸 Op，降级成匿名 struct 而无法赋回 []Op。
 //   - false（sig 字段链 receiver 判定用）：剥成裸名，供字段链沿链传播。
 //

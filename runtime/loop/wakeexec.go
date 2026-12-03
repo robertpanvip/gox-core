@@ -1,6 +1,6 @@
 // WakeExecutor 把一个"唤醒宿主"回调适配为完整的 loop.Executor。
 //
-// 用途：某些宿主只提供"投递到 UI 线程"的能力（如 gxweb.Window.Post 走 RAF），
+// 用途：某些宿主只提供"投递到 UI 线程"的能力（如 web.Window.Post 走 RAF），
 // 没有直接的 PostMicro。UIPromise 的 continuation 依赖 PostMicro，且要求
 // Post/PostMicro 只入队、不在调用栈同步执行。WakeExecutor 内部持一个 Queue
 // 提供完整的宏/微任务语义，任务入队后经 wake 通知宿主尽快 drain。

@@ -20,7 +20,7 @@ var goidProvider = stackGoid
 // goid 返回当前 goroutine id。核心逻辑只依赖这个函数，不关心实现来源。
 func goid() uint64 { return goidProvider() }
 
-// Goid 是 goid 的导出版本，供相邻包（如 gxapp 的 QueueDispatcher）与测试获取
+// Goid 是 goid 的导出版本，供相邻包（如 app 的 QueueDispatcher）与测试获取
 // 当前 goroutine id——避免各处重复实现栈解析。
 func Goid() uint64 { return goid() }
 

@@ -33,7 +33,7 @@ import (
 	"strconv"
 	"sync/atomic"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 var popoverSeq atomic.Uint64
@@ -62,22 +62,22 @@ func (s *PopoverState) Getter() func() bool { return func() bool { return s.open
 //   - state        *PopoverState（非受控；与 open/onOpenChange 二选一）
 //   - open         func() bool（受控开关）
 //   - onOpenChange func(bool)（受控变更回调）
-//   - trigger      func() any → 返回 *gxscene.Instance（触发按钮子树）
-//   - content      func() any → 返回 *gxscene.Instance（浮层内容子树）
+//   - trigger      func() any → 返回 *scene.Instance（触发按钮子树）
+//   - content      func() any → 返回 *scene.Instance（浮层内容子树）
 //   - placement    string（bottom-start / bottom / top-start ...）
 //   - offset       string（像素，缺省 "6"）
 //   - width        string（浮层宽度，缺省按内容）
-func Popover(props gxscene.Props) *gxscene.Instance {
+func Popover(props scene.Props) *scene.Instance {
 	uid := "popover-" + strconv.formatUint(popoverSeq.Add(1), 10)
 
-	stateGet := gxscene.get[*PopoverState](props, "state")
-	openGet := gxscene.get[bool](props, "open")
-	placement := gxscene.get[string](props, "placement")
-	noScrim := gxscene.get[bool](props, "noScrim")
-	offset := gxscene.get[string](props, "offset")
-	width := gxscene.get[string](props, "width")
-	triggerGet := gxscene.get[any](props, "trigger")
-	contentGet := gxscene.get[any](props, "content")
+	stateGet := scene.get[*PopoverState](props, "state")
+	openGet := scene.get[bool](props, "open")
+	placement := scene.get[string](props, "placement")
+	noScrim := scene.get[bool](props, "noScrim")
+	offset := scene.get[string](props, "offset")
+	width := scene.get[string](props, "width")
+	triggerGet := scene.get[any](props, "trigger")
+	contentGet := scene.get[any](props, "content")
 
 	// 变更回调：受控模式调业务 onOpenChange；非受控模式写内部 state。
 	setOpen := func(v bool) {
@@ -92,7 +92,7 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 		if st := stateGet(); st != nil {
 			return st.IsOpen()
 		}
-		// 受控协议声明为 open: func() bool，但 gxscene.Get 只识别 func() any
+		// 受控协议声明为 open: func() bool，但 scene.Get 只识别 func() any
 		// getter——这里显式兑现 func() bool，否则类型断言失败恒为 false。
 		if gb, ok := props["open"].(func() bool); ok {
 			return gb()
@@ -101,23 +101,23 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// OpComp 插槽，语义对齐原 opComp（trigger / content）。
-	buildContent := func() *gxscene.Instance {
-		if inst, ok := contentGet().(*gxscene.Instance); ok {
+	buildContent := func() *scene.Instance {
+		if inst, ok := contentGet().(*scene.Instance); ok {
 			return inst
 		}
 		return nil
 	}
-	PopoverTrigger := func(gxscene.Props) *gxscene.Instance {
-		if inst, ok := triggerGet().(*gxscene.Instance); ok {
+	PopoverTrigger := func(scene.Props) *scene.Instance {
+		if inst, ok := triggerGet().(*scene.Instance); ok {
 			return inst
 		}
 		return nil
 	}
-	PopoverContent := func(gxscene.Props) *gxscene.Instance { return buildContent() }
+	PopoverContent := func(scene.Props) *scene.Instance { return buildContent() }
 	// trigger 点击 → toggle。同 Tooltip 的 setOpen(true/false)，这里取反当前态；
 	// setOpen 内部同时处理非受控 state 与受控 onOpenChange。
-	onTriggerClick := func(gxscene.EventContext) { setOpen(!isOpen()) }
-	onScrimClick := func(gxscene.EventContext) { setOpen(false) }
+	onTriggerClick := func(scene.EventContext) { setOpen(!isOpen()) }
+	onScrimClick := func(scene.EventContext) { setOpen(false) }
 	// placement/offset 有默认值（对齐原创建时快照）。
 	floatPlacement := func() string {
 		if v := placement(); v != "" {

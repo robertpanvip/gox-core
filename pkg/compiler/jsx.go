@@ -207,7 +207,7 @@ const (
 	childCond // 条件分支：if cond { ... } else { ... }
 )
 
-// jsxCond 描述一个条件分支节点。它编译成 gxscene.BranchGetter：
+// jsxCond 描述一个条件分支节点。它编译成 scene.BranchGetter：
 //   - branches[i].test 是第 i 个分支的选中条件（Go 表达式源码，最后一个分支 test 为空表示 else）
 //   - branches[i].children 是该分支命中时要渲染的 JSX 子节点
 type jsxCond struct {

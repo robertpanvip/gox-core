@@ -3,19 +3,19 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 func TestTextAndHeading(t *testing.T) {
-	txt := gxscene.TextBackend{}.Paint(Text(TextProps{
+	txt := scene.TextBackend{}.Paint(Text(TextProps{
 		Value: Signal.New("hello"), Tone: Signal.New("success"), Size: Signal.New("16"),
 		Weight: Signal.New("normal"), Align: Signal.New(""),
 	}).Root())
 	if !containsStr(txt, "hello") {
 		t.Errorf("Text 应渲染文本: %q", txt)
 	}
-	h := gxscene.TextBackend{}.Paint(Heading(HeadingProps{
+	h := scene.TextBackend{}.Paint(Heading(HeadingProps{
 		Value: Signal.New("标题"), Level: Signal.New(1), Tone: Signal.New(""),
 	}).Root())
 	if !containsStr(h, "标题") {
@@ -28,7 +28,7 @@ func TestTextAndHeading(t *testing.T) {
 }
 
 func TestAvatar(t *testing.T) {
-	a := Avatar(gxscene.Props{"name": func() any { return "Alice" }, "tone": "purple"})
+	a := Avatar(scene.Props{"name": func() any { return "Alice" }, "tone": "purple"})
 	node := findByRole(a.Root(), "avatar")
 	if node == nil {
 		t.Fatal("未生成 avatar 节点")
@@ -36,7 +36,7 @@ func TestAvatar(t *testing.T) {
 	if got := node.Props["bg"]; got != tones["purple"] {
 		t.Errorf("头像底色 = %v, want %v", got, tones["purple"])
 	}
-	txt := gxscene.TextBackend{}.Paint(a.Root())
+	txt := scene.TextBackend{}.Paint(a.Root())
 	if !containsStr(txt, "A") {
 		t.Errorf("头像应显示首字母 A: %q", txt)
 	}
@@ -47,7 +47,7 @@ func TestStat(t *testing.T) {
 		Label: Signal.New("访问量"), Value: Signal.New("12,345"), Delta: Signal.New("+8%"),
 		Tone: Signal.New("green"), Width: Signal.New(""),
 	})
-	txt := gxscene.TextBackend{}.Paint(inst.Root())
+	txt := scene.TextBackend{}.Paint(inst.Root())
 	for _, s := range []string{"访问量", "12,345", "+8%"} {
 		if !containsStr(txt, s) {
 			t.Errorf("Stat 应包含 %q: %q", s, txt)
@@ -64,7 +64,7 @@ func TestStatNoDelta(t *testing.T) {
 		Tone: Signal.New(""), Width: Signal.New(""),
 	})
 	// 无 delta 时 N=2，不应报错且文本完整。
-	txt := gxscene.TextBackend{}.Paint(inst.Root())
+	txt := scene.TextBackend{}.Paint(inst.Root())
 	if !containsStr(txt, "L") || !containsStr(txt, "V") {
 		t.Errorf("无 delta 的 Stat 文本 = %q", txt)
 	}
@@ -88,7 +88,7 @@ func TestAlert(t *testing.T) {
 		Title: Signal.New("注意"), Message: Signal.New("这是一条警告"),
 		Tone: Signal.New("orange"), Width: Signal.New(""),
 	})
-	txt := gxscene.TextBackend{}.Paint(inst.Root())
+	txt := scene.TextBackend{}.Paint(inst.Root())
 	if !containsStr(txt, "注意") || !containsStr(txt, "这是一条警告") {
 		t.Errorf("Alert 文本 = %q", txt)
 	}
@@ -116,13 +116,13 @@ func TestEmptyStateAndSkeleton(t *testing.T) {
 }
 
 func TestSpinner(t *testing.T) {
-	if findByRole(Spinner(gxscene.Props{"tone": "info"}).Root(), "spinner") == nil {
+	if findByRole(Spinner(scene.Props{"tone": "info"}).Root(), "spinner") == nil {
 		t.Error("缺少 spinner 角色节点")
 	}
 }
 
 // findAttrDeep 深度优先查找第一个指定属性。
-func findAttrDeep(n *gxscene.Node, key string) string {
+func findAttrDeep(n *scene.Node, key string) string {
 	if n == nil {
 		return ""
 	}

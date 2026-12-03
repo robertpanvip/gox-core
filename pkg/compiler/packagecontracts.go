@@ -4,7 +4,7 @@ package compiler
 //
 // 背景：widgets 等组件库按「逐文件 gox build a.gx -o a.go」转译（见 Makefile
 // gxbuild）。单文件转译时编译器看不到同包兄弟文件里 `func Popover(props PopoverProps)`
-// 的签名，于是 <Popover/> 调用退化成老式 gxscene.Props getter-map；但 Popover
+// 的签名，于是 <Popover/> 调用退化成老式 scene.Props getter-map；但 Popover
 // 迁移后签名是 struct，map 传给 struct 参数直接编译失败。
 //
 // 解法：编译单个文件前，CLI 扫描同目录所有 .gx（排除自身），用本文件管线的

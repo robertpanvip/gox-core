@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 // 本文件实现 ref 句柄的命令式 canvas 上下文（A 方案）。
 //

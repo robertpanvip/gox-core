@@ -1,17 +1,17 @@
-// Package gxapp 是 GX 的应用级入口：先创建「窗口外壳」，再把一棵 JSX 场景树
+// Package app 是 GX 的应用级入口：先创建「窗口外壳」，再把一棵 JSX 场景树
 // 渲染进去。类比 ReactDOM.createRoot(container).render(element) —— 这里对应
-// gxapp.open(config) 得到 App，再 app.render(() => jsx)。
+// app.open(config) 得到 App，再 app.render(() => jsx)。
 //
 // 分层：
-//   - gxscene 负责 JSX → opcode → 常驻场景树 + 细粒度更新（渲染核心）
+//   - scene 负责 JSX → opcode → 常驻场景树 + 细粒度更新（渲染核心）
 //   - signal 负责响应式依赖追踪
-//   - gxapp 负责「应用外壳」：窗口配置、窗口后端抽象、生命周期，以及把
+//   - app 负责「应用外壳」：窗口配置、窗口后端抽象、生命周期，以及把
 //     signal 变化翻译成「更新场景树 + 重绘窗口」的调度（bindReactive 封装在内部）
 //
-// gxapp 不重新实现渲染或响应式：它包装 Instance 与 effect 原语，
+// app 不重新实现渲染或响应式：它包装 Instance 与 effect 原语，
 // 让 signal 写入在更新场景树后顺带触发一次窗口重绘。Skia / wgpu / GLFW
 // 等真实窗口后端只需实现 Window 接口，app 层与编译器均无需改动。
-package gxapp
+package app
 
 import (
 	"fmt"
@@ -21,7 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/scheduler"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
@@ -105,7 +105,7 @@ type Window interface {
 	// Open 按配置创建/打开窗口。
 	Open(cfg WindowConfig) error
 	// Draw 把当前场景树绘制到窗口一帧。
-	Draw(root *gxscene.Node) error
+	Draw(root *scene.Node) error
 	// Run 进入事件循环，直到窗口关闭。Headless 实现立即返回。
 	Run() error
 	// Close 关闭窗口并释放资源。
@@ -118,7 +118,7 @@ type Window interface {
 type App struct {
 	win           Window
 	cfg           WindowConfig
-	inst          *gxscene.Instance    // render 前为 nil
+	inst          *scene.Instance    // render 前为 nil
 	owner         *signal.Owner        // render 建树的根 Owner：组件内 effect/computed/cleanup 归属它
 	runtime       *signal.Runtime      // 本 App 专属的 UI 任务运行时（多 App 隔离）
 	globalLease   *signal.GlobalLease  // 对默认 Runtime 的兼容桥接租约（GX Signal.safe）
@@ -151,13 +151,13 @@ type App struct {
 
 // Open 按配置创建默认 Headless 窗口，返回应用句柄。不接收 JSX——JSX 交给 Render。
 //
-//	app, err := gxapp.Open(gxapp.WindowConfig{Title: "Demo", Width: 800, Height: 600})
+//	app, err := app.Open(app.WindowConfig{Title: "Demo", Width: 800, Height: 600})
 //	if err != nil { panic(err) }
 //	defer app.Close()
-//	app.Render(view)   // view 是 JSX 编译出的 *gxscene.Instance
+//	app.Render(view)   // view 是 JSX 编译出的 *scene.Instance
 //	app.Run()
 //
-// 等价用法：OpenWith(cfg, &gxapp.HeadlessWindow{Out: os.Stdout})。
+// 等价用法：OpenWith(cfg, &app.HeadlessWindow{Out: os.Stdout})。
 func Open(cfg WindowConfig) (*App, error) {
 	return OpenWith(cfg, &HeadlessWindow{Out: os.Stdout})
 }
@@ -165,11 +165,11 @@ func Open(cfg WindowConfig) (*App, error) {
 // OpenWith 同 Open，但允许注入自定义窗口后端（Skia / wgpu / GLFW ...）。
 func OpenWith(cfg WindowConfig, win Window) (*App, error) {
 	if win == nil {
-		return nil, fmt.Errorf("gxapp: 窗口后端不能为 nil")
+		return nil, fmt.Errorf("app: 窗口后端不能为 nil")
 	}
 	cfg = cfg.normalize()
 	if err := win.Open(cfg); err != nil {
-		return nil, fmt.Errorf("gxapp: 打开窗口失败: %w", err)
+		return nil, fmt.Errorf("app: 打开窗口失败: %w", err)
 	}
 	// 回读后端实际生效的配置：窗口后端可能因平台限制调整尺寸/全屏等值（Host 评审
 	// P1：App.Config() 与窗口实际配置可能不一致）。以窗口回报为准。
@@ -405,10 +405,10 @@ func (a *App) LastDrawError() error {
 // 重复调用会先销毁上一棵树的 Owner（含组件副作用）与订阅，再渲染新树。
 func (a *App) Render(build func() any) (err error) {
 	if a.closed.Load() {
-		return fmt.Errorf("gxapp: 应用已关闭，无法 Render")
+		return fmt.Errorf("app: 应用已关闭，无法 Render")
 	}
 	if build == nil {
-		return fmt.Errorf("gxapp: Render 的建树函数不能为 nil")
+		return fmt.Errorf("app: Render 的建树函数不能为 nil")
 	}
 
 	// 整个生命周期转换（拆旧树 → 建树 → 首帧 → 接线）在 commit gate 内，与
@@ -419,7 +419,7 @@ func (a *App) Render(build func() any) (err error) {
 	defer a.commit.unlock()
 	// gate 内二次检查：等待提交门期间可能已被 Close 关闭。
 	if a.closed.Load() {
-		return fmt.Errorf("gxapp: 应用已关闭，无法 Render")
+		return fmt.Errorf("app: 应用已关闭，无法 Render")
 	}
 
 	reRender := a.rendered
@@ -444,10 +444,10 @@ func (a *App) Render(build func() any) (err error) {
 	}()
 
 	// 在根 Owner 下建树：组件函数内创建的 effect/computed/cleanup 自动归属它。
-	var inst *gxscene.Instance
+	var inst *scene.Instance
 	a.owner = signal.CreateRoot(func(o *signal.Owner) {
 		v := build()
-		if i, ok := v.(*gxscene.Instance); ok {
+		if i, ok := v.(*scene.Instance); ok {
 			inst = i
 		}
 		if inst != nil {
@@ -468,7 +468,7 @@ func (a *App) Render(build func() any) (err error) {
 		}
 	})
 	if inst == nil {
-		return fmt.Errorf("gxapp: 建树函数未返回场景树实例（*gxscene.Instance）")
+		return fmt.Errorf("app: 建树函数未返回场景树实例（*scene.Instance）")
 	}
 	a.rendered = true
 	ok = true
@@ -687,7 +687,7 @@ func (a *App) Close() error {
 }
 
 // Instance 返回底层场景树实例（Render 之前为 nil；供 SetPart / SetGetter 等高级用法）。
-func (a *App) Instance() *gxscene.Instance { return a.inst }
+func (a *App) Instance() *scene.Instance { return a.inst }
 
 // EnableChanges 打开增量变更记录。Render 之后调用；之后每次更新产生的变更可被
 // Changes/TakeChanges 读取。不调用时完全退回全量 Draw 行为（零开销）。
@@ -699,7 +699,7 @@ func (a *App) EnableChanges() {
 
 // SetChildDiffer 注入自定义子节点 diff 策略，覆盖 host 内建算法（nil 恢复内建）。
 // 后端若已有更高效的 diff，可用它直接产出协议 Change，避免 host 再跑一遍。
-func (a *App) SetChildDiffer(d gxscene.ChildDiffer) {
+func (a *App) SetChildDiffer(d scene.ChildDiffer) {
 	if a != nil && a.inst != nil {
 		a.inst.SetChildDiffer(d)
 	}
@@ -707,7 +707,7 @@ func (a *App) SetChildDiffer(d gxscene.ChildDiffer) {
 
 // Changes 返回自上次 TakeChanges 以来的增量变更（副本，不清空）。
 // 每条变更用 Node.ID 定位，后端可选消费做增量重绘，也可忽略继续全量 Draw。
-func (a *App) Changes() []gxscene.Change {
+func (a *App) Changes() []scene.Change {
 	if a == nil || a.inst == nil {
 		return nil
 	}
@@ -715,7 +715,7 @@ func (a *App) Changes() []gxscene.Change {
 }
 
 // TakeChanges 取走并清空当前所有增量变更。后端每帧调用一次即可拿到增量补丁。
-func (a *App) TakeChanges() []gxscene.Change {
+func (a *App) TakeChanges() []scene.Change {
 	if a == nil || a.inst == nil {
 		return nil
 	}
@@ -747,15 +747,15 @@ func (h *HeadlessWindow) Open(cfg WindowConfig) error {
 }
 
 // Draw 实现 Window：用 TextBackend 把场景树绘制成文本写入 Out。
-func (h *HeadlessWindow) Draw(root *gxscene.Node) error {
+func (h *HeadlessWindow) Draw(root *scene.Node) error {
 	if !h.opened {
-		return fmt.Errorf("gxapp: 窗口未打开")
+		return fmt.Errorf("app: 窗口未打开")
 	}
 	h.frames++
 	if h.Out == nil {
 		return nil
 	}
-	_, err := io.WriteString(h.Out, (gxscene.TextBackend{}).Paint(root))
+	_, err := io.WriteString(h.Out, (scene.TextBackend{}).Paint(root))
 	return err
 }
 
@@ -785,7 +785,7 @@ type WindowResizer interface {
 // Render/Update 完成（走生产链路，不另造测试树）。
 func (h *HeadlessWindow) Resize(width, height int) error {
 	if width <= 0 || height <= 0 {
-		return fmt.Errorf("gxapp: 非法窗口尺寸 %dx%d", width, height)
+		return fmt.Errorf("app: 非法窗口尺寸 %dx%d", width, height)
 	}
 	h.cfg.Width = width
 	h.cfg.Height = height
@@ -808,7 +808,7 @@ func (h *HeadlessWindow) Frames() int { return h.frames }
 
 // RenderText 便捷函数：用 Headless 后端把场景树绘制成字符串（不打印）。
 // 便于测试与不需要窗口生命周期的场景。
-func RenderText(inst *gxscene.Instance, cfg ...WindowConfig) (string, error) {
+func RenderText(inst *scene.Instance, cfg ...WindowConfig) (string, error) {
 	c := DefaultConfig()
 	if len(cfg) > 0 {
 		c = cfg[0].normalize()

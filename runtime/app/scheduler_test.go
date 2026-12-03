@@ -1,4 +1,4 @@
-package gxapp_test
+package app_test
 
 import (
 	"strings"
@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
+	appapi "github.com/robertpanvip/gox-core/runtime/app"
 	"github.com/robertpanvip/gox-core/runtime/scheduler"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -19,11 +19,11 @@ import (
 // 无变化时零绘制；动画经同一时钟续帧、结束后自动停止。
 
 // sigTextInst 构造一个响应式文本视图：<b>{n}</b>，n 来自 signal。
-func sigTextInst(n signal.Signal[int]) *gxscene.Instance {
-	return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "b"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+func sigTextInst(n signal.Signal[int]) *scene.Instance {
+	return scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "b"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return n() })
 }
 
@@ -33,10 +33,10 @@ type clockWindow struct {
 	buf strings.Builder
 }
 
-func (w *clockWindow) Draw(r *gxscene.Node) error {
+func (w *clockWindow) Draw(r *scene.Node) error {
 	w.draws++
 	w.lastRoot = r
-	_, err := w.buf.WriteString((gxscene.TextBackend{}).Paint(r))
+	_, err := w.buf.WriteString((scene.TextBackend{}).Paint(r))
 	return err
 }
 
@@ -44,7 +44,7 @@ func (w *clockWindow) Draw(r *gxscene.Node) error {
 func TestFrameClockBatchesSignalsInSameTick(t *testing.T) {
 	clock := scheduler.NewManualClock()
 	win := &clockWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	app.SetFrameClock(clock)
 	if app.FrameScheduler() == nil {
@@ -93,7 +93,7 @@ func TestFrameClockBatchesSignalsInSameTick(t *testing.T) {
 func TestFrameClockIdleStopsPainting(t *testing.T) {
 	clock := scheduler.NewManualClock()
 	win := &clockWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	app.SetFrameClock(clock)
 	if err := app.Render(func() any { return sigTextInst(signal.New(1)) }); err != nil {
@@ -147,7 +147,7 @@ func TestFrameClockConcurrentWritersBatch(t *testing.T) {
 	clock := scheduler.NewManualClock()
 	exec := &serialExecutor{}
 	win := &clockWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	app.SetFrameClock(clock)
 	app.SetUIExecutor(exec)
@@ -201,7 +201,7 @@ func itoaTest(v int) string {
 func TestFrameClockRAFAnimationLoopStopsWhenIdle(t *testing.T) {
 	clock := scheduler.NewManualClock()
 	win := &clockWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	app.SetFrameClock(clock)
 
@@ -210,7 +210,7 @@ func TestFrameClockRAFAnimationLoopStopsWhenIdle(t *testing.T) {
 	if err := app.Render(func() any { return canvasRAFInst(cap) }); err != nil {
 		t.Fatal(err)
 	}
-	el := cap.Load().(*gxscene.Element)
+	el := cap.Load().(*scene.Element)
 
 	// 动画：每帧登记一次 RAF，共 3 次续帧后停止。
 	var tick func()
@@ -249,7 +249,7 @@ func TestFrameClockRAFAnimationLoopStopsWhenIdle(t *testing.T) {
 func TestFrameClockPauseResume(t *testing.T) {
 	clock := scheduler.NewManualClock()
 	win := &clockWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	app.SetFrameClock(clock)
 	if err := app.Render(func() any { return sigTextInst(signal.New(0)) }); err != nil {
@@ -280,7 +280,7 @@ func TestFrameClockPauseResume(t *testing.T) {
 func TestFlushInteractiveDrawsNowAndCancelsPending(t *testing.T) {
 	clock := scheduler.NewManualClock()
 	win := &clockWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	app.SetFrameClock(clock)
 
@@ -321,7 +321,7 @@ func TestFlushInteractiveDrawsNowAndCancelsPending(t *testing.T) {
 func TestFlushInteractiveNoopWhenClean(t *testing.T) {
 	clock := scheduler.NewManualClock()
 	win := &clockWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	app.SetFrameClock(clock)
 	if err := app.Render(func() any { return sigTextInst(signal.New(1)) }); err != nil {

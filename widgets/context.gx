@@ -14,7 +14,7 @@
 package widgets
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -79,11 +79,11 @@ type valueCell[T any] struct {
 // 作用域语义：Provider 用 Signal.createRoot 建独立 Owner 挂值，children 在该
 // Owner 下构建——所以只有这棵子树能 Lookup 到本值；嵌套 Provider 就近覆盖，
 // 兄弟 Provider 互不影响。value 变化通过 getter 内的 signal 订阅驱动消费者重绘。
-func (c *Context[T]) Provider(props gxscene.Props) *gxscene.Instance {
+func (c *Context[T]) Provider(props scene.Props) *scene.Instance {
 	cell := makeCell[T](props["value"])
 
-	childrenGet := gxscene.get[any](props, "children")
-	var inst *gxscene.Instance
+	childrenGet := scene.get[any](props, "children")
+	var inst *scene.Instance
 	// 在独立 Owner 下建子树并挂值：子树组件 Use() 沿 Owner 链命中本 cell。
 	_ = Signal.createRoot((o *Signal.owner) => {
 		o.ProvideValue(c, cell)
@@ -91,7 +91,7 @@ func (c *Context[T]) Provider(props gxscene.Props) *gxscene.Instance {
 		if childrenGet != nil {
 			v = childrenGet()
 		}
-		if i, ok := v.(*gxscene.Instance); ok {
+		if i, ok := v.(*scene.Instance); ok {
 			inst = i
 		}
 	})

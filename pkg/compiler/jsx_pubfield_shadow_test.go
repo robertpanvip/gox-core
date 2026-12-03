@@ -17,7 +17,7 @@ import (
 // transformExternal 正常还原。
 func TestJSXLocalVarShadowingPubField(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 pub type token struct {
     pub text string
     pub color string

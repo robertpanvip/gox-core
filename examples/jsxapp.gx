@@ -1,19 +1,19 @@
-// 应用级入口 gxapp.use — 注入后端，再 app.render(() => <App/>, cfg) 渲染场景树。
+// 应用级入口 app.use — 注入后端，再 app.render(() => <App/>, cfg) 渲染场景树。
 // 构建：gox build examples/jsxapp.gx -o main.go && go run .
 //
 // GX 约定：外部符号源码写小写时编译器自动还原真实大小写；构造函数写大写原样保留——
-//   gxapp.use → gxapp.Use、gxapp.HeadlessBackend（大写构造）、
+//   app.use → app.Use、app.HeadlessBackend（大写构造）、
 //   app.render → app.Render、app.run → app.Run。
 // use 收一个 Backend 接口值（这里是内置的 headless 后端，TextBackend 绘到终端），
 // 返回 *Handle；render 收「建树函数」(() => <div>...</div>) + 窗口配置，内部建根 Owner + 接线。
 // 窗口配置写裸对象字面量，编译器按 render 的参数期望类型补全为 WindowConfig（字段名自动转大写）。
 //
-// 换后端只需替换 use 的入参：gxweb.newBackend() / gxrust.newBackend() /
+// 换后端只需替换 use 的入参：web.newBackend() / gxrust.newBackend() /
 // gxgpui.newBackend() 实现同一 Backend 接口，app 层与编译器无需改动。
 package main
 
 import (
-    gxapp "github.com/robertpanvip/gox-core/runtime/app"
+    app "github.com/robertpanvip/gox-core/runtime/app"
 )
 
 func main() {
@@ -22,8 +22,8 @@ func main() {
     let doubled = Signal.computed(() => count * 2)
 
     // 注入后端（内置 headless）：use 返回 *Handle，render 收建树函数 + 窗口配置。
-    handle := gxapp.use(gxapp.HeadlessBackend())
-    app, err := handle.render(() => <div id="app">
+    handle := app.use(app.HeadlessBackend())
+    win, err := handle.render(() => <div id="app">
         <h1>Counter</h1>
         <span>count = {count}</span>
         <b>doubled = {doubled}</b>
@@ -35,5 +35,5 @@ func main() {
 
     // count = 5 后，count 与 doubled 两行自动刷新到新帧。
     count = 5
-    app.run()
+    win.run()
 }

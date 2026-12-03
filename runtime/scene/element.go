@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 // 本文件实现 ref 命令式逃生口的运行期侧：Element 句柄 + 宿主能力注入。
 //
@@ -6,7 +6,7 @@ package gxscene
 //   - ref 回调拿到的是 *Element 句柄，**不是**裸 NodeID。业务只见到 DOM 风格的
 //     focus() / boundingClientRect() / measure()，节点身份（整数 NodeID）留在
 //     host 内部，不流向业务代码。
-//   - Element 的方法走一条可选的宿主能力通道（挂在共享 changeSink 上，由 gxapp
+//   - Element 的方法走一条可选的宿主能力通道（挂在共享 changeSink 上，由 app
 //     在 Render 后注入）。没有注入（纯 scene / headless）时全部安全降级为 no-op /
 //     零值——后端零改动。
 //   - 能力沿 sink 共享：组件子树、条件分支、keyed 列表的子实例都共用同一 sink，
@@ -20,7 +20,7 @@ type Rect struct {
 	Height float32
 }
 
-// hostCaps 是 gxapp 注入到场景树的宿主能力集合。所有字段为 nil 时为空实现：
+// hostCaps 是 app 注入到场景树的宿主能力集合。所有字段为 nil 时为空实现：
 // 纯 scene 用法（RenderText / 单测）与 headless 后端都不需要实现它。
 type hostCaps struct {
 	// focus 让指定节点获得焦点；返回是否已被后端接受（headless 返回 false）。
@@ -32,7 +32,7 @@ type hostCaps struct {
 	computedStyle func(NodeID, string) map[string]string
 }
 
-// SetElementCaps 由 gxapp 在 Render 拿到实例后调用，把窗口后端能力注入整棵共享树。
+// SetElementCaps 由 app 在 Render 拿到实例后调用，把窗口后端能力注入整棵共享树。
 // 传 nil 函数表示该项能力缺失，对应 Element 方法安全降级。
 func (i *Instance) SetElementCaps(focus func(NodeID) bool, measure func(NodeID) (float32, float32, bool)) {
 	if i == nil || i.changes == nil {
@@ -61,7 +61,7 @@ func (i *Instance) SetComputedStyleCap(fn func(NodeID, string) map[string]string
 // 它内部只保存节点身份（NodeID）与共享 sink，不向业务暴露 ID：
 //   - Focus()              请求后端把焦点移到该节点；
 //   - BoundingClientRect() 同步读最近一次布局矩形（无布局时返回零值）；
-//   - Measure(cb)          登记异步读布局：下一帧绘制后由 gxapp 用最新布局回填 cb；
+//   - Measure(cb)          登记异步读布局：下一帧绘制后由 app 用最新布局回填 cb；
 //   - GetComputedStyle()   读计算样式快照（DOM 风格 getPropertyValue）。
 //
 // GX 侧按小写书写（el.focus() / el.boundingClientRect() / el.measure(...)），
@@ -111,7 +111,7 @@ func (e *Element) Focus() bool {
 // readMeasured 是该节点最近一次布局尺寸的**统一数据源**：
 //  1. 优先读后端回流注册表（MeasuredSize）——Skia/Rust 在 Draw 后 PublishMeasured，
 //     虚拟列表自动测量那套回流数据直接成为 ref 句柄的尺寸来源，无需后端额外实现接口；
-//  2. 其次走 gxapp 注入的可选 Measurer.measure（给不接回流、愿意同步提供尺寸的后端）；
+//  2. 其次走 app 注入的可选 Measurer.measure（给不接回流、愿意同步提供尺寸的后端）；
 //  3. 两者都没有时 ok=false。
 func (e *Element) readMeasured() (w, h float32, ok bool) {
 	if e == nil || e.dead {
@@ -137,7 +137,7 @@ func (e *Element) BoundingClientRect() Rect {
 	return Rect{Width: w, Height: h}
 }
 
-// Measure 登记一次异步布局读取。gxapp 在下一帧 Present/Draw 后调用 cb 回填
+// Measure 登记一次异步布局读取。app 在下一帧 Present/Draw 后调用 cb 回填
 // (w, h)；后端未实现 Measurer（含 headless）时以 (0, 0) 回填，不悬挂调用方。
 // cb 为 nil 时忽略。
 func (e *Element) Measure(cb func(w, h float32)) {

@@ -35,7 +35,7 @@ import (
 	"strconv"
 	"sync/atomic"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 var popoverSeq atomic.Uint64
@@ -64,22 +64,22 @@ func (s *PopoverState) Getter() func() bool { return func() bool { return s.open
 //   - state        *PopoverState（非受控；与 open/onOpenChange 二选一）
 //   - open         func() bool（受控开关）
 //   - onOpenChange func(bool)（受控变更回调）
-//   - trigger      func() any → 返回 *gxscene.Instance（触发按钮子树）
-//   - content      func() any → 返回 *gxscene.Instance（浮层内容子树）
+//   - trigger      func() any → 返回 *scene.Instance（触发按钮子树）
+//   - content      func() any → 返回 *scene.Instance（浮层内容子树）
 //   - placement    string（bottom-start / bottom / top-start ...）
 //   - offset       string（像素，缺省 "6"）
 //   - width        string（浮层宽度，缺省按内容）
-func Popover(props gxscene.Props) *gxscene.Instance {
+func Popover(props scene.Props) *scene.Instance {
 	uid := "popover-" + strconv.FormatUint(popoverSeq.Add(1), 10)
 
-	stateGet := gxscene.Get[*PopoverState](props, "state")
-	openGet := gxscene.Get[bool](props, "open")
-	placement := gxscene.Get[string](props, "placement")
-	noScrim := gxscene.Get[bool](props, "noScrim")
-	offset := gxscene.Get[string](props, "offset")
-	width := gxscene.Get[string](props, "width")
-	triggerGet := gxscene.Get[any](props, "trigger")
-	contentGet := gxscene.Get[any](props, "content")
+	stateGet := scene.Get[*PopoverState](props, "state")
+	openGet := scene.Get[bool](props, "open")
+	placement := scene.Get[string](props, "placement")
+	noScrim := scene.Get[bool](props, "noScrim")
+	offset := scene.Get[string](props, "offset")
+	width := scene.Get[string](props, "width")
+	triggerGet := scene.Get[any](props, "trigger")
+	contentGet := scene.Get[any](props, "content")
 
 	// 变更回调：受控模式调业务 onOpenChange；非受控模式写内部 state。
 	setOpen := func(v bool) {
@@ -94,7 +94,7 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 		if st := stateGet(); st != nil {
 			return st.IsOpen()
 		}
-		// 受控协议声明为 open: func() bool，但 gxscene.Get 只识别 func() any
+		// 受控协议声明为 open: func() bool，但 scene.Get 只识别 func() any
 		// getter——这里显式兑现 func() bool，否则类型断言失败恒为 false。
 		if gb, ok := props["open"].(func() bool); ok {
 			return gb()
@@ -103,23 +103,23 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// OpComp 插槽，语义对齐原 opComp（trigger / content）。
-	buildContent := func() *gxscene.Instance {
-		if inst, ok := contentGet().(*gxscene.Instance); ok {
+	buildContent := func() *scene.Instance {
+		if inst, ok := contentGet().(*scene.Instance); ok {
 			return inst
 		}
 		return nil
 	}
-	PopoverTrigger := func(gxscene.Props) *gxscene.Instance {
-		if inst, ok := triggerGet().(*gxscene.Instance); ok {
+	PopoverTrigger := func(scene.Props) *scene.Instance {
+		if inst, ok := triggerGet().(*scene.Instance); ok {
 			return inst
 		}
 		return nil
 	}
-	PopoverContent := func(gxscene.Props) *gxscene.Instance { return buildContent() }
+	PopoverContent := func(scene.Props) *scene.Instance { return buildContent() }
 	// trigger 点击 → toggle。同 Tooltip 的 setOpen(true/false)，这里取反当前态；
 	// setOpen 内部同时处理非受控 state 与受控 onOpenChange。
-	onTriggerClick := func(gxscene.EventContext) { setOpen(!isOpen()) }
-	onScrimClick := func(gxscene.EventContext) { setOpen(false) }
+	onTriggerClick := func(scene.EventContext) { setOpen(!isOpen()) }
+	onScrimClick := func(scene.EventContext) { setOpen(false) }
 	// placement/offset 有默认值（对齐原创建时快照）。
 	floatPlacement := func() string {
 		if v := placement(); v != "" {
@@ -139,7 +139,7 @@ func Popover(props gxscene.Props) *gxscene.Instance {
 	// 浮层开关用 JSX if（生成 OpBranch），语义对齐原 newBranch。
 	// 遮罩点击关闭（noScrim 模式跳过——顶部菜单条场景用全局点击收起，
 	// 不挡住相邻顶级菜单的点击切换，桌面语义）。
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"anchor",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-anchor-id",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:1,},gxscene.Op{Code:gxscene.OpComp,Arg:"PopoverTrigger",Slot:2,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpBranch,Slot:3,},gxscene.Op{Code:gxscene.OpClose,},},N:4,}, func() any{ return uid }, func() any{ return onTriggerClick }, func() any{ return PopoverTrigger(gxscene.Props{}) }, gxscene.BranchGetter(func() int{if isOpen() { return 0 }
-return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpBranch,Slot:0,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"popover",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-anchor",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-placement",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-offset",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"box-shadow",Slot:8,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"padding",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:9,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpComp,Arg:"PopoverContent",Slot:10,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:11,}, gxscene.BranchGetter(func() int{if !noScrim() { return 0 }
-return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"scrim",Key:"gx-role",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:0,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return onScrimClick }) }), func() any{ return uid }, func() any{ return floatPlacement() }, func() any{ return floatOffset() }, func() any{ return ThemeMaterial }, func() any{ return RadiusCard }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowFloat }, func() any{ return width() }, func() any{ return PopoverContent(gxscene.Props{}) }) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"anchor",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-anchor-id",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpComp,Arg:"PopoverTrigger",Slot:2,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpBranch,Slot:3,},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return uid }, func() any{ return onTriggerClick }, func() any{ return PopoverTrigger(scene.Props{}) }, scene.BranchGetter(func() int{if isOpen() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpBranch,Slot:0,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"popover",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-anchor",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"gx-placement",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"gx-offset",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"box-shadow",Slot:8,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:9,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpComp,Arg:"PopoverContent",Slot:10,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:11,}, scene.BranchGetter(func() int{if !noScrim() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:0,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return onScrimClick }) }), func() any{ return uid }, func() any{ return floatPlacement() }, func() any{ return floatOffset() }, func() any{ return ThemeMaterial }, func() any{ return RadiusCard }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowFloat }, func() any{ return width() }, func() any{ return PopoverContent(scene.Props{}) }) }))
 }

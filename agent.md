@@ -15,10 +15,10 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 
 > **大小写规则取决于符号来自哪里，先判来源再决定写法：**
 >
-> - **外部 Go 包**（`fmt`、`gxscene`、`gxapp`、`http` 等）：标识符一律写小写，编译器在 selector 右侧机械 `upperFirst` 还原成 Go 导出名；全大写缩写（`URL`、`StatusOK`）直接写大写、原样保留。
+> - **外部 Go 包**（`fmt`、`scene`、`app`、`http` 等）：标识符一律写小写，编译器在 selector 右侧机械 `upperFirst` 还原成 Go 导出名；全大写缩写（`URL`、`StatusOK`）直接写大写、原样保留。
 > - **本地 GX 模块**（import 路径命中项目内另一组 `.gx`）：严格按被导入方 `pub` 声明的导出名书写——查被导入方的导出表，不猜。写小写源名（如 `util.add`）会查表还原成导出名（`util.Add`）；写错大小写（如 `util.ADD`）不改产物，由 GX 检查器报 `import-case` 诊断。
 >
-> **三个硬编码例外（两类来源都适用）**：`Signal` 前缀、`pub` 组件/类型名、以及被引用的类型名（如 `gxscene.Props` / `gxscene.Instance`）必须大写开头——类型名按 Go 真实拼写写，编译器原样保留。
+> **三个硬编码例外（两类来源都适用）**：`Signal` 前缀、`pub` 组件/类型名、以及被引用的类型名（如 `scene.Props` / `scene.Instance`）必须大写开头——类型名按 Go 真实拼写写，编译器原样保留。
 
 设计选择分两层：对**外部 Go 包**不读符号表、不做类型推导，只对小写形式做机械首字母大写还原，行为完全可预测、零歧义；对**本地 GX 模块**则项目内可见 `.gx` 源码，能从被导入方的 `pub` 精确提取导出表，因此严格查表、写错即诊断。两者以 import 路径命中本地 `.gx` 与否自动分流（`-prefer go` 可强制按 Go 来源）。权威定义见 `docs/language-spec.md` §4.1 / §13。
 
@@ -28,16 +28,16 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 | `strconv.itoa(v)` | `strconv.Itoa(v)` | 同上 |
 | `req.method` / `u.path` | `req.Method` / `u.Path` | 结构体字段：小写书写，还原 |
 | `r.URL` / `http.StatusOK` | 原样 | **全大写缩写写大写，原样保留** |
-| `gxscene.get[T](props, "x")` | `gxscene.Get[T](...)` | runtime 符号：小写书写，还原 |
-| `props gxscene.Props` / `*gxscene.Instance` | 原样 | **类型名按真实拼写大写开头**，编译器原样保留；不要写成小写 `gxscene.props`（那是值/字段，不是类型） |
+| `scene.get[T](props, "x")` | `scene.Get[T](...)` | runtime 符号：小写书写，还原 |
+| `props scene.Props` / `*scene.Instance` | 原样 | **类型名按真实拼写大写开头**，编译器原样保留；不要写成小写 `scene.props`（那是值/字段，不是类型） |
 | `view.bindReactive(Signal.effect)` | `view.BindReactive(signal.Effect)` | 底层 scene 实例方法：小写书写；Signal API 用大写 `Signal.` 前缀 |
-| `gxapp.open({ ... })` + `app.render(() => <App/>)` | `gxapp.Open(gxapp.WindowConfig{...})` + `app.Render(func() any {...})` | **open 只收配置**（裸对象字面量，从签名推断类型）返回 App；**render 收建树函数**（SolidJS 风格），内部建根 Owner + 接线，无需手写 bindReactive |
+| `app.open({ ... })` + `app.render(() => <App/>)` | `app.Open(app.WindowConfig{...})` + `app.Render(func() any {...})` | **open 只收配置**（裸对象字面量，从签名推断类型）返回 App；**render 收建树函数**（SolidJS 风格），内部建根 Owner + 接线，无需手写 bindReactive |
 | `Signal.createRoot(...)` / `Signal.onCleanup(...)` | `signal.CreateRoot` / `signal.OnCleanup` | **Signal API 一律大写 `Signal.` 前缀** |
 | `Signal.computed(() => expr)` | `signal.Computed(func() T { return expr })` | **computed/回调首选箭头函数**（SolidJS 风格）；body 是单点 sig getter 时也能推断返回类型 |
 | `pub func Stat(...)` | `func Stat(...)` | **组件名 `pub func` 大写开头** |
 | `util.add(1, 2)`（util 是本地 GX 模块） | `util.Add(1, 2)` | **GX 来源**：严格查被导入方 `pub` 导出表（`add→Add`），不猜测；写 `util.ADD` 报 `import-case` 诊断且产物原样保留 |
 | `model.box{value: 9}`（model 是本地 GX 模块） | `model.Box{Value: 9}` | **GX 字段**：查被导入方 `pub` 字段限定名导出表；写错大小写报 `import-field-case` 诊断 |
-| `gxweb.NewBackend()` / `gxapp.HeadlessBackend()` | 原样 | **建议：构造函数写大写开头**（见 §1「建议」小节）；普通函数/方法名仍写小写还原 |
+| `web.NewBackend()` / `app.HeadlessBackend()` | 原样 | **建议：构造函数写大写开头**（见 §1「建议」小节）；普通函数/方法名仍写小写还原 |
 
 **边界与例外**（务必遵守，否则会写出无法编译的示例）：
 
@@ -54,13 +54,13 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 
 ```gx
 // ✅ 建议：构造函数大写开头，原样保留，可读性更好、一眼能看出是构造入口
-app := gxapp.use(gxweb.NewBackend())      // 方法 use 小写（还原为 Use）；构造函数 NewBackend 大写原样
-handle := gxapp.use(gxapp.HeadlessBackend())  // core 内置无头后端同理
+app := app.use(web.NewBackend())      // 方法 use 小写（还原为 Use）；构造函数 NewBackend 大写原样
+handle := app.use(app.HeadlessBackend())  // core 内置无头后端同理
 ```
 
-- 这是**建议（风格约定），不是硬规则**：构造函数照旧写小写（如 `gxweb.newBackend()`）编译器同样能还原成 `NewBackend`，产物一致、不会报错；只是可读性差一点，因此推荐大写。
+- 这是**建议（风格约定），不是硬规则**：构造函数照旧写小写（如 `web.newBackend()`）编译器同样能还原成 `NewBackend`，产物一致、不会报错；只是可读性差一点，因此推荐大写。
 - 与 §1「外部 Go 包一律写小写」不冲突：那条约束的对象是普通函数/方法名；构造函数是它的风格例外，编译器对「已是大写开头」的标识符一律原样保留。
-- 类型名（如 `gxapp.WindowConfig`）、`Signal` 前缀、`pub` 组件名仍按上面的**硬规则**大写，不属于本建议范畴。
+- 类型名（如 `app.WindowConfig`）、`Signal` 前缀、`pub` 组件名仍按上面的**硬规则**大写，不属于本建议范畴。
 
 ### 反面教材（本项目真实犯过的错，禁止重演）
 
@@ -68,8 +68,8 @@ handle := gxapp.use(gxapp.HeadlessBackend())  // core 内置无头后端同理
 // ❌ 错：Signal API 用小写前缀（与 sig 关键字混淆）/ 组件小写 / 配置写全类型名 / open 传 JSX / render 收已建好的树
 signal.createRoot(func(o *signal.owner) { signal.onCleanup(...) })
 view.bindReactive(signal.effect)
-pub func stat(props gxscene.Props) *gxscene.Instance { ... }
-app, _ := gxapp.open(view, gxapp.windowConfig{...})
+pub func stat(props scene.Props) *scene.Instance { ... }
+app, _ := app.open(view, app.windowConfig{...})
 app.bindReactive(signal.effect)
 app.render(view)
 
@@ -77,8 +77,8 @@ app.render(view)
 //      open 只收配置、render 收建树函数（圆括号箭头）且自带响应式与生命周期
 Signal.createRoot((o *Signal.owner) => { Signal.onCleanup(() => { ... }) })
 view.bindReactive(Signal.effect)
-pub func Stat(props gxscene.Props) *gxscene.Instance { ... }
-app, _ := gxapp.open({ title: "Gox", width: 800 })
+pub func Stat(props scene.Props) *scene.Instance { ... }
+app, _ := app.open({ title: "Gox", width: 800 })
 app.render(() => <div><Stat/></div>)
 ```
 
@@ -95,7 +95,7 @@ app.render(() => <div><Stat/></div>)
 | 模板字符串 | `` `hi ${name}` `` | 编译为字符串拼接 |
 | 参数默认值 | `func f(x int = 5)` | TS 语义，补尾部缺失参数 |
 | Lambda | `x => x+1` | 单表达式 body；类型可推断 |
-| 对象字面量 | `{ title: "Gox", n: 1 }` | 无期望类型→匿名 struct；有期望类型→补全具名类型并校验字段。作为外部包函数实参时（如 `gxapp.open({ title: ... })`，字段也小写），编译器用 `go list` + `go/parser` 读该包真实 Go 源码 AST 取参数类型并还原字段真实拼写（通用机制，非特判；失败则回退匿名 struct） |
+| 对象字面量 | `{ title: "Gox", n: 1 }` | 无期望类型→匿名 struct；有期望类型→补全具名类型并校验字段。作为外部包函数实参时（如 `app.open({ title: ... })`，字段也小写），编译器用 `go list` + `go/parser` 读该包真实 Go 源码 AST 取参数类型并还原字段真实拼写（通用机制，非特判；失败则回退匿名 struct） |
 | 对象解构 | `{ title, n } := cfg` | 纯标识符列表，逐字段生成赋值 |
 | is 守卫 | `if (v is int) { ... }` | 块内窄化为具体类型 |
 | 联合类型 | `v int \| string \| bool` | 擦除为 any + 入口守卫 |
@@ -134,8 +134,8 @@ view := <ul>
 </ul>
 
 // 阶段4：应用入口 open（只收配置）+ render（收建树函数，内部建根 Owner + 接线）
-// 配置用裸对象字面量，编译器从 gxapp.open 签名推断为 gxapp.WindowConfig
-app, err := gxapp.open({ title: "Gox", width: 800 })
+// 配置用裸对象字面量，编译器从 app.open 签名推断为 app.WindowConfig
+app, err := app.open({ title: "Gox", width: 800 })
 if err != nil { panic(err) }
 defer app.close()
 app.render(() => <div>{...}</div>)     // 在根 Owner 下建树 + 响应式接线
@@ -147,7 +147,7 @@ Signal.batch(() => { count(5); visible(false) })
 组件函数**只在建树时执行一次**，状态写在组件内部（不在 main 里），靠 sig + effect 保鲜；副作用用 `onMount` 启动、`onCleanup` 清理，二者归属 App 根 Owner，`app.close()` 时级联执行。完整可运行示例见 `examples/jsxapp-solid.gx`：
 
 ```gx
-pub func Counter(props gxscene.Props) *gxscene.Instance {
+pub func Counter(props scene.Props) *scene.Instance {
     sig count = 0
     let doubled = Signal.computed(() => count * 2)
     Signal.effect(() => { fmt.println("tick", count, doubled) })
@@ -159,7 +159,7 @@ pub func Counter(props gxscene.Props) *gxscene.Instance {
     return <div>{count} / {doubled}</div>
 }
 func main() {
-    app, _ := gxapp.open({ title: "Solid", width: 2, height: 2 })
+    app, _ := app.open({ title: "Solid", width: 2, height: 2 })
     app.render(() => <div><Counter/></div>)   // 根 Owner 在此建立
     app.close()                                // 级联执行 Counter 的 onCleanup
 }
@@ -167,7 +167,7 @@ func main() {
 
 约束：组件名大写开头（`pub func Counter` + `<Counter/>`）；**sig 读一律裸写**（`count * 2`、`if count >= 3`、`{count}`），编译器自动补 `()` 并建立依赖，不要手写 `count()`；`onCleanup/onMount` 必须写在组件函数体内（建树时注册到 Owner），不要在 effect 回调外提前调用。
 
-约束：分支 selector 必须读 sig 才有响应式；`<For>` 必须提供 `key`；组件内 sig 要经 Props getter 传到叶子插槽才能在写入时更新；app 场景的响应式接线（叶子聚合 effect + 分支/列表结构重绘）全部封装在 `app.render` 内部，源码无需手写 bindReactive；外部包函数的配置参数（如 `gxapp.open({ ... })`）可直接写裸对象字面量——编译器从该包真实 Go 源码 AST 读取期望参数类型并补全（通用机制，见 `pkg/compiler/gosig.go`）。
+约束：分支 selector 必须读 sig 才有响应式；`<For>` 必须提供 `key`；组件内 sig 要经 Props getter 传到叶子插槽才能在写入时更新；app 场景的响应式接线（叶子聚合 effect + 分支/列表结构重绘）全部封装在 `app.render` 内部，源码无需手写 bindReactive；外部包函数的配置参数（如 `app.open({ ... })`）可直接写裸对象字面量——编译器从该包真实 Go 源码 AST 读取期望参数类型并补全（通用机制，见 `pkg/compiler/gosig.go`）。
 
 ## 4. 环境与命令
 
@@ -184,6 +184,6 @@ gox build examples/xxx.gx -o main.go && go run .   # 端到端验证单个示例
 
 ## 5. 提交约定
 
-- 分支：`feat/scene-gxapp`
+- 分支：`feat/scene-app`
 - 提交前确保 `go test ./...` 全绿、工作树无临时调试文件（如 `zz_*_test.go`）。
-- 推送 `git push origin feat/scene-gxapp`；GitHub 偶发 502，重试即可。
+- 推送 `git push origin feat/scene-app`；GitHub 偶发 502，重试即可。

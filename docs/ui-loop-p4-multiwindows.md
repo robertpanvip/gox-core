@@ -14,7 +14,7 @@
 - 一个进程内同时打开 N 个窗口，各自独立场景树 / 事件 / 生命周期。
 - N 个窗口共享**一个** UI Loop、一个响应式执行上下文、一个主事件循环。
 - 任一窗口的用户回调 panic / 绘制失败，只**熔断该窗口**，其余窗口继续正常响应。
-- 单窗口 API（`gxapp.Open` / `OpenWith` / `App.Run`）行为不变，向后兼容。
+- 单窗口 API（`app.Open` / `OpenWith` / `App.Run`）行为不变，向后兼容。
 
 ### 非目标（本阶段明确不做）
 - 用户自己 `go func(){ panic() }()` 的跨 goroutine panic —— Go 运行时行为，框架无法 recover。
@@ -63,24 +63,24 @@
 
 ## 4. API 设计
 
-### 4.0 接入层已落地：gx.use(Backend) → gxapp.Use / Handle.Render
+### 4.0 接入层已落地：gx.use(Backend) → app.Use / Handle.Render
 
 GX 接入形态与 Go 落点的对应关系（首版已实现）：
 
 ```
-const app = gx.use(Backend)              →  app := gxapp.Use(rustbackend.NewBackend())  // 接口注入
+const app = gx.use(Backend)              →  app := app.Use(rustbackend.NewBackend())  // 接口注入
 app.render(() => <App />, {              →  app.Render(func() any { return ui.App() },
-    title: "Main Window",                    gxapp.WindowConfig{Title: "Main Window", Width: 1200, Height: 800})
+    title: "Main Window",                    app.WindowConfig{Title: "Main Window", Width: 1200, Height: 800})
     width: 1200, height: 800,
 })
-app.render(() => <Settings />, {...})    →  app.Render(func() any { return ui.Settings() }, gxapp.WindowConfig{...})
+app.render(() => <Settings />, {...})    →  app.Render(func() any { return ui.Settings() }, app.WindowConfig{...})
 app.run()                                →  app.Run()   // 全部窗口退出才返回
 ```
 
-**Backend 是接口注入，不是字符串分发**（gxapp.Backend，runtime/app/backend.go）：
+**Backend 是接口注入，不是字符串分发**（app.Backend，runtime/app/backend.go）：
 
 ```go
-// gxapp 只定义接口形状，后端实现它即可插拔；核心不依赖任何具体后端。
+// app 只定义接口形状，后端实现它即可插拔；核心不依赖任何具体后端。
 // Use(接口值) 是唯一接入路径——没有工厂函数、没有按名字分发。
 type Backend interface {
     Name() string                                             // 故障归因 / 调试标识
@@ -106,7 +106,7 @@ type Backend interface {
 
 demo 接入现状：examples/desktop-demo、examples/widget-showcase、rustbackend cmd（demo /
 gradcheck / overlaydemo / startupbench）、examples/wasm-demo、examples/web-widget-showcase
-（gxweb.NewBackend，挂 "#app" DOM 容器）均已切 `Use(接口值)` 路径。
+（web.NewBackend，挂 "#app" DOM 容器）均已切 `Use(接口值)` 路径。
 Window 的可选扩展（UIExecutor / WindowBinder）由 Host 装配时按能力探测注入，后端无需转发。
 
 首版语义：每次 `Render` = 一扇独立窗口 + 独立 App（独立场景树 / signal Runtime）；
@@ -176,7 +176,7 @@ FramePresenter 后端在 Present 里收增量、无变化帧由后端短路，�
 func (a *App) SetFaultHandler(fn func(err any, src FaultSource)) // 内部使用，Host 注入
 ```
 
-单窗口入口 `gxapp.Open` / `OpenBackend` 保持不变——它们仍返回裸 `*App`，`App.Run()` 仍可独立跑。Host 是**叠加层**，不改旧语义。
+单窗口入口 `app.Open` / `OpenBackend` 保持不变——它们仍返回裸 `*App`，`App.Run()` 仍可独立跑。Host 是**叠加层**，不改旧语义。
 
 ---
 
@@ -290,4 +290,4 @@ Web 复用浏览器事件循环，`loop.Queue` 只作队列（P3 决议不切 Lo
 - **改动面**：P1 要动所有示例里的 `glwindow.go`（playground / skia-style-demo / gallery 等）， 改动较大但模式统一。可先只在 playground 做样板，其余跟进。
 - **Loop 任务归因**：需要在 `App.bindUITaskPoster` 里包 guard（最小侵入），不改 `loop.Queue` 核心；Loop 的 `OnTaskPanic` 保留为未归因兜底。
 - **`glfw.Terminate` 时机**：这是最易出错点——必须确保 Host 是唯一调用方，且幂等；`glWindow.Close()` 里那行要删。
-- **单窗口兼容**：`gxapp.Open` 不经过 Host，其 `App.Run()` 仍用老路径；需保证老的"全局 OnTaskPanic 兜底"仍在，panic 不会被新 guard 吞掉后无人知晓。
+- **单窗口兼容**：`app.Open` 不经过 Host，其 `App.Run()` 仍用老路径；需保证老的"全局 OnTaskPanic 兜底"仍在，panic 不会被新 guard 吞掉后无人知晓。

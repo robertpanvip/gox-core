@@ -381,7 +381,7 @@ func main() {
 }
 `
 	got := compileOK(t, "sigjsxcomp.gx", src)
-	containsAll(t, got, `Card(gxscene.Props{})`)
+	containsAll(t, got, `Card(scene.Props{})`)
 	if strings.Contains(got, "Card()(") {
 		t.Errorf("JSX 组件名不应被误改写为 Card():\n%s", got)
 	}

@@ -118,7 +118,7 @@ func readFile(path string) (string, error) {
 
 // scanSiblingContracts 扫描 file 同目录的所有其他 .gx 源文件，汇总同包组件契约。
 // 逐文件 build（如组件库 Makefile 的 gxbuild）据此让跨文件 <Popover/> 调用命中
-// struct props 契约，生成 Popover(PopoverProps{...}) 而非退化的 gxscene.Props map。
+// struct props 契约，生成 Popover(PopoverProps{...}) 而非退化的 scene.Props map。
 // 读取失败的文件被忽略（诊断交给各自 build），保证扫描本身不阻断转译。
 func scanSiblingContracts(file string) *compiler.PackageContracts {
 	dir := filepath.Dir(file)

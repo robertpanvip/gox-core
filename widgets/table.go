@@ -28,7 +28,7 @@ import (
 	"fmt"
 	"strconv"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // TableColumn 定义一个表格列。
@@ -41,18 +41,18 @@ type TableColumn struct {
 }
 
 // Table 构造一个表格实例。
-func Table(props gxscene.Props) *gxscene.Instance {
+func Table(props scene.Props) *scene.Instance {
 	cols := tableColumns(props)
-	rowsGet := gxscene.Get[any](props, "rows")
-	scrollGet := gxscene.Get[float64](props, "scroll-top")
-	onSort := gxscene.Get[gxscene.Handler](props, "on-sort")
-	onSelect := gxscene.Get[gxscene.Handler](props, "on-select")
+	rowsGet := scene.Get[any](props, "rows")
+	scrollGet := scene.Get[float64](props, "scroll-top")
+	onSort := scene.Get[scene.Handler](props, "on-sort")
+	onSelect := scene.Get[scene.Handler](props, "on-select")
 	striped := boolGet(props, "striped", true)
-	width := gxscene.Get[string](props, "width")
+	width := scene.Get[string](props, "width")
 
 	rowHeight := propFloat(props, "row-height", 40)
 	viewportHeight := propFloat(props, "viewport-height", 400)
-	renderCellAny := gxscene.Get[any](props, "render-cell")
+	renderCellAny := scene.Get[any](props, "render-cell")
 
 	// 单元格文本：优先 render-cell；否则行是 []string / []any 时按列取。
 	cellText := func(row any, col int) string {
@@ -84,7 +84,7 @@ func Table(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// 行渲染：一个 table-row，内含每列一个单元格（For 控制器稳定挂一次）。
-	renderRow := func(index int) *gxscene.Instance {
+	renderRow := func(index int) *scene.Instance {
 		row := rowAt(index)
 		items := make([]int, len(cols))
 		for i := range cols {
@@ -98,24 +98,24 @@ func Table(props gxscene.Props) *gxscene.Instance {
 			return ""
 		}
 		// 行点击 → on-select（列单元格点击会冒泡到此；事件名相同按命中就近派发）。
-		onRowClick := func(ctx gxscene.EventContext) {
+		onRowClick := func(ctx scene.EventContext) {
 			if h := onSelect(); h != nil {
 				emitValue(h, ctx, strconv.Itoa(index))
 			}
 		}
-		return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"table-row",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-row-index",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-bottom",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"bg",Slot:4,},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:5,},gxscene.Op{Code:gxscene.OpFor,Slot:6,},gxscene.Op{Code:gxscene.OpClose,},},N:7,}, func() any{ return strconv.Itoa(index) }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return stripeBg() }, func() any{ return onRowClick }, gxscene.ForGetterOfSignal[int](func() []int { return items },func(ci int) any { return ci },func(ci func() int) *gxscene.Instance { return tableCell(cellText(row, ci()), cols[ci()], ci()) }))
+		return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table-row",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-row-index",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:5,},scene.Op{Code:scene.OpFor,Slot:6,},scene.Op{Code:scene.OpClose,},},N:7,}, func() any{ return strconv.Itoa(index) }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return stripeBg() }, func() any{ return onRowClick }, scene.ForGetterOfSignal[int](func() []int { return items },func(ci int) any { return ci },func(ci func() int) *scene.Instance { return tableCell(cellText(row, ci()), cols[ci()], ci()) }))
 	}
 
-	list := VirtualList(gxscene.Props{
+	list := VirtualList(scene.Props{
 		"count":           func() any { return rowCount() },
 		"item-height":     rowHeight,
 		"viewport-height": viewportHeight,
 		"scroll-top":      func() any { return scrollGet() },
-		"render-item":     func(i int) *gxscene.Instance { return renderRow(i) },
+		"render-item":     func(i int) *scene.Instance { return renderRow(i) },
 		"width":           width(),
 	})
 	// OpComp 插槽，语义对齐原 opComp（TableBody）。
-	TableBody := func(gxscene.Props) *gxscene.Instance { return list }
+	TableBody := func(scene.Props) *scene.Instance { return list }
 	headItems := make([]int, len(cols))
 	for i := range cols {
 		headItems[i] = i
@@ -124,11 +124,11 @@ func Table(props gxscene.Props) *gxscene.Instance {
 	// macOS NSTableView：整表是一张带圆角与细描边的平面，overflow=hidden
 	// 让表头底与斑马纹都被圆角裁切，避免在四角溢出方角。不套阴影，
 	// 外层 group 已提供卡片层次。
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"table",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"hidden",Key:"overflow",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:4,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"table-head",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-bottom",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:8,},gxscene.Op{Code:gxscene.OpFor,Slot:9,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpComp,Arg:"TableBody",Slot:10,},gxscene.Op{Code:gxscene.OpClose,},},N:11,}, func() any{ return ThemePanel }, func() any{ return RadiusCard }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return width() }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeFill }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, gxscene.ForGetterOfSignal[int](func() []int { return headItems },func(ci int) any { return ci },func(ci func() int) *gxscene.Instance { return tableHeadCell(cols[ci()], onSort()) }), func() any{ return TableBody(gxscene.Props{}) })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:4,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table-head",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:8,},scene.Op{Code:scene.OpFor,Slot:9,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpComp,Arg:"TableBody",Slot:10,},scene.Op{Code:scene.OpClose,},},N:11,}, func() any{ return ThemePanel }, func() any{ return RadiusCard }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return width() }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeFill }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, scene.ForGetterOfSignal[int](func() []int { return headItems },func(ci int) any { return ci },func(ci func() int) *scene.Instance { return tableHeadCell(cols[ci()], onSort()) }), func() any{ return TableBody(scene.Props{}) })
 }
 
 // tableColumns 读取列定义，兼容 []TableColumn / func() []TableColumn / func() any。
-func tableColumns(props gxscene.Props) []TableColumn {
+func tableColumns(props scene.Props) []TableColumn {
 	raw, ok := props["columns"]
 	if !ok {
 		return nil
@@ -184,7 +184,7 @@ func valueTextOf(v any) string {
 	return fmt.Sprint(v)
 }
 
-func tableHeadCell(col TableColumn, onSort gxscene.Handler) *gxscene.Instance {
+func tableHeadCell(col TableColumn, onSort scene.Handler) *scene.Instance {
 	w := col.Width
 	if w == "" {
 		w = "120"
@@ -193,20 +193,20 @@ func tableHeadCell(col TableColumn, onSort gxscene.Handler) *gxscene.Instance {
 	if align == "" {
 		align = "left"
 	}
-	ops := []gxscene.Op{
+	ops := []scene.Op{
 		el("div"), attr("gx-role", "table-head-cell"),
 		attr("width", w), attr("padding", "8"),
 		attr("flex-direction", "row"), attr("align-items", "center"), attr("gap", "4"),
 		attr("font-size", FontSubheadline), attr("color", ThemeMuted),
 		attr("text-align", align),
-		gxscene.Op{Code: gxscene.OpChildText, Arg: col.Title},
+		scene.Op{Code: scene.OpChildText, Arg: col.Title},
 	}
 	if col.Sortable {
 		// 排序标记用预制矢量 chevron 图标（替代字符 ⇅），次级色跟随主题。
 		// slot 0 = onClick Handler，slot 1 = 图标 canvas 子树。
 		ops = append(ops,
-			gxscene.Op{Code: gxscene.OpComp, Arg: "SortIcon", Slot: 1},
-			gxscene.Op{Code: gxscene.OpEvent, Key: "onClick", Slot: 0},
+			scene.Op{Code: scene.OpComp, Arg: "SortIcon", Slot: 1},
+			scene.Op{Code: scene.OpEvent, Key: "onClick", Slot: 0},
 		)
 	}
 	ops = append(ops, closeEl())
@@ -217,7 +217,7 @@ func tableHeadCell(col TableColumn, onSort gxscene.Handler) *gxscene.Instance {
 		getters = append(getters,
 			func() any {
 				key := col.Key
-				return gxscene.Handler(func(ctx gxscene.EventContext) {
+				return scene.Handler(func(ctx scene.EventContext) {
 					if onSort != nil {
 						emitValue(onSort, ctx, key)
 					}
@@ -226,10 +226,10 @@ func tableHeadCell(col TableColumn, onSort gxscene.Handler) *gxscene.Instance {
 			func() any { return iconNode("chevron-down", 12, "faint") },
 		)
 	}
-	return gxscene.Render(gxscene.Template{Ops: ops, N: n}, getters...)
+	return scene.Render(scene.Template{Ops: ops, N: n}, getters...)
 }
 
-func tableCell(text string, col TableColumn, colIndex int) *gxscene.Instance {
+func tableCell(text string, col TableColumn, colIndex int) *scene.Instance {
 	align := col.Align
 	if align == "" {
 		align = "left"
@@ -243,5 +243,5 @@ func tableCell(text string, col TableColumn, colIndex int) *gxscene.Instance {
 	if colIndex == 0 {
 		textColor, weight = ThemeText, "bold"
 	}
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"table-cell",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"weight",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"text-align",Slot:4,},gxscene.Op{Code:gxscene.OpDynChild,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},},N:6,}, func() any{ return w }, func() any{ return FontBody }, func() any{ return weight }, func() any{ return textColor }, func() any{ return align }, func() any{ return text })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table-cell",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"weight",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"text-align",Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return w }, func() any{ return FontBody }, func() any{ return weight }, func() any{ return textColor }, func() any{ return align }, func() any{ return text })
 }

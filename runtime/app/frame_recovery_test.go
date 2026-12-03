@@ -1,11 +1,11 @@
-package gxapp
+package app
 
 import (
 	"strings"
 	"sync"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -13,10 +13,10 @@ import (
 // Host 侧的 Changes 缓冲不得被清空——否则下一帧 FullSync 之前会永久丢增量。
 func TestFrameFailurePreservesChanges(t *testing.T) {
 	val := signal.New("A")
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return val() })
 
 	w := &flakyFrameWindow{}
@@ -49,7 +49,7 @@ func TestFrameFailurePreservesChanges(t *testing.T) {
 	if !recovered.FullSync {
 		t.Fatal("失败后的恢复帧必须 FullSync")
 	}
-	if text := (gxscene.TextBackend{}).Paint(recovered.Root); !strings.Contains(text, "C") {
+	if text := (scene.TextBackend{}).Paint(recovered.Root); !strings.Contains(text, "C") {
 		t.Fatalf("FullSync 帧 Root 应含最新值 C: %s", text)
 	}
 
@@ -66,10 +66,10 @@ func TestFrameFailurePreservesChanges(t *testing.T) {
 // 提交序号严格递增、不重复提交，且 Close 后不再产生新帧。
 func TestFrameRecoveryConcurrentClose(t *testing.T) {
 	val := signal.New("A")
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return val() })
 
 	w := &flakyFrameWindow{}

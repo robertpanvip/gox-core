@@ -3,14 +3,14 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // TestPopoverNoScrimMounts noScrim 受控打开必须挂载浮层（不挂=缺陷复现）。
 // 对照 TestPopoverControlledBoolGetter（有 scrim 已验证可挂载），隔离变量。
 func TestPopoverNoScrimMounts(t *testing.T) {
-	p := Popover(gxscene.Props{
+	p := Popover(scene.Props{
 		"open":     func() bool { return true },
 		"noScrim":  true,
 		"trigger":  func() any { return triggerButton() },

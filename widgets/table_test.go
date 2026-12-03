@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
-func tableFixture() (gxscene.Props, *signal.Signal[float64]) {
+func tableFixture() (scene.Props, *signal.Signal[float64]) {
 	scroll := signal.New(0.0)
-	return gxscene.Props{
+	return scene.Props{
 		"columns": []TableColumn{
 			{Key: "name", Title: "姓名", Width: "100", Sortable: true},
 			{Key: "age", Title: "年龄", Width: "80"},
@@ -45,7 +45,7 @@ func TestTableStructure(t *testing.T) {
 	if heads[0].Handler("onClick") == nil {
 		t.Error("可排序列头应有 onClick")
 	}
-	text := gxscene.TextBackend{}.Paint(root)
+	text := scene.TextBackend{}.Paint(root)
 	if !containsStr(text, "姓名") || !containsStr(text, "年龄") {
 		t.Errorf("表头文本缺失: %q", text)
 	}
@@ -71,10 +71,10 @@ func TestTableScrollWindowShifts(t *testing.T) {
 	props, scroll := tableFixture()
 	tbl := Table(props)
 	tbl.BindReactive(signal.Effect)
-	first := gxscene.TextBackend{}.Paint(tbl.Root())
+	first := scene.TextBackend{}.Paint(tbl.Root())
 	// 滚动到 500 行处（写信号）
 	(*scroll)(500.0)
-	second := gxscene.TextBackend{}.Paint(tbl.Root())
+	second := scene.TextBackend{}.Paint(tbl.Root())
 	if first == second {
 		t.Error("滚动后可见行内容应变化")
 	}
@@ -90,7 +90,7 @@ func TestTableSortEmit(t *testing.T) {
 	if len(heads) == 0 || heads[0].Handler("onClick") == nil {
 		t.Fatal("首个表头应可排序")
 	}
-	heads[0].Dispatch("onClick", gxscene.EventContext{})
+	heads[0].Dispatch("onClick", scene.EventContext{})
 	if sorted != "name" {
 		t.Errorf("排序回传 = %q, want name", sorted)
 	}
@@ -106,7 +106,7 @@ func TestTableSelectEmit(t *testing.T) {
 	if len(rows) == 0 {
 		t.Fatal("无可见行")
 	}
-	rows[0].Dispatch("onClick", gxscene.EventContext{})
+	rows[0].Dispatch("onClick", scene.EventContext{})
 	if selected == "" {
 		t.Error("点击行应回传索引")
 	}

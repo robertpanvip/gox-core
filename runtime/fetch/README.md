@@ -53,7 +53,7 @@ fetch 逻辑统一在 Go runtime 层，三个宿主共用同一份 `runtime/fetc
 | 宿主 | Executor 来源 | 网络栈 |
 |---|---|---|
 | 桌面（GLFW + Skia） | `glWindow.uiLoop`（`*loop.Queue`） | Go `net/http` |
-| Web（WASM） | `gxweb.Window` 需适配成 `loop.Executor`（`Post` 走 RAF，`PostMicro` 同轮次） | Go `net/http` 在 js/wasm 下走浏览器 fetch（受 CORS 约束） |
+| Web（WASM） | `web.Window` 需适配成 `loop.Executor`（`Post` 走 RAF，`PostMicro` 同轮次） | Go `net/http` 在 js/wasm 下走浏览器 fetch（受 CORS 约束） |
 | Rust 渲染后端 | Go 宿主侧同样用 `loop.Queue`；Rust 只接收序列化的场景树 | Go `net/http`（Rust 端不执行业务逻辑/网络） |
 
 > Rust 是纯渲染后端（C ABI 收场景树，`image.rs` 明确"Rust 端无 HTTP 栈，Go adapter 应转 data URI"），故 fetch 不在 Rust 里重复实现。

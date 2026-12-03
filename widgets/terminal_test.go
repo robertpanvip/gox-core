@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -78,7 +78,7 @@ func TestTerminalViewRenders(t *testing.T) {
 	if inst == nil {
 		t.Fatal("Terminal 应返回实例")
 	}
-	out := (gxscene.TextBackend{}).Paint(inst.Root())
+	out := (scene.TextBackend{}).Paint(inst.Root())
 	if !strings.Contains(out, "hello gx") || !strings.Contains(out, "Console") {
 		t.Errorf("视图应包含标题与输出内容:\n%s", out)
 	}

@@ -4,7 +4,7 @@
 把 Gox 从「带 Signal 的 JSX 框架」推进为「具有原生细粒度响应式语义的语言」。
 分层边界保持一致：**语言层识别 Signal，响应式层追踪依赖，UI 层更新节点**。
 
-全部改动位于 `feat/scene-gxapp` 分支，工具链为 Go 1.27（泛型方法）。
+全部改动位于 `feat/scene-app` 分支，工具链为 Go 1.27（泛型方法）。
 
 ---
 
@@ -50,7 +50,7 @@ view := <div>
 - `BranchGetter` 工厂捕获稳定 `Branch`，避免 effect 重跑时重建状态。
 
 **编译器**：JSX children 支持 `if / else if / else`，产出
-`gxscene.OpBranch` + `gxscene.BranchGetter(selector, builders...)`。
+`scene.OpBranch` + `scene.BranchGetter(selector, builders...)`。
 
 ---
 
@@ -89,8 +89,8 @@ view := <ul>
 - 泛型工厂 `ForGetterOfSignal[T]` 编译期保留元素类型安全（旧 `ForGetterOf[T]` /
   `NewFor` 值快照模式仍保留兼容，同 key 值变化走销毁重建）。
 
-**编译器**：`<For>` 产出 `gxscene.OpFor` + `gxscene.ForGetterOfSignal[T](each, key, render)`，
-render 签名为 `func(u func() T) *gxscene.Instance`，body 内 `u.field` 改写为 `u().field`。
+**编译器**：`<For>` 产出 `scene.OpFor` + `scene.ForGetterOfSignal[T](each, key, render)`，
+render 签名为 `func(u func() T) *scene.Instance`，body 内 `u.field` 改写为 `u().field`。
 
 > **组件边界与响应式 props**：普通 props 字段是挂载时求值一次的值快照（组件插槽
 > getter 只调一次），item sig 无法驱动它。若 render body 把 item 传入组件的**普通**

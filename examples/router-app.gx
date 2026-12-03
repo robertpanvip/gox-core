@@ -9,13 +9,13 @@
 package main
 
 import (
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-    gxapp "github.com/robertpanvip/gox-core/runtime/app"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
+    app "github.com/robertpanvip/gox-core/runtime/app"
     "github.com/robertpanvip/gox-core/runtime/router"
 )
 
 // Home 首页：两个按钮跳到不同路由。
-pub func Home(r *router.Router) *gxscene.Instance {
+pub func Home(r *router.Router) *scene.Instance {
     return <div class="page">
         <h1>Home</h1>
         <button onClick={() => r.Navigate("/about")}>Go About</button>
@@ -24,7 +24,7 @@ pub func Home(r *router.Router) *gxscene.Instance {
 }
 
 // About 关于页：演示返回。
-pub func About(r *router.Router) *gxscene.Instance {
+pub func About(r *router.Router) *scene.Instance {
     return <div class="page">
         <h1>About</h1>
         <button onClick={() => r.Back()}>Back</button>
@@ -32,7 +32,7 @@ pub func About(r *router.Router) *gxscene.Instance {
 }
 
 // User 用户页：从 r.Param 读响应式参数，/user/1 与 /user/2 共用同一模板。
-pub func User(r *router.Router) *gxscene.Instance {
+pub func User(r *router.Router) *scene.Instance {
     id := r.Param("id")
     q := r.Param("q")
     return <div class="page">
@@ -52,14 +52,14 @@ func main() {
     r.Register("/user/:id", User)
 
     // 注入内置 headless 后端；render 收建树函数 + 窗口配置（裸对象按参数期望类型补全）。
-    handle := gxapp.use(gxapp.HeadlessBackend())
-    app, err := handle.render(() => r.View(),
+    handle := app.use(app.HeadlessBackend())
+    win, err := handle.render(() => r.View(),
         {title: "Gox Router Demo", width: 800, height: 600})
     if err != nil { panic(err) }
     defer handle.close()
 
     // 用平台帧时钟驱动转场（Web rAF / Rust 帧循环 / Skia 宿主重绘）。
-    r.SetFrameScheduler(app.RouterFrames())
+    r.SetFrameScheduler(win.RouterFrames())
 
     handle.run()
 }

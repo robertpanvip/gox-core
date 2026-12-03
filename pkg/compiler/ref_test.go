@@ -9,7 +9,7 @@ import (
 // 而不是普通 OpDynAttr（ref 不是节点属性，是命令式句柄回调）。
 func TestJSXSceneRefOpcode(t *testing.T) {
 	out, err := CompileStage(`package main
-func onInput(el *gxscene.Element) { el.Focus() }
+func onInput(el *scene.Element) { el.Focus() }
 func view() any {
 	return <div ref={onInput} class="box">hi</div>
 }
@@ -37,9 +37,9 @@ func view() any {
 // 完整管线经 transformExternal 还原为首字母大写的 Go 方法；类型名保持大写。
 func TestRefLowercaseMethodRestored(t *testing.T) {
 	res, err := Compile(`ref_lower.gx`, `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
-func onInput(el *gxscene.Element) {
+func onInput(el *scene.Element) {
 	el.focus()
 	r := el.boundingClientRect()
 	_ = r
@@ -58,7 +58,7 @@ func view() any {
 		"el.Focus()",
 		"el.BoundingClientRect()",
 		"el.Measure(func(w, h float32) {})",
-		"gxscene.OpRef",
+		"scene.OpRef",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("产物应包含 %q, got:\n%s", want, out)
@@ -77,9 +77,9 @@ func view() any {
 // 完整管线经 transformExternal 还原为首字母大写的 Go 方法；伪状态字符串参数原样保留。
 func TestComputedStyleLowercaseRestored(t *testing.T) {
 	res, err := Compile(`computed_style_lower.gx`, `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
-func onMount(el *gxscene.Element) {
+func onMount(el *scene.Element) {
 	style := el.getComputedStyle()
 	bg := style.getPropertyValue("bg")
 	has := style.has("color")
@@ -110,7 +110,7 @@ func view() any {
 		"el.GetComputedStyle(\"hover\")",
 		"hov.GetPropertyValue(\"bg\")",
 		"el.GetComputedStyle(\"hover\").GetPropertyValue(\"bg\")",
-		"gxscene.OpRef",
+		"scene.OpRef",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("产物应包含 %q, got:\n%s", want, out)
@@ -140,8 +140,8 @@ func view(title string) any {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"gxscene.OpDynChild", "Slot:0",
-		"gxscene.OpRef", "Slot:1",
+		"scene.OpDynChild", "Slot:0",
+		"scene.OpRef", "Slot:1",
 		"N:2",
 		"func() any{ return grab }",
 	} {
@@ -156,9 +156,9 @@ func view(title string) any {
 // 经 transformExternal 全部还原为首字母大写的 Go 方法。
 func TestCanvasContextLowercaseRestored(t *testing.T) {
 	res, err := Compile(`canvasctx_lower.gx`, `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
-func onMount(el *gxscene.Element) {
+func onMount(el *scene.Element) {
 	ctx := el.getContext()
 	ctx.setFillStyle("#f00")
 	ctx.fillRect(0, 0, 100, 50)
@@ -182,7 +182,7 @@ func view() any {
 		"el.GetContext()", "ctx.SetFillStyle(", "ctx.FillRect(",
 		"ctx.BeginPath()", "ctx.MoveTo(", "ctx.LineTo(", "ctx.Stroke()",
 		"el.RequestAnimationFrame(", "el.CancelAnimationFrame(h)",
-		"gxscene.OpRef",
+		"scene.OpRef",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("产物应包含 %q, got:\n%s", want, out)

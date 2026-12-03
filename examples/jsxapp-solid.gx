@@ -5,19 +5,19 @@
 //   - 组件函数只在建树时执行一次，状态是组件「自己的」，不在 main 里；
 //   - sig / computed / effect 在组件内部声明，靠响应式保持 UI 新鲜；
 //   - onMount 启动副作用、onCleanup 清理——归属 App 的 Owner，close 时级联执行；
-//   - gxapp.use(backend) 注入后端，handle.render(() => <App/>, cfg) 收「建树函数」而非已建好的树。
+//   - app.use(backend) 注入后端，handle.render(() => <App/>, cfg) 收「建树函数」而非已建好的树。
 package main
 
 import (
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-    gxapp "github.com/robertpanvip/gox-core/runtime/app"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
+    app "github.com/robertpanvip/gox-core/runtime/app"
     "time"
     "fmt"
 )
 
 // Counter 是一个「活」的组件：状态封装在组件内，外部只看到它渲染出的场景树。
-pub func Counter(props gxscene.Props) *gxscene.Instance {
-    name := gxscene.get[string](props, "name")
+pub func Counter(props scene.Props) *scene.Instance {
+    name := scene.get[string](props, "name")
 
     // 组件局部状态：源 sig + 派生 computed（不在 main 里）。
     // sig 读一律裸写（count * 2），编译器自动补 () 并建立依赖。
@@ -59,7 +59,7 @@ pub func Counter(props gxscene.Props) *gxscene.Instance {
 
 func main() {
     // 注入内置 headless 后端；render 收建树函数 + 窗口配置，根 Owner 在内部建立。
-    handle := gxapp.use(gxapp.HeadlessBackend())
+    handle := app.use(app.HeadlessBackend())
     _, err := handle.render(() => <div id="app"><Counter name="ticks"/></div>,
         {title: "Solid Counter", width: 2, height: 2})
     if err != nil { panic(err) }

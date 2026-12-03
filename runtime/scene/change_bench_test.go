@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 import (
 	"fmt"

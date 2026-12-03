@@ -6,7 +6,7 @@ import (
 )
 
 // ImportManager 统一管理运行时 import 的别名，解决各 transform 各自注入 import、
-// 并硬编码占位包名（list / gxscene / strconv）导致的别名不一致问题。
+// 并硬编码占位包名（list / scene / strconv）导致的别名不一致问题。
 //
 // 典型故障：源码写 import mylist ".../runtime/list"，而集合提升生成 list.List[T]，
 // 结果是 undefined: list + mylist imported and not used。
@@ -64,7 +64,7 @@ func newImportManager(toks []Token, module string) *ImportManager {
 	// 说明他就是要这个包本身、只是没写 import。此时不登记为占用——让注入的 import
 	// 复用原名 Signal，用户手写与生成代码指向同一包，避免 `Signal2` 别名导致
 	// 用户手写 Signal.New 未定义。局部变量遮蔽（Signal := ...）不带 '.'，仍照常占用。
-	// 仅对 Signal 放宽：其余占位包（list/gxscene 等）保持原遮蔽保护，避免新风险。
+	// 仅对 Signal 放宽：其余占位包（list/scene 等）保持原遮蔽保护，避免新风险。
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		if t.Kind != Ident || t.IsGen || isGoKeyword(t.Text) {
@@ -118,7 +118,7 @@ func (m *ImportManager) recordImport(toks []Token, start, limit int) int {
 }
 
 // placeholderUsed 判断占位包名是否在 token 流里被真正用作 selector 前缀
-// （如 list.List / gxscene.Render / strconv.Itoa）。只认生成 token，
+// （如 list.List / scene.Render / strconv.Itoa）。只认生成 token，
 // 避免把用户源码里的同名变量误当成运行时依赖。
 func placeholderUsed(toks []Token, placeholder string) bool {
 	for i := 0; i < len(toks); i++ {
@@ -170,7 +170,7 @@ func ReconcileImports(in []Token, module string) []Token {
 	m := newImportManager(in, module)
 	deps := []runtimeDep{
 		{placeholder: "list", path: listImportPath(module)},
-		{placeholder: "gxscene", path: sceneImportPath(module)},
+		{placeholder: "scene", path: sceneImportPath(module)},
 		{placeholder: "Signal", path: signalImportPath(module)},
 		{placeholder: "strconv", path: "strconv"},
 		{placeholder: "fmt", path: "fmt"},

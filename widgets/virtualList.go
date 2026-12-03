@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -55,30 +55,30 @@ var debugLastWindow = ""
 // virtua 的 shouldKeep 判定用 offset 差自动表达的等价形式。jump 通过 on-scroll
 // 写回外部 scrollTop 并清零（virtua 的 _flushJump），避免回顶时残留偏移。
 // 未提供 on-scroll 时退化为内部累积，回顶可能有少量偏差——文档已如实说明。
-func VirtualList(props gxscene.Props) *gxscene.Instance {
-	countGet := gxscene.Get[int](props, "count")
-	scrollGet := gxscene.Get[float64](props, "scroll-top")
+func VirtualList(props scene.Props) *scene.Instance {
+	countGet := scene.Get[int](props, "count")
+	scrollGet := scene.Get[float64](props, "scroll-top")
 
 	itemHeight := propFloat(props, "item-height", 40)
 	viewportHeight := propFloat(props, "viewport-height", 400)
 	overscan := propInt(props, "overscan", 3)
-	renderItemAny := gxscene.Get[any](props, "render-item")
+	renderItemAny := scene.Get[any](props, "render-item")
 
 	// 高度来源：
 	//   - "height"           func(int) float64 / func(int) any —— 显式高度，关闭自动测量
 	//   - "estimate-height"  自动测量模式下未知项的估算高度（默认 item-height）
-	heightAny := gxscene.Get[any](props, "height")
+	heightAny := scene.Get[any](props, "height")
 	estimate := propFloat(props, "estimate-height", itemHeight)
 	explicitHeight := heightAny != nil && heightAny() != nil
 
 	// on-scroll：把锚定补偿后的 scrollTop 写回外部（受控滚动推荐提供）。
-	onScrollAny := gxscene.Get[any](props, "on-scroll")
+	onScrollAny := scene.Get[any](props, "on-scroll")
 
 	// ---- 自动测量状态（仅 !explicitHeight 时使用）----
 	// measured[i] > 0 表示第 i 项已被后端实测；未测量项用 estimate。
 	measured := make(map[int]float64)
 	// itemRootID → index：把后端回流的节点 ID 映射回列表索引。
-	itemRootID := make(map[gxscene.NodeID]int)
+	itemRootID := make(map[scene.NodeID]int)
 	// measureSeq 是回填版本号：每次回填 +1，作为信号驱动窗口重算（融入 app 帧边界）。
 	var measureSeq = Signal.New(0.0)
 	// jump 是 VIRTUA 风格锚定补偿，累积后经 on-scroll flush 回外部并清零。
@@ -161,7 +161,7 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// onItemMeasured 是单个列表项的回流回调：写入实测高度 + VIRTUA 锚定补偿。
-	onItemMeasured := func(index int, m gxscene.Measured) {
+	onItemMeasured := func(index int, m scene.Measured) {
 		if m.H <= 0 {
 			return
 		}
@@ -230,18 +230,18 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 		return out
 	}
 
-	render := func(index int) *gxscene.Instance {
-		var child *gxscene.Instance
+	render := func(index int) *scene.Instance {
+		var child *scene.Instance
 		switch fn := renderItemAny().(type) {
-		case func(int) *gxscene.Instance:
+		case func(int) *scene.Instance:
 			child = fn(index)
 		case func(int) any:
-			if inst, ok := fn(index).(*gxscene.Instance); ok {
+			if inst, ok := fn(index).(*scene.Instance); ok {
 				child = inst
 			}
 		}
 		if child == nil {
-			child = gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"100",Key:"width",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:0,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return fmt.Sprintf("%g", itemHeight) })
+			child = scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"100",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return fmt.Sprintf("%g", itemHeight) })
 		}
 
 		// 自动测量：订阅该项根节点的回流。For 在 per-item Owner 下调 render，
@@ -249,15 +249,15 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 		if !explicitHeight && child.Root() != nil {
 			root := child.Root()
 			id := root.ID
-			if id != gxscene.NoNode {
+			if id != scene.NoNode {
 				itemRootID[id] = index
-				unsub := gxscene.SubscribeMeasured(id, func(m gxscene.Measured) {
+				unsub := scene.SubscribeMeasured(id, func(m scene.Measured) {
 					onItemMeasured(index, m)
 				})
 				Signal.OnCleanup(func() {
 					unsub()
 					delete(itemRootID, id)
-					gxscene.ForgetMeasured(id)
+					scene.ForgetMeasured(id)
 				})
 			}
 		}
@@ -275,7 +275,7 @@ func VirtualList(props gxscene.Props) *gxscene.Instance {
 
 	// 外层：固定视口高度 + overflow:scroll；scroll-top 用 effectiveScroll（含锚定补偿）。
 	// spacer：高度 = 可见首项之前的累计高度（自动测量下随实测收敛）。
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"scroll",Key:"overflow",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:1,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"bg",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"scroll-top",Slot:3,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:4,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpFor,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},},N:6,}, func() any{ return fmt.Sprintf("%g", viewportHeight) }, func() any{ return vpWidth }, func() any{ return vpBg }, func() any{ return scrollTop() }, func() any{ return spacerHeight() }, gxscene.ForGetterOfSignal[int](func() []int { return visibleIndices() },func(i int) any { return i },func(i func() int) *gxscene.Instance { return render(i()) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return fmt.Sprintf("%g", viewportHeight) }, func() any{ return vpWidth }, func() any{ return vpBg }, func() any{ return scrollTop() }, func() any{ return spacerHeight() }, scene.ForGetterOfSignal[int](func() []int { return visibleIndices() },func(i int) any { return i },func(i func() int) *scene.Instance { return render(i()) }))
 }
 
 // measureSnap 与 scene.measureEpsilon 对齐：小于此高度的回填变化视为无变化。
@@ -288,7 +288,7 @@ func mabs(v float64) float64 {
 	return v
 }
 
-func propFloat(p gxscene.Props, key string, def float64) float64 {
+func propFloat(p scene.Props, key string, def float64) float64 {
 	if v, ok := p[key]; ok {
 		switch x := v.(type) {
 		case float64:
@@ -304,7 +304,7 @@ func propFloat(p gxscene.Props, key string, def float64) float64 {
 	return def
 }
 
-func propInt(p gxscene.Props, key string, def int) int {
+func propInt(p scene.Props, key string, def int) int {
 	if v, ok := p[key]; ok {
 		switch x := v.(type) {
 		case int:
@@ -316,7 +316,7 @@ func propInt(p gxscene.Props, key string, def int) int {
 	return def
 }
 
-func propStringVal(p gxscene.Props, key string) (string, bool) {
+func propStringVal(p scene.Props, key string) (string, bool) {
 	if v, ok := p[key]; ok {
 		if s, ok := v.(string); ok {
 			return s, true

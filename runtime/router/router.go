@@ -1,9 +1,9 @@
 // Package router 提供 GoX 的三端统一路由内核。
 //
 // 设计要点：
-//   - 纯 runtime 包，不依赖任何后端；路径状态用 signal，页切换用 gxscene 的
+//   - 纯 runtime 包，不依赖任何后端；路径状态用 signal，页切换用 scene 的
 //     OpDynComp（动态组件插槽），与 app.Render 的响应式接线无缝对接。
-//   - 路由表把 path 模式映射到「返回 *gxscene.Instance 的构造函数」，切换时按
+//   - 路由表把 path 模式映射到「返回 *scene.Instance 的构造函数」，切换时按
 //     模板身份比较：同页保状态、异页销毁重建（Solid <Dynamic> 语义）。
 //   - 转场由 Transition 描述，切换路径时驱动一个 opacity signal；Web 端靠 CSS
 //     transition 原生插值，Skia/Rust 靠各自 Animator 对 opacity 插值（fade 三端
@@ -23,7 +23,7 @@ import (
 	"strings"
 	"sync"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -33,7 +33,7 @@ import (
 // 同一组件模板在参数变化时会被 OpDynComp 复用（保局部状态），因此页面里必须
 // 用 r.Param("id")() 这样的 getter 读参数，而不是构造时的静态值——否则从
 // /user/1 切到 /user/2 时旧子树不会更新。
-type View func(r *Router) *gxscene.Instance
+type View func(r *Router) *scene.Instance
 
 // Params 是从路径里解析出的命名参数（":id"）与查询串（?k=v）。
 type Params map[string]string
@@ -76,7 +76,7 @@ type Router struct {
 	// trans 是当前转场配置。
 	trans Transition
 
-	viewInst   *gxscene.Instance
+	viewInst   *scene.Instance
 	viewOnce   sync.Once
 	transition *transitionDriver
 }
@@ -118,12 +118,12 @@ func (r *Router) propagateSubtreeOpacity(v float64) {
 	root := r.viewInst.Root()
 	// 结构是 #root → [包装 div] → 当前页子树。包装节点自己不写（保持 1），
 	// 只遍历它的 children（即页面子树），避免与组透明度叠加。
-	var wrapper *gxscene.Node
+	var wrapper *scene.Node
 	if len(root.Children) > 0 {
 		wrapper = root.Children[0]
 	}
-	var walk func(n *gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var walk func(n *scene.Node)
+	walk = func(n *scene.Node) {
 		if n == nil {
 			return
 		}
@@ -351,18 +351,18 @@ func (r *Router) matchPath(path string) struct {
 // 包装节点承载 opacity / transition / transform 三个动态属性：路由切换时
 // opacity signal 变化触发三端淡入；Web 端 transition 由 CSS 原生插值，
 // Skia/Rust 由 Animator 对 opacity 插值。
-func (r *Router) View() *gxscene.Instance {
+func (r *Router) View() *scene.Instance {
 	r.viewOnce.Do(func() {
-		tpl := gxscene.Template{
-			Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpDynAttr, Key: "style", Slot: 0},
-				{Code: gxscene.OpDynComp, Slot: 1},
-				{Code: gxscene.OpClose},
+		tpl := scene.Template{
+			Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpDynAttr, Key: "style", Slot: 0},
+				{Code: scene.OpDynComp, Slot: 1},
+				{Code: scene.OpClose},
 			},
 			N: 2,
 		}
-		r.viewInst = gxscene.Render(tpl,
+		r.viewInst = scene.Render(tpl,
 			r.styleGetter,
 			r.pageGetter,
 		)
@@ -403,14 +403,14 @@ func (r *Router) pageGetter() any {
 }
 
 // notFound 生成 404 占位页。
-func (r *Router) notFound() *gxscene.Instance {
+func (r *Router) notFound() *scene.Instance {
 	msg := "404 Not Found: " + r.pathSig()
-	return gxscene.Render(gxscene.Template{
-		Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "div"},
-			{Code: gxscene.OpAttr, Key: "class", Arg: "gx-router-404"},
-			{Code: gxscene.OpChildText, Arg: msg},
-			{Code: gxscene.OpClose},
+	return scene.Render(scene.Template{
+		Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "div"},
+			{Code: scene.OpAttr, Key: "class", Arg: "gx-router-404"},
+			{Code: scene.OpChildText, Arg: msg},
+			{Code: scene.OpClose},
 		},
 	})
 }

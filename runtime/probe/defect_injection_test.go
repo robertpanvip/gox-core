@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 func defectFixture(t *testing.T) *Snapshot {
@@ -18,9 +18,9 @@ func defectFixture(t *testing.T) *Snapshot {
 		{Kind: "text", Text: "Edit"},
 		{Kind: "text", Text: "View"},
 	}})
-	var id gxscene.NodeID = 1
+	var id scene.NodeID = 1
 	assignIDs(root, &id)
-	boxOf := func(gxscene.NodeID) (Rect, Rect, bool, bool) {
+	boxOf := func(scene.NodeID) (Rect, Rect, bool, bool) {
 		return Rect{X: 10, Y: 20, W: 300, H: 200}, Rect{}, false, true
 	}
 	return &Snapshot{Tree: BuildTree(root, boxOf, 0)}

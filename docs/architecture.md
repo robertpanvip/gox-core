@@ -50,7 +50,7 @@ transformEnum      enum → 具名类型 + const + String/Parse（注入 strconv
 transformPub       pub 声明处大写，收集「小写原名 → 导出名」到 names（运行时兜底；
                    权威来源是上面 Bind 建的 exportNames，names 仅供无 Binder 的 stage/ScanExports 使用）
   ▼
-transformJSXScene  JSX → gxscene opcode 模板 + getter（注入 scene import）
+transformJSXScene  JSX → scene opcode 模板 + getter（注入 scene import）
   ▼
 transformCollections  []T → list.List[T]（全局提升）+ 方法名大写 + 注入 list import
   ▼

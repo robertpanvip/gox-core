@@ -1,7 +1,7 @@
 package widgets
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // 导航类组件：Tabs / Segmented。
@@ -19,13 +19,13 @@ import (
 //
 // panels 存在时用 OpBranch 按激活索引切换内容子树；未提供时 Tabs 只渲染标签栏，
 // 业务自行在别处根据 value 决定内容。
-func Tabs(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.get[string](props, "value")
+func Tabs(props scene.Props) *scene.Instance {
+	value := scene.get[string](props, "value")
 	tabs := optionsFrom(props, "tabs")
-	onChange := gxscene.get[gxscene.Handler](props, "onChange")
-	tone := gxscene.get[string](props, "tone")
-	width := gxscene.get[string](props, "width")
-	tabWidth := gxscene.get[string](props, "tab-width")
+	onChange := scene.get[scene.Handler](props, "onChange")
+	tone := scene.get[string](props, "tone")
+	width := scene.get[string](props, "width")
+	tabWidth := scene.get[string](props, "tab-width")
 
 	// panels: []func() any 或 func() []func() any
 	panels := panelsFrom(props, "panels")
@@ -45,7 +45,7 @@ func Tabs(props gxscene.Props) *gxscene.Instance {
 		panelBranchSlot   // 1
 		nSlots            // 2
 	)
-	ops := []gxscene.Op{
+	ops := []scene.Op{
 		el("div"), attr("gx-role", "tabs"),
 		attr("flex-direction", "column"), attr("gap", "0"),
 	}
@@ -57,16 +57,16 @@ func Tabs(props gxscene.Props) *gxscene.Instance {
 		el("div"), attr("flex-direction", "row"), attr("gap", "2"),
 		attr("border", ThemeBorder), attr("border-width", HairlineWidth),
 		attr("border-radius", RadiusControl), attr("padding", "3"), attr("bg", ThemePanel),
-		gxscene.Op{Code: gxscene.opFor, Slot: tabForSlot},
+		scene.Op{Code: scene.opFor, Slot: tabForSlot},
 		closeEl(),
 	)
 	// 内容面板（仅在有 panels 时挂 Branch）
 	if len(panels) > 0 {
-		ops = append(ops, gxscene.Op{Code: gxscene.opBranch, Slot: panelBranchSlot})
+		ops = append(ops, scene.Op{Code: scene.opBranch, Slot: panelBranchSlot})
 	}
 	ops = append(ops, closeEl())
 
-	tabFor := gxscene.newFor(
+	tabFor := scene.newFor(
 		func() []any {
 			ts := tabs()
 			out := make([]any, len(ts))
@@ -76,7 +76,7 @@ func Tabs(props gxscene.Props) *gxscene.Instance {
 			return out
 		},
 		func(v any) any { return v.(tabItemInput).option.Value },
-		func(v any) *gxscene.Instance {
+		func(v any) *scene.Instance {
 			in := v.(tabItemInput)
 			return tabItem(in.index, in.option, value, tone(), onChange(), tabWidth())
 		},
@@ -84,24 +84,24 @@ func Tabs(props gxscene.Props) *gxscene.Instance {
 
 	getters := []func() any{func() any { return tabFor }}
 	if len(panels) > 0 {
-		builders := make([]func() *gxscene.Instance, len(panels))
+		builders := make([]func() *scene.Instance, len(panels))
 		for i, p := range panels {
 			panelGetter := p
-			builders[i] = func() *gxscene.Instance {
+			builders[i] = func() *scene.Instance {
 				v := panelGetter()
-				if inst, ok := v.(*gxscene.Instance); ok {
+				if inst, ok := v.(*scene.Instance); ok {
 					return inst
 				}
 				return nil
 			}
 		}
-		branch := gxscene.newBranch(
+		branch := scene.newBranch(
 			func() int { return clampInt(activeIndex(), 0, len(builders)-1) },
 			builders...,
 		)
 		getters = append(getters, func() any { return branch })
 	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: nSlots}, getters...)
+	return scene.render(scene.Template{Ops: ops, N: nSlots}, getters...)
 }
 
 type tabItemInput struct {
@@ -109,10 +109,10 @@ type tabItemInput struct {
 	option Option
 }
 
-func tabItem(index int, o Option, value func() string, tone string, onChange gxscene.Handler, tabWidth string) *gxscene.Instance {
+func tabItem(index int, o Option, value func() string, tone string, onChange scene.Handler, tabWidth string) *scene.Instance {
 	active := func() bool { return value() == o.Value }
 	disabled := o.Disabled
-	onClick := func(ctx gxscene.EventContext) {
+	onClick := func(ctx scene.EventContext) {
 		if disabled {
 			return
 		}
@@ -138,7 +138,7 @@ func tabItem(index int, o Option, value func() string, tone string, onChange gxs
 }
 
 // panelsFrom 读取内容面板 getter 列表，兼容 []func() any 与 func() []func() any。
-func panelsFrom(props gxscene.Props, key string) []func() any {
+func panelsFrom(props scene.Props, key string) []func() any {
 	raw, ok := props[key]
 	if !ok {
 		return nil
@@ -168,12 +168,12 @@ func clampInt(v, lo, hi int) int {
 
 // Segmented 分段控件（偏设置切换的紧凑标签栏，语义与 Tabs 相同但无 panels）。
 // props: value, options(alias: segments), onChange(BindValue), tone, width。
-func Segmented(props gxscene.Props) *gxscene.Instance {
+func Segmented(props scene.Props) *scene.Instance {
 	// 支持 "options" 与 "segments" 两种键。
 	optsProps := props
 	if _, ok := props["options"]; !ok {
 		if seg, ok := props["segments"]; ok {
-			cp := make(gxscene.Props, len(props)+1)
+			cp := make(scene.Props, len(props)+1)
 			for k, v := range props {
 				cp[k] = v
 			}
@@ -181,11 +181,11 @@ func Segmented(props gxscene.Props) *gxscene.Instance {
 			optsProps = cp
 		}
 	}
-	value := gxscene.get[string](props, "value")
+	value := scene.get[string](props, "value")
 	options := optionsFrom(optsProps, "options")
-	onChange := gxscene.get[gxscene.Handler](props, "onChange")
-	tone := gxscene.get[string](props, "tone")
-	width := gxscene.get[string](props, "width")
+	onChange := scene.get[scene.Handler](props, "onChange")
+	tone := scene.get[string](props, "tone")
+	width := scene.get[string](props, "width")
 
 	items := func() []tabItemInput {
 		os := options()

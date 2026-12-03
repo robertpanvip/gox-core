@@ -1,6 +1,6 @@
-package gxapp
+package app
 
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
 // Frame 是一次 Host → Backend 的完整提交（Host 架构评审 P0：全量快照与增量补丁
 // 的统一提交契约）。
@@ -32,8 +32,8 @@ import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
 // 只有 Present 成功才确认消费并清空缓冲，失败则缓冲保留，下次以 FullSync 重建。
 // 后端不再需要反向访问 App。
 type Frame struct {
-	Root     *gxscene.Node
-	Changes  []gxscene.Change
+	Root     *scene.Node
+	Changes  []scene.Change
 	Version  uint64
 	FullSync bool
 }

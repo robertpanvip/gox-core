@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 type mockFileDialog struct {
@@ -21,7 +21,7 @@ func (m *mockFileDialog) OpenFile(opts FileOptions) ([]string, error) {
 }
 
 func TestFilePickerStructure(t *testing.T) {
-	fp := FilePicker(gxscene.Props{"label": "选择图片", "width": "200"})
+	fp := FilePicker(scene.Props{"label": "选择图片", "width": "200"})
 	root := fp.Root()
 	btn := findByGxRole(root, "filepicker")
 	if btn == nil {
@@ -30,7 +30,7 @@ func TestFilePickerStructure(t *testing.T) {
 	if btn.Handler("onClick") == nil {
 		t.Error("缺少 onClick handler")
 	}
-	gotText := gxscene.TextBackend{}.Paint(root)
+	gotText := scene.TextBackend{}.Paint(root)
 	if !containsStr(gotText, "选择图片") {
 		t.Errorf("按钮文字缺失: %q", gotText)
 	}
@@ -45,12 +45,12 @@ func TestFilePickerPick(t *testing.T) {
 	defer RegisterFileDialog(nil)
 
 	var picked []string
-	fp := FilePicker(gxscene.Props{
+	fp := FilePicker(scene.Props{
 		"options": FileOptions{Multiple: true, Filters: []string{".png"}},
 		"onPick":  BindPick(func(p []string) { picked = p }),
 	})
 	btn := findByGxRole(fp.Root(), "filepicker")
-	btn.Dispatch("onClick", gxscene.EventContext{})
+	btn.Dispatch("onClick", scene.EventContext{})
 
 	if m.calls != 1 {
 		t.Errorf("OpenFile 调用次数 = %d, want 1", m.calls)
@@ -69,12 +69,12 @@ func TestFilePickerCancel(t *testing.T) {
 	defer RegisterFileDialog(nil)
 
 	picked, cancelled := false, false
-	fp := FilePicker(gxscene.Props{
+	fp := FilePicker(scene.Props{
 		"onPick":   BindPick(func([]string) { picked = true }),
-		"onCancel": gxscene.Handler(func(gxscene.EventContext) { cancelled = true }),
+		"onCancel": scene.Handler(func(scene.EventContext) { cancelled = true }),
 	})
 	btn := findByGxRole(fp.Root(), "filepicker")
-	btn.Dispatch("onClick", gxscene.EventContext{})
+	btn.Dispatch("onClick", scene.EventContext{})
 	if picked {
 		t.Error("取消时不应回传选中")
 	}
@@ -89,12 +89,12 @@ func TestFilePickerDisabled(t *testing.T) {
 	defer RegisterFileDialog(nil)
 
 	called := false
-	fp := FilePicker(gxscene.Props{
+	fp := FilePicker(scene.Props{
 		"disabled": true,
 		"onPick":   BindPick(func([]string) { called = true }),
 	})
 	btn := findByGxRole(fp.Root(), "filepicker")
-	btn.Dispatch("onClick", gxscene.EventContext{})
+	btn.Dispatch("onClick", scene.EventContext{})
 	if m.calls != 0 || called {
 		t.Error("disabled 时不应打开对话框")
 	}
@@ -103,12 +103,12 @@ func TestFilePickerDisabled(t *testing.T) {
 func TestFilePickerNoopDefault(t *testing.T) {
 	RegisterFileDialog(nil) // 复位为 noop
 	called := false
-	fp := FilePicker(gxscene.Props{
+	fp := FilePicker(scene.Props{
 		"onPick":   BindPick(func([]string) { called = true }),
-		"onCancel": gxscene.Handler(func(gxscene.EventContext) {}),
+		"onCancel": scene.Handler(func(scene.EventContext) {}),
 	})
 	btn := findByGxRole(fp.Root(), "filepicker")
-	btn.Dispatch("onClick", gxscene.EventContext{}) // 不应 panic
+	btn.Dispatch("onClick", scene.EventContext{}) // 不应 panic
 	if called {
 		t.Error("noop 实现不应回传选中")
 	}

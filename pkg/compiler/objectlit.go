@@ -166,7 +166,7 @@ func detectObjectLits(toks []Token) []objectLit {
 		// 空字面量 '{}' 也必须在表达式起始位置识别：JSX 全空属性 <C/>
 		// 会生成裸 C({})，若不补全会留下非法 Go 实参，且 sig 零值/默认值
 		// 全部丢失。此处仅放宽「无字段」这一种形态；非空仍要求 Ident+':'。
-		// 类型名后（T{}、map[K]V{}、gxscene.Props{}、func(){}...）不满足
+		// 类型名后（T{}、map[K]V{}、scene.Props{}、func(){}...）不满足
 		// exprStartBefore，不会被误识别。
 		if toks[first].Text != "}" {
 			if toks[first].Kind != Ident || isGoKeyword(toks[first].Text) {
@@ -797,16 +797,16 @@ func inferArgExpectType(toks []Token, open int, an *Analysis, b *Bindings) strin
 		return t
 	}
 	// selector 调用 pkg.fn(...)：本文件无声明，从外部包的真实 Go 源码 AST 读取
-	// 函数签名，取第 argIdx 个参数类型。例：gxapp.open({ Title: ... })
-	// → 解析 <module>/runtime/app 包 Open 的签名 → gxapp.WindowConfig。
+	// 函数签名，取第 argIdx 个参数类型。例：app.open({ Title: ... })
+	// → 解析 <module>/runtime/app 包 Open 的签名 → app.WindowConfig。
 	if pkg := selectorPkgBefore(toks, fnIdx); pkg != "" {
-		// pkg 是 import 别名（如 gxapp.open）→ 包级函数参数类型。
+		// pkg 是 import 别名（如 app.open）→ 包级函数参数类型。
 		if importPathOf(toks, pkg) != "" {
 			if t := externalFuncParamType(toks, pkg, funcName, argIdx); t != "" {
 				return t
 			}
 		} else if ctorPkg, ctorFn, ok := varCtorCall(toks, pkg, fnIdx); ok {
-			// pkg 是局部变量（如 h.render(...)）→ 找 h 的构造调用 h := gxapp.use(...)，
+			// pkg 是局部变量（如 h.render(...)）→ 找 h 的构造调用 h := app.use(...)，
 			// 从 Use 返回类型得到 receiver（*Handle），再查 Handle.Render 的参数类型。
 			if t := externalMethodParamType(toks, pkg, ctorPkg, ctorFn, funcName, argIdx); t != "" {
 				return t
@@ -818,7 +818,7 @@ func inferArgExpectType(toks []Token, open int, an *Analysis, b *Bindings) strin
 
 // varCtorCall 找局部变量 recvVar 的构造调用 `recvVar := pkg.ctor(...)`（或 `var recvVar = ...`）。
 // 仅在 fnIdx 之前、最近的该变量赋值处查找；返回构造调用的包别名与函数名。
-// 例：h := gxapp.use(...) → ("gxapp", "use")。
+// 例：h := app.use(...) → ("app", "use")。
 func varCtorCall(toks []Token, recvVar string, before int) (pkg, ctor string, ok bool) {
 	for i := before - 1; i >= 0; i-- {
 		if toks[i].Kind != Ident || toks[i].Text != recvVar {
@@ -1006,8 +1006,8 @@ func validateObjectLit(lit *objectLit, expect string, structs map[string]*struct
 		if isSignalFieldType(ftype) {
 			continue
 		}
-		// *gxscene.Instance 类型字段（典型是 JSX children）：值由编译器生成
-		// （gxscene.Render(...)），inferValueType 会把其中的文本字面量误判为
+		// *scene.Instance 类型字段（典型是 JSX children）：值由编译器生成
+		// （scene.Render(...)），inferValueType 会把其中的文本字面量误判为
 		// string。这类复杂运行时对象交给 Go 编译器兜底，跳过静态类型校验。
 		if isInstanceFieldType(ftype) {
 			continue
@@ -1044,8 +1044,8 @@ func isSignalFieldType(ftype string) bool {
 	return strings.HasPrefix(s, "Signal[")
 }
 
-// isInstanceFieldType 判断字段类型是否为场景节点实例（*gxscene.Instance /
-// gxscene.Instance）。这类字段的值由 JSX 编译器生成，inferValueType 无法
+// isInstanceFieldType 判断字段类型是否为场景节点实例（*scene.Instance /
+// scene.Instance）。这类字段的值由 JSX 编译器生成，inferValueType 无法
 // 正确推断，跳过静态校验交由 Go 编译器兜底。
 func isInstanceFieldType(ftype string) bool {
 	s := strings.TrimSpace(ftype)
@@ -1249,9 +1249,9 @@ func transformObjectLitsWithContracts(in []Token, an *Analysis, b *Bindings, def
 				if info != nil {
 					typeText = ptrPrefix + expectForValidate // 本文件具名 struct：省略类型名，用期望类型补全
 				} else if strings.Contains(lit.expectTyp, ".") {
-					// 外部包 selector 类型（如 gxapp.windowConfig）：本文件无 struct 定义、
+					// 外部包 selector 类型（如 app.windowConfig）：本文件无 struct 定义、
 					// 无法做字段校验，但该期望类型来自已知 runtime 签名，是合法具名类型，
-					// 直接用它补全（生成 gxapp.windowConfig{...}，后续 transformExternal 还原大写）。
+					// 直接用它补全（生成 app.windowConfig{...}，后续 transformExternal 还原大写）。
 					// 字段正确性交给 Go 编译器；不降级匿名 struct（否则与具名参数类型不匹配）。
 					typeText = lit.expectTyp
 				} else {

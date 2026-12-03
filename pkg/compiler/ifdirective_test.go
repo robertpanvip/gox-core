@@ -10,10 +10,10 @@ import (
 
 func TestIfDirectiveFragment(t *testing.T) {
 	got := compileOK(t, "ifdir.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-func Loading(props gxscene.Props) *gxscene.Instance { return nil }
-func Error(props gxscene.Props) *gxscene.Instance { return nil }
-func Content(props gxscene.Props) *gxscene.Instance { return nil }
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func Loading(props scene.Props) *scene.Instance { return nil }
+func Error(props scene.Props) *scene.Instance { return nil }
+func Content(props scene.Props) *scene.Instance { return nil }
 func main() {
 	sig loading = true
 	sig failed = false
@@ -25,12 +25,12 @@ func main() {
 }
 `)
 	containsAll(t, got,
-		"gxscene.OpBranch", "gxscene.BranchGetter",
+		"scene.OpBranch", "scene.BranchGetter",
 		"if loading()", "return 0",
 		"if failed()", "return 1",
 		"return 2", // else 兜底索引
 		`Arg:"Loading"`, `Arg:"Error"`, `Arg:"Content"`,
-		"Loading(gxscene.Props{})", "Error(gxscene.Props{})", "Content(gxscene.Props{})",
+		"Loading(scene.Props{})", "Error(scene.Props{})", "Content(scene.Props{})",
 	)
 	// 关键约束：if/else-if/else 不得作为普通 Props 传给组件。
 	for _, forbidden := range []string{`"if":`, `"else-if":`, `"else":`} {
@@ -43,17 +43,17 @@ func main() {
 // 单个 if（无 else）：selector 无匹配返回 -1，Branch 渲染空。
 func TestIfDirectiveSingle(t *testing.T) {
 	got := compileOK(t, "ifdir1.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-func Badge(props gxscene.Props) *gxscene.Instance { return nil }
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func Badge(props scene.Props) *scene.Instance { return nil }
 func main() {
 	sig ok = true
 	_ = <div><Badge if={ok} /></div>
 }
 `)
 	containsAll(t, got,
-		"gxscene.OpBranch", "gxscene.BranchGetter",
+		"scene.OpBranch", "scene.BranchGetter",
 		"if ok()", "return 0", "return -1",
-		"Badge(gxscene.Props{})",
+		"Badge(scene.Props{})",
 	)
 }
 
@@ -69,7 +69,7 @@ func main() {
 }
 `)
 	containsAll(t, got,
-		"gxscene.OpBranch", "gxscene.BranchGetter",
+		"scene.OpBranch", "scene.BranchGetter",
 		"if show()", "return 0", "return 1",
 		`Arg:"yes"`, `Arg:"no"`,
 	)
@@ -84,16 +84,16 @@ func main() {
 // <div> 包裹（单一 JSX token）走 parseElement 层的聚合，与 Fragment 路径一致。
 func TestIfDirectiveInDiv(t *testing.T) {
 	got := compileOK(t, "ifdirdiv.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-func A(props gxscene.Props) *gxscene.Instance { return nil }
-func B(props gxscene.Props) *gxscene.Instance { return nil }
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func A(props scene.Props) *scene.Instance { return nil }
+func B(props scene.Props) *scene.Instance { return nil }
 func main() {
 	sig n = 1
 	_ = <div><A if={n == 1} /><B else /></div>
 }
 `)
 	containsAll(t, got,
-		"gxscene.OpBranch", "gxscene.BranchGetter",
+		"scene.OpBranch", "scene.BranchGetter",
 		"if n() == 1", "return 0", "return 1",
 	)
 }
@@ -101,15 +101,15 @@ func main() {
 // 普通属性与指令共存：指令剔除、普通属性保留。
 func TestIfDirectiveKeepsOtherProps(t *testing.T) {
 	got := compileOK(t, "ifdirprops.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-func Card(props gxscene.Props) *gxscene.Instance { return nil }
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func Card(props scene.Props) *scene.Instance { return nil }
 func main() {
 	sig ok = true
 	_ = <div><Card if={ok} title="hi" /></div>
 }
 `)
 	containsAll(t, got,
-		"gxscene.OpBranch", "gxscene.BranchGetter",
+		"scene.OpBranch", "scene.BranchGetter",
 		`"title":`, // 普通属性保留
 	)
 	if strings.Contains(got, `"if":`) {
@@ -120,9 +120,9 @@ func main() {
 // 块语法内嵌套属性指令：条件块的子节点也参与 fold。
 func TestIfDirectiveNestedInBlock(t *testing.T) {
 	got := compileOK(t, "ifdirnest.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-func X(props gxscene.Props) *gxscene.Instance { return nil }
-func Y(props gxscene.Props) *gxscene.Instance { return nil }
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func X(props scene.Props) *scene.Instance { return nil }
+func Y(props scene.Props) *scene.Instance { return nil }
 func main() {
 	sig outer = true
 	sig inner = true
@@ -135,7 +135,7 @@ func main() {
 }
 `)
 	containsAll(t, got,
-		"gxscene.BranchGetter",
+		"scene.BranchGetter",
 		"if outer()", "if inner()", "return 0", "return 1",
 	)
 }

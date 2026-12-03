@@ -16,7 +16,7 @@ package widgets
 import (
 	"sync"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // FileOptions 是文件对话框参数。
@@ -66,8 +66,8 @@ func OpenFile(opts FileOptions) ([]string, error) {
 
 // BindPick 把 func([]string) 包装成 FilePicker 的 onPick Handler。
 // 选中路径从 ctx.Synthetic.Data["paths"] 取出（与 BindValue 同机制）。
-func BindPick(fn func([]string)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindPick(fn func([]string)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		var paths []string
 		if ctx.Synthetic != nil {
 			if p, ok := ctx.Synthetic.Data["paths"].([]string); ok {
@@ -90,13 +90,13 @@ func BindPick(fn func([]string)) gxscene.Handler {
 //
 // 交互：点击 → 调 FileDialog.OpenFile → 有结果 emit paths 给 onPick，否则 onCancel。
 // 组件本身无状态；对话框实现由装配层注册。
-func FilePicker(props gxscene.Props) *gxscene.Instance {
-	label := gxscene.Get[string](props, "label")
-	width := gxscene.Get[string](props, "width")
-	accent := toneColor(gxscene.Get[string](props, "tone")())
+func FilePicker(props scene.Props) *scene.Instance {
+	label := scene.Get[string](props, "label")
+	width := scene.Get[string](props, "width")
+	accent := toneColor(scene.Get[string](props, "tone")())
 	disabled := boolGet(props, "disabled", false)
-	onPick := gxscene.Get[gxscene.Handler](props, "onPick")
-	onCancel := gxscene.Get[gxscene.Handler](props, "onCancel")
+	onPick := scene.Get[scene.Handler](props, "onPick")
+	onCancel := scene.Get[scene.Handler](props, "onCancel")
 	optsGet := fileOptionsGet(props)
 
 	l := label()
@@ -111,7 +111,7 @@ func FilePicker(props gxscene.Props) *gxscene.Instance {
 		}
 		return ""
 	}
-	onClick := func(ctx gxscene.EventContext) {
+	onClick := func(ctx scene.EventContext) {
 		if disabled() {
 			return
 		}
@@ -126,12 +126,12 @@ func FilePicker(props gxscene.Props) *gxscene.Instance {
 			h(withPaths(ctx, paths))
 		}
 	}
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"button",},gxscene.Op{Code:gxscene.OpAttr,Arg:"filepicker",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"secondary",Key:"variant",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"10",Key:"padding",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:4,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:5,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"opacity",Slot:6,},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:7,},gxscene.Op{Code:gxscene.OpDynChild,Slot:8,},gxscene.Op{Code:gxscene.OpClose,},},N:9,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return accent }, func() any{ return width() }, func() any{ return dimOpacity() }, func() any{ return onClick }, func() any{ return l })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"button",},scene.Op{Code:scene.OpAttr,Arg:"filepicker",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"secondary",Key:"variant",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"10",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:5,},scene.Op{Code:scene.OpOptAttr,Key:"opacity",Slot:6,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:7,},scene.Op{Code:scene.OpDynChild,Slot:8,},scene.Op{Code:scene.OpClose,},},N:9,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return accent }, func() any{ return width() }, func() any{ return dimOpacity() }, func() any{ return onClick }, func() any{ return l })
 }
 
-func withPaths(ctx gxscene.EventContext, paths []string) gxscene.EventContext {
+func withPaths(ctx scene.EventContext, paths []string) scene.EventContext {
 	if ctx.Synthetic == nil {
-		ctx.Synthetic = &gxscene.SyntheticEvent{Data: map[string]any{}}
+		ctx.Synthetic = &scene.SyntheticEvent{Data: map[string]any{}}
 	}
 	if ctx.Synthetic.Data == nil {
 		ctx.Synthetic.Data = map[string]any{}
@@ -141,7 +141,7 @@ func withPaths(ctx gxscene.EventContext, paths []string) gxscene.EventContext {
 }
 
 // fileOptionsGet 读取对话框参数，兼容静态值 / func() FileOptions / func() any。
-func fileOptionsGet(props gxscene.Props) func() FileOptions {
+func fileOptionsGet(props scene.Props) func() FileOptions {
 	raw, ok := props["options"]
 	if !ok {
 		return func() FileOptions { return FileOptions{} }

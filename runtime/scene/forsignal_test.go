@@ -1,19 +1,19 @@
-package gxscene_test
+package scene_test
 
 import (
 	"strings"
 	"testing"
 	"time"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // 收集整棵树的所有 Node.ID（含包装节点与项内节点），用于验证 ID 跨帧稳定。
-func collectTreeIDs(root *gxscene.Node) map[string]bool {
+func collectTreeIDs(root *scene.Node) map[string]bool {
 	out := map[string]bool{}
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
 		if n == nil {
 			return
 		}
@@ -31,7 +31,7 @@ func collectTreeIDs(root *gxscene.Node) map[string]bool {
 func TestForSignalKeyedValueUpdateNoRebuild(t *testing.T) {
 	items := signal.New([]testUser{{1, "Tom"}, {2, "Jack"}})
 	renderCalls := map[int]int{}
-	f := gxscene.NewForSignal(
+	f := scene.NewForSignal(
 		func() []any {
 			out := []any{}
 			for _, u := range items() {
@@ -40,16 +40,16 @@ func TestForSignalKeyedValueUpdateNoRebuild(t *testing.T) {
 			return out
 		},
 		func(v any) any { return v.(testUser).id },
-		func(item func() any) *gxscene.Instance {
+		func(item func() any) *scene.Instance {
 			// 子树 getter 必须经 item getter 读值（登记依赖），而非捕获快照。
-			return gxscene.Render(itemTpl(), func() any {
+			return scene.Render(itemTpl(), func() any {
 				u := item().(testUser)
 				renderCalls[u.id]++
 				return u.name
 			})
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.BindReactive(signal.Effect)
 
 	before := collectTreeIDs(view.Root())
@@ -70,13 +70,13 @@ func TestForSignalKeyedValueUpdateNoRebuild(t *testing.T) {
 	// ② 不发 ReplaceChildren：只写 signal 不动结构。
 	changes := view.TakeChanges()
 	for _, c := range changes {
-		if c.Kind == gxscene.ChangeReplaceChildren {
+		if c.Kind == scene.ChangeReplaceChildren {
 			t.Fatalf("item signal 更新不应发 ReplaceChildren, got %v", changes)
 		}
 	}
 	hasSetText := false
 	for _, c := range changes {
-		if c.Kind == gxscene.ChangeSetText {
+		if c.Kind == scene.ChangeSetText {
 			hasSetText = true
 		}
 	}
@@ -99,20 +99,20 @@ func TestForSignalKeyedValueUpdateNoRebuild(t *testing.T) {
 func TestForSignalValueUpdateKeepsOwner(t *testing.T) {
 	items := signal.New([]testUser{{1, "Tom"}})
 	cleaned := 0
-	f := gxscene.NewForSignal(
+	f := scene.NewForSignal(
 		func() []any { return []any{items()[0]} },
 		func(v any) any { return v.(testUser).id },
-		func(item func() any) *gxscene.Instance {
+		func(item func() any) *scene.Instance {
 			signal.Effect(func() {
 				_ = item() // 依赖 item signal
 				signal.OnCleanup(func() { cleaned++ })
 			})
-			return gxscene.Render(itemTpl(), func() any {
+			return scene.Render(itemTpl(), func() any {
 				return item().(testUser).name
 			})
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.BindReactive(signal.Effect)
 
 	if cleaned != 0 {
@@ -131,7 +131,7 @@ func TestForSignalValueUpdateKeepsOwner(t *testing.T) {
 func TestForSignalAddRemoveReorder(t *testing.T) {
 	users := signal.New([]testUser{{1, "Tom"}, {2, "Jack"}})
 	cleaned := map[int]int{}
-	f := gxscene.NewForSignal(
+	f := scene.NewForSignal(
 		func() []any {
 			out := []any{}
 			for _, u := range users() {
@@ -140,16 +140,16 @@ func TestForSignalAddRemoveReorder(t *testing.T) {
 			return out
 		},
 		func(v any) any { return v.(testUser).id },
-		func(item func() any) *gxscene.Instance {
+		func(item func() any) *scene.Instance {
 			u := item().(testUser)
 			id := u.id
 			signal.Effect(func() {
 				signal.OnCleanup(func() { cleaned[id]++ })
 			})
-			return gxscene.Render(itemTpl(), func() any { return item().(testUser).name })
+			return scene.Render(itemTpl(), func() any { return item().(testUser).name })
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.BindReactive(signal.Effect)
 
 	// 重排：不重建节点。
@@ -177,14 +177,14 @@ func TestForSignalAddRemoveReorder(t *testing.T) {
 // ForGetterOfSignal 泛型工厂：编译期保留 T 类型安全，行为与 NewForSignal 一致。
 func TestForGetterOfSignalTyped(t *testing.T) {
 	users := signal.New([]testUser{{1, "Tom"}, {2, "Jack"}})
-	get := gxscene.ForGetterOfSignal[testUser](
+	get := scene.ForGetterOfSignal[testUser](
 		func() []testUser { return users() },
 		func(u testUser) any { return u.id },
-		func(item func() testUser) *gxscene.Instance {
-			return gxscene.Render(itemTpl(), func() any { return item().name })
+		func(item func() testUser) *scene.Instance {
+			return scene.Render(itemTpl(), func() any { return item().name })
 		},
 	)
-	view := gxscene.Render(forTpl(), get)
+	view := scene.Render(forTpl(), get)
 	view.BindReactive(signal.Effect)
 
 	if out := view.String(); !strings.Contains(out, "Tom") || !strings.Contains(out, "Jack") {
@@ -200,11 +200,11 @@ func TestForGetterOfSignalTyped(t *testing.T) {
 // 避免每次 each 重算都重建 order/children 与 root Instance（评审 P3）。
 func TestForResolveShortCircuitWhenUnchanged(t *testing.T) {
 	items := []any{testUser{1, "Tom"}, testUser{2, "Jack"}}
-	f := gxscene.NewForSignal(
+	f := scene.NewForSignal(
 		func() []any { return items },
 		func(v any) any { return v.(testUser).id },
-		func(item func() any) *gxscene.Instance {
-			return gxscene.Render(itemTpl(), func() any { return item().(testUser).name })
+		func(item func() any) *scene.Instance {
+			return scene.Render(itemTpl(), func() any { return item().(testUser).name })
 		},
 	)
 	r1 := f.Resolve()
@@ -234,25 +234,25 @@ func TestForResolveShortCircuitWhenUnchanged(t *testing.T) {
 // 导致 TakeChanges 为空——按补丁更新的后端会界面停住。
 func TestChangesWithComponentInsideForItem(t *testing.T) {
 	text := signal.New("old")
-	childTpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "span"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	childTpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "span"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
-	itemTplWithComp := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "li"},
-		{Code: gxscene.OpComp, Arg: "Child", Slot: 0},
-		{Code: gxscene.OpClose},
+	itemTplWithComp := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "li"},
+		{Code: scene.OpComp, Arg: "Child", Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any { return []any{1} },
 		func(v any) any { return v },
-		func(v any) *gxscene.Instance {
-			child := gxscene.Render(childTpl, func() any { return text() })
-			return gxscene.Render(itemTplWithComp, func() any { return child })
+		func(v any) *scene.Instance {
+			child := scene.Render(childTpl, func() any { return text() })
+			return scene.Render(itemTplWithComp, func() any { return child })
 		},
 	)
-	root := gxscene.Render(forTpl(), func() any { return f })
+	root := scene.Render(forTpl(), func() any { return f })
 	root.BindReactive(signal.Effect)
 	if out := root.String(); !strings.Contains(out, "old") {
 		t.Fatalf("初始渲染应含 old:\n%s", out)
@@ -267,7 +267,7 @@ func TestChangesWithComponentInsideForItem(t *testing.T) {
 	changes := root.TakeChanges()
 	found := false
 	for _, c := range changes {
-		if c.Kind == gxscene.ChangeSetText && c.Value == "new" {
+		if c.Kind == scene.ChangeSetText && c.Value == "new" {
 			found = true
 		}
 	}
@@ -282,22 +282,22 @@ func TestChangesWithNestedBranchComponentInForItem(t *testing.T) {
 	text := signal.New("old")
 	show := signal.New(true)
 
-	leafTpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "span"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	leafTpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "span"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
-	branchTpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpComp, Arg: "Leaf", Slot: 0},
-		{Code: gxscene.OpClose},
+	branchTpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpComp, Arg: "Leaf", Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
-	build := func() *gxscene.Instance {
-		return gxscene.Render(branchTpl, func() any {
-			return gxscene.Render(leafTpl, func() any { return text() })
+	build := func() *scene.Instance {
+		return scene.Render(branchTpl, func() any {
+			return scene.Render(leafTpl, func() any { return text() })
 		})
 	}
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int {
 			if show() {
 				return 0
@@ -306,19 +306,19 @@ func TestChangesWithNestedBranchComponentInForItem(t *testing.T) {
 		},
 		build, build,
 	)
-	itemTplWithBranch := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "li"},
-		{Code: gxscene.OpBranch, Slot: 0},
-		{Code: gxscene.OpClose},
+	itemTplWithBranch := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "li"},
+		{Code: scene.OpBranch, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any { return []any{1} },
 		func(v any) any { return v },
-		func(v any) *gxscene.Instance {
-			return gxscene.Render(itemTplWithBranch, func() any { return br })
+		func(v any) *scene.Instance {
+			return scene.Render(itemTplWithBranch, func() any { return br })
 		},
 	)
-	root := gxscene.Render(forTpl(), func() any { return f })
+	root := scene.Render(forTpl(), func() any { return f })
 	root.BindReactive(signal.Effect)
 	if out := root.String(); !strings.Contains(out, "old") {
 		t.Fatalf("初始渲染应含 old:\n%s", out)
@@ -341,10 +341,10 @@ func TestChangesWithNestedBranchComponentInForItem(t *testing.T) {
 	assertSetTextValue(t, changes, "newer", "分支切换后新建组件变更也应汇入根 sink")
 }
 
-func assertSetTextValue(t *testing.T, changes []gxscene.Change, want, msg string) {
+func assertSetTextValue(t *testing.T, changes []scene.Change, want, msg string) {
 	t.Helper()
 	for _, c := range changes {
-		if c.Kind == gxscene.ChangeSetText && c.Value == want {
+		if c.Kind == scene.ChangeSetText && c.Value == want {
 			return
 		}
 	}
@@ -357,18 +357,18 @@ func assertSetTextValue(t *testing.T, changes []gxscene.Change, want, msg string
 func TestForGetterOfSignalNilKeyUsesIndex(t *testing.T) {
 	done := make(chan string, 1)
 	go func() {
-		get := gxscene.ForGetterOfSignal[int](
+		get := scene.ForGetterOfSignal[int](
 			func() []int { return []int{10, 20, 30} },
 			nil, // key 省略：应退化为下标 key
-			func(item func() int) *gxscene.Instance {
-				return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-					{Code: gxscene.OpElem, Arg: "i"},
-					{Code: gxscene.OpDynChild, Slot: 0},
-					{Code: gxscene.OpClose},
+			func(item func() int) *scene.Instance {
+				return scene.Render(scene.Template{Ops: []scene.Op{
+					{Code: scene.OpElem, Arg: "i"},
+					{Code: scene.OpDynChild, Slot: 0},
+					{Code: scene.OpClose},
 				}, N: 1}, func() any { return item() })
 			},
 		)
-		view := gxscene.Render(forTpl(), get)
+		view := scene.Render(forTpl(), get)
 		view.BindReactive(signal.Effect)
 		done <- view.String()
 	}()
@@ -388,18 +388,18 @@ func TestForGetterOfSignalNilKeyUsesIndex(t *testing.T) {
 
 // 值快照工厂 ForGetterOf 同样必须保持 nil key。
 func TestForGetterOfNilKeyUsesIndex(t *testing.T) {
-	get := gxscene.ForGetterOf[int](
+	get := scene.ForGetterOf[int](
 		func() []int { return []int{1, 2, 3} },
 		nil,
-		func(v int) *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "i"},
-				{Code: gxscene.OpDynChild, Slot: 0},
-				{Code: gxscene.OpClose},
+		func(v int) *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "i"},
+				{Code: scene.OpDynChild, Slot: 0},
+				{Code: scene.OpClose},
 			}, N: 1}, func() any { return v })
 		},
 	)
-	view := gxscene.Render(forTpl(), get)
+	view := scene.Render(forTpl(), get)
 	view.BindReactive(signal.Effect)
 	out := view.String()
 	for _, want := range []string{"1", "2", "3"} {

@@ -1,17 +1,17 @@
 package main
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"fmt"
 )
 
-// Card 是一个复合组件：签名 func(gxscene.Props) *gxscene.Instance。
-// 函数体里的 JSX 被编译成 gxscene opcode 模板 + getter。组件只在首次渲染时
-// 调用一次，动态属性以 getter 传入（gxscene.Get），因此外部数据变化后，
+// Card 是一个复合组件：签名 func(scene.Props) *scene.Instance。
+// 函数体里的 JSX 被编译成 scene opcode 模板 + getter。组件只在首次渲染时
+// 调用一次，动态属性以 getter 传入（scene.Get），因此外部数据变化后，
 // 靠父级 Update() 递归驱动本组件做细粒度更新。
-pub func Card(props gxscene.Props) *gxscene.Instance {
-	title := gxscene.Get[string](props, "title")
-	n := gxscene.Get[int](props, "n")
+pub func Card(props scene.Props) *scene.Instance {
+	title := scene.Get[string](props, "title")
+	n := scene.Get[int](props, "n")
 	return <div class="card"><h1>{title()}</h1><span>{n()}</span></div>
 }
 
@@ -20,7 +20,7 @@ func main() {
 	count := 1
 
 	// 用 JSX 组合复合组件：外层 div 里嵌一个 <Card/>。
-	// 编译后 Card 处是 OpComp 插槽 + 一次 Card(gxscene.Props{...}) 调用；
+	// 编译后 Card 处是 OpComp 插槽 + 一次 Card(scene.Props{...}) 调用；
 	// 动态属性包成 getter，读的是变量本身而非快照。
 	view := <div id="app"><Card title={title} n={count}/></div>
 

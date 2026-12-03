@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/runtime/canvas"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 func TestImgStructure(t *testing.T) {
-	inst := Img(gxscene.Props{
+	inst := Img(scene.Props{
 		"src": "data:image/png;base64,xxx", "width": "120", "height": "80",
 		"object-fit": "cover", "border-radius": "8",
 	})
@@ -26,7 +26,7 @@ func TestImgStructure(t *testing.T) {
 }
 
 func TestVideoStructure(t *testing.T) {
-	inst := Video(gxscene.Props{
+	inst := Video(scene.Props{
 		"src": "sample.mp4", "poster": "cover.png", "width": "640", "height": "360",
 		"object-fit": "contain", "autoplay": true, "loop": true, "muted": true,
 		"playback-id": 2, "playing": true, "seek-to": 3.5,
@@ -49,7 +49,7 @@ func TestVideoStructure(t *testing.T) {
 
 func TestVideoPlayingGetter(t *testing.T) {
 	playing := false
-	inst := Video(gxscene.Props{"src": "x.mp4", "playing": func() bool { return playing }})
+	inst := Video(scene.Props{"src": "x.mp4", "playing": func() bool { return playing }})
 	n := findKind(inst.Root(), "video")
 	if n.Props["playing"] != "false" {
 		t.Errorf("playing getter=false 应写 \"false\", got %v", n.Props["playing"])
@@ -61,7 +61,7 @@ func TestCanvasStructure(t *testing.T) {
 		{Kind: canvas.OpRect, X: 0, Y: 0, W: 100, H: 50, Fill: "#ff0000"},
 		{Kind: canvas.OpCircle, CX: 50, CY: 25, R: 20, Fill: "blue"},
 	}
-	inst := Canvas(gxscene.Props{
+	inst := Canvas(scene.Props{
 		"width": "200", "height": "100", "ops": ops,
 	})
 	root := inst.Root()
@@ -80,7 +80,7 @@ func TestCanvasStructure(t *testing.T) {
 }
 
 func TestCanvasFuncOps(t *testing.T) {
-	inst := Canvas(gxscene.Props{
+	inst := Canvas(scene.Props{
 		"width": "100", "height": "100",
 		"ops": func() []canvas.Op {
 			return []canvas.Op{{Kind: canvas.OpLine, X1: 0, Y1: 0, X2: 10, Y2: 10, Stroke: "#000"}}

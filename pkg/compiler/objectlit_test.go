@@ -363,11 +363,11 @@ func main() {
 func TestObjectLitRuntimeCtorExpect(t *testing.T) {
 	src := `package main
 import (
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
+	app "github.com/robertpanvip/gox-core/runtime/app"
 )
 func main() {
-	_, _ = gxapp.open({ Title: "Gox", Width: 800, Height: 600 })
-	_, _ = gxapp.openWith({ Title: "Gox", Width: 800 }, nil)
+	_, _ = app.open({ Title: "Gox", Width: 800, Height: 600 })
+	_, _ = app.openWith({ Title: "Gox", Width: 800 }, nil)
 }
 `
 	res, err := CompileScene("obj_runtime_ctor.gx", src)
@@ -375,8 +375,8 @@ func main() {
 		t.Fatal(err)
 	}
 	containsAll(t, res.GoSource,
-		"gxapp.Open(gxapp.WindowConfig{",
-		"gxapp.OpenWith(gxapp.WindowConfig{",
+		"app.Open(app.WindowConfig{",
+		"app.OpenWith(app.WindowConfig{",
 	)
 	if strings.Contains(res.GoSource, "struct{ Title") {
 		t.Errorf("不应降级为匿名 struct:\n%s", res.GoSource)
@@ -388,9 +388,9 @@ func main() {
 // （Handle.Render）的参数类型，补全为具名配置类型。字段名小写自动转大写。
 func TestObjectLitMethodArgExpect(t *testing.T) {
 	src := `package main
-import gxapp "github.com/robertpanvip/gox-core/runtime/app"
+import app "github.com/robertpanvip/gox-core/runtime/app"
 func main() {
-	h := gxapp.use(gxapp.HeadlessBackend())
+	h := app.use(app.HeadlessBackend())
 	_, _ = h.render(() => <div/>, {title: "Gox", width: 800, height: 600})
 }
 `
@@ -399,8 +399,8 @@ func main() {
 		t.Fatal(err)
 	}
 	containsAll(t, res.GoSource,
-		"gxapp.Use(gxapp.HeadlessBackend())",
-		"gxapp.WindowConfig{Title: \"Gox\", Width: 800, Height: 600}",
+		"app.Use(app.HeadlessBackend())",
+		"app.WindowConfig{Title: \"Gox\", Width: 800, Height: 600}",
 	)
 	if strings.Contains(res.GoSource, "struct{ title") || strings.Contains(res.GoSource, "struct{ Title") {
 		t.Errorf("方法实参不应降级为匿名 struct:\n%s", res.GoSource)

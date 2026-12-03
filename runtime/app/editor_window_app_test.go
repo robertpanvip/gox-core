@@ -1,11 +1,11 @@
-package gxapp_test
+package app_test
 
 import (
 	"fmt"
 	"strings"
 	"testing"
 
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
+	appapi "github.com/robertpanvip/gox-core/runtime/app"
 	"github.com/robertpanvip/gox-core/widgets"
 )
 
@@ -14,8 +14,8 @@ import (
 // widgets 包的直连测试通过但 app 场景失败，说明断点在 app 的 effect 包装层。
 func TestAppEditorWindowGrowsOnSetSource(t *testing.T) {
 	var buf strings.Builder
-	win := &gxapp.HeadlessWindow{Out: &buf}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	win := &appapi.HeadlessWindow{Out: &buf}
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 
 	st := widgets.NewEditorState("package main\n\nfunc view() {}\n")

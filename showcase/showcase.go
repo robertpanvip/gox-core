@@ -1,7 +1,7 @@
 // Package showcase 是 Apple macOS 风格组件库的可视化场景树，桌面（Skia）与
 // Web（wasm/DOM）两端共享同一棵树——保证「1:1 对照」不需要维护两份组件排布。
 //
-// 本包只依赖 gxscene / signal / widgets，不依赖任何后端绘制代码（skia/web），
+// 本包只依赖 scene / signal / widgets，不依赖任何后端绘制代码（skia/web），
 // 因此可被任意后端 import；Apple 主题 token、预制 SVG 图标、明暗双主题全部
 // 由 widgets 提供，两端呈现同一套 HIG 设计。
 package showcase
@@ -9,7 +9,7 @@ package showcase
 import (
 	"strconv"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 	widgets "github.com/robertpanvip/gox-core/widgets"
 )
@@ -20,7 +20,7 @@ const (
 	DefaultHeight = 4400
 )
 
-func toAny(kids ...*gxscene.Instance) []any {
+func toAny(kids ...*scene.Instance) []any {
 	out := make([]any, len(kids))
 	for i, k := range kids {
 		out[i] = k
@@ -28,20 +28,20 @@ func toAny(kids ...*gxscene.Instance) []any {
 	return out
 }
 
-func col(w, gap string, kids ...*gxscene.Instance) *gxscene.Instance {
+func col(w, gap string, kids ...*scene.Instance) *scene.Instance {
 	a := toAny(kids...)
-	return widgets.Col(gxscene.Props{"width": w, "gap": gap, "children": func() any { return a }})
+	return widgets.Col(scene.Props{"width": w, "gap": gap, "children": func() any { return a }})
 }
 
-func row(gap string, kids ...*gxscene.Instance) *gxscene.Instance {
+func row(gap string, kids ...*scene.Instance) *scene.Instance {
 	a := toAny(kids...)
-	return widgets.Row(gxscene.Props{"gap": gap, "children": func() any { return a }})
+	return widgets.Row(scene.Props{"gap": gap, "children": func() any { return a }})
 }
 
 // group 是一个"设置分组"卡片：标题 + 内容，模拟 macOS Settings 的分组卡片。
-func group(title string, w string, kids ...*gxscene.Instance) *gxscene.Instance {
+func group(title string, w string, kids ...*scene.Instance) *scene.Instance {
 	a := toAny(kids...)
-	return widgets.Col(gxscene.Props{
+	return widgets.Col(scene.Props{
 		"width": w, "gap": "12", "padding": "20",
 		"bg": widgets.UseToken("panel")(), "border-radius": widgets.UseToken("radius-panel")(),
 		"border": widgets.UseToken("hairline")(), "border-width": "1",
@@ -50,19 +50,19 @@ func group(title string, w string, kids ...*gxscene.Instance) *gxscene.Instance 
 	})
 }
 
-func label(s string, size string, tone string) *gxscene.Instance {
+func label(s string, size string, tone string) *scene.Instance {
 	return widgets.Text(widgets.TextProps{
 		Value: signal.New(s), Size: signal.New(size), Tone: signal.New(tone),
 		Weight: signal.New("normal"), Align: signal.New(""),
 	})
 }
 
-func sectionTitle(s string) *gxscene.Instance {
+func sectionTitle(s string) *scene.Instance {
 	return sectionTitleIcon(s, "")
 }
 
 // sectionTitleIcon 分区标题：可选前置矢量图标，复用预制图标系统。
-func sectionTitleIcon(s, iconName string) *gxscene.Instance {
+func sectionTitleIcon(s, iconName string) *scene.Instance {
 	txt := widgets.Text(widgets.TextProps{
 		Value: signal.New(s), Size: signal.New(widgets.UseToken("font-headline")()),
 		Weight: signal.New("bold"), Tone: signal.New("text"), Align: signal.New(""),
@@ -70,38 +70,38 @@ func sectionTitleIcon(s, iconName string) *gxscene.Instance {
 	if iconName == "" {
 		return txt
 	}
-	return widgets.Row(gxscene.Props{"gap": "8", "align": "center", "children": func() any {
+	return widgets.Row(scene.Props{"gap": "8", "align": "center", "children": func() any {
 		return toAny(
-			widgets.Icon(gxscene.Props{"name": iconName, "size": 17, "tone": "primary"}),
+			widgets.Icon(scene.Props{"name": iconName, "size": 17, "tone": "primary"}),
 			txt,
 		)
 	}})
 }
 
-func noop() gxscene.Handler { return gxscene.Handler(func(gxscene.EventContext) {}) }
+func noop() scene.Handler { return scene.Handler(func(scene.EventContext) {}) }
 
 // iconGallery 展示预制矢量图标系统：一批具名图标按网格排布，验证 SVG 在
 // host 层解析为 canvas 矢量指令、跨后端一致。
-func iconGallery(w string) *gxscene.Instance {
+func iconGallery(w string) *scene.Instance {
 	names := []string{
 		"house", "search", "bell", "gear", "mail", "lock", "calendar", "clock",
 		"folder", "doc", "heart", "star", "chart", "cart", "cloud", "sun",
 		"play", "camera", "location", "tag", "flag", "bookmark", "wifi", "bolt",
 	}
 	const perRow = 8
-	rows := make([]*gxscene.Instance, 0, 3)
+	rows := make([]*scene.Instance, 0, 3)
 	for start := 0; start < len(names); start += perRow {
 		end := start + perRow
 		if end > len(names) {
 			end = len(names)
 		}
-		cells := make([]*gxscene.Instance, 0, perRow)
+		cells := make([]*scene.Instance, 0, perRow)
 		for _, n := range names[start:end] {
-			cells = append(cells, widgets.Col(gxscene.Props{
+			cells = append(cells, widgets.Col(scene.Props{
 				"width": "80", "gap": "4", "align": "center",
 				"children": func() any {
 					return toAny(
-						widgets.Icon(gxscene.Props{"name": n, "size": 22, "tone": "primary"}),
+						widgets.Icon(scene.Props{"name": n, "size": 22, "tone": "primary"}),
 						widgets.Text(widgets.TextProps{
 							Value: signal.New(n), Size: signal.New(widgets.UseToken("font-footnote")()),
 							Tone: signal.New("muted"), Weight: signal.New("normal"), Align: signal.New(""),
@@ -110,11 +110,11 @@ func iconGallery(w string) *gxscene.Instance {
 				},
 			}))
 		}
-		rows = append(rows, widgets.Row(gxscene.Props{"gap": "10", "children": func() any { return toAny(cells...) }}))
+		rows = append(rows, widgets.Row(scene.Props{"gap": "10", "children": func() any { return toAny(cells...) }}))
 	}
 	return group("图标系统 Icon Set", w,
 		sectionTitleIcon("预制矢量图标 · SVG → canvas", "star"),
-		widgets.Col(gxscene.Props{"gap": "14", "children": func() any { return toAny(rows...) }}),
+		widgets.Col(scene.Props{"gap": "14", "children": func() any { return toAny(rows...) }}),
 	)
 }
 
@@ -122,14 +122,14 @@ func iconGallery(w string) *gxscene.Instance {
 // 不随全局 SetTheme 变化（子树隔离 + 就近覆盖）。面板/文字/阴影令牌走
 // UseToken，在 Provider 上下文内取值；Button 内部配色目前仍走旧全局 tone
 // 别名（SetTheme 同步），是「静态常量兼容别名逐步迁移」的活例子。
-func themeMixDemo(w string) *gxscene.Instance {
-	panel := func(t widgets.Theme, name string) *gxscene.Instance {
-		return widgets.ThemeProvider(gxscene.Props{
+func themeMixDemo(w string) *scene.Instance {
+	panel := func(t widgets.Theme, name string) *scene.Instance {
+		return widgets.ThemeProvider(scene.Props{
 			"value": t,
 			"children": func() any {
 				accent := widgets.UseToken("accent")()
 				panelBg := widgets.UseToken("panel")()
-				return widgets.Col(gxscene.Props{
+				return widgets.Col(scene.Props{
 					"width": w, "gap": "10", "padding": "18",
 					"bg":            panelBg,
 					"border":        widgets.UseToken("hairline")(),
@@ -154,7 +154,7 @@ func str(n int) string { return strconv.Itoa(n) }
 
 // Build 构造整棵 showcase 场景树。W/H 为逻辑点尺寸；Web 端可用 DefaultWidth
 // 并让容器自然滚动（height 仅作为外层盒高）。
-func Build(W, H int) *gxscene.Instance {
+func Build(W, H int) *scene.Instance {
 	text := signal.New("你好，Gox")
 	agree := signal.New(true)
 	notify := signal.New(true)
@@ -177,21 +177,21 @@ func Build(W, H int) *gxscene.Instance {
 	})
 
 	checks := col(str(W-48-40), "12",
-		widgets.Checkbox(gxscene.Props{
+		widgets.Checkbox(scene.Props{
 			"checked": func() any { return agree() }, "label": func() any { return "我已阅读并同意条款" },
 			"onChange": widgets.BindBool(func(v bool) { agree(v) }),
 		}),
-		widgets.Checkbox(gxscene.Props{
+		widgets.Checkbox(scene.Props{
 			"checked": func() any { return false }, "label": func() any { return "未选中的复选框" },
 			"onChange": widgets.BindBool(func(bool) {}),
 		}),
-		widgets.Switch(gxscene.Props{
+		widgets.Switch(scene.Props{
 			"checked": func() any { return notify() }, "label": func() any { return "开启消息通知" },
 			"onChange": widgets.BindBool(func(v bool) { notify(v) }),
 		}),
 	)
 
-	radioGrp := widgets.RadioGroup(gxscene.Props{
+	radioGrp := widgets.RadioGroup(scene.Props{
 		"value": func() any { return radio() },
 		"options": []widgets.Option{
 			{Label: "标准版", Value: "a"}, {Label: "专业版", Value: "b"},
@@ -200,7 +200,7 @@ func Build(W, H int) *gxscene.Instance {
 		"onChange": widgets.BindValue(func(v string) { radio(v) }),
 	})
 
-	segmented := widgets.Segmented(gxscene.Props{
+	segmented := widgets.Segmented(scene.Props{
 		"value": func() any { return seg() },
 		"segments": []widgets.Option{
 			{Label: "日", Value: "day"}, {Label: "周", Value: "week"}, {Label: "月", Value: "month"},
@@ -208,13 +208,13 @@ func Build(W, H int) *gxscene.Instance {
 		"onChange": widgets.BindValue(func(v string) { seg(v) }),
 	})
 
-	slider := widgets.Slider(gxscene.Props{
+	slider := widgets.Slider(scene.Props{
 		"value": func() any { return volume() }, "min": 0.0, "max": 100.0, "step": 5.0,
 		"width": "320", "label": func() any { return "音量" },
 		"onChange": widgets.BindNumber(func(v float64) { volume(v) }),
 	})
 
-	selectBox := widgets.Select(gxscene.Props{
+	selectBox := widgets.Select(scene.Props{
 		"value":       func() any { return sel() },
 		"options":     []string{"苹果 Apple", "香蕉 Banana", "橙子 Orange"},
 		"placeholder": "选择一种水果", "width": "220",
@@ -227,7 +227,7 @@ func Build(W, H int) *gxscene.Instance {
 		Width: signal.New("300"), Tone: signal.New("primary"),
 	})
 
-	tabs := widgets.Tabs(gxscene.Props{
+	tabs := widgets.Tabs(scene.Props{
 		"value":    func() any { return tab() },
 		"tabs":     []widgets.Option{{Label: "概览", Value: "overview"}, {Label: "明细", Value: "detail"}},
 		"onChange": widgets.BindValue(func(v string) { tab(v) }),
@@ -255,9 +255,9 @@ func Build(W, H int) *gxscene.Instance {
 	)
 
 	avatarRow := row("8",
-		widgets.Avatar(gxscene.Props{"name": func() any { return "Alice" }, "tone": "purple", "size": 36}),
-		widgets.Avatar(gxscene.Props{"name": func() any { return "Bob" }, "tone": "info", "size": 36}),
-		widgets.Avatar(gxscene.Props{"name": func() any { return "陈" }, "tone": "green", "size": 36}),
+		widgets.Avatar(scene.Props{"name": func() any { return "Alice" }, "tone": "purple", "size": 36}),
+		widgets.Avatar(scene.Props{"name": func() any { return "Bob" }, "tone": "info", "size": 36}),
+		widgets.Avatar(scene.Props{"name": func() any { return "陈" }, "tone": "green", "size": 36}),
 	)
 
 	card := widgets.Card(widgets.CardProps{
@@ -265,7 +265,7 @@ func Build(W, H int) *gxscene.Instance {
 		Children: label("卡片内容 · 当前主题面板", widgets.UseToken("font-body")(), "text"),
 	})
 
-	table := widgets.Table(gxscene.Props{
+	table := widgets.Table(scene.Props{
 		"columns": []widgets.TableColumn{
 			{Key: "name", Title: "名称", Width: "220", Sortable: true},
 			{Key: "status", Title: "状态", Width: "140"},
@@ -285,15 +285,15 @@ func Build(W, H int) *gxscene.Instance {
 		Value: text, Placeholder: signal.New("项目名称"), Width: signal.New(str(W - 120)),
 		Id: signal.New(""), Tone: signal.New("primary"), Icon: signal.New(""),
 	})
-	form := widgets.Form(gxscene.Props{
+	form := widgets.Form(scene.Props{
 		"title": func() any { return "新建项目" }, "width": str(W - 88),
 		"children": func() any {
 			return col(str(W-120), "12",
-				widgets.FormItem(gxscene.Props{
+				widgets.FormItem(scene.Props{
 					"label": "名称", "name": "name", "required": true,
 					"children": func() any { return formInput },
 				}),
-				widgets.FormItem(gxscene.Props{
+				widgets.FormItem(scene.Props{
 					"label": "说明", "name": "desc", "hint": "简短描述便于团队识别",
 					"children": func() any { return label("表单控件占位", widgets.UseToken("font-body")(), "muted") },
 				}),
@@ -314,22 +314,22 @@ func Build(W, H int) *gxscene.Instance {
 	)
 	spinnerRow := row("20",
 		label("加载中", widgets.UseToken("font-body")(), "muted"),
-		widgets.Spinner(gxscene.Props{"size": 18}),
+		widgets.Spinner(scene.Props{"size": 18}),
 	)
 
-	timePick := widgets.TimePicker(gxscene.Props{
+	timePick := widgets.TimePicker(scene.Props{
 		"value":    func() any { return "09:30" },
 		"onChange": widgets.BindValue(func(string) {}),
 	})
 
 	tooltipState := widgets.NewPopoverState(true)
-	tooltip := widgets.Tooltip(gxscene.Props{
+	tooltip := widgets.Tooltip(scene.Props{
 		"state": tooltipState, "placement": "top",
 		"trigger": func() any { return widgets.Button(widgets.ButtonProps{Label: signal.New("悬停我"), Variant: signal.New("secondary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}) },
 		"content": func() any { return label("轻量的 macOS 提示气泡", widgets.UseToken("font-callout")(), "text") },
 	})
 
-	return widgets.Col(gxscene.Props{
+	return widgets.Col(scene.Props{
 		"width": W, "height": H, "padding": "24", "gap": "20", "bg": widgets.UseToken("groupedBg")(),
 		"children": func() any {
 			return toAny(

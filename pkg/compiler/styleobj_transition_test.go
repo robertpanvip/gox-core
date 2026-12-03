@@ -166,7 +166,7 @@ func TestTransitionObjInsidePseudoState(t *testing.T) {
 	// 对象形式 transition 可用在伪状态子表里。
 	res := compileStyleJSX(t, `style={{ hover: { transition: { opacity: { duration: 120, easing: "ease-in" } } } }}`)
 	assertNoDiag(t, res)
-	if !strings.Contains(res.GoSource, `Hover:&gxscene.Style{`) {
+	if !strings.Contains(res.GoSource, `Hover:&scene.Style{`) {
 		t.Errorf("伪状态子表未生成\n%s", res.GoSource)
 	}
 	if !strings.Contains(res.GoSource, `Transition:"opacity 120ms ease-in"`) {
@@ -181,7 +181,7 @@ func TestTransitionObjCoexistsWithOtherProps(t *testing.T) {
 	for _, want := range []string{
 		`Bg:"#fff"`,
 		`Transition:"opacity 300ms ease"`,
-		`Hover:&gxscene.Style{`,
+		`Hover:&scene.Style{`,
 	} {
 		if !strings.Contains(res.GoSource, want) {
 			t.Errorf("产物缺少 %q\n%s", want, res.GoSource)
@@ -220,25 +220,25 @@ func TestAnimationObjByteIdenticalToString(t *testing.T) {
 			name: "数字时长无限循环",
 			obj:  `style={{ animation: { name: "blink", duration: 1060, iterations: -1 } }}`,
 			str:  `style={{ animation: "blink 1060ms infinite" }}`,
-			want: `Animation:&gxscene.AnimationStyle{Name:"blink",Duration:"1060ms",Iterations:"infinite",}`,
+			want: `Animation:&scene.AnimationStyle{Name:"blink",Duration:"1060ms",Iterations:"infinite",}`,
 		},
 		{
 			name: "字符串时长有限次数",
 			obj:  `style={{ animation: { name: "blink", duration: "1.06s", iterations: 3 } }}`,
 			str:  `style={{ animation: "blink 1.06s 3" }}`,
-			want: `Animation:&gxscene.AnimationStyle{Name:"blink",Duration:"1.06s",Iterations:"3",}`,
+			want: `Animation:&scene.AnimationStyle{Name:"blink",Duration:"1.06s",Iterations:"3",}`,
 		},
 		{
 			name: "缺省迭代为infinite",
 			obj:  `style={{ animation: { name: "blink", duration: 500 } }}`,
 			str:  `style={{ animation: "blink 500ms infinite" }}`,
-			want: `Animation:&gxscene.AnimationStyle{Name:"blink",Duration:"500ms",Iterations:"infinite",}`,
+			want: `Animation:&scene.AnimationStyle{Name:"blink",Duration:"500ms",Iterations:"infinite",}`,
 		},
 		{
 			name: "iterations写infinite字符串",
 			obj:  `style={{ animation: { name: "blink", duration: 200, iterations: "infinite" } }}`,
 			str:  `style={{ animation: "blink 200ms infinite" }}`,
-			want: `Animation:&gxscene.AnimationStyle{Name:"blink",Duration:"200ms",Iterations:"infinite",}`,
+			want: `Animation:&scene.AnimationStyle{Name:"blink",Duration:"200ms",Iterations:"infinite",}`,
 		},
 	}
 	for _, c := range cases {
@@ -286,7 +286,7 @@ func extractAnimationField(src string) string {
 }
 
 func TestAnimationKeyframesStruct(t *testing.T) {
-	// 核心：内嵌 keyframes 编译成静态 AnimationStyle{Keyframes: []gxscene.Keyframe{...}}。
+	// 核心：内嵌 keyframes 编译成静态 AnimationStyle{Keyframes: []scene.Keyframe{...}}。
 	res := compileStyleJSX(t, `style={{ animation: { duration: 1000, iterations: -1, keyframes: [
 		{ offset: 0, props: { opacity: 0, transform: "translateX(-100%)" } },
 		{ offset: 0.5, props: { opacity: 0.5 } },
@@ -294,13 +294,13 @@ func TestAnimationKeyframesStruct(t *testing.T) {
 	] } }}`)
 	assertNoDiag(t, res)
 	for _, want := range []string{
-		`Animation:&gxscene.AnimationStyle{`,
+		`Animation:&scene.AnimationStyle{`,
 		`Duration:"1000ms"`,
 		`Iterations:"infinite"`,
-		`Keyframes:[]gxscene.Keyframe{`,
-		`gxscene.Keyframe{Offset:"0",Props:gxscene.Style{Opacity:"0",Transform:"translateX(-100%)",},}`,
-		`gxscene.Keyframe{Offset:"0.5",Props:gxscene.Style{Opacity:"0.5",},}`,
-		`gxscene.Keyframe{Offset:"1",Props:gxscene.Style{Opacity:"1",Transform:"translateX(0)",},}`,
+		`Keyframes:[]scene.Keyframe{`,
+		`scene.Keyframe{Offset:"0",Props:scene.Style{Opacity:"0",Transform:"translateX(-100%)",},}`,
+		`scene.Keyframe{Offset:"0.5",Props:scene.Style{Opacity:"0.5",},}`,
+		`scene.Keyframe{Offset:"1",Props:scene.Style{Opacity:"1",Transform:"translateX(0)",},}`,
 	} {
 		if !strings.Contains(res.GoSource, want) {
 			t.Errorf("产物缺少 %q\n%s", want, res.GoSource)
@@ -358,7 +358,7 @@ func TestAnimationObjCoexists(t *testing.T) {
 	assertNoDiag(t, res)
 	for _, want := range []string{
 		`Bg:"#fff"`,
-		`Animation:&gxscene.AnimationStyle{`,
+		`Animation:&scene.AnimationStyle{`,
 		`Transition:"opacity 300ms ease"`,
 	} {
 		if !strings.Contains(res.GoSource, want) {
@@ -370,7 +370,7 @@ func TestAnimationObjCoexists(t *testing.T) {
 func TestAnimationStringWriteUnchanged(t *testing.T) {
 	res := compileStyleJSX(t, `style={{ animation: "blink 1.06s infinite" }}`)
 	assertNoDiag(t, res)
-	if !strings.Contains(res.GoSource, `Animation:&gxscene.AnimationStyle{Name:"blink",Duration:"1.06s",Iterations:"infinite",}`) {
+	if !strings.Contains(res.GoSource, `Animation:&scene.AnimationStyle{Name:"blink",Duration:"1.06s",Iterations:"infinite",}`) {
 		t.Errorf("字符串写法未正确 lower 成静态结构\n%s", res.GoSource)
 	}
 }

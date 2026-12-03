@@ -16,7 +16,7 @@ package widgets
 import (
 	"sync"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // FileOptions 是文件对话框参数。
@@ -66,8 +66,8 @@ func OpenFile(opts FileOptions) ([]string, error) {
 
 // BindPick 把 func([]string) 包装成 FilePicker 的 onPick Handler。
 // 选中路径从 ctx.Synthetic.Data["paths"] 取出（与 BindValue 同机制）。
-func BindPick(fn func([]string)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindPick(fn func([]string)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		var paths []string
 		if ctx.Synthetic != nil {
 			if p, ok := ctx.Synthetic.Data["paths"].([]string); ok {
@@ -90,13 +90,13 @@ func BindPick(fn func([]string)) gxscene.Handler {
 //
 // 交互：点击 → 调 FileDialog.OpenFile → 有结果 emit paths 给 onPick，否则 onCancel。
 // 组件本身无状态；对话框实现由装配层注册。
-func FilePicker(props gxscene.Props) *gxscene.Instance {
-	label := gxscene.get[string](props, "label")
-	width := gxscene.get[string](props, "width")
-	accent := toneColor(gxscene.get[string](props, "tone")())
+func FilePicker(props scene.Props) *scene.Instance {
+	label := scene.get[string](props, "label")
+	width := scene.get[string](props, "width")
+	accent := toneColor(scene.get[string](props, "tone")())
 	disabled := boolGet(props, "disabled", false)
-	onPick := gxscene.get[gxscene.Handler](props, "onPick")
-	onCancel := gxscene.get[gxscene.Handler](props, "onCancel")
+	onPick := scene.get[scene.Handler](props, "onPick")
+	onCancel := scene.get[scene.Handler](props, "onCancel")
 	optsGet := fileOptionsGet(props)
 
 	l := label()
@@ -111,7 +111,7 @@ func FilePicker(props gxscene.Props) *gxscene.Instance {
 		}
 		return ""
 	}
-	onClick := func(ctx gxscene.EventContext) {
+	onClick := func(ctx scene.EventContext) {
 		if disabled() {
 			return
 		}
@@ -132,9 +132,9 @@ func FilePicker(props gxscene.Props) *gxscene.Instance {
 		width?={width()} opacity?={dimOpacity()} onClick={onClick}>{l}</button>
 }
 
-func withPaths(ctx gxscene.EventContext, paths []string) gxscene.EventContext {
+func withPaths(ctx scene.EventContext, paths []string) scene.EventContext {
 	if ctx.Synthetic == nil {
-		ctx.Synthetic = &gxscene.SyntheticEvent{Data: map[string]any{}}
+		ctx.Synthetic = &scene.SyntheticEvent{Data: map[string]any{}}
 	}
 	if ctx.Synthetic.Data == nil {
 		ctx.Synthetic.Data = map[string]any{}
@@ -144,7 +144,7 @@ func withPaths(ctx gxscene.EventContext, paths []string) gxscene.EventContext {
 }
 
 // fileOptionsGet 读取对话框参数，兼容静态值 / func() FileOptions / func() any。
-func fileOptionsGet(props gxscene.Props) func() FileOptions {
+func fileOptionsGet(props scene.Props) func() FileOptions {
 	raw, ok := props["options"]
 	if !ok {
 		return func() FileOptions { return FileOptions{} }

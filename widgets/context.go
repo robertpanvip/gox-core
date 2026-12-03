@@ -14,7 +14,7 @@
 package widgets
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -79,11 +79,11 @@ type valueCell[T any] struct {
 // 作用域语义：Provider 用 Signal.createRoot 建独立 Owner 挂值，children 在该
 // Owner 下构建——所以只有这棵子树能 Lookup 到本值；嵌套 Provider 就近覆盖，
 // 兄弟 Provider 互不影响。value 变化通过 getter 内的 signal 订阅驱动消费者重绘。
-func (c *Context[T]) Provider(props gxscene.Props) *gxscene.Instance {
+func (c *Context[T]) Provider(props scene.Props) *scene.Instance {
 	cell := makeCell[T](props["value"])
 
-	childrenGet := gxscene.Get[any](props, "children")
-	var inst *gxscene.Instance
+	childrenGet := scene.Get[any](props, "children")
+	var inst *scene.Instance
 	// 在独立 Owner 下建子树并挂值：子树组件 Use() 沿 Owner 链命中本 cell。
 	_ = Signal.CreateRoot(func(o *Signal.Owner) {
 		o.ProvideValue(c, cell)
@@ -91,19 +91,19 @@ func (c *Context[T]) Provider(props gxscene.Props) *gxscene.Instance {
 		if childrenGet != nil {
 			v = childrenGet()
 		}
-		if i, ok := v.(*gxscene.Instance); ok {
+		if i, ok := v.(*scene.Instance); ok {
 			inst = i
 		}
 	})
 
 	if inst == nil {
 		// 无有效子树时仍返回一个空容器，保持组件契约（总是返回 *Instance）。
-		return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"context-provider",Key:"gx-role",},gxscene.Op{Code:gxscene.OpClose,},},N:0,})
+		return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"context-provider",Key:"gx-role",},scene.Op{Code:scene.OpClose,},},N:0,})
 	}
 
 	// 用一层透明容器承载子树，便于测试/调试识别 Provider 边界；
 	// 子树实例原样嫁接，不复制、不重建，保住其局部状态与响应式接线。
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"context-provider",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynChild,Slot:0,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return inst })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"context-provider",Key:"gx-role",},scene.Op{Code:scene.OpDynChild,Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return inst })
 }
 
 // makeCell 把 Provider 的 value prop 规整成响应式 valueCell。

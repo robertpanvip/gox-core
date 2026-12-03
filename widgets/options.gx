@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // Option 是 Select / RadioGroup / Segmented / Tabs 等"选项型"组件的统一条目。
@@ -23,7 +23,7 @@ type Option struct {
 //	[]string / []any / []map     便捷形态（字符串自动 label==value）
 //
 // 返回的是一个实时 getter：每次调用都重新求值，因此接 signal 后选项变化能重绘。
-func optionsFrom(props gxscene.Props, key string) func() []Option {
+func optionsFrom(props scene.Props, key string) func() []Option {
 	raw, ok := props[key]
 	if !ok {
 		return func() []Option { return nil }
@@ -102,7 +102,7 @@ func asOption(v any) (Option, bool) {
 
 // boolGet 读取一个布尔 getter，兼容 bool / func() bool / func() any(signal)。
 // Modal/Portal 的 open/closable/maskClosable 用它抹平业务侧书写差异。
-func boolGet(props gxscene.Props, key string, def bool) func() bool {
+func boolGet(props scene.Props, key string, def bool) func() bool {
 	raw, ok := props[key]
 	if !ok {
 		return func() bool { return def }
@@ -124,7 +124,7 @@ func boolGet(props gxscene.Props, key string, def bool) func() bool {
 
 // numberGet 读取一个数值 getter，兼容 int / float64 / string("12px") 及 func() any。
 // 滑块、进度类组件用它抹平业务侧的数值书写差异。
-func numberGet(props gxscene.Props, key string, def float64) func() float64 {
+func numberGet(props scene.Props, key string, def float64) func() float64 {
 	if raw, ok := props[key]; ok {
 		return func() float64 {
 			if f, ok := toFloat(evalProp(raw)); ok {

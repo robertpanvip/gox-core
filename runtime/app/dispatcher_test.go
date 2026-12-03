@@ -1,4 +1,4 @@
-package gxapp_test
+package app_test
 
 import (
 	"runtime"
@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	appapi "github.com/robertpanvip/gox-core/runtime/app"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -33,15 +33,15 @@ func goidFromStack() uint64 {
 
 // threadRecordingWindow 记录每次 Draw 发生的 goroutine id 与调用次数。
 type threadRecordingWindow struct {
-	cfg      gxapp.WindowConfig
+	cfg      appapi.WindowConfig
 	mu       sync.Mutex
 	drawGoid map[uint64]int
 	draws    int
 	failErr  error
 }
 
-func (w *threadRecordingWindow) Open(c gxapp.WindowConfig) error { w.cfg = c; return nil }
-func (w *threadRecordingWindow) Draw(r *gxscene.Node) error {
+func (w *threadRecordingWindow) Open(c appapi.WindowConfig) error { w.cfg = c; return nil }
+func (w *threadRecordingWindow) Draw(r *scene.Node) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	g := goidFromStack()
@@ -54,17 +54,17 @@ func (w *threadRecordingWindow) Draw(r *gxscene.Node) error {
 }
 func (w *threadRecordingWindow) Run() error                 { return nil }
 func (w *threadRecordingWindow) Close() error               { return nil }
-func (w *threadRecordingWindow) Config() gxapp.WindowConfig { return w.cfg }
+func (w *threadRecordingWindow) Config() appapi.WindowConfig { return w.cfg }
 
 // T2.1 验收：后台 goroutine 写 signal，Draw 必须发生在 UI 线程，不在后台线程。
 func TestQueueDispatcherDrawsOnUIThread(t *testing.T) {
 	val := signal.New("A")
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"}, {Code: gxscene.OpDynChild, Slot: 0}, {Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"}, {Code: scene.OpDynChild, Slot: 0}, {Code: scene.OpClose},
 	}, N: 1}, func() any { return val() })
 
 	win := &threadRecordingWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestQueueDispatcherDrawsOnUIThread(t *testing.T) {
 		}
 	}()
 	<-uiReady
-	app.SetDispatcher(gxapp.NewQueueDispatcher(uiGoid, func(f func()) { uiTasks <- f }))
+	app.SetDispatcher(appapi.NewQueueDispatcher(uiGoid, func(f func()) { uiTasks <- f }))
 
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestQueueDispatcherDrawsOnUIThread(t *testing.T) {
 	if win.drawGoid[uiGoid] != win.draws {
 		t.Errorf("所有 Draw 应发生在 UI 线程, drawGoid=%v uiGoid=%d", win.drawGoid, uiGoid)
 	}
-	text := gxscene.TextBackend{}.Paint(inst.Root())
+	text := scene.TextBackend{}.Paint(inst.Root())
 	if !contains(text, "B") {
 		t.Errorf("UI 线程绘制应含最新值 B: %s", text)
 	}
@@ -133,7 +133,7 @@ func TestQueueDispatcherDrawsOnUIThread(t *testing.T) {
 // T2.2 验收：Draw 失败被记录，且错误回调被调用。
 func TestDrawErrorReported(t *testing.T) {
 	fail := &drawFailWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), fail)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), fail)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,13 +152,13 @@ func TestDrawErrorReported(t *testing.T) {
 	}
 }
 
-type drawFailWindow struct{ cfg gxapp.WindowConfig }
+type drawFailWindow struct{ cfg appapi.WindowConfig }
 
-func (w *drawFailWindow) Open(c gxapp.WindowConfig) error { w.cfg = c; return nil }
-func (w *drawFailWindow) Draw(r *gxscene.Node) error      { return errDrawBoom }
+func (w *drawFailWindow) Open(c appapi.WindowConfig) error { w.cfg = c; return nil }
+func (w *drawFailWindow) Draw(r *scene.Node) error      { return errDrawBoom }
 func (w *drawFailWindow) Run() error                      { return nil }
 func (w *drawFailWindow) Close() error                    { return nil }
-func (w *drawFailWindow) Config() gxapp.WindowConfig      { return w.cfg }
+func (w *drawFailWindow) Config() appapi.WindowConfig      { return w.cfg }
 
 var errDrawBoom = &testErr{"draw boom"}
 
@@ -188,7 +188,7 @@ func (e *channelExecutor) Post(fn func()) error {
 // 多次请求合并为一次，且不在调用方 goroutine 同步重入 sink。
 func TestUIExecutorDispatcherPostsAndCoalesces(t *testing.T) {
 	exec := newChannelExecutor()
-	d := gxapp.NewUIExecutorDispatcher(exec)
+	d := appapi.NewUIExecutorDispatcher(exec)
 	var sinkGoid atomic.Uint64
 	var runs atomic.Int64
 	d.SetSink(func() {
@@ -228,7 +228,7 @@ func TestUIExecutorDispatcherPostsAndCoalesces(t *testing.T) {
 // TestUIExecutorDispatcherClosedNoop 验证 Close 后请求 no-op、排队回调失效。
 func TestUIExecutorDispatcherClosedNoop(t *testing.T) {
 	exec := newChannelExecutor()
-	d := gxapp.NewUIExecutorDispatcher(exec)
+	d := appapi.NewUIExecutorDispatcher(exec)
 	var runs atomic.Int64
 	d.SetSink(func() { runs.Add(1) })
 
@@ -247,12 +247,12 @@ func TestUIExecutorDispatcherClosedNoop(t *testing.T) {
 
 // TestPostFuncNilIsError 验证 nil PostFunc 返回错误而非静默同线程执行。
 func TestPostFuncNilIsError(t *testing.T) {
-	var pf gxapp.PostFunc
+	var pf appapi.PostFunc
 	if err := pf.Post(func() {}); err == nil {
 		t.Fatal("nil PostFunc 应返回错误")
 	}
 	called := false
-	if err := (gxapp.PostFunc)(func(f func()) { f() }).Post(func() { called = true }); err != nil {
+	if err := (appapi.PostFunc)(func(f func()) { f() }).Post(func() { called = true }); err != nil {
 		t.Fatal(err)
 	}
 	if !called {
@@ -263,7 +263,7 @@ func TestPostFuncNilIsError(t *testing.T) {
 // TestDrawNowReturnsCurrentError 验证 DrawNow 返回本次绘制的真实错误。
 func TestDrawNowReturnsCurrentError(t *testing.T) {
 	fail := &drawFailWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), fail)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), fail)
 	if err != nil {
 		t.Fatal(err)
 	}

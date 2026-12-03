@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 import (
 	"fmt"
@@ -96,15 +96,15 @@ type changeSink struct {
 	changes []Change
 	differ  ChildDiffer // nil 表示使用 host 内建 LIS diff
 
-	// caps 是 ref Element 句柄用的宿主能力（focus / measure），由 gxapp 注入，
+	// caps 是 ref Element 句柄用的宿主能力（focus / measure），由 app 注入，
 	// 经 sink 在整棵实例树共享。纯 scene / headless 下为零值，Element 安全降级。
 	caps hostCaps
 	// afterDraw 是异步布局读取的回填通道：Element.Measure 在同步读不到布局时
-	// 把 (NodeID, cb) 登记到这里，gxapp 在下一帧 Present/Draw 后统一回填。
-	// 由 gxapp 注入；未注入时 Element.Measure 直接以零值回调（不悬挂）。
+	// 把 (NodeID, cb) 登记到这里，app 在下一帧 Present/Draw 后统一回填。
+	// 由 app 注入；未注入时 Element.Measure 直接以零值回调（不悬挂）。
 	afterDraw func(NodeID, func(w, h float32))
 	// onDirty 是命令式写回（如 CanvasContext 改了节点属性）后的重绘请求通道，
-	// 由 gxapp 注入为 app.requestDraw。纯 scene / headless 下为 nil，写回仍落到
+	// 由 app 注入为 app.requestDraw。纯 scene / headless 下为 nil，写回仍落到
 	// 节点与 Change 流，只是不主动请求帧（调用方可自行 Draw）。
 	onDirty func()
 	// RAF 队列挂在 sink 上（而非注入的宿主函数），以绕过时序：ref 回调在 build
@@ -223,7 +223,7 @@ func (s *changeSink) clearRAF() {
 	s.mu.Unlock()
 }
 
-// hasRAF 报告是否还有未执行的下一帧回调。gxapp 在 drain 后据此判断
+// hasRAF 报告是否还有未执行的下一帧回调。app 在 drain 后据此判断
 // 回调是否登记了下一帧（动画循环），从而决定是否预约再下一帧。
 func (s *changeSink) hasRAF() bool {
 	if s == nil {
@@ -235,7 +235,7 @@ func (s *changeSink) hasRAF() bool {
 	return has
 }
 
-// SetDirtyHook 注入命令式写回后的重绘请求回调（gxapp 用）。传 nil 清空。
+// SetDirtyHook 注入命令式写回后的重绘请求回调（app 用）。传 nil 清空。
 func (i *Instance) SetDirtyHook(fn func()) {
 	if i != nil {
 		i.changes.setDirtyHook(fn)
@@ -313,7 +313,7 @@ func (s *changeSink) dirty() {
 	}
 }
 
-// SetMeasureHook 注入异步布局回填通道（gxapp 用）。传 nil 清空。
+// SetMeasureHook 注入异步布局回填通道（app 用）。传 nil 清空。
 // 它是 Instance 的导出转发，供装配层在 Render 后接上帧后回填。
 func (i *Instance) SetMeasureHook(fn func(NodeID, func(w, h float32))) {
 	if i != nil {

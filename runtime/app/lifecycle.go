@@ -5,7 +5,7 @@
 // dispatcher / 窗口将永远不会再被关闭，因此「尽力释放、末尾统一上报」是关闭
 // 流程的硬约束。语义与 signal 包的销毁隔离一致（单异常保真 re-panic、多异常
 // 汇总为 disposeError），独立实现以保持两包自洽。
-package gxapp
+package app
 
 import (
 	"fmt"

@@ -10,7 +10,7 @@ package main
 
 import (
     "example.com/crossfilectx/theme"
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
     "github.com/robertpanvip/gox-core/runtime/signal"
     "fmt"
 )

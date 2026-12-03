@@ -316,7 +316,7 @@ func funcLitResultType(toks []Token, from, to int) string {
 
 // genericCallTypeArg 从泛型调用 `Get[T](args...)` / `pkg.Get[T](args...)` 的显式
 // 类型实参提取 T 的文本（如 []Row、int、map[string]int）。用于 B1：
-// `rows := gxscene.Get[[]Row](...)` 的参数含字符串字面量，字符串扫描会把 rows
+// `rows := scene.Get[[]Row](...)` 的参数含字符串字面量，字符串扫描会把 rows
 // 误推成 string，进而让 <For> 元素类型退化成 rune。
 //
 // 判据（足够窄，不误伤索引 rows[0] 或普通调用 makeP("x")）：

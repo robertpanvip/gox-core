@@ -1,10 +1,10 @@
-package gxscene_test
+package scene_test
 
 import (
 	"strings"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -13,25 +13,25 @@ type testUser struct {
 	name string
 }
 
-func forTpl() gxscene.Template {
-	return gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "ul"},
-		{Code: gxscene.OpFor, Slot: 0},
-		{Code: gxscene.OpClose},
+func forTpl() scene.Template {
+	return scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "ul"},
+		{Code: scene.OpFor, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 }
 
-func itemTpl() gxscene.Template {
-	return gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "li"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+func itemTpl() scene.Template {
+	return scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "li"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 }
 
 func TestForRendersItems(t *testing.T) {
 	users := signal.New([]testUser{{1, "Tom"}, {2, "Jack"}})
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any {
 			out := []any{}
 			for _, u := range users() {
@@ -40,12 +40,12 @@ func TestForRendersItems(t *testing.T) {
 			return out
 		},
 		func(v any) any { return v.(testUser).id },
-		func(v any) *gxscene.Instance {
+		func(v any) *scene.Instance {
 			u := v.(testUser)
-			return gxscene.Render(itemTpl(), func() any { return u.name })
+			return scene.Render(itemTpl(), func() any { return u.name })
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.BindReactive(signal.Effect)
 
 	out := view.String()
@@ -57,7 +57,7 @@ func TestForRendersItems(t *testing.T) {
 func TestForKeyedReuseOnReorder(t *testing.T) {
 	users := signal.New([]testUser{{1, "Tom"}, {2, "Jack"}})
 	renderCalls := map[int]int{}
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any {
 			out := []any{}
 			for _, u := range users() {
@@ -66,13 +66,13 @@ func TestForKeyedReuseOnReorder(t *testing.T) {
 			return out
 		},
 		func(v any) any { return v.(testUser).id },
-		func(v any) *gxscene.Instance {
+		func(v any) *scene.Instance {
 			u := v.(testUser)
 			renderCalls[u.id]++
-			return gxscene.Render(itemTpl(), func() any { return u.name })
+			return scene.Render(itemTpl(), func() any { return u.name })
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.BindReactive(signal.Effect)
 
 	// 重排：不应重新调用 render（节点按 key 复用）。
@@ -90,7 +90,7 @@ func TestForKeyedReuseOnReorder(t *testing.T) {
 func TestForAddRemoveWithOwnerCleanup(t *testing.T) {
 	users := signal.New([]testUser{{1, "Tom"}, {2, "Jack"}})
 	cleaned := map[int]int{}
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any {
 			out := []any{}
 			for _, u := range users() {
@@ -99,7 +99,7 @@ func TestForAddRemoveWithOwnerCleanup(t *testing.T) {
 			return out
 		},
 		func(v any) any { return v.(testUser).id },
-		func(v any) *gxscene.Instance {
+		func(v any) *scene.Instance {
 			u := v.(testUser)
 			name := signal.New(u.name)
 			signal.Effect(func() {
@@ -107,10 +107,10 @@ func TestForAddRemoveWithOwnerCleanup(t *testing.T) {
 				id := u.id
 				signal.OnCleanup(func() { cleaned[id]++ })
 			})
-			return gxscene.Render(itemTpl(), func() any { return name() })
+			return scene.Render(itemTpl(), func() any { return name() })
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.BindReactive(signal.Effect)
 
 	// 删除 id=2：其 Owner 应销毁，cleanup 执行。
@@ -134,16 +134,16 @@ func TestForInnerSignalUpdatesOnlyItem(t *testing.T) {
 		2: signal.New("Jack"),
 	}
 	renderCalls := 0
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any { return []any{testUser{1, ""}, testUser{2, ""}} },
 		func(v any) any { return v.(testUser).id },
-		func(v any) *gxscene.Instance {
+		func(v any) *scene.Instance {
 			u := v.(testUser)
 			renderCalls++
-			return gxscene.Render(itemTpl(), func() any { return names[u.id]() })
+			return scene.Render(itemTpl(), func() any { return names[u.id]() })
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.BindReactive(signal.Effect)
 
 	names[1]("Thomas")
@@ -158,17 +158,17 @@ func TestForInnerSignalUpdatesOnlyItem(t *testing.T) {
 
 func TestForDisposeCleansAll(t *testing.T) {
 	cleaned := 0
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any { return []any{testUser{1, "a"}, testUser{2, "b"}} },
 		func(v any) any { return v.(testUser).id },
-		func(v any) *gxscene.Instance {
+		func(v any) *scene.Instance {
 			signal.Effect(func() {
 				signal.OnCleanup(func() { cleaned++ })
 			})
-			return gxscene.Render(itemTpl(), func() any { return "x" })
+			return scene.Render(itemTpl(), func() any { return "x" })
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.Dispose()
 	if cleaned != 2 {
 		t.Fatalf("Dispose 应清理所有元素 Owner, cleaned=%d", cleaned)

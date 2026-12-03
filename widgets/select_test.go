@@ -3,14 +3,14 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 func TestSelectStructureAndSelection(t *testing.T) {
 	value := signal.New("")
 	st := NewPopoverState(true) // 初始展开，便于检查菜单
-	inst := Select(gxscene.Props{
+	inst := Select(scene.Props{
 		"value": func() any { return value() },
 		"options": []Option{
 			{Label: "苹果", Value: "apple"},
@@ -30,7 +30,7 @@ func TestSelectStructureAndSelection(t *testing.T) {
 	if trig == nil {
 		t.Fatal("缺少 select-trigger")
 	}
-	txt := gxscene.TextBackend{}.Paint(root)
+	txt := scene.TextBackend{}.Paint(root)
 	if !containsStr(txt, "请选择") {
 		t.Errorf("未选中应显示占位: %q", txt)
 	}
@@ -73,7 +73,7 @@ func TestSelectStructureAndSelection(t *testing.T) {
 }
 
 func TestSelectClosedNoMenu(t *testing.T) {
-	inst := Select(gxscene.Props{
+	inst := Select(scene.Props{
 		"value":    func() any { return "" },
 		"options":  []string{"a", "b"},
 		"onChange": BindValue(func(string) {}),
@@ -96,7 +96,7 @@ func TestSelectClosedNoMenu(t *testing.T) {
 func TestSelectTriggerClickOpens(t *testing.T) {
 	st := NewPopoverState(false)
 	value := signal.New("")
-	inst := Select(gxscene.Props{
+	inst := Select(scene.Props{
 		"value":    func() any { return value() },
 		"options":  []string{"苹果", "香蕉", "橙子"},
 		"onChange": BindValue(func(v string) { value(v) }),
@@ -115,8 +115,8 @@ func TestSelectTriggerClickOpens(t *testing.T) {
 
 	// 点击 trigger 内的最深子节点，验证事件冒泡到包装层也能打开。
 	leaf := deepestChild(trig)
-	leaf.DispatchBubble("onClick", gxscene.EventContext{
-		Synthetic: &gxscene.SyntheticEvent{Type: gxscene.EvClick, NativeName: "onClick"},
+	leaf.DispatchBubble("onClick", scene.EventContext{
+		Synthetic: &scene.SyntheticEvent{Type: scene.EvClick, NativeName: "onClick"},
 	})
 	inst.Update()
 	if !st.IsOpen() {
@@ -127,7 +127,7 @@ func TestSelectTriggerClickOpens(t *testing.T) {
 	}
 }
 
-func deepestChild(n *gxscene.Node) *gxscene.Node {
+func deepestChild(n *scene.Node) *scene.Node {
 	for len(n.Children) > 0 {
 		n = n.Children[0]
 	}

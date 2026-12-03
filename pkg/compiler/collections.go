@@ -62,7 +62,7 @@ func listImportPath(module string) string {
 	return module + "/runtime/list"
 }
 
-// sceneImportPath 是 gxscene op-code 运行时的 import 路径：<module>/runtime/scene。
+// sceneImportPath 是 scene op-code 运行时的 import 路径：<module>/runtime/scene。
 func sceneImportPath(module string) string {
 	if module == "" {
 		module = defaultModule
@@ -75,7 +75,7 @@ func sceneImportPath(module string) string {
 //
 // 切片提升本身已是按需的（见 hasChainMethodCalls：无 .map/.filter/.reduce 就不提升），
 // 因此组件库不写链式方法时本就不会被提升。此标记的核心作用是保护手写 opcode：
-// []gxscene.Op{{Code:...},...} 里的省略类型元素会被对象字面量变换误判成 GX 裸对象
+// []scene.Op{{Code:...},...} 里的省略类型元素会被对象字面量变换误判成 GX 裸对象
 // 字面量、补成匿名 struct 而无法赋回 []Op。标记让这类源码整段按原生 Go 透传。
 // 同时兼作显式兜底——即使将来源码出现链式调用也强制不 desugar。
 // 默认无此标记，行为零变化。标记只是一条注释，会被 emit 原样保留进产物。
@@ -282,7 +282,7 @@ func wrapChainReceivers(in []Token, listVars map[string]bool) []Token {
 		if before >= 0 && in[before].Text == "." {
 			continue
 		}
-		if isGoKeyword(in[recv].Text) || in[recv].Text == "list" || in[recv].Text == "gxscene" {
+		if isGoKeyword(in[recv].Text) || in[recv].Text == "list" || in[recv].Text == "scene" {
 			continue
 		}
 		// 已是 List 的变量（来自提升的 []T 字面量/参数）无需包装

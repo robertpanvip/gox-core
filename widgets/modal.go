@@ -42,7 +42,7 @@ import (
 	"strconv"
 	"sync/atomic"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 var modalSeq atomic.Uint64
@@ -92,17 +92,17 @@ func ModalHandleKey(s *ModalState, key string) bool {
 //	closable       bool（显示右上角关闭按钮，默认 true）
 //	maskClosable   bool（点遮罩关闭，默认 false——Apple 模态通常需显式操作）
 //	scrim          string（遮罩色，默认 ThemeScrim）
-func Modal(props gxscene.Props) *gxscene.Instance {
+func Modal(props scene.Props) *scene.Instance {
 	// 唯一 id 写入根 attr：既便于外部引用，也让模板编译缓存按实例区分骨架，
 	// 避免同结构模板（如 Portal）共用 slot 骨架导致的动态插槽绑定错位。
 	uid := modalSeqName("modal")
-	stateGet := gxscene.Get[*ModalState](props, "state")
+	stateGet := scene.Get[*ModalState](props, "state")
 	openGet := boolGet(props, "open", false)
-	title := gxscene.Get[string](props, "title")
-	contentGet := gxscene.Get[any](props, "content")
-	actionsGet := gxscene.Get[any](props, "actions")
-	width := gxscene.Get[string](props, "width")
-	scrimColor := gxscene.Get[string](props, "scrim")
+	title := scene.Get[string](props, "title")
+	contentGet := scene.Get[any](props, "content")
+	actionsGet := scene.Get[any](props, "actions")
+	width := scene.Get[string](props, "width")
+	scrimColor := scene.Get[string](props, "scrim")
 
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
@@ -134,12 +134,12 @@ func Modal(props gxscene.Props) *gxscene.Instance {
 	// 模板结构恒定（与 props 无关）：scrim + panel + 标题栏 + 关闭按钮 +
 	// 内容区 + 操作区始终存在，有无由 getter 返回空值控制显隐。JSX if 分支
 	// 生成 OpBranch，语义对齐原 newBranch。
-	onScrimClick := func(gxscene.EventContext) {
+	onScrimClick := func(scene.EventContext) {
 		if maskCloseGet() {
 			setOpen(false)
 		}
 	}
-	onCloseClick := func(gxscene.EventContext) { setOpen(false) }
+	onCloseClick := func(scene.EventContext) { setOpen(false) }
 	titleText := func() string {
 		if hasTitle {
 			return title()
@@ -153,8 +153,8 @@ func Modal(props gxscene.Props) *gxscene.Instance {
 		return "0"
 	}
 
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-modal-id",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpBranch,Slot:1,},gxscene.Op{Code:gxscene.OpClose,},},N:2,}, func() any{ return uid }, gxscene.BranchGetter(func() int{if isOpen() { return 0 }
-return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"scrim",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:1,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"modal",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-width",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"box-shadow",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"padding",Slot:8,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gap",Slot:9,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"space-between",Key:"justify-content",},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:10,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:11,},gxscene.Op{Code:gxscene.OpDynChild,Slot:12,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"button",},gxscene.Op{Code:gxscene.OpAttr,Arg:"modal-close",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"26",Key:"width",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:13,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:14,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:15,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:16,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:17,},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:18,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"opacity",Slot:19,},gxscene.Op{Code:gxscene.OpChildText,Arg:"×",},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpDynChild,Slot:20,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"flex-end",Key:"justify-content",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gap",Slot:21,},gxscene.Op{Code:gxscene.OpDynChild,Slot:22,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:23,}, func() any{ return scrim }, func() any{ return onScrimClick }, func() any{ return w }, func() any{ return ThemeMaterial }, func() any{ return RadiusModal }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowModal }, func() any{ return Space6 }, func() any{ return Space4 }, func() any{ return FontTitle2 }, func() any{ return ThemeText }, func() any{ return titleText() }, func() any{ return ControlHeightSmall }, func() any{ return RadiusPill }, func() any{ return ThemeFill }, func() any{ return ThemeMuted }, func() any{ return FontBody }, func() any{ return onCloseClick }, func() any{ return closeOpacity() }, func() any{ return contentGet() }, func() any{ return Space2 }, func() any{ return actionsGet() }) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"gx-modal-id",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpBranch,Slot:1,},scene.Op{Code:scene.OpClose,},},N:2,}, func() any{ return uid }, scene.BranchGetter(func() int{if isOpen() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"box-shadow",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"padding",Slot:8,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"gap",Slot:9,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"space-between",Key:"justify-content",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"button",},scene.Op{Code:scene.OpAttr,Arg:"modal-close",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"26",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:13,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:15,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:16,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:17,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:18,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:19,},scene.Op{Code:scene.OpChildText,Arg:"×",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynChild,Slot:20,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"flex-end",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"gap",Slot:21,},scene.Op{Code:scene.OpDynChild,Slot:22,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:23,}, func() any{ return scrim }, func() any{ return onScrimClick }, func() any{ return w }, func() any{ return ThemeMaterial }, func() any{ return RadiusModal }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowModal }, func() any{ return Space6 }, func() any{ return Space4 }, func() any{ return FontTitle2 }, func() any{ return ThemeText }, func() any{ return titleText() }, func() any{ return ControlHeightSmall }, func() any{ return RadiusPill }, func() any{ return ThemeFill }, func() any{ return ThemeMuted }, func() any{ return FontBody }, func() any{ return onCloseClick }, func() any{ return closeOpacity() }, func() any{ return contentGet() }, func() any{ return Space2 }, func() any{ return actionsGet() }) }))
 }
 
 // Portal 构造一个"传送门"：子树被提升到浮层层，脱离父级 overflow 裁剪与 flex 流，
@@ -166,10 +166,10 @@ return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{O
 //
 // 注意：Portal 根节点本身透明（无 bg），尺寸由子树撑开；调用方如需铺满，
 // 给子树节点设置 position:absolute + top/right/bottom/left=0。
-func Portal(props gxscene.Props) *gxscene.Instance {
+func Portal(props scene.Props) *scene.Instance {
 	uid := modalSeqName("portal")
 	openGet := boolGet(props, "open", false)
-	children := gxscene.Child(props)
+	children := scene.Child(props)
 	_, hasOpen := props["open"]
 	isOpen := func() bool {
 		if !hasOpen {
@@ -179,8 +179,8 @@ func Portal(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// portal 子树铺满画布作为定位上下文：子树用 absolute + inset 相对它定位。
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gx-portal-id",Slot:0,},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpBranch,Slot:1,},gxscene.Op{Code:gxscene.OpClose,},},N:2,}, func() any{ return uid }, gxscene.BranchGetter(func() int{if isOpen() { return 0 }
-return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"portal",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"top",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"left",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"right",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"bottom",},gxscene.Op{Code:gxscene.OpDynChild,Slot:0,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:1,}, func() any{ return children() }) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"gx-portal-id",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpBranch,Slot:1,},scene.Op{Code:scene.OpClose,},},N:2,}, func() any{ return uid }, scene.BranchGetter(func() int{if isOpen() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"portal",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"top",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"left",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"right",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"bottom",},scene.Op{Code:scene.OpDynChild,Slot:0,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return children() }) }))
 }
 
 // modalSeqName 生成一个稳定 id（预留给需要锚点引用的扩展）。

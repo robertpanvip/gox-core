@@ -34,11 +34,11 @@ pub enum method string { get = "GET", post = "POST" }`, []string{`type Method st
 
 		// ---- JSX（3，scene opcode 后端）----
 		{"JSX 元素", `package main
-pub func v() any { return <div class="box">hi</div> }`, []string{"gxscene.Render", "gxscene.OpElem", `Arg:"div"`, "gxscene.OpAttr", `Key:"class"`, `Arg:"box"`, "gxscene.OpChildText", `Arg:"hi"`}, nil},
+pub func v() any { return <div class="box">hi</div> }`, []string{"scene.Render", "scene.OpElem", `Arg:"div"`, "scene.OpAttr", `Key:"class"`, `Arg:"box"`, "scene.OpChildText", `Arg:"hi"`}, nil},
 		{"JSX 嵌套+表达式", `package main
-pub func v(n string) any { return <div><span id={n}/></div> }`, []string{"gxscene.Render", "gxscene.OpElem", `Arg:"div"`, `Arg:"span"`, "gxscene.OpDynAttr", `Key:"id"`}, nil},
+pub func v(n string) any { return <div><span id={n}/></div> }`, []string{"scene.Render", "scene.OpElem", `Arg:"div"`, `Arg:"span"`, "scene.OpDynAttr", `Key:"id"`}, nil},
 		{"JSX 自闭合", `package main
-pub func v() any { return <br/> }`, []string{"gxscene.Render", "gxscene.OpElem", `Arg:"br"`}, nil},
+pub func v() any { return <br/> }`, []string{"scene.Render", "scene.OpElem", `Arg:"br"`}, nil},
 
 		// ---- 外部符号（5）----
 		{"包级还原", `package main

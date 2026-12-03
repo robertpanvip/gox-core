@@ -98,11 +98,11 @@ func Render() {
 // 这是组件库移除原生 Go 豁免标记后能纯 GX 书写的关键。
 func TestContainerElemKeepsQualifierForObjectLit(t *testing.T) {
 	src := `package widgets
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-func ops() []gxscene.Op {
-	return []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpClose},
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func ops() []scene.Op {
+	return []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpClose},
 	}
 }
 `
@@ -114,8 +114,8 @@ func ops() []gxscene.Op {
 	if err := res.Validate(); err != nil {
 		t.Fatalf("生成非法 Go: %v\n%s", err, got)
 	}
-	if !strings.Contains(got, "gxscene.Op{Code: gxscene.OpElem, Arg: \"div\"}") {
-		t.Errorf("裸元素字面量应补全为带限定名的 gxscene.Op{...}，实际:\n%s", got)
+	if !strings.Contains(got, "scene.Op{Code: scene.OpElem, Arg: \"div\"}") {
+		t.Errorf("裸元素字面量应补全为带限定名的 scene.Op{...}，实际:\n%s", got)
 	}
 	assertNotContains(t, got, "struct{ Code", "不应降级为匿名 struct")
 }

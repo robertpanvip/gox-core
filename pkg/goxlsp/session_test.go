@@ -9,11 +9,11 @@ import (
 
 const validSource = `package main
 
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
 sig count = 0
 func inc() { count = count + 1 }
-func view() *gxscene.Instance {
+func view() *scene.Instance {
     return <button onClick={inc}>{count}</button>
 }
 `

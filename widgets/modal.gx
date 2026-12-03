@@ -40,7 +40,7 @@ import (
 	"strconv"
 	"sync/atomic"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 var modalSeq atomic.Uint64
@@ -90,17 +90,17 @@ func ModalHandleKey(s *ModalState, key string) bool {
 //	closable       bool（显示右上角关闭按钮，默认 true）
 //	maskClosable   bool（点遮罩关闭，默认 false——Apple 模态通常需显式操作）
 //	scrim          string（遮罩色，默认 ThemeScrim）
-func Modal(props gxscene.Props) *gxscene.Instance {
+func Modal(props scene.Props) *scene.Instance {
 	// 唯一 id 写入根 attr：既便于外部引用，也让模板编译缓存按实例区分骨架，
 	// 避免同结构模板（如 Portal）共用 slot 骨架导致的动态插槽绑定错位。
 	uid := modalSeqName("modal")
-	stateGet := gxscene.get[*ModalState](props, "state")
+	stateGet := scene.get[*ModalState](props, "state")
 	openGet := boolGet(props, "open", false)
-	title := gxscene.get[string](props, "title")
-	contentGet := gxscene.get[any](props, "content")
-	actionsGet := gxscene.get[any](props, "actions")
-	width := gxscene.get[string](props, "width")
-	scrimColor := gxscene.get[string](props, "scrim")
+	title := scene.get[string](props, "title")
+	contentGet := scene.get[any](props, "content")
+	actionsGet := scene.get[any](props, "actions")
+	width := scene.get[string](props, "width")
+	scrimColor := scene.get[string](props, "scrim")
 
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
@@ -132,12 +132,12 @@ func Modal(props gxscene.Props) *gxscene.Instance {
 	// 模板结构恒定（与 props 无关）：scrim + panel + 标题栏 + 关闭按钮 +
 	// 内容区 + 操作区始终存在，有无由 getter 返回空值控制显隐。JSX if 分支
 	// 生成 OpBranch，语义对齐原 newBranch。
-	onScrimClick := func(gxscene.EventContext) {
+	onScrimClick := func(scene.EventContext) {
 		if maskCloseGet() {
 			setOpen(false)
 		}
 	}
-	onCloseClick := func(gxscene.EventContext) { setOpen(false) }
+	onCloseClick := func(scene.EventContext) { setOpen(false) }
 	titleText := func() string {
 		if hasTitle {
 			return title()
@@ -183,10 +183,10 @@ func Modal(props gxscene.Props) *gxscene.Instance {
 //
 // 注意：Portal 根节点本身透明（无 bg），尺寸由子树撑开；调用方如需铺满，
 // 给子树节点设置 position:absolute + top/right/bottom/left=0。
-func Portal(props gxscene.Props) *gxscene.Instance {
+func Portal(props scene.Props) *scene.Instance {
 	uid := modalSeqName("portal")
 	openGet := boolGet(props, "open", false)
-	children := gxscene.child(props)
+	children := scene.child(props)
 	_, hasOpen := props["open"]
 	isOpen := func() bool {
 		if !hasOpen {

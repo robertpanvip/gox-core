@@ -1,4 +1,4 @@
-package gxapp
+package app
 
 import (
 	"github.com/robertpanvip/gox-core/runtime/scheduler"

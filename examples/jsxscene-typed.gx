@@ -8,12 +8,12 @@
 //   - 属性名拼错 / 类型不符 / 缺字段 → 编译期报错（带 GX 坐标）
 //
 // 取舍：强类型路径的属性是「快照值」（不是 getter），值变化时组件不自动刷新；
-// 需要响应式请用 gxscene.Props + getter（examples/jsxscene.gx）或 sig 接线
+// 需要响应式请用 scene.Props + getter（examples/jsxscene.gx）或 sig 接线
 // （examples/jsxscene-sig.gx）。
 package main
 
 import (
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
     "fmt"
 )
 
@@ -22,7 +22,7 @@ type CardProps struct {
     n     int
 }
 
-pub func Card(props CardProps) *gxscene.Instance {
+pub func Card(props CardProps) *scene.Instance {
     return <div class="card"><h1>{props.title}</h1><span>{props.n}</span></div>
 }
 

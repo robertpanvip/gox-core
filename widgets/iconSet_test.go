@@ -5,13 +5,13 @@ import (
 
 	"github.com/robertpanvip/gox-core/runtime/canvas"
 	gxicon "github.com/robertpanvip/gox-core/runtime/icon"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // namedIconCases 覆盖各分区的代表性具名组件，验证 GX 源码常量 → 矢量指令链路。
 var namedIconCases = []struct {
 	name string
-	fn   func(gxscene.Props) *gxscene.Instance
+	fn   func(scene.Props) *scene.Instance
 }{
 	{"house", IconHouse},
 	{"chevron-right", IconChevronRight},
@@ -49,7 +49,7 @@ var namedIconCases = []struct {
 func TestNamedIcon_AllProduceVectorCanvas(t *testing.T) {
 	for _, tc := range namedIconCases {
 		t.Run(tc.name, func(t *testing.T) {
-			inst := tc.fn(gxscene.Props{"size": 24, "color": "#ff0000"})
+			inst := tc.fn(scene.Props{"size": 24, "color": "#ff0000"})
 			n := findKind(inst.Root(), "canvas")
 			if n == nil {
 				t.Fatal("应产出 Kind=canvas 节点")
@@ -81,7 +81,7 @@ func TestNamedIcon_AllProduceVectorCanvas(t *testing.T) {
 
 func TestNamedIcon_ToneColor(t *testing.T) {
 	// 不传 color，tone=red 应取苹果红（通用 Icon 解析逻辑复用）。
-	inst := IconHeart(gxscene.Props{"tone": "red"})
+	inst := IconHeart(scene.Props{"tone": "red"})
 	n := findKind(inst.Root(), "canvas")
 	ops := canvas.Decode(n.Props[canvas.PropKey].(string))
 	found := false
@@ -97,7 +97,7 @@ func TestNamedIcon_ToneColor(t *testing.T) {
 
 func TestNamedIcon_StrokeWidthScale(t *testing.T) {
 	// stroke-width=3 随 size=20 缩放：scale=20/24 → 2.5
-	inst := IconPlus(gxscene.Props{"size": 20, "stroke-width": 3, "color": "#fff"})
+	inst := IconPlus(scene.Props{"size": 20, "stroke-width": 3, "color": "#fff"})
 	n := findKind(inst.Root(), "canvas")
 	ops := canvas.Decode(n.Props[canvas.PropKey].(string))
 	if len(ops) == 0 {
@@ -110,8 +110,8 @@ func TestNamedIcon_StrokeWidthScale(t *testing.T) {
 
 func TestNamedIcon_AliasEqualsCanonical(t *testing.T) {
 	// IconHome 应与 IconHouse 产出完全相同的矢量指令（同一 SVG 常量）。
-	a := canvas.Decode(findKind(IconHome(gxscene.Props{"size": 20, "color": "#fff"}).Root(), "canvas").Props[canvas.PropKey].(string))
-	b := canvas.Decode(findKind(IconHouse(gxscene.Props{"size": 20, "color": "#fff"}).Root(), "canvas").Props[canvas.PropKey].(string))
+	a := canvas.Decode(findKind(IconHome(scene.Props{"size": 20, "color": "#fff"}).Root(), "canvas").Props[canvas.PropKey].(string))
+	b := canvas.Decode(findKind(IconHouse(scene.Props{"size": 20, "color": "#fff"}).Root(), "canvas").Props[canvas.PropKey].(string))
 	if len(a) != len(b) {
 		t.Fatalf("别名与规范名指令数不同: %d vs %d", len(a), len(b))
 	}
@@ -147,7 +147,7 @@ func TestNamedIcon_SVGMatchBuiltin(t *testing.T) {
 }
 
 // allNamedIcons 汇总所有具名组件（规范名 + 别名），用于穷举验证。
-var allNamedIcons = map[string]func(gxscene.Props) *gxscene.Instance{
+var allNamedIcons = map[string]func(scene.Props) *scene.Instance{
 	"house": IconHouse, "chevron-left": IconChevronLeft, "chevron-right": IconChevronRight,
 	"chevron-up": IconChevronUp, "chevron-down": IconChevronDown,
 	"expand-all": IconExpandAll, "collapse-all": IconCollapseAll, "locate": IconLocate,
@@ -187,7 +187,7 @@ func TestAllNamedIconsProduceVector(t *testing.T) {
 	}
 	for name, fn := range allNamedIcons {
 		t.Run(name, func(t *testing.T) {
-			inst := fn(gxscene.Props{"size": 24, "color": "#123456"})
+			inst := fn(scene.Props{"size": 24, "color": "#123456"})
 			n := findKind(inst.Root(), "canvas")
 			if n == nil {
 				t.Fatal("缺 canvas 节点")

@@ -1,7 +1,7 @@
 package widgets
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // 反馈类组件：Alert / EmptyState / Skeleton。
@@ -20,13 +20,13 @@ type AlertProps struct {
 	sig Width string
 }
 
-func Alert(props AlertProps) *gxscene.Instance {
+func Alert(props AlertProps) *scene.Instance {
 	toneName := props.Tone
 	accent := toneColor(toneName)
 	// 语义图标：Alert 用预制矢量图标替代纯色条旁的信息层级。
 	iconName := alertIconName(toneName)
 	// OpComp 插槽，语义对齐原 opComp（AlertIcon）。
-	AlertIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(iconName, 16, toneName) }
+	AlertIcon := func(scene.Props) *scene.Instance { return iconNode(iconName, 16, toneName) }
 	return <div gx-role="alert" bg={ThemePanel} borderRadius={RadiusCard}
 		padding="12" flexDirection="column" gap="6" width?={props.Width}>
 		<div flexDirection="row" alignItems="center" gap="8">
@@ -63,7 +63,7 @@ type EmptyStateProps struct {
 	sig Width string
 }
 
-func EmptyState(props EmptyStateProps) *gxscene.Instance {
+func EmptyState(props EmptyStateProps) *scene.Instance {
 	iconName := func() string {
 		name := props.Icon
 		if name == "" {
@@ -72,7 +72,7 @@ func EmptyState(props EmptyStateProps) *gxscene.Instance {
 		return name
 	}
 	// OpComp 插槽，语义对齐原 opComp（EmptyIcon）。
-	EmptyIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(iconName(), 40, "muted") }
+	EmptyIcon := func(scene.Props) *scene.Instance { return iconNode(iconName(), 40, "muted") }
 	return <div gx-role="empty" flexDirection="column" alignItems="center"
 		justifyContent="center" gap="8" padding="28" width?={props.Width}>
 		<EmptyIcon/>
@@ -93,7 +93,7 @@ type SkeletonProps struct {
 	sig Radius string = RadiusXSmall
 }
 
-func Skeleton(props SkeletonProps) *gxscene.Instance {
+func Skeleton(props SkeletonProps) *scene.Instance {
 	fallback := tkSkeleton()
 	bg := func() string {
 		if c := props.Tone; c != "" {

@@ -54,7 +54,7 @@ Skia GL 真实窗口通过 `skia.PaintToScaled(canvas, physW, physH, dpr, ...)` 
 ```go
 widgets.SetTheme(widgets.LightTheme)          // 全局切换
 accent := widgets.UseToken("accent")          // 响应式 getter
-inst := widgets.Button(gxscene.Props{ /* ... */ })
+inst := widgets.Button(scene.Props{ /* ... */ })
 ```
 
 - `UseToken(name)` / `UseTone(name)` 返回随主题变化的 getter，接到 `dynAttr` 插槽上可自动重绘。

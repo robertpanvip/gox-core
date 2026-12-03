@@ -24,7 +24,7 @@
 | `runtime/signal`                   | **gx/runtime/reactive** | Signal/Computed/Effect/Owner，严格单线程模型，不 import scene/app/scheduler |
 | `runtime/scheduler`                | **gox**（UI 框架） | FrameClock/FrameScheduler，零依赖（只 stdlib）——语言库可复用它做 CLI TUI 调度 |
 | `runtime/scene`、`runtime/canvas`  | **gox**            | Scene/JSX Runtime |
-| `runtime/app`（gxapp）             | **gox**            | App 外壳、Commit Gate、帧调度集成；依赖 signal 的方向是「Gox 依赖 GX」，合法 |
+| `runtime/app`（app）             | **gox**            | App 外壳、Commit Gate、帧调度集成；依赖 signal 的方向是「Gox 依赖 GX」，合法 |
 | `rust/`、`skia/`、`web/`、`gpu/`   | **gox-backend**    | 各平台后端实现，已拆至 `github.com/gox-projects/gox-backend` |
 | `examples/*`                       | **gox**            | 依赖后端的平台示例；纯语言 `.gx` 示例在 `gox-core` |
 
@@ -111,7 +111,7 @@ type Scheduler struct{...}
 // Pause/Resume：窗口后台暂停预约，恢复补帧
 ```
 
-`gxapp.SetFrameClock(clock)`（Render 前调用）启用后：
+`app.SetFrameClock(clock)`（Render 前调用）启用后：
 
 - Signal 更新 → `requestDrawFrame()` → 标脏 + 时钟预约一帧，**不再立即绘制**；
 - 同一刷新周期内多次更新合并为一次提交（验收：`TestFrameClockBatchesSignalsInSameTick`）；
@@ -218,7 +218,7 @@ hitboxes/inputs/scrollbars/measured 六通道）/ 继承 color 变化失效且�
 cgo 基准 `gx_bench_frame_cached` 306μs（含场景树 clone 47μs）。
 
 **GRX3 协议已落地（NodeID uint64 直传）**：Go runtime 的 Node.ID 本就是
-uint64（gxscene.NodeID，NoNode=0 保留值），旧协议把它字符串化进池纯属传输
+uint64（scene.NodeID，NoNode=0 保留值），旧协议把它字符串化进池纯属传输
 负担。GRX3（magic 0x3358_5247）：
 
 - **全量帧**：节点结构 32→40 字节，尾部新增 `node_id: u64` 直传；不再携带
@@ -256,7 +256,7 @@ uint64（gxscene.NodeID，NoNode=0 保留值），旧协议把它字符串化进
 | 1 | 统一帧调度（FrameClock/FrameScheduler + 三平台时钟接入） | ✅ 已完成 |
 | 2 | Wire 背压 + FullSync 自动恢复 | ✅ 已完成 |
 | 3 | Rust Renderer 从 winit 解耦，Surface 注入 | ✅ 完成：SurfaceProvider 注入 + 契约测试 + paint/util 模块拆分 + 布局缓存（2.0×）+ emit 指令缓存（累计 2.76×）+ GRX3 协议（NodeID uint64 直传） |
-| 4 | Desktop 正式迁移（Windows 优先；验证 60/120/144Hz；对比 Skia） | 🟢 代码迁移完成：**全部消费方**切 `gxapp.Use(接口值)` 接入（desktop-demo / widget-showcase / wasm-demo / web-widget-showcase / gox-idea / playground-desktop / rustbackend cmd / **skia 三 demo**：gallery / style-demo / overlay-demo 切 rustbackend，四份重复 glwindow+GLFW 装配删除）；**P4 目标态落地**——Host 唯一 UI Loop（loop.Queue）+ 轮询主循环 + `HostedWindow` 强制接口（无自驱回退），Rust 侧 `gx_window_run` 删除、改为 `gx_window_pump`（winit pump_events 嵌入泵，事件循环随窗创建、Host 主循环逐轮驱动）。**P4.5 高刷专项**：`VSyncControl` 落地（`gx_window_set_vsync` 运行时切换 Fifo/Mailbox/Immediate，不支持的模式自动回退 + 日志）、`examples/fpsbench` 实测工具（RAF 连帧 + 帧时间直方图 + V 键切模式 + 关窗汇总）。backend/skia 现仅剩离屏光栅验证后端（测试/截图/Playground-Android 渲染库），GUI 消费方为零。遗留：① present（get_current_texture）阻塞占住 UI 线程——多窗口高刷互相拖累，Xvfb 无 vblank 环境下 Fifo 永久阻塞已实测确认，真机硬件 vsync 实测与 present 线程化待做；② 默认 idleWait 16ms 的输入感知延迟（WithIdleWait 可调）。**MousePassthrough 已接线**（`gx_window_set_mouse_passthrough`，三模式：关/整窗/区域——整窗级 X11 dlopen libXext 调 XShape ShapeInput + Windows 扩展样式 + macOS setIgnoresMouseEvents；**区域级**从每帧 DisplayList 提取内容矩形（不透明 bg/图片/canvas/video/边框 + 可交互命中框，裁剪到窗口边界）随帧自动更新 XShape，与旧 glwindow 按 DrawLog 逐帧重设的语义对齐，仅 X11 支持） |
+| 4 | Desktop 正式迁移（Windows 优先；验证 60/120/144Hz；对比 Skia） | 🟢 代码迁移完成：**全部消费方**切 `app.Use(接口值)` 接入（desktop-demo / widget-showcase / wasm-demo / web-widget-showcase / gox-idea / playground-desktop / rustbackend cmd / **skia 三 demo**：gallery / style-demo / overlay-demo 切 rustbackend，四份重复 glwindow+GLFW 装配删除）；**P4 目标态落地**——Host 唯一 UI Loop（loop.Queue）+ 轮询主循环 + `HostedWindow` 强制接口（无自驱回退），Rust 侧 `gx_window_run` 删除、改为 `gx_window_pump`（winit pump_events 嵌入泵，事件循环随窗创建、Host 主循环逐轮驱动）。**P4.5 高刷专项**：`VSyncControl` 落地（`gx_window_set_vsync` 运行时切换 Fifo/Mailbox/Immediate，不支持的模式自动回退 + 日志）、`examples/fpsbench` 实测工具（RAF 连帧 + 帧时间直方图 + V 键切模式 + 关窗汇总）。backend/skia 现仅剩离屏光栅验证后端（测试/截图/Playground-Android 渲染库），GUI 消费方为零。遗留：① present（get_current_texture）阻塞占住 UI 线程——多窗口高刷互相拖累，Xvfb 无 vblank 环境下 Fifo 永久阻塞已实测确认，真机硬件 vsync 实测与 present 线程化待做；② 默认 idleWait 16ms 的输入感知延迟（WithIdleWait 可调）。**MousePassthrough 已接线**（`gx_window_set_mouse_passthrough`，三模式：关/整窗/区域——整窗级 X11 dlopen libXext 调 XShape ShapeInput + Windows 扩展样式 + macOS setIgnoresMouseEvents；**区域级**从每帧 DisplayList 提取内容矩形（不透明 bg/图片/canvas/video/边框 + 可交互命中框，裁剪到窗口边界）随帧自动更新 XShape，与旧 glwindow 按 DrawLog 逐帧重设的语义对齐，仅 X11 支持） |
 | 5 | Android 原生 Surface + iOS 首次技术验证（Go Framework 集成 + C ABI 链接） | 🟡 Rust 侧就绪：android_surface.rs（AndroidNdkWindowHandle）/ ios_surface.rs（UiKitWindowHandle）provider + lifecycle 重建 API + 8 项无头测试；交叉编译验证 aarch64-linux-android（--features android-native-activity）与 aarch64-apple-ios 双 target 零错误；C ABI 接线待 NDK/真机环境 |
 | 6 | WebGPU（Rust→WASM，保留 DOM Driver） | 🟡 编译面验证完成：gx_gpu 三种构建（WebGPU/WebGL 兜底/CPU 软光栅）与渲染内核整体均零错误编译到 wasm32-unknown-unknown；web_surface.rs（WebWindowHandle）provider + 4 项无头测试；wasm 导出 ABI（wasm-bindgen/JS glue）与浏览器实测待后续 |
 

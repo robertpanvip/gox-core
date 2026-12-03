@@ -24,7 +24,7 @@ type matrixDiagCase struct {
 func TestDefectMatrixDiagnostics(t *testing.T) {
 	cases := []matrixDiagCase{
 		{"A2-class对象", "package main\nfunc main(){ _ = <div class={{a:true}}>x</div> }\n", "attr-unsupported"},
-		// A3-style对象：驼峰 style={{...}} 现已编译为 gxscene.Style{...}（合法），
+		// A3-style对象：驼峰 style={{...}} 现已编译为 scene.Style{...}（合法），
 		// 不再属于诊断矩阵，正向覆盖见 styleobj_test.go。
 		{"B10-双引号模板", "package main\nfunc main(){ n:=\"x\"; _ = <div class=\"a ${n}\">x</div> }\n", "attr-unsupported"},
 		{"A4-For-empty", "package main\nfunc main(){ rows:=[]int{1}; _ = <ul><For each={rows} empty={<li>x</li>}>{(r)=><li>{r}</li>}</For></ul> }\n", "attr-unsupported"},
@@ -69,7 +69,7 @@ type matrixArtifactCase struct {
 // 产物类条目的交叉守护：GoSource（或诊断缺失）符合期望片段。
 func TestDefectMatrixArtifacts(t *testing.T) {
 	cases := []matrixArtifactCase{
-		{"B1-Get泛型", "package main\nfunc main(){ _ = <ul><For each={gxscene.Get[[]int](nil,\"rows\")}>{(r)=><li>{r}</li>}</For></ul> }\n", "gxscene.Get[[]int]"},
+		{"B1-Get泛型", "package main\nfunc main(){ _ = <ul><For each={scene.Get[[]int](nil,\"rows\")}>{(r)=><li>{r}</li>}</For></ul> }\n", "scene.Get[[]int]"},
 		{"B11-零props组件", "package main\nfunc Counter(){}\nfunc main(){ _ = <Counter/> }\n", "Counter()"},
 	}
 	for _, c := range cases {

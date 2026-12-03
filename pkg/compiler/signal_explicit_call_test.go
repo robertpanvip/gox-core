@@ -26,9 +26,9 @@ func inc() { count = count() + 1 }
 		{
 			name: "显式调用作为插值报错",
 			src: `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 sig count = 0
-func view() *gxscene.Instance { return <div>{count()}</div> }
+func view() *scene.Instance { return <div>{count()}</div> }
 `,
 			wantErr: true,
 			wantMsg: "sig 变量 count 应像普通变量一样读写",
@@ -77,9 +77,9 @@ func inc() { count = count + 1 }
 		{
 			name: "JSX 插值隐式读通过",
 			src: `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 sig count = 0
-func view() *gxscene.Instance { return <div>{count}</div> }
+func view() *scene.Instance { return <div>{count}</div> }
 `,
 			wantErr: false,
 		},
@@ -87,10 +87,10 @@ func view() *gxscene.Instance { return <div>{count}</div> }
 			name: "context getter 的局部 getter 不误伤",
 			src: `package main
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
+	app "github.com/robertpanvip/gox-core/runtime/app"
 )
-func view(ctx gxapp.Context) *gxscene.Instance {
+func view(ctx app.Context) *scene.Instance {
 	score := ctx.use()
 	return <b>{score()}</b>
 }

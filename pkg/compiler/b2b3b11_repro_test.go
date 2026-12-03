@@ -63,7 +63,7 @@ func main() {
 	}
 }
 
-// B11：零参数组件 <Counter/> 应生成 Counter()，不是 Counter(gxscene.Props{})。
+// B11：零参数组件 <Counter/> 应生成 Counter()，不是 Counter(scene.Props{})。
 func TestB11ZeroPropComponent(t *testing.T) {
 	src := `package main
 func Counter() any { return <button>x</button> }
@@ -77,7 +77,7 @@ func main() { _ = <Counter/> }
 	if !strings.Contains(goSrc, "_ = Counter()") {
 		t.Errorf("零参数组件调用点应生成 _ = Counter(), got:\n%s", goSrc)
 	}
-	if strings.Contains(goSrc, "Counter(gxscene.Props{})") {
+	if strings.Contains(goSrc, "Counter(scene.Props{})") {
 		t.Errorf("零参数组件不应生成空 Props 实参, got:\n%s", goSrc)
 	}
 }

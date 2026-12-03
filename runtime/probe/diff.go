@@ -10,7 +10,7 @@ import (
 	"os"
 	"reflect"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // Sha256File 计算文件内容 SHA256（用于截图精确比对基线）。
@@ -309,13 +309,13 @@ func SnapshotEqual(a, b *Snapshot) bool {
 	return reflect.DeepEqual(a.Tree, b.Tree)
 }
 
-// BuildSceneFromNode 把已有 gxscene.Node 转成声明式 Scene（便于从真实 app 导出基线）。
-func BuildSceneFromNode(n *gxscene.Node) SceneNode {
+// BuildSceneFromNode 把已有 scene.Node 转成声明式 Scene（便于从真实 app 导出基线）。
+func BuildSceneFromNode(n *scene.Node) SceneNode {
 	s := SceneNode{}
 	if n == nil {
 		return s
 	}
-	if n.Type == gxscene.NodeText {
+	if n.Type == scene.NodeText {
 		s.Kind = "text"
 		s.Text = n.Text
 	} else {

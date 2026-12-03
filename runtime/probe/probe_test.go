@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 func TestBuildScene(t *testing.T) {
@@ -33,8 +33,8 @@ func TestBuildTreeAndAssert(t *testing.T) {
 		{Kind: "text", Text: "Buy now"},
 	}})
 	// 分配稳定 ID（模拟 host）
-	var id gxscene.NodeID = 1; assignIDs(root, &id)
-	boxOf := func(id gxscene.NodeID) (Rect, Rect, bool, bool) {
+	var id scene.NodeID = 1; assignIDs(root, &id)
+	boxOf := func(id scene.NodeID) (Rect, Rect, bool, bool) {
 		return Rect{X: 40, Y: 51, W: 180, H: 90}, Rect{}, false, true
 	}
 	tree := BuildTree(root, boxOf, 0)
@@ -72,7 +72,7 @@ func TestFindNodesPrecedence(t *testing.T) {
 		{Kind: "div", Name: "target", Text: "hello"},
 		{Kind: "target"},
 	}})
-	var id gxscene.NodeID = 1; assignIDs(root, &id)
+	var id scene.NodeID = 1; assignIDs(root, &id)
 	tree := BuildTree(root, nil, 0)
 	// name 精确匹配优先
 	got := FindNodes(tree, "target")
@@ -103,8 +103,8 @@ func TestDiffPixels(t *testing.T) {
 
 func TestDiffTree(t *testing.T) {
 	root := BuildScene(SceneNode{Kind: "div", Name: "card", Children: []SceneNode{{Kind: "text", Text: "Hi"}}})
-	var id gxscene.NodeID = 1; assignIDs(root, &id)
-	boxOf := func(gxscene.NodeID) (Rect, Rect, bool, bool) { return Rect{W: 100, H: 50}, Rect{}, false, true }
+	var id scene.NodeID = 1; assignIDs(root, &id)
+	boxOf := func(scene.NodeID) (Rect, Rect, bool, bool) { return Rect{W: 100, H: 50}, Rect{}, false, true }
 	a := &Snapshot{Tree: BuildTree(root, boxOf, 0)}
 	b := &Snapshot{Tree: BuildTree(root, boxOf, 0)}
 	if d := DiffTree(a, b, 1); !d.Equal {
@@ -112,7 +112,7 @@ func TestDiffTree(t *testing.T) {
 	}
 	// 改文本
 	root2 := BuildScene(SceneNode{Kind: "div", Name: "card", Children: []SceneNode{{Kind: "text", Text: "Bye"}}})
-	var id2 gxscene.NodeID = 1; assignIDs(root2, &id2)
+	var id2 scene.NodeID = 1; assignIDs(root2, &id2)
 	b2 := &Snapshot{Tree: BuildTree(root2, boxOf, 0)}
 	if d := DiffTree(a, b2, 1); d.Equal || d.Mismatch == 0 {
 		t.Fatalf("changed tree diff = %+v", d)
@@ -125,16 +125,16 @@ func TestTextAtPositionalAssertion(t *testing.T) {
 		{Kind: "text", Text: "42"},
 		{Kind: "text", Text: "84"},
 	}})
-	var id gxscene.NodeID = 1
+	var id scene.NodeID = 1
 	assignIDs(root, &id)
 	// BuildScene 给节点分配高位 ID，故按文本匹配分配 box（不依赖具体 ID 值）。
 	boxByText := map[string]Rect{
 		"42": {X: 44, Y: 148, W: 164, H: 45},
 		"84": {X: 254, Y: 148, W: 164, H: 45},
 	}
-	idToBox := make(map[gxscene.NodeID]Rect)
-	var collect func(*gxscene.Node)
-	collect = func(n *gxscene.Node) {
+	idToBox := make(map[scene.NodeID]Rect)
+	var collect func(*scene.Node)
+	collect = func(n *scene.Node) {
 		if b, ok := boxByText[n.Text]; ok {
 			idToBox[n.ID] = b
 		}
@@ -143,7 +143,7 @@ func TestTextAtPositionalAssertion(t *testing.T) {
 		}
 	}
 	collect(root)
-	boxOf := func(nid gxscene.NodeID) (Rect, Rect, bool, bool) {
+	boxOf := func(nid scene.NodeID) (Rect, Rect, bool, bool) {
 		if b, ok := idToBox[nid]; ok {
 			return b, Rect{}, false, true
 		}
@@ -174,9 +174,9 @@ func TestPropAt(t *testing.T) {
 		{Kind: "span", Name: "a", Props: map[string]string{"color": "#fff"}},
 		{Kind: "span", Name: "b", Props: map[string]string{"color": "#000"}},
 	}})
-	idToBox := make(map[gxscene.NodeID]Rect)
-	var collect func(*gxscene.Node)
-	collect = func(n *gxscene.Node) {
+	idToBox := make(map[scene.NodeID]Rect)
+	var collect func(*scene.Node)
+	collect = func(n *scene.Node) {
 		if n.Props != nil {
 			switch n.Props["gx-name"] {
 			case "a":
@@ -190,7 +190,7 @@ func TestPropAt(t *testing.T) {
 		}
 	}
 	collect(root)
-	boxOf := func(nid gxscene.NodeID) (Rect, Rect, bool, bool) {
+	boxOf := func(nid scene.NodeID) (Rect, Rect, bool, bool) {
 		if b, ok := idToBox[nid]; ok {
 			return b, Rect{}, false, true
 		}
@@ -216,9 +216,9 @@ func TestDiffTreeByOrder(t *testing.T) {
 			children = append(children, SceneNode{Kind: "text", Text: s})
 		}
 		root := BuildScene(SceneNode{Kind: "div", Children: children})
-		var id gxscene.NodeID = 1
+		var id scene.NodeID = 1
 		assignIDs(root, &id)
-		boxOf := func(gxscene.NodeID) (Rect, Rect, bool, bool) { return Rect{W: 100, H: 50}, Rect{}, false, true }
+		boxOf := func(scene.NodeID) (Rect, Rect, bool, bool) { return Rect{W: 100, H: 50}, Rect{}, false, true }
 		return &Snapshot{Tree: BuildTree(root, boxOf, 0)}
 	}
 	a := mk("File", "Edit", "View")
@@ -244,13 +244,13 @@ func TestDiffTreeByOrder(t *testing.T) {
 		t.Fatalf("节点数变化应被抓出: %+v", d)
 	}
 	// 不稳定属性可按键忽略：构造一个只在 gx-anchor-id 上不同的树。
-	var id3 gxscene.NodeID = 1
+	var id3 scene.NodeID = 1
 	root3 := BuildScene(SceneNode{Kind: "div", Children: []SceneNode{{Kind: "text", Text: "File"}, {Kind: "text", Text: "Edit"}, {Kind: "text", Text: "View"}}})
 	assignIDs(root3, &id3)
 	root3.Children[0].Props = map[string]any{"gx-anchor-id": "popover-5"}
 	snap3 := &Snapshot{Tree: BuildTree(root3, nil, 0)}
 	root4 := BuildScene(SceneNode{Kind: "div", Children: []SceneNode{{Kind: "text", Text: "File"}, {Kind: "text", Text: "Edit"}, {Kind: "text", Text: "View"}}})
-	var id4 gxscene.NodeID = 1
+	var id4 scene.NodeID = 1
 	assignIDs(root4, &id4)
 	root4.Children[0].Props = map[string]any{"gx-anchor-id": "popover-9"}
 	snap4 := &Snapshot{Tree: BuildTree(root4, nil, 0)}
@@ -276,9 +276,9 @@ func TestSha256File(t *testing.T) {
 	}
 }
 
-func assignIDs(n *gxscene.Node, next *gxscene.NodeID) {
+func assignIDs(n *scene.Node, next *scene.NodeID) {
 	if n.ID == 0 {
-		n.ID = gxscene.NodeID(*next)
+		n.ID = scene.NodeID(*next)
 		*next++
 	}
 	for _, c := range n.Children {

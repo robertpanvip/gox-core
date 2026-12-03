@@ -1,7 +1,7 @@
 package theme
 
 import (
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
     "github.com/robertpanvip/gox-core/widgets"
 )
 
@@ -11,17 +11,17 @@ import (
 pub var labelCtx = widgets.NewContext[string]("fallback")
 
 // consumer 组件（跨文件导出）：建树期 .use() 读当前作用域的值。
-pub func Label(props gxscene.Props) *gxscene.Instance {
+pub func Label(props scene.Props) *scene.Instance {
     v := labelCtx.use()
     return <b class="label">{v()}</b>
 }
 
 // provider 组件（跨文件导出）：把 ctx.Provider 的方法形态封成组件。
 // 同一个 Context，不同子树 provider 给不同值 → 各自子树读到各自的值。
-pub func Provide(props gxscene.Props) *gxscene.Instance {
-    p := gxscene.Props{
-        "value":    gxscene.Get[string](props, "v"),
-        "children": gxscene.Get[any](props, "children"),
+pub func Provide(props scene.Props) *scene.Instance {
+    p := scene.Props{
+        "value":    scene.Get[string](props, "v"),
+        "children": scene.Get[any](props, "children"),
     }
     return labelCtx.provider(p)
 }

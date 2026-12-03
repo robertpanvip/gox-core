@@ -18,14 +18,14 @@ import (
 	"strings"
 	"sync/atomic"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 var formSeq atomic.Uint64
 
 // errorMapGet 读取错误集合 getter。兼容 map[string]string / map[string]any /
 // []string（下标当字段名），并求值 func() any（signal）。
-func errorMapGet(props gxscene.Props, key string) func() map[string]string {
+func errorMapGet(props scene.Props, key string) func() map[string]string {
 	raw, ok := props[key]
 	if !ok {
 		return func() map[string]string { return nil }
@@ -59,8 +59,8 @@ func normalizeErrors(v any) map[string]string {
 }
 
 // BindSubmit 把 func() 包装成 Form 的 onSubmit Handler。
-func BindSubmit(fn func()) gxscene.Handler {
-	return gxscene.Handler(func(gxscene.EventContext) { fn() })
+func BindSubmit(fn func()) scene.Handler {
+	return scene.Handler(func(scene.EventContext) { fn() })
 }
 
 // Form 表单容器。props:
@@ -72,16 +72,16 @@ func BindSubmit(fn func()) gxscene.Handler {
 //	submit-label string  提交按钮文字（默认 "提交"；为空串则不渲染提交按钮）
 //	width     string     宽度
 //	gap       string     字段间距（默认 "12"）
-func Form(props gxscene.Props) *gxscene.Instance {
+func Form(props scene.Props) *scene.Instance {
 	uid := "form-" + strconv.formatUint(formSeq.Add(1), 10)
 
-	childrenGet := gxscene.get[any](props, "children")
+	childrenGet := scene.get[any](props, "children")
 	errorsGet := errorMapGet(props, "errors")
-	title := gxscene.get[string](props, "title")
-	width := gxscene.get[string](props, "width")
-	gap := gxscene.get[string](props, "gap")
-	submitLabel := gxscene.get[string](props, "submit-label")
-	onSubmit := gxscene.get[gxscene.Handler](props, "onSubmit")
+	title := scene.get[string](props, "title")
+	width := scene.get[string](props, "width")
+	gap := scene.get[string](props, "gap")
+	submitLabel := scene.get[string](props, "submit-label")
+	onSubmit := scene.get[scene.Handler](props, "onSubmit")
 
 	g := gap()
 	if g == "" {
@@ -93,14 +93,14 @@ func Form(props gxscene.Props) *gxscene.Instance {
 	}
 
 	// OpComp 插槽，语义对齐原 opComp（FormFields）。
-	FormFields := func(gxscene.Props) *gxscene.Instance {
-		if v, ok := childrenGet().(*gxscene.Instance); ok {
+	FormFields := func(scene.Props) *scene.Instance {
+		if v, ok := childrenGet().(*scene.Instance); ok {
 			return v
 		}
 		return nil
 	}
 	errorsText := func() string { return errorSummaryText(errorsGet()) }
-	onSubmitClick := func(ctx gxscene.EventContext) {
+	onSubmitClick := func(ctx scene.EventContext) {
 		if h := onSubmit(); h != nil {
 			h(ctx)
 		}
@@ -131,7 +131,7 @@ func Form(props gxscene.Props) *gxscene.Instance {
 }
 
 // submitLabelRaw 报告业务是否显式传了 "submit-label" 键（用于决定是否给默认按钮）。
-func submitLabelRaw(props gxscene.Props) bool {
+func submitLabelRaw(props scene.Props) bool {
 	_, ok := props["onSubmit"]
 	return ok
 }
@@ -168,19 +168,19 @@ func errorSummaryText(errs map[string]string) string {
 //	children func() any 控件子树（*Instance）
 //	width    string
 //	hint     string     辅助说明（可选）
-func FormItem(props gxscene.Props) *gxscene.Instance {
-	label := gxscene.get[string](props, "label")
-	name := gxscene.get[string](props, "name")
+func FormItem(props scene.Props) *scene.Instance {
+	label := scene.get[string](props, "label")
+	name := scene.get[string](props, "name")
 	required := boolGet(props, "required", false)
 	errorGet := stringGet(props, "error")
-	hint := gxscene.get[string](props, "hint")
-	width := gxscene.get[string](props, "width")
-	childrenGet := gxscene.get[any](props, "children")
+	hint := scene.get[string](props, "hint")
+	width := scene.get[string](props, "width")
+	childrenGet := scene.get[any](props, "children")
 
 	// 错误文本节点始终存在、dynChild 返回标量，effect 可刷新；无错误时为空。
 	// OpComp 插槽，语义对齐原 opComp（FormItemControl）。
-	FormItemControl := func(gxscene.Props) *gxscene.Instance {
-		if v, ok := childrenGet().(*gxscene.Instance); ok {
+	FormItemControl := func(scene.Props) *scene.Instance {
+		if v, ok := childrenGet().(*scene.Instance); ok {
 			return v
 		}
 		return nil
@@ -207,7 +207,7 @@ func FormItem(props gxscene.Props) *gxscene.Instance {
 }
 
 // stringGet 读取字符串 getter，兼容 string / func() string / func() any(signal)。
-func stringGet(props gxscene.Props, key string) func() string {
+func stringGet(props scene.Props, key string) func() string {
 	raw, ok := props[key]
 	if !ok {
 		return func() string { return "" }

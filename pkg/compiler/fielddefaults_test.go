@@ -10,13 +10,13 @@ import (
 // struct 字段默认值：可选字段缺失时按声明补全；sig 字段的默认值包 Signal.New。
 func TestStructFieldDefaults(t *testing.T) {
 	res, err := CompileScene("fielddef.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct {
 	sig title string
 	width string = "200"
 	sig padding string = "16"
 }
-func Card(props CardProps) *gxscene.Instance { return nil }
+func Card(props CardProps) *scene.Instance { return nil }
 func main() {
 	_ = <Card title="Hi"/>
 }
@@ -41,12 +41,12 @@ func main() {
 // 显式提供的字段不被默认值覆盖。
 func TestStructFieldDefaultsExplicitWins(t *testing.T) {
 	res, err := CompileScene("fielddef2.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type BtnProps struct {
 	label string = "OK"
 	width string = "100"
 }
-func Btn(props BtnProps) *gxscene.Instance { return nil }
+func Btn(props BtnProps) *scene.Instance { return nil }
 func main() {
 	_ = <Btn label="Go"/>
 }
@@ -73,12 +73,12 @@ func main() {
 // 必填字段（无默认值）缺失仍报错。
 func TestStructFieldRequiredMissing(t *testing.T) {
 	_, err := CompileScene("fielddef3.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Props struct {
 	title string
 	width string = "200"
 }
-func Card(props Props) *gxscene.Instance { return nil }
+func Card(props Props) *scene.Instance { return nil }
 func main() {
 	_ = <Card width="100"/>
 }
@@ -94,12 +94,12 @@ func main() {
 // kebab-case 属性名映射到 struct 的 Go 字段名。
 func TestJSXTypedPropsKebabMapping(t *testing.T) {
 	res, err := CompileScene("kebab.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type MenuProps struct {
 	menuWidth string
 	scrollTop string
 }
-func Menu(props MenuProps) *gxscene.Instance { return nil }
+func Menu(props MenuProps) *scene.Instance { return nil }
 func main() {
 	_ = <Menu menu-width="200" scroll-top="30"/>
 }
@@ -119,13 +119,13 @@ func main() {
 // 缺失的 sig 字段（无显式默认值）应补 Signal.New(零值)，避免 nil Signal 读 panic。
 func TestMissingSigFieldGetsZeroValue(t *testing.T) {
 	res, err := CompileScene("sigzero.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type P struct {
 	sig title string
 	sig count int
 	sig flag bool
 }
-func C(props P) *gxscene.Instance { return nil }
+func C(props P) *scene.Instance { return nil }
 func main() {
 	_ = <C title="Hi"/>
 }
@@ -145,7 +145,7 @@ func main() {
 // applyDefaults：多个普通默认字段按声明顺序分配 mask 位，显式赋值（含空串）保住。
 func TestApplyDefaultsMultiFieldMask(t *testing.T) {
 	res, err := CompileScene("admulti.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type P struct {
 	sig name string
 	a string = "A"
@@ -155,7 +155,7 @@ type P struct {
 	e string = "E"
 	f string = "F"
 }
-func C(props P) *gxscene.Instance { return nil }
+func C(props P) *scene.Instance { return nil }
 func main() {
 	_ = <C name="n"/>
 	_ = <C name="n" b="X"/>
@@ -193,7 +193,7 @@ func main() {
 // applyDefaults：函数名与已有声明重名时报错（不静默改名）。
 func TestApplyDefaultsNameConflict(t *testing.T) {
 	_, err := CompileScene("adconflict.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type P struct {
 	a string = "A"
 	b string = "B"
@@ -203,7 +203,7 @@ type P struct {
 	f string = "F"
 }
 func genDP(a P, mask uint64) P { return a }
-func C(props P) *gxscene.Instance { return nil }
+func C(props P) *scene.Instance { return nil }
 func main() {
 	_ = <C/>
 }
@@ -228,9 +228,9 @@ func TestApplyDefaultsFieldThreshold(t *testing.T) {
 		for i := 0; i < c.n; i++ {
 			fmt.Fprintf(&fields, "\tf%d string = \"v%d\"\n", i, i)
 		}
-		src := "package main\nimport gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" +
+		src := "package main\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" +
 			"type P struct {\n" + fields.String() + "}\n" +
-			"func C(props P) *gxscene.Instance { return nil }\nfunc main() { _ = <C/> }\n"
+			"func C(props P) *scene.Instance { return nil }\nfunc main() { _ = <C/> }\n"
 		res, err := CompileScene("adth.gx", src)
 		if err != nil {
 			t.Fatalf("n=%d: %v", c.n, err)
@@ -262,9 +262,9 @@ func TestApplyDefaultsOverflow(t *testing.T) {
 		fields.WriteString(strconv.Itoa(i))
 		fields.WriteString(" string = \"v\"\n")
 	}
-	src := "package main\nimport gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" +
+	src := "package main\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" +
 		"type P struct {\n" + fields.String() + "}\n" +
-		"func C(props P) *gxscene.Instance { return nil }\nfunc main() { _ = <C/> }\n"
+		"func C(props P) *scene.Instance { return nil }\nfunc main() { _ = <C/> }\n"
 	_, err := CompileScene("adoverflow.gx", src)
 	if err == nil {
 		t.Fatal("超过 64 个默认字段应报错")

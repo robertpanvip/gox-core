@@ -1,4 +1,4 @@
-// Package gxapp 的 Backend 契约入口。
+// Package app 的 Backend 契约入口。
 //
 // 本文件是分散在 app.go / frame.go / dispatcher.go 的后端协议面的权威说明，
 // 并引入可选的 Backend 注册表。契约类型（Window / FramePresenter / UIExecutor /
@@ -25,14 +25,14 @@
 //	                                              ▼
 //	                                   Rust Runtime（C ABI / 二进制协议 / 事件）
 //
-//	核心 gxapp 只依赖 Contract 与注册表，不 import 任何具体后端实现；具体后端
+//	核心 app 只依赖 Contract 与注册表，不 import 任何具体后端实现；具体后端
 //	由装配层（main / examples）通过 Register 注入。这样每个后端都能独立成仓：
 //	  - gox                 核心：compiler + runtime + Contract + Registry
 //	  - gox-backend-go      Go 原生实现（直接实现 Contract）
 //	  - gox-backend-rust    Rust 实现（Go Adapter + Rust Runtime + Wire 协议）
 //
 // 依赖方向严格单向：后端 → host；host 永不反向依赖后端。
-package gxapp
+package app
 
 import (
 	"fmt"
@@ -61,8 +61,8 @@ type BackendFactory func(cfg WindowConfig) (Window, error)
 
 // ---- Backend 接入接口（gx.use(Backend) 的注入点）----
 //
-// 接入层的后端可插拔走接口注入：gxapp 只定义接口形状，具体后端实现它并在
-// 装配处传入（gxapp.Use(rb.NewBackend())）。核心不 import 任何具体后端，
+// 接入层的后端可插拔走接口注入：app 只定义接口形状，具体后端实现它并在
+// 装配处传入（app.Use(rb.NewBackend())）。核心不 import 任何具体后端，
 // 也不做字符串分发——Use(接口值) 是唯一接入路径；注册表（Register /
 // OpenBackend）是窗口级装配的遗留便利层，与接入层无关。
 
@@ -153,10 +153,10 @@ var registry = struct {
 // 便于装配层用自定义实现替换默认。name 非空且大小写敏感。
 func Register(name string, factory BackendFactory) error {
 	if name == "" {
-		return fmt.Errorf("gxapp: Backend 名不能为空")
+		return fmt.Errorf("app: Backend 名不能为空")
 	}
 	if factory == nil {
-		return fmt.Errorf("gxapp: Backend %q 的工厂不能为 nil", name)
+		return fmt.Errorf("app: Backend %q 的工厂不能为 nil", name)
 	}
 	registry.mu.Lock()
 	registry.fact[name] = factory
@@ -200,15 +200,15 @@ func lookupBackend(name string) (BackendFactory, bool) {
 }
 
 // headlessBackendImpl 是内置无头后端，实现 Backend 接口。
-// 它把 HeadlessWindow 包装成可注入 gxapp.Use 的接入值，让 core 自带示例与
+// 它把 HeadlessWindow 包装成可注入 app.Use 的接入值，让 core 自带示例与
 // 测试无需引入外部后端即可走统一的 Use → Render → Run 入口；与 Open 一样
 // 把场景树用 TextBackend 绘制到 Writer。
 type headlessBackendImpl struct {
 	out io.Writer // nil 表示丢弃输出（与 HeadlessWindow.Out 语义一致）
 }
 
-// HeadlessBackend 返回一个内置无头后端实例，供 gxapp.Use(HeadlessBackend())
-// 使用（GX 源码写 gxapp.use(gxapp.headlessBackend())）。输出的 Writer 可用
+// HeadlessBackend 返回一个内置无头后端实例，供 app.Use(HeadlessBackend())
+// 使用（GX 源码写 app.use(app.headlessBackend())）。输出的 Writer 可用
 // WithHeadlessOutput 指定；默认写到 os.Stdout，与 Open 行为一致。
 func HeadlessBackend() Backend { return headlessBackendImpl{out: os.Stdout} }
 
@@ -239,14 +239,14 @@ func OpenBackend(cfg WindowConfig) (*App, error) {
 	factory, ok := registry.fact[cfg.Backend]
 	registry.mu.RUnlock()
 	if !ok {
-		return nil, fmt.Errorf("gxapp: 未注册的 Backend %q（已注册: %v）", cfg.Backend, Backends())
+		return nil, fmt.Errorf("app: 未注册的 Backend %q（已注册: %v）", cfg.Backend, Backends())
 	}
 	win, err := factory(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("gxapp: 创建 Backend %q 失败: %w", cfg.Backend, err)
+		return nil, fmt.Errorf("app: 创建 Backend %q 失败: %w", cfg.Backend, err)
 	}
 	if win == nil {
-		return nil, fmt.Errorf("gxapp: Backend %q 的工厂返回 nil", cfg.Backend)
+		return nil, fmt.Errorf("app: Backend %q 的工厂返回 nil", cfg.Backend)
 	}
 	return OpenWith(cfg, win)
 }

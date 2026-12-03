@@ -7,9 +7,9 @@ package widgets
 // 用法：
 //
 //	bgSlot := 0
-//	ops := []gxscene.Op{ el("div"), dynAttr("bg", bgSlot), closeEl() }
+//	ops := []scene.Op{ el("div"), dynAttr("bg", bgSlot), closeEl() }
 //	getter := tkBg()  // func() string，随主题变化
-//	inst := gxscene.render(template, func() any { return getter() })
+//	inst := scene.render(template, func() any { return getter() })
 //
 // 注意：这些函数返回的是 getter；在组件构建期调用一次即可，getter 内部
 // 通过 UseTheme() 建立响应式依赖。

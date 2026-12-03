@@ -1,9 +1,9 @@
-package gxscene_test
+package scene_test
 
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -11,13 +11,13 @@ import (
 func TestPerfStatsObservable(t *testing.T) {
 	a := signal.New("A")
 	b := signal.New("B")
-	tpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpDynChild, Slot: 1},
-		{Code: gxscene.OpClose},
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpDynChild, Slot: 1},
+		{Code: scene.OpClose},
 	}, N: 2}
-	view := gxscene.Render(tpl, func() any { return a() }, func() any { return b() })
+	view := scene.Render(tpl, func() any { return a() }, func() any { return b() })
 	view.BindReactive(signal.Effect)
 
 	base := view.Perf()

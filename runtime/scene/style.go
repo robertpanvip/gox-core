@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 import (
 	"encoding/json"
@@ -22,10 +22,10 @@ import (
 //
 // Go 写法：
 //
-//	gxscene.Style{
+//	scene.Style{
 //	    Bg: "#3b82f6", Color: "#fff", Padding: "11",
-//	    Hover:  &gxscene.Style{Bg: "#2563eb"},
-//	    Active: &gxscene.Style{Bg: "#1d4ed8", Transform: "scale(.98)"},
+//	    Hover:  &scene.Style{Bg: "#2563eb"},
+//	    Active: &scene.Style{Bg: "#1d4ed8", Transform: "scale(.98)"},
 //	}
 //
 // GX 写法（驼峰 key，编译器映射到字段；数字字面量归一化成字符串；

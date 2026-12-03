@@ -18,14 +18,14 @@ import (
 //	    hover: { bg: "#eee" },
 //	}}>
 //
-// 编译成 gxscene.Style 结构体字面量（字段固定，编译期校验；标量统一 StyleValue）：
+// 编译成 scene.Style 结构体字面量（字段固定，编译期校验；标量统一 StyleValue）：
 //
-//	gxscene.Style{
+//	scene.Style{
 //	    Background: lineGutterColor(idx),
 //	    Color: "#858585",
 //	    FontSize: "12",
 //	    TextAlign: "right",
-//	    Hover: &gxscene.Style{Bg: "#eee"},
+//	    Hover: &scene.Style{Bg: "#eee"},
 //	}
 //
 // 设计要点：
@@ -142,7 +142,7 @@ func styleKeyCamelToKebab(s string) string {
 
 // styleObjToTokens 把 style 属性的对象字面量文本（含两端花括号，如
 // "{ fontSize: 12, bg: \"#fff\", hover: { bg: \"#eee\" } }"）翻译成
-// gxscene.Style{...} 结构体字面量 token 序列。
+// scene.Style{...} 结构体字面量 token 序列。
 //
 // 返回 (tokens, true) 表示解析成功；ok=false 表示文本不是可识别的对象字面量，
 // 调用方应回退到既有诊断路径。未知 key 通过 ctx.report 报诊断并整体放弃（避免
@@ -162,7 +162,7 @@ func styleObjToTokens(raw string, pos Pos, ctx *jsxSceneCtx) ([]Token, bool) {
 	type field struct {
 		name string
 		val  []Token
-		ptr  bool // 伪状态字段用 &gxscene.Style{...}
+		ptr  bool // 伪状态字段用 &scene.Style{...}
 	}
 	var fields []field
 	allOK := true
@@ -233,7 +233,7 @@ func styleObjToTokens(raw string, pos Pos, ctx *jsxSceneCtx) ([]Token, bool) {
 		}
 		var valToks []Token
 		if pseudo {
-			// 伪状态值必须是对象字面量 → 递归 gxscene.Style{...}，字段取地址。
+			// 伪状态值必须是对象字面量 → 递归 scene.Style{...}，字段取地址。
 			if isObjectLitText(valText) {
 				if sub, ok := styleObjToTokens(valText, pos, ctx); ok {
 					valToks = []Token{styleTokOp("&", pos)}
@@ -258,7 +258,7 @@ func styleObjToTokens(raw string, pos Pos, ctx *jsxSceneCtx) ([]Token, bool) {
 			valToks = []Token{styleTokString(strconv.Quote(lowered), pos)}
 		} else if fname == "Animation" {
 			// animation 静态结构：对象形式（含内嵌 keyframes）与字符串简写形式
-			// 都 lower 成 &gxscene.AnimationStyle{...} 静态字面量，字段编译期校验。
+			// 都 lower 成 &scene.AnimationStyle{...} 静态字面量，字段编译期校验。
 			var ok bool
 			if isObjectLitText(valText) {
 				valToks, ok = animationObjTokens(valText, pos, ctx, toks[keyIdx].Pos)
@@ -282,7 +282,7 @@ func styleObjToTokens(raw string, pos Pos, ctx *jsxSceneCtx) ([]Token, bool) {
 		return nil, false
 	}
 
-	out := []Token{styleTokIdent("gxscene", pos), styleTokOp(".", pos),
+	out := []Token{styleTokIdent("scene", pos), styleTokOp(".", pos),
 		styleTokIdent("Style", pos), styleTokOp("{", pos)}
 	for _, f := range fields {
 		out = append(out, styleTokIdent(f.name, pos), styleTokOp(":", pos))
@@ -532,7 +532,7 @@ func transitionEasing(val string) (string, bool) {
 	return "", false
 }
 
-// ---------- animation 静态结构 → &gxscene.AnimationStyle{...} 的编译期 lower ----------
+// ---------- animation 静态结构 → &scene.AnimationStyle{...} 的编译期 lower ----------
 //
 // GX 写法（对象，含内嵌关键帧）：
 //
@@ -543,10 +543,10 @@ func transitionEasing(val string) (string, bool) {
 //
 // 编译成静态字面量（字段编译期校验，拼错即报错）：
 //
-//	Animation: &gxscene.AnimationStyle{
+//	Animation: &scene.AnimationStyle{
 //	    Duration: "1000ms", Iterations: "infinite",
-//	    Keyframes: []gxscene.Keyframe{
-//	        {Offset:"0", Props: gxscene.Style{Opacity:"0", Transform:"translateX(-100%)"}},
+//	    Keyframes: []scene.Keyframe{
+//	        {Offset:"0", Props: scene.Style{Opacity:"0", Transform:"translateX(-100%)"}},
 //	        ...
 //	    },
 //	}
@@ -554,7 +554,7 @@ func transitionEasing(val string) (string, bool) {
 // 字符串简写写法 "blink 1.06s infinite" 也 lower 成同结构（Name/Duration/Iterations），
 // 两种写法产出等价。后端 Props() 展平成字符串协议，ABI 零改动。
 
-// animationObjTokens 把 animation 对象字面量 lower 成 &gxscene.AnimationStyle{...} token 序列。
+// animationObjTokens 把 animation 对象字面量 lower 成 &scene.AnimationStyle{...} token 序列。
 func animationObjTokens(raw string, pos Pos, ctx *jsxSceneCtx, keyPos Pos) ([]Token, bool) {
 	t := strings.TrimSpace(raw)
 	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
@@ -682,10 +682,10 @@ func animationStringTokens(raw string, pos Pos, ctx *jsxSceneCtx, keyPos Pos) ([
 	return buildAnimationStyleTokens(name, dur, iter, nil, pos), true
 }
 
-// buildAnimationStyleTokens 组装 &gxscene.AnimationStyle{...} token 序列。
+// buildAnimationStyleTokens 组装 &scene.AnimationStyle{...} token 序列。
 func buildAnimationStyleTokens(name, dur, iter string, keyframesToks []Token, pos Pos) []Token {
 	out := []Token{
-		styleTokOp("&", pos), styleTokIdent("gxscene", pos), styleTokOp(".", pos),
+		styleTokOp("&", pos), styleTokIdent("scene", pos), styleTokOp(".", pos),
 		styleTokIdent("AnimationStyle", pos), styleTokOp("{", pos),
 	}
 	addField := func(field, val string) {
@@ -705,7 +705,7 @@ func buildAnimationStyleTokens(name, dur, iter string, keyframesToks []Token, po
 	return out
 }
 
-// keyframeArrayTokens 把 keyframes 数组字面量 lower 成 []gxscene.Keyframe{...}。
+// keyframeArrayTokens 把 keyframes 数组字面量 lower 成 []scene.Keyframe{...}。
 func keyframeArrayTokens(raw string, pos Pos, ctx *jsxSceneCtx, keyPos Pos) ([]Token, bool) {
 	t := strings.TrimSpace(raw)
 	if len(t) < 2 || t[0] != '[' || t[len(t)-1] != ']' {
@@ -718,7 +718,7 @@ func keyframeArrayTokens(raw string, pos Pos, ctx *jsxSceneCtx, keyPos Pos) ([]T
 		toks = toks[:len(toks)-1]
 	}
 	segs := splitTopLevelSegs(toks, 0, len(toks))
-	out := []Token{styleTokIdent("[]", pos), styleTokIdent("gxscene", pos), styleTokOp(".", pos),
+	out := []Token{styleTokIdent("[]", pos), styleTokIdent("scene", pos), styleTokOp(".", pos),
 		styleTokIdent("Keyframe", pos), styleTokOp("{", pos)}
 	count := 0
 	for _, seg := range segs {
@@ -743,7 +743,7 @@ func keyframeArrayTokens(raw string, pos Pos, ctx *jsxSceneCtx, keyPos Pos) ([]T
 	return out, true
 }
 
-// keyframeObjTokens 把单个关键帧 { offset, props } lower 成 gxscene.Keyframe{...}。
+// keyframeObjTokens 把单个关键帧 { offset, props } lower 成 scene.Keyframe{...}。
 func keyframeObjTokens(raw string, pos Pos, ctx *jsxSceneCtx, keyPos Pos) ([]Token, bool) {
 	t := strings.TrimSpace(raw)
 	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
@@ -807,7 +807,7 @@ func keyframeObjTokens(raw string, pos Pos, ctx *jsxSceneCtx, keyPos Pos) ([]Tok
 		ctx.report("style-animation-keyframes", keyPos, "关键帧缺少 offset")
 		return nil, false
 	}
-	out := []Token{styleTokIdent("gxscene", pos), styleTokOp(".", pos), styleTokIdent("Keyframe", pos), styleTokOp("{", pos),
+	out := []Token{styleTokIdent("scene", pos), styleTokOp(".", pos), styleTokIdent("Keyframe", pos), styleTokOp("{", pos),
 		styleTokIdent("Offset", pos), styleTokOp(":", pos), styleTokString(strconv.Quote(offset), pos), styleTokOp(",", pos)}
 	if hasProps {
 		out = append(out, styleTokIdent("Props", pos), styleTokOp(":", pos))

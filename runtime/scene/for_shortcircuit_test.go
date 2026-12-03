@@ -1,9 +1,9 @@
-package gxscene_test
+package scene_test
 
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -18,11 +18,11 @@ func TestForShortCircuitSkipsKeyRecompute(t *testing.T) {
 		items[i] = testUser{id: i + 1000, name: "n"}
 	}
 	keyCalls := 0
-	f := gxscene.NewForSignal(
+	f := scene.NewForSignal(
 		func() []any { return items },
 		func(v any) any { keyCalls++; return v.(testUser).id },
-		func(get func() any) *gxscene.Instance {
-			return gxscene.Render(itemTpl(), func() any { return get().(testUser).name })
+		func(get func() any) *scene.Instance {
+			return scene.Render(itemTpl(), func() any { return get().(testUser).name })
 		},
 	)
 	r1 := f.Resolve()
@@ -43,7 +43,7 @@ func TestForShortCircuitReorderSameValue(t *testing.T) {
 	// id 是 key，name 全是 "same"；entry.value 存整个 testUser（含 id），
 	// 因此重排时逐项 value 比对会失败，落到完整 diff。
 	users := signal.New([]testUser{{1, "same"}, {2, "same"}, {3, "same"}})
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any {
 			out := []any{}
 			for _, u := range users() {
@@ -52,18 +52,18 @@ func TestForShortCircuitReorderSameValue(t *testing.T) {
 			return out
 		},
 		func(v any) any { return v.(testUser).id },
-		func(v any) *gxscene.Instance {
-			return gxscene.Render(itemTpl(), func() any { return v.(testUser).name })
+		func(v any) *scene.Instance {
+			return scene.Render(itemTpl(), func() any { return v.(testUser).name })
 		},
 	)
-	view := gxscene.Render(forTpl(), func() any { return f })
+	view := scene.Render(forTpl(), func() any { return f })
 	view.BindReactive(signal.Effect)
 
 	// 重排为 3,1,2；虽然 name 全相同，但 id 顺序变了，必须重排。
 	users([]testUser{{3, "same"}, {1, "same"}, {2, "same"}})
 	// 三项文本都一样，无法从文本判断顺序——用列表项包装节点的 ID 顺序验证身份重排。
 	// 树层级：#root → ul → #frag(列表容器) → 三个 #frag(列表项包装)。
-	itemsFrag := func() *gxscene.Node {
+	itemsFrag := func() *scene.Node {
 		root := view.Root()
 		if root == nil || len(root.Children) == 0 || len(root.Children[0].Children) == 0 {
 			t.Fatal("应有 #root → ul → #frag 层级")
@@ -97,11 +97,11 @@ func TestForShortCircuitDuplicateKey(t *testing.T) {
 		testUser{id: 7, name: "b"},
 		testUser{id: 9, name: "c"},
 	}
-	f := gxscene.NewForSignal(
+	f := scene.NewForSignal(
 		func() []any { return items },
 		func(v any) any { return v.(testUser).id },
-		func(get func() any) *gxscene.Instance {
-			return gxscene.Render(itemTpl(), func() any { return get().(testUser).name })
+		func(get func() any) *scene.Instance {
+			return scene.Render(itemTpl(), func() any { return get().(testUser).name })
 		},
 	)
 	r1 := f.Resolve()

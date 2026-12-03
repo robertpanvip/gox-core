@@ -4,10 +4,10 @@ import (
 	"strconv"
 	"strings"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
-// FindSceneNode 在真实 gxscene 树中按选择器定位节点，供各后端 probe.Driver.Apply
+// FindSceneNode 在真实 scene 树中按选择器定位节点，供各后端 probe.Driver.Apply
 // 共用，保证三端（Skia/Rust/GPUI）对同一选择器语义一致。
 //
 // 选择器语法（与 FindNodes 对齐）：
@@ -16,14 +16,14 @@ import (
 //   - 裸串：依次按 gx-name、节点 ID、text 精确、kind 兜底匹配
 //
 // n.Match 传入候选节点判定是否命中（通常是 "第一个匹配"）；返回首个命中节点。
-func FindSceneNode(root *gxscene.Node, selector string) *gxscene.Node {
+func FindSceneNode(root *scene.Node, selector string) *scene.Node {
 	if root == nil || strings.TrimSpace(selector) == "" {
 		return nil
 	}
 	key, value, isAttr := ParseSelector(selector)
-	var found *gxscene.Node
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var found *scene.Node
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
 		if found != nil || n == nil {
 			return
 		}
@@ -62,16 +62,16 @@ func FindSceneNode(root *gxscene.Node, selector string) *gxscene.Node {
 // 的节点并从其冒泡，模拟 AI 点击容器视觉区域时命中内部按钮的真实语义。
 //
 // 返回是否有人消费事件。
-func DispatchDeepest(target *gxscene.Node, native string, ctx gxscene.EventContext) bool {
+func DispatchDeepest(target *scene.Node, native string, ctx scene.EventContext) bool {
 	if target == nil {
 		return false
 	}
 	if target.DispatchBubble(native, ctx) {
 		return true
 	}
-	var hit *gxscene.Node
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var hit *scene.Node
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
 		if hit != nil || n == nil {
 			return
 		}
@@ -90,7 +90,7 @@ func DispatchDeepest(target *gxscene.Node, native string, ctx gxscene.EventConte
 	return hit.DispatchBubble(native, ctx)
 }
 
-func sceneNodeAttrMatch(n *gxscene.Node, key, value string) bool {
+func sceneNodeAttrMatch(n *scene.Node, key, value string) bool {
 	switch strings.ToLower(key) {
 	case "text":
 		return n.Text == value

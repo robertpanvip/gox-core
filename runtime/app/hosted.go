@@ -1,4 +1,4 @@
-package gxapp
+package app
 
 // HostedWindow 是窗口后端的可选升级接口（P4 目标态，ui-loop-p4-multiwindows.md §4.2）：
 // 实现后窗口由 Host 的**单一主循环**轮询驱动，Window.Run() 退化为 no-op——

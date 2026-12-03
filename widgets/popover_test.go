@@ -3,24 +3,24 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
-func menuContent() *gxscene.Instance {
-	return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpAttr, Key: "bg", Arg: ThemePanel},
-		{Code: gxscene.OpChildText, Arg: "Menu item 1"},
-		{Code: gxscene.OpClose},
+func menuContent() *scene.Instance {
+	return scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpAttr, Key: "bg", Arg: ThemePanel},
+		{Code: scene.OpChildText, Arg: "Menu item 1"},
+		{Code: scene.OpClose},
 	}})
 }
 
-func triggerButton() *gxscene.Instance {
+func triggerButton() *scene.Instance {
 	return Button(ButtonProps{Label: signal.New("Open"), Variant: signal.New("primary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")})
 }
 
-func findByGxRole(n *gxscene.Node, role string) *gxscene.Node {
+func findByGxRole(n *scene.Node, role string) *scene.Node {
 	if n == nil {
 		return nil
 	}
@@ -37,7 +37,7 @@ func findByGxRole(n *gxscene.Node, role string) *gxscene.Node {
 
 func TestPopoverStructure(t *testing.T) {
 	state := NewPopoverState(false)
-	p := Popover(gxscene.Props{
+	p := Popover(scene.Props{
 		"state":      state,
 		"placement":  "bottom-end",
 		"offset":     "10",
@@ -67,7 +67,7 @@ func TestPopoverStructure(t *testing.T) {
 
 func TestPopoverOpensAndContent(t *testing.T) {
 	state := NewPopoverState(true) // 初始打开
-	p := Popover(gxscene.Props{
+	p := Popover(scene.Props{
 		"state":     state,
 		"placement": "top-start",
 		"trigger":   func() any { return triggerButton() },

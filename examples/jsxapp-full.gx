@@ -1,35 +1,35 @@
-// 完整实战：复合组件设计 + Signal 响应式 + gxapp.use/handle.render 应用入口，一条龙。
+// 完整实战：复合组件设计 + Signal 响应式 + app.use/handle.render 应用入口，一条龙。
 // 构建：gox build examples/jsxapp-full.gx -o main.go && go run .
 //
 // 这个例子把前面所有的点串起来：
 //   1. 复合组件：大写标签 = 组件；Props getter-map 让数据在组件树里保鲜
 //   2. 响应式：sig + Signal.computed，sig 沿 Props getter 传到叶子插槽
-//   3. 应用入口：gxapp.use(backend) 注入后端，handle.render(() => <App/>, cfg) 收建树函数
-//      （源码小写，编译器还原为 gxapp.Use / Handle.Render）；根 Owner + 响应式在内部接好
+//   3. 应用入口：app.use(backend) 注入后端，handle.render(() => <App/>, cfg) 收建树函数
+//      （源码小写，编译器还原为 app.Use / Handle.Render）；根 Owner + 响应式在内部接好
 // 写入 count=5 后，count 与 doubled 两行自动刷新到新帧，组件不重建。
 package main
 
 import (
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-    gxapp "github.com/robertpanvip/gox-core/runtime/app"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
+    app "github.com/robertpanvip/gox-core/runtime/app"
     "github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // Stat 是叶子展示组件：从 Props 取 getter，在 JSX 插槽里读值。
 // Get[string]/Get[int] 返回 getter（func() T），写成 value() 才读当前值；
 // 若写成 value（函数值）就成快照、不会更新。
-pub func Stat(props gxscene.Props) *gxscene.Instance {
-    label := gxscene.Get[string](props, "label")
-    value := gxscene.Get[int](props, "value")
+pub func Stat(props scene.Props) *scene.Instance {
+    label := scene.Get[string](props, "label")
+    value := scene.Get[int](props, "value")
     return <div class="stat"><span>{label()}</span><b>{value()}</b></div>
 }
 
 // Dashboard 是中间组件：把上层传来的 getter 原样转发给两个 Stat。
 // count()/doubled() 在 Props getter 里读取——app.render 内部建立的聚合 effect
 // 重跑时会读到 sig 并登记依赖，因此 sig 变化能穿透组件树命中叶子插槽。
-pub func Dashboard(props gxscene.Props) *gxscene.Instance {
-    count   := gxscene.Get[int](props, "count")
-    doubled := gxscene.Get[int](props, "doubled")
+pub func Dashboard(props scene.Props) *scene.Instance {
+    count   := scene.Get[int](props, "count")
+    doubled := scene.Get[int](props, "doubled")
     return <section id="dash">
         <h1>Dashboard</h1>
         <Stat label="count"   value={count()}/>
@@ -44,8 +44,8 @@ func main() {
 
     // 应用入口：use 注入内置 headless 后端返回 *Handle；render 收建树函数 + 窗口配置，
     // 内部自动接好响应式。窗口配置写裸对象，编译器按参数期望类型补全为 WindowConfig。
-    handle := gxapp.use(gxapp.HeadlessBackend())
-    app, err := handle.render(() =>
+    handle := app.use(app.HeadlessBackend())
+    win, err := handle.render(() =>
         <div id="app">
             <Dashboard count={count} doubled={doubled}/>
         </div>, {title: "Gox Dashboard", width: 800, height: 600})
@@ -54,5 +54,5 @@ func main() {
 
     // count=5 后，count→5、doubled→10，两行在同一次重绘里一致更新
     count = 5
-    app.run()
+    win.run()
 }

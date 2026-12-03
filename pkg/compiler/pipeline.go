@@ -57,7 +57,7 @@ func Compile(file, src string) (*Result, error) {
 }
 
 // CompileWithModule 以指定 module 转译。<module>/runtime/list 作为集合运行时 import 路径。
-// JSX 走 gxscene opcode 后端（常驻场景树 + 细粒度更新）。imports 为 nil（单文件模式），
+// JSX 走 scene opcode 后端（常驻场景树 + 细粒度更新）。imports 为 nil（单文件模式），
 // 所有 import 按 Go 来源处理。
 func CompileWithModule(file, src, module string) (*Result, error) {
 	return compileWithMode(file, src, module, nil)
@@ -75,7 +75,7 @@ func CompileWithProject(file, src, module string, imports map[string]ImportInfo)
 
 // CompileWithContracts 以指定 module 转译，并注入同包兄弟文件预扫描出的组件契约。
 // 供逐文件 build 组件库时使用：跨文件组件调用据此命中 struct props 契约，
-// 生成 Popover(PopoverProps{...}) 而非退化的 gxscene.Props getter-map。
+// 生成 Popover(PopoverProps{...}) 而非退化的 scene.Props getter-map。
 // contracts 为 nil 时等价于 CompileWithModule。
 func CompileWithContracts(file, src, module string, contracts *PackageContracts) (*Result, error) {
 	return compileWithModeContracts(file, src, module, nil, contracts)
@@ -88,7 +88,7 @@ func CompileWithProjectContracts(file, src, module string, imports map[string]Im
 	return compileWithModeContracts(file, src, module, imports, contracts)
 }
 
-// CompileScene 以 opcode 后端转译 JSX：静态结构编译成 gxscene opcode 模板，
+// CompileScene 以 opcode 后端转译 JSX：静态结构编译成 scene opcode 模板，
 // 动态插值变成 getter，运行时维护常驻场景树并做细粒度更新。
 // 保留为 Compile 的同义入口，兼容既有调用点。
 func CompileScene(file, src string) (*Result, error) {
@@ -100,7 +100,7 @@ func CompileSceneWithModule(file, src, module string) (*Result, error) {
 	return compileWithMode(file, src, module, nil)
 }
 
-// compileWithMode 是全部公开入口的共享管线：JSX 统一走 gxscene opcode 后端，
+// compileWithMode 是全部公开入口的共享管线：JSX 统一走 scene opcode 后端，
 // imports 提供跨文件 import 来源表（nil 表示单文件、一律按 Go 来源处理）。
 func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*Result, error) {
 	return compileWithModeContracts(file, src, module, imports, nil)

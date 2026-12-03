@@ -3,7 +3,7 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -108,11 +108,11 @@ func TestTextUsesCurrentThemeToken(t *testing.T) {
 func TestUseThemeDrivesComponentSlot(t *testing.T) {
 	SetTheme(DarkTheme)
 	use := UseTheme()
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
 		el("span"), dynChild(0), closeEl(),
 	}, N: 1}, func() any { return use().Name })
 	inst.BindReactive(signal.Effect)
-	paint := func() string { return gxscene.TextBackend{}.Paint(inst.Root()) }
+	paint := func() string { return scene.TextBackend{}.Paint(inst.Root()) }
 	if got := paint(); !containsStr(got, "dark") {
 		t.Fatalf("初始应为 dark: %q", got)
 	}
@@ -125,18 +125,18 @@ func TestUseThemeDrivesComponentSlot(t *testing.T) {
 
 func TestThemeProvider(t *testing.T) {
 	SetTheme(DarkTheme)
-	var inside *gxscene.Instance
-	prov := ThemeProvider(gxscene.Props{
+	var inside *scene.Instance
+	prov := ThemeProvider(scene.Props{
 		"value": LightTheme,
 		"children": func() any {
 			use := UseTheme()
-			inside = gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
+			inside = scene.Render(scene.Template{Ops: []scene.Op{
 				el("span"), dynChild(0), closeEl(),
 			}, N: 1}, func() any { return use().Name })
 			return inside
 		},
 	})
-	if got := (gxscene.TextBackend{}).Paint(inside.Root()); !containsStr(got, "light") {
+	if got := (scene.TextBackend{}).Paint(inside.Root()); !containsStr(got, "light") {
 		t.Errorf("子树内应读 light 主题, got %q", got)
 	}
 	if CurrentTheme().Name != "dark" {
@@ -188,7 +188,7 @@ func TestShadowTokensPerTheme(t *testing.T) {
 func TestUseTokenInsideProviderSubtree(t *testing.T) {
 	SetTheme(DarkTheme)
 	var got string
-	prov := ThemeProvider(gxscene.Props{
+	prov := ThemeProvider(scene.Props{
 		"value": LightTheme,
 		"children": func() any {
 			got = UseToken("shadow-card")()

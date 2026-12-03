@@ -3,7 +3,7 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -12,19 +12,19 @@ import (
 func TestContextInBranchSwitchKeepsProvider(t *testing.T) {
 	ctx := NewContext("default")
 	sel := signal.New(0)
-	var root *gxscene.Instance
+	var root *scene.Instance
 
-	ctx.Provider(gxscene.Props{
+	ctx.Provider(scene.Props{
 		"value": "scoped",
 		"children": func() any {
 			// 两个分支的 builder 都在 Provider 的 Owner 栈内被 NewBranch 捕获。
-			branch := gxscene.BranchGetter(
+			branch := scene.BranchGetter(
 				func() int { return sel() },
-				func() *gxscene.Instance { return leafText(ctx.Use()) },
-				func() *gxscene.Instance { return leafText(ctx.Use()) },
+				func() *scene.Instance { return leafText(ctx.Use()) },
+				func() *scene.Instance { return leafText(ctx.Use()) },
 			)
-			root = gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				el("div"), {Code: gxscene.OpBranch, Slot: 0}, closeEl(),
+			root = scene.Render(scene.Template{Ops: []scene.Op{
+				el("div"), {Code: scene.OpBranch, Slot: 0}, closeEl(),
 			}, N: 1}, branch)
 			root.BindReactive(signal.Effect)
 			return root
@@ -45,18 +45,18 @@ func TestContextInBranchSwitchKeepsProvider(t *testing.T) {
 func TestContextInForKeepsProvider(t *testing.T) {
 	ctx := NewContext("default")
 	items := signal.New([]any{"a", "b"})
-	var root *gxscene.Instance
+	var root *scene.Instance
 
-	ctx.Provider(gxscene.Props{
+	ctx.Provider(scene.Props{
 		"value": "scoped",
 		"children": func() any {
-			forGetter := gxscene.ForGetter(
+			forGetter := scene.ForGetter(
 				func() []any { return items() },
 				nil,
-				func(any) *gxscene.Instance { return leafText(ctx.Use()) },
+				func(any) *scene.Instance { return leafText(ctx.Use()) },
 			)
-			root = gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				el("div"), {Code: gxscene.OpFor, Slot: 0}, closeEl(),
+			root = scene.Render(scene.Template{Ops: []scene.Op{
+				el("div"), {Code: scene.OpFor, Slot: 0}, closeEl(),
 			}, N: 1}, forGetter)
 			root.BindReactive(signal.Effect)
 			return root

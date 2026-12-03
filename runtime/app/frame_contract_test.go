@@ -1,4 +1,4 @@
-package gxapp
+package app
 
 import (
 	"errors"
@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -23,7 +23,7 @@ type flakyFrameWindow struct {
 var errPresentFail = errors.New("present failed")
 
 func (w *flakyFrameWindow) Open(c WindowConfig) error { w.cfg = c; return nil }
-func (w *flakyFrameWindow) Draw(*gxscene.Node) error  { return nil }
+func (w *flakyFrameWindow) Draw(*scene.Node) error  { return nil }
 func (w *flakyFrameWindow) Run() error                { return nil }
 func (w *flakyFrameWindow) Close() error              { return nil }
 func (w *flakyFrameWindow) Config() WindowConfig      { return w.cfg }
@@ -37,7 +37,7 @@ func (w *flakyFrameWindow) SetFail(v bool) {
 func (w *flakyFrameWindow) Present(f *Frame) error {
 	w.mu.Lock()
 	cp := *f
-	cp.Changes = append([]gxscene.Change(nil), f.Changes...)
+	cp.Changes = append([]scene.Change(nil), f.Changes...)
 	w.frames = append(w.frames, &cp)
 	fail := w.fail
 	w.mu.Unlock()
@@ -59,10 +59,10 @@ func (w *flakyFrameWindow) snapshot() []*Frame {
 // 不调用 EnableChanges，signal 写入后的更新帧也必须携带增量。
 func TestFramePresenterAutoEnablesChanges(t *testing.T) {
 	val := signal.New("A")
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return val() })
 
 	w := &flakyFrameWindow{}
@@ -85,7 +85,7 @@ func TestFramePresenterAutoEnablesChanges(t *testing.T) {
 	last := frames[len(frames)-1]
 	hasText := false
 	for _, c := range last.Changes {
-		if c.Kind == gxscene.ChangeSetText {
+		if c.Kind == scene.ChangeSetText {
 			hasText = true
 		}
 	}
@@ -100,10 +100,10 @@ func TestFramePresenterAutoEnablesChanges(t *testing.T) {
 //  3. 成功交付后 FullSync 复位、缓冲被消费。
 func TestFramePresentFailureFullSyncRecovery(t *testing.T) {
 	val := signal.New("A")
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return val() })
 
 	w := &flakyFrameWindow{}
@@ -143,7 +143,7 @@ func TestFramePresentFailureFullSyncRecovery(t *testing.T) {
 		t.Fatalf("失败后的下一帧必须 FullSync=true，实际 FullSync=%v Version=%d", recovered.FullSync, recovered.Version)
 	}
 	// Root 必须是最新值 C。
-	text := gxscene.TextBackend{}.Paint(recovered.Root)
+	text := scene.TextBackend{}.Paint(recovered.Root)
 	if !strings.Contains(text, "C") {
 		t.Fatalf("FullSync 帧的 Root 应含最新值 C: %s", text)
 	}

@@ -1,10 +1,10 @@
-package gxscene_test
+package scene_test
 
 import (
 	"fmt"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // For 列表性能基准：聚焦 Resolve 热路径的分配与 diff 成本。
@@ -26,8 +26,8 @@ type benchUser struct {
 
 func benchForKey(v any) any { return v.(benchUser).id }
 
-func benchRender(get func() any) *gxscene.Instance {
-	return gxscene.Render(itemTpl(), func() any {
+func benchRender(get func() any) *scene.Instance {
+	return scene.Render(itemTpl(), func() any {
 		u := get().(benchUser)
 		return u.name
 	})
@@ -39,7 +39,7 @@ func BenchmarkForResolveUnchanged(b *testing.B) {
 	for _, n := range []int{100, 10000} {
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
 			items := benchItems(n)
-			f := gxscene.NewForSignal(
+			f := scene.NewForSignal(
 				func() []any { return items },
 				benchForKey,
 				benchRender,
@@ -60,7 +60,7 @@ func BenchmarkForResolveAppendTail(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		items := benchItems(base + 1)
-		f := gxscene.NewForSignal(
+		f := scene.NewForSignal(
 			func() []any { return items },
 			benchForKey,
 			benchRender,
@@ -78,14 +78,14 @@ func BenchmarkForGetterOfSignalUnchanged(b *testing.B) {
 			for i := range src {
 				src[i] = benchUser{id: i, name: fmt.Sprintf("u%d", i)}
 			}
-			getter := gxscene.ForGetterOfSignal(
+			getter := scene.ForGetterOfSignal(
 				func() []benchUser { return src },
 				func(u benchUser) any { return u.id },
-				func(get func() benchUser) *gxscene.Instance {
-					return gxscene.Render(itemTpl(), func() any { return get().name })
+				func(get func() benchUser) *scene.Instance {
+					return scene.Render(itemTpl(), func() any { return get().name })
 				},
 			)
-			f := getter().(*gxscene.For)
+			f := getter().(*scene.For)
 			f.Resolve()
 			b.ReportAllocs()
 			b.ResetTimer()

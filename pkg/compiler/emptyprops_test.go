@@ -13,12 +13,12 @@ import (
 // 全 sig 字段：空 props 补 Signal.New(默认值/零值)。
 func TestEmptyPropsSigDefaults(t *testing.T) {
 	res, err := CompileScene("ep1.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CProps struct {
 	sig title string = "hi"
 	sig count int
 }
-func C(props CProps) *gxscene.Instance { return nil }
+func C(props CProps) *scene.Instance { return nil }
 func main() {
 	_ = <C/>
 }
@@ -39,12 +39,12 @@ func main() {
 // 全普通默认字段：空 props → mask=0，由 applyDefaults 统一补默认值。
 func TestEmptyPropsPlainDefaults(t *testing.T) {
 	res, err := CompileScene("ep2.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CProps struct {
 	width string = "200"
 	label string = "x"
 }
-func C(props CProps) *gxscene.Instance { return nil }
+func C(props CProps) *scene.Instance { return nil }
 func main() {
 	_ = <C/>
 }
@@ -66,12 +66,12 @@ func main() {
 // 混合：sig 字段内联 Signal.New，普通默认字段走 applyDefaults。
 func TestEmptyPropsMixed(t *testing.T) {
 	res, err := CompileScene("ep3.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CProps struct {
 	sig title string = "hi"
 	width string = "200"
 }
-func C(props CProps) *gxscene.Instance { return nil }
+func C(props CProps) *scene.Instance { return nil }
 func main() {
 	_ = <C/>
 }
@@ -90,19 +90,19 @@ func main() {
 	assertParsesGo(t, out)
 }
 
-// 放宽空 {} 识别不得误伤合法空字面量：T{}、map[K]V{}、gxscene.Props{}、
+// 放宽空 {} 识别不得误伤合法空字面量：T{}、map[K]V{}、scene.Props{}、
 // &T{}、[]T{} 都必须原样保留类型名。
 func TestEmptyObjectLitNoMishit(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type T struct { A int }
 func useT(t T) {}
 func useMap(m map[string]int) {}
-func useProps(p gxscene.Props) {}
+func useProps(p scene.Props) {}
 func main() {
 	useT(T{})
 	useMap(map[string]int{})
-	useProps(gxscene.Props{})
+	useProps(scene.Props{})
 	_ = &T{}
 	_ = []T{}
 }
@@ -116,7 +116,7 @@ func main() {
 	containsAll(t, out,
 		`useT(T{})`,
 		`useMap(map[string]int{})`,
-		`useProps(gxscene.Props{})`,
+		`useProps(scene.Props{})`,
 		`&T{}`,
 		`[]T{}`,
 	)

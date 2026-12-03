@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// B1：gxscene.Get[T] 返回 getter（func() T），其局部变量传给 <For> each 时，
+// B1：scene.Get[T] 返回 getter（func() T），其局部变量传给 <For> each 时，
 // 元素类型必须从显式类型实参 T 推断（Get[[]Row] → Row），不能因参数里的字符串
 // 字面量被误推成 string、进而 sliceElemType 得到 rune；也不该产出误导性的
 // "each 的类型 string 不是列表" 诊断。
@@ -19,10 +19,10 @@ func TestForEachGetGenericTypeArg(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Row struct { id int; name string }
-func List(props gxscene.Props) *gxscene.Instance {
-    rows := gxscene.Get[[]Row](props, "rows")
+func List(props scene.Props) *scene.Instance {
+    rows := scene.Get[[]Row](props, "rows")
     return <ul><For ` + tc.each + ` key={(r) => r.id}>{(r) => <li>{r.name}</li>}</For></ul>
 }
 `

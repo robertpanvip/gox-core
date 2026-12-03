@@ -1,28 +1,28 @@
-package gxscene_test
+package scene_test
 
 import (
 	"strings"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // 构造一个带条件分支插槽的模板：<div>{branch}</div>
-func branchTpl() gxscene.Template {
-	return gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpBranch, Slot: 0},
-		{Code: gxscene.OpClose},
+func branchTpl() scene.Template {
+	return scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpBranch, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 }
 
 // 构造一个叶子文本模板：<span>{text}</span>
-func spanTpl() gxscene.Template {
-	return gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "span"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+func spanTpl() scene.Template {
+	return scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "span"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 }
 
@@ -31,22 +31,22 @@ func TestBranchRendersThenBranch(t *testing.T) {
 	count := signal.New(10)
 
 	// selector 读 visible；两个分支各建一个 span 子树，读 count。
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int {
 			if visible() {
 				return 0
 			}
 			return 1
 		},
-		func() *gxscene.Instance {
-			return gxscene.Render(spanTpl(), func() any { return count() })
+		func() *scene.Instance {
+			return scene.Render(spanTpl(), func() any { return count() })
 		},
-		func() *gxscene.Instance {
-			return gxscene.Render(spanTpl(), func() any { return "Hidden" })
+		func() *scene.Instance {
+			return scene.Render(spanTpl(), func() any { return "Hidden" })
 		},
 	)
 
-	view := gxscene.Render(branchTpl(), func() any { return br })
+	view := scene.Render(branchTpl(), func() any { return br })
 	view.BindReactive(signal.Effect)
 
 	out := view.String()
@@ -60,24 +60,24 @@ func TestBranchSelectorDependencySwitchesBranches(t *testing.T) {
 	count := signal.New(10)
 
 	thenBuilds, elseBuilds := 0, 0
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int {
 			if visible() {
 				return 0
 			}
 			return 1
 		},
-		func() *gxscene.Instance {
+		func() *scene.Instance {
 			thenBuilds++
-			return gxscene.Render(spanTpl(), func() any { return count() })
+			return scene.Render(spanTpl(), func() any { return count() })
 		},
-		func() *gxscene.Instance {
+		func() *scene.Instance {
 			elseBuilds++
-			return gxscene.Render(spanTpl(), func() any { return "Hidden" })
+			return scene.Render(spanTpl(), func() any { return "Hidden" })
 		},
 	)
 
-	view := gxscene.Render(branchTpl(), func() any { return br })
+	view := scene.Render(branchTpl(), func() any { return br })
 	view.BindReactive(signal.Effect)
 
 	if !strings.Contains(view.String(), "10") {
@@ -108,23 +108,23 @@ func TestBranchInnerSignalDoesNotSwitchBranch(t *testing.T) {
 	count := signal.New(10)
 	thenBuilds := 0
 
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int {
 			if visible() {
 				return 0
 			}
 			return 1
 		},
-		func() *gxscene.Instance {
+		func() *scene.Instance {
 			thenBuilds++
-			return gxscene.Render(spanTpl(), func() any { return count() })
+			return scene.Render(spanTpl(), func() any { return count() })
 		},
-		func() *gxscene.Instance {
-			return gxscene.Render(spanTpl(), func() any { return "Hidden" })
+		func() *scene.Instance {
+			return scene.Render(spanTpl(), func() any { return "Hidden" })
 		},
 	)
 
-	view := gxscene.Render(branchTpl(), func() any { return br })
+	view := scene.Render(branchTpl(), func() any { return br })
 	view.BindReactive(signal.Effect)
 
 	// 分支内部 signal 变化：只更新叶子文本，不重建分支、不重跑 selector。
@@ -142,27 +142,27 @@ func TestBranchDisposeCleansUpInnerEffects(t *testing.T) {
 	count := signal.New(10)
 	cleaned := 0
 
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int {
 			if visible() {
 				return 0
 			}
 			return 1
 		},
-		func() *gxscene.Instance {
+		func() *scene.Instance {
 			// 分支内建一个 count 的 effect，注册 cleanup。
 			signal.Effect(func() {
 				_ = count()
 				signal.OnCleanup(func() { cleaned++ })
 			})
-			return gxscene.Render(spanTpl(), func() any { return count() })
+			return scene.Render(spanTpl(), func() any { return count() })
 		},
-		func() *gxscene.Instance {
-			return gxscene.Render(spanTpl(), func() any { return "Hidden" })
+		func() *scene.Instance {
+			return scene.Render(spanTpl(), func() any { return "Hidden" })
 		},
 	)
 
-	view := gxscene.Render(branchTpl(), func() any { return br })
+	view := scene.Render(branchTpl(), func() any { return br })
 	view.BindReactive(signal.Effect)
 
 	if cleaned != 0 {
@@ -188,17 +188,17 @@ func TestBranchDisposeViaInstance(t *testing.T) {
 	count := signal.New(1)
 	cleaned := 0
 
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int { return 0 },
-		func() *gxscene.Instance {
+		func() *scene.Instance {
 			signal.Effect(func() {
 				_ = count()
 				signal.OnCleanup(func() { cleaned++ })
 			})
-			return gxscene.Render(spanTpl(), func() any { return count() })
+			return scene.Render(spanTpl(), func() any { return count() })
 		},
 	)
-	view := gxscene.Render(branchTpl(), func() any { return br })
+	view := scene.Render(branchTpl(), func() any { return br })
 
 	view.Dispose()
 	if cleaned < 1 {
@@ -216,24 +216,24 @@ func TestBranchStressNoLeak(t *testing.T) {
 	visible := signal.New(true)
 	cleaned := 0
 	built := 0
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int {
 			if visible() {
 				return 0
 			}
 			return 1
 		},
-		func() *gxscene.Instance {
+		func() *scene.Instance {
 			built++
 			signal.Effect(func() { signal.OnCleanup(func() { cleaned++ }) })
-			return gxscene.Render(spanTpl(), func() any { return "then" })
+			return scene.Render(spanTpl(), func() any { return "then" })
 		},
-		func() *gxscene.Instance {
+		func() *scene.Instance {
 			signal.Effect(func() { signal.OnCleanup(func() { cleaned++ }) })
-			return gxscene.Render(spanTpl(), func() any { return "else" })
+			return scene.Render(spanTpl(), func() any { return "else" })
 		},
 	)
-	view := gxscene.Render(branchTpl(), func() any { return br })
+	view := scene.Render(branchTpl(), func() any { return br })
 	view.BindReactive(signal.Effect)
 
 	const rounds = 200

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -92,10 +92,10 @@ func TestEditorVirtualScrollNodeCount(t *testing.T) {
 	view := Editor(st)
 	view.BindReactive(signal.Effect)
 
-	countNodes := func(root *gxscene.Node) int {
+	countNodes := func(root *scene.Node) int {
 		n := 0
-		var walk func(*gxscene.Node)
-		walk = func(x *gxscene.Node) {
+		var walk func(*scene.Node)
+		walk = func(x *scene.Node) {
 			n++
 			for _, c := range x.Children {
 				walk(c)
@@ -114,9 +114,9 @@ func TestEditorVirtualScrollNodeCount(t *testing.T) {
 
 	// 收集可见的行号文本（gutter）：首屏从 1 开始，且只到视口附近（远小于 300）。
 	var texts []string
-	var collect func(*gxscene.Node)
-	collect = func(x *gxscene.Node) {
-		if x.Type == gxscene.NodeText && x.Text != "" {
+	var collect func(*scene.Node)
+	collect = func(x *scene.Node) {
+		if x.Type == scene.NodeText && x.Text != "" {
 			texts = append(texts, x.Text)
 		}
 		for _, c := range x.Children {

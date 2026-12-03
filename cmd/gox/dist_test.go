@@ -34,11 +34,11 @@ replace github.com/robertpanvip/gox-core => ../gox-core
 `)
 	writeFile(t, filepath.Join(root, "ui", "view.gx"), `package ui
 
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
 var editorState = 1
 
-pub func View() *gxscene.Instance { return <div>{editorState}</div> }
+pub func View() *scene.Instance { return <div>{editorState}</div> }
 `)
 	writeFile(t, filepath.Join(root, "ui", "compat.go"), `package ui
 
@@ -202,7 +202,7 @@ func TestDistSkipsPackageLessSamples(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(root, "ui", "samples", "00_demo.gx"), `// 展示片段，无 package 声明
 sig name = "GX"
-func view() *gxscene.Instance { return <div>{name}</div> }
+func view() *scene.Instance { return <div>{name}</div> }
 `)
 
 	out := filepath.Join(t.TempDir(), "dist")

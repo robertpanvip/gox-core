@@ -1,4 +1,4 @@
-package gxapp
+package app
 
 import (
 	"time"
@@ -10,7 +10,7 @@ import (
 // 用法（.gx / Go）：
 //
 //	r := gxrouter.New()
-//	app := gxapp.MustOpen(cfg)
+//	app := app.MustOpen(cfg)
 //	app.Render(func() any { return r.View() })
 //	r.SetFrameScheduler(app.RouterFrames())
 //

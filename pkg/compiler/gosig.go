@@ -2,7 +2,7 @@ package compiler
 
 // gosig.go — 通用的外部 Go 包函数签名查询。
 //
-// 目标：当对象字面量作为外部包的 selector 调用实参（如 gxapp.open({...})）
+// 目标：当对象字面量作为外部包的 selector 调用实参（如 app.open({...})）
 // 时，拿到该函数的参数类型（WindowConfig），把匿名 struct 补全为具名类型。
 //
 // 做法不是硬编码某个包的签名，而是真实读取外部包的 Go 源码 AST：
@@ -132,7 +132,7 @@ func goExprText(e ast.Expr) string {
 // externalFuncParamType 解析 selector 调用 pkg.fn(...)（GX 小写 fn）第 argIdx 个实参的
 // 期望类型。步骤：pkg → importPath（从 import spec）→ 包目录（go list）→ 函数签名（AST）
 // → 第 argIdx 参数类型 → 加 pkg 前缀（包内类型）或保留原包前缀（selector 类型）。
-// 命中返回带包限定符的类型文本（如 gxapp.WindowConfig），否则 ""。
+// 命中返回带包限定符的类型文本（如 app.WindowConfig），否则 ""。
 func externalFuncParamType(toks []Token, pkg, fn string, argIdx int) string {
 	if pkg == "" || fn == "" || argIdx < 0 {
 		return ""
@@ -163,7 +163,7 @@ func externalFuncParamType(toks []Token, pkg, fn string, argIdx int) string {
 }
 
 // qualifyExternalType 把 AST 里的参数类型文本加上调用处的 pkg 别名前缀。
-// 包内类型（WindowConfig）→ pkg.WindowConfig；已是 selector（gxscene.Instance）
+// 包内类型（WindowConfig）→ pkg.WindowConfig；已是 selector（scene.Instance）
 // 或指针/切片含 selector 时按元素判断，避免误加前缀。
 func qualifyExternalType(typ, pkg string) string {
 	// *T → *qualify(T)
@@ -174,7 +174,7 @@ func qualifyExternalType(typ, pkg string) string {
 	if strings.HasPrefix(typ, "[]") {
 		return "[]" + qualifyExternalType(strings.TrimPrefix(typ, "[]"), pkg)
 	}
-	// 已带包限定符（如 gxscene.Instance）→ 原样保留。
+	// 已带包限定符（如 scene.Instance）→ 原样保留。
 	if strings.Contains(typ, ".") {
 		return typ
 	}
@@ -187,9 +187,9 @@ func qualifyExternalType(typ, pkg string) string {
 
 // ---- 方法调用 / 返回类型的签名查询（对象字面量作为方法实参时的期望类型）----
 //
-// 场景：h := gxapp.use(...); h.render(build, { Title: ... }) 里的裸对象字面量
-// 应按 *Handle.Render 的第 2 参数类型 gxapp.WindowConfig 补全，而不是匿名 struct。
-// 包级函数 gxapp.open({...}) 已由 externalFuncParamType 处理；这里补齐「方法调用」
+// 场景：h := app.use(...); h.render(build, { Title: ... }) 里的裸对象字面量
+// 应按 *Handle.Render 的第 2 参数类型 app.WindowConfig 补全，而不是匿名 struct。
+// 包级函数 app.open({...}) 已由 externalFuncParamType 处理；这里补齐「方法调用」
 // 这条路径：变量 → 其构造函数的返回类型（*Handle）→ 该 receiver 的方法签名。
 
 // pkgTypeInfo 是外部包的类型信息缓存值。
@@ -289,7 +289,7 @@ func receiverBaseType(e ast.Expr) string {
 }
 
 // externalFuncReturnType 查包级函数 fn 的返回类型文本（GX 小写 fn → Go upperFirst）。
-// 命中返回带 pkg 限定符的类型文本（如 *gxapp.Handle），否则 ""。
+// 命中返回带 pkg 限定符的类型文本（如 *app.Handle），否则 ""。
 func externalFuncReturnType(toks []Token, pkg, fn string) string {
 	if pkg == "" || fn == "" {
 		return ""
@@ -326,7 +326,7 @@ func externalMethodParamType(toks []Token, recvVar, pkg, ctorFn, method string, 
 	}
 	recv := strings.TrimPrefix(ret, "*") // *Handle → Handle
 	if i := strings.Index(recv, "."); i >= 0 {
-		recv = recv[i+1:] // gxapp.Handle → Handle
+		recv = recv[i+1:] // app.Handle → Handle
 	}
 	methods, ok := info.methodParams[recv]
 	if !ok {

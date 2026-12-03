@@ -3,7 +3,7 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -14,12 +14,12 @@ func syncEffect(f func()) signal.Computation {
 	return nil
 }
 
-func modalBody() *gxscene.Instance {
+func modalBody() *scene.Instance {
 	return Text(TextProps{Value: signal.New("确定要删除吗？"), Tone: signal.New(""), Size: signal.New("14"), Weight: signal.New("normal"), Align: signal.New("")})
 }
 
-func modalActions() *gxscene.Instance {
-	return Row(gxscene.Props{"gap": Space2, "children": func() any {
+func modalActions() *scene.Instance {
+	return Row(scene.Props{"gap": Space2, "children": func() any {
 		return []any{
 			Button(ButtonProps{Label: signal.New("取消"), Variant: signal.New(""), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}),
 			Button(ButtonProps{Label: signal.New("删除"), Variant: signal.New("danger"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}),
@@ -27,22 +27,22 @@ func modalActions() *gxscene.Instance {
 	}})
 }
 
-func fireHandler(t *testing.T, n *gxscene.Node, ev string) {
+func fireHandler(t *testing.T, n *scene.Node, ev string) {
 	t.Helper()
 	h := n.Handler(ev)
 	if h == nil {
 		t.Fatalf("节点 %s(gx-role=%s) 未绑定 %s", n.Kind, n.Props["gx-role"], ev)
 	}
-	fn, ok := h.(gxscene.Handler)
+	fn, ok := h.(scene.Handler)
 	if !ok {
 		t.Fatalf("%s handler 类型错误: %T", ev, h)
 	}
-	fn(gxscene.EventContext{Synthetic: &gxscene.SyntheticEvent{Type: gxscene.EvClick, NativeName: ev}})
+	fn(scene.EventContext{Synthetic: &scene.SyntheticEvent{Type: scene.EvClick, NativeName: ev}})
 }
 
 func TestModalClosedNoOverlay(t *testing.T) {
 	st := NewModalState(false)
-	m := Modal(gxscene.Props{
+	m := Modal(scene.Props{
 		"state":   st,
 		"title":   func() any { return "删除确认" },
 		"content": func() any { return modalBody() },
@@ -55,7 +55,7 @@ func TestModalClosedNoOverlay(t *testing.T) {
 
 func TestModalOpenStructure(t *testing.T) {
 	st := NewModalState(true)
-	m := Modal(gxscene.Props{
+	m := Modal(scene.Props{
 		"state":        st,
 		"title":        func() any { return "删除确认" },
 		"content":      func() any { return modalBody() },
@@ -95,7 +95,7 @@ func TestModalOpenStructure(t *testing.T) {
 	if scrim.Props["bg"] != AppleScrim {
 		t.Errorf("遮罩色 = %v, want %v", scrim.Props["bg"], AppleScrim)
 	}
-	txt := gxscene.TextBackend{}.Paint(root)
+	txt := scene.TextBackend{}.Paint(root)
 	if !containsStr(txt, "删除确认") || !containsStr(txt, "确定要删除吗") {
 		t.Errorf("缺少标题/内容文本: %q", txt)
 	}
@@ -109,7 +109,7 @@ func TestModalOpenStructure(t *testing.T) {
 
 func TestModalMaskNotClosableByDefault(t *testing.T) {
 	st := NewModalState(true)
-	m := Modal(gxscene.Props{
+	m := Modal(scene.Props{
 		"state":   st,
 		"content": func() any { return modalBody() },
 	})
@@ -126,7 +126,7 @@ func TestModalMaskNotClosableByDefault(t *testing.T) {
 
 func TestModalCloseButtonAndESC(t *testing.T) {
 	st := NewModalState(true)
-	m := Modal(gxscene.Props{
+	m := Modal(scene.Props{
 		"state":   st,
 		"title":   func() any { return "提示" },
 		"content": func() any { return modalBody() },
@@ -159,7 +159,7 @@ func TestModalCloseButtonAndESC(t *testing.T) {
 
 func TestPortalStructure(t *testing.T) {
 	// 受控 open=false：无 portal 子树
-	closed := Portal(gxscene.Props{
+	closed := Portal(scene.Props{
 		"open":     func() any { return false },
 		"children": func() any { return modalBody() },
 	})
@@ -169,7 +169,7 @@ func TestPortalStructure(t *testing.T) {
 	}
 
 	// 无 open：默认常开
-	p := Portal(gxscene.Props{
+	p := Portal(scene.Props{
 		"children": func() any { return modalBody() },
 	})
 	p.BindReactive(syncEffect)
@@ -177,7 +177,7 @@ func TestPortalStructure(t *testing.T) {
 	if portal == nil {
 		t.Fatal("默认应有 portal 子树")
 	}
-	if !containsStr(gxscene.TextBackend{}.Paint(portal), "确定要删除吗") {
+	if !containsStr(scene.TextBackend{}.Paint(portal), "确定要删除吗") {
 		t.Error("portal 未包含子树内容")
 	}
 }

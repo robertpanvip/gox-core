@@ -3,14 +3,14 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // TestPopoverControlledBoolGetter 受控模式的文档协议是 open: func() bool，
 // 组件必须兑现该类型（Prop 只认 func() any 是历史实现缺口）。
 func TestPopoverControlledBoolGetter(t *testing.T) {
-	p := Popover(gxscene.Props{
+	p := Popover(scene.Props{
 		"open":      func() bool { return true },
 		"trigger":   func() any { return triggerButton() },
 		"content":   func() any { return menuContent() },

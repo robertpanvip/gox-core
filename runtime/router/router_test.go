@@ -5,18 +5,18 @@ import (
 	"testing"
 	"time"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // mkView 生成一个带标识文本的页面构造函数，便于断言当前渲染的是哪页。
 func mkView(label string) View {
-	return func(r *Router) *gxscene.Instance {
-		return gxscene.Render(gxscene.Template{
-			Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpAttr, Key: "class", Arg: label},
-				{Code: gxscene.OpChildText, Arg: label},
-				{Code: gxscene.OpClose},
+	return func(r *Router) *scene.Instance {
+		return scene.Render(scene.Template{
+			Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpAttr, Key: "class", Arg: label},
+				{Code: scene.OpChildText, Arg: label},
+				{Code: scene.OpClose},
 			},
 		})
 	}
@@ -45,13 +45,13 @@ func TestRegisterAndCurrent(t *testing.T) {
 
 func TestNamedParams(t *testing.T) {
 	r := New(WithTransition(NoTransition()))
-	r.Register("/user/:id", func(r *Router) *gxscene.Instance {
+	r.Register("/user/:id", func(r *Router) *scene.Instance {
 		id := r.Param("id")
-		return gxscene.Render(gxscene.Template{
-			Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpDynChild, Slot: 0},
-				{Code: gxscene.OpClose},
+		return scene.Render(scene.Template{
+			Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpDynChild, Slot: 0},
+				{Code: scene.OpClose},
 			},
 			N: 1,
 		}, func() any { return id() })
@@ -169,13 +169,13 @@ func TestInitialPath(t *testing.T) {
 func TestParamReactiveOnSameTemplate(t *testing.T) {
 	// 同一 View 模板，参数变化应保鲜（经 Param getter + signal）。
 	r := New(WithTransition(NoTransition()))
-	r.Register("/user/:id", func(r *Router) *gxscene.Instance {
+	r.Register("/user/:id", func(r *Router) *scene.Instance {
 		id := r.Param("id")
-		return gxscene.Render(gxscene.Template{
-			Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpDynChild, Slot: 0},
-				{Code: gxscene.OpClose},
+		return scene.Render(scene.Template{
+			Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpDynChild, Slot: 0},
+				{Code: scene.OpClose},
 			},
 			N: 1,
 		}, func() any { return "id=" + id() })
@@ -198,7 +198,7 @@ func (r *Router) viewTextHas(s string) bool {
 }
 
 func (r *Router) renderText() string {
-	return (gxscene.TextBackend{}).Paint(r.View().Root())
+	return (scene.TextBackend{}).Paint(r.View().Root())
 }
 
 // ---------- 转场状态机 ----------
@@ -295,14 +295,14 @@ func TestScopeGroupDefault(t *testing.T) {
 func TestScopeSubtreeBroadcast(t *testing.T) {
 	r := New(WithTransition(Fade(100 * time.Millisecond).WithScope(ScopeSubtree)))
 	r.Register("/", mkView("home"))
-	r.Register("/a", func(r *Router) *gxscene.Instance {
-		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "div"},
-			{Code: gxscene.OpAttr, Key: "bg", Arg: "#ff0000"},
-			{Code: gxscene.OpElem, Arg: "div"},
-			{Code: gxscene.OpChildText, Arg: "sub"},
-			{Code: gxscene.OpClose},
-			{Code: gxscene.OpClose},
+	r.Register("/a", func(r *Router) *scene.Instance {
+		return scene.Render(scene.Template{Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "div"},
+			{Code: scene.OpAttr, Key: "bg", Arg: "#ff0000"},
+			{Code: scene.OpElem, Arg: "div"},
+			{Code: scene.OpChildText, Arg: "sub"},
+			{Code: scene.OpClose},
+			{Code: scene.OpClose},
 		}})
 	})
 	root := r.View().Root() // 先建树，driver 才能遍历子树
@@ -318,8 +318,8 @@ func TestScopeSubtreeBroadcast(t *testing.T) {
 	}
 	// 子树每个节点（页面根 + 内层 div + 文本）都应拿到广播的 opacity。
 	var found int
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
 		if n == nil {
 			return
 		}

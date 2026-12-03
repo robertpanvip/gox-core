@@ -1,4 +1,4 @@
-package gxapp
+package app
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -34,7 +34,7 @@ func (w *stubWindow) Open(cfg WindowConfig) error {
 	return nil
 }
 
-func (w *stubWindow) Draw(root *gxscene.Node) error {
+func (w *stubWindow) Draw(root *scene.Node) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.drawn++
@@ -95,12 +95,12 @@ func (w *stubWindow) Post(fn func()) error {
 	return nil
 }
 
-func stubText(title string) *gxscene.Instance {
-	return gxscene.Render(gxscene.Template{
-		Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "span"},
-			{Code: gxscene.OpChildText, Arg: title},
-			{Code: gxscene.OpClose},
+func stubText(title string) *scene.Instance {
+	return scene.Render(scene.Template{
+		Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "span"},
+			{Code: scene.OpChildText, Arg: title},
+			{Code: scene.OpClose},
 		},
 	})
 }
@@ -182,11 +182,11 @@ func TestHandleSignalIsolationBetweenWindows(t *testing.T) {
 	var a2 *App
 	// 动态子节点（getter）才是响应式通道：静态 OpChildText 只在构建期求值一次。
 	_, err := app.Render(func() any {
-		return gxscene.Render(gxscene.Template{
-			Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "b"},
-				{Code: gxscene.OpDynChild, Slot: 0},
-				{Code: gxscene.OpClose},
+		return scene.Render(scene.Template{
+			Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "b"},
+				{Code: scene.OpDynChild, Slot: 0},
+				{Code: scene.OpClose},
 			},
 			N: 1,
 		}, func() any { return fmt.Sprint(count()) })

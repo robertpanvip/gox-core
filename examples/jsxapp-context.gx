@@ -15,7 +15,7 @@
 package main
 
 import (
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
     "github.com/robertpanvip/gox-core/runtime/signal"
     "github.com/robertpanvip/gox-core/widgets"
     "fmt"
@@ -28,7 +28,7 @@ var scoreCtx = widgets.NewContext[int](0)
 // consumer：建树期读 context，放进动态文本插槽。
 // scoreCtx.use() → 编译产物 scoreCtx.Use()，返回  func() int；
 // 在插槽里写 score()（带括号）才读取并登记依赖，写 score 会成快照。
-pub func Score(props gxscene.Props) *gxscene.Instance {
+pub func Score(props scene.Props) *scene.Instance {
     score := scoreCtx.use()
     return <b class="score">{score()}</b>
 }
@@ -37,12 +37,12 @@ pub func Score(props gxscene.Props) *gxscene.Instance {
 // 两个 GX 约定：
 //   1. Props 的 key 用带引号字符串 "value"/"children"——裸标识符会被
 //      transformCompositeFields 当成结构体字段名还原成大写；
-//   2. 先存成 gxscene.Props 带类型变量再传——对象字面量直接作为方法调用
+//   2. 先存成 scene.Props 带类型变量再传——对象字面量直接作为方法调用
 //      参数时编译器无法推断目标类型（函数形式 open({...}) 可以）。
-pub func ScoreProvider(props gxscene.Props) *gxscene.Instance {
-    p := gxscene.Props{
-        "value":    gxscene.Get[int](props, "v"),
-        "children": gxscene.Get[any](props, "children"),
+pub func ScoreProvider(props scene.Props) *scene.Instance {
+    p := scene.Props{
+        "value":    scene.Get[int](props, "v"),
+        "children": scene.Get[any](props, "children"),
     }
     return scoreCtx.provider(p)
 }
@@ -50,7 +50,7 @@ pub func ScoreProvider(props gxscene.Props) *gxscene.Instance {
 // ── 2. 预制 Theme Context ─────────────────────────────────────────
 // UseToken 返回 getter，作为动态插槽读取当前主题令牌。
 // 子树内读到 ThemeProvider 的 value；子树外读到 SetTheme 的全局默认。
-pub func Swatch(props gxscene.Props) *gxscene.Instance {
+pub func Swatch(props scene.Props) *scene.Instance {
     accent := widgets.UseToken("accent")
     return <span class="swatch">{accent()}</span>
 }

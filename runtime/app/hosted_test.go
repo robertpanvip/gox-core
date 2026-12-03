@@ -1,11 +1,11 @@
-package gxapp
+package app
 
 import (
 	"sync"
 	"testing"
 	"time"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // ---- P4 目标态验收：单一 UI Loop + Host 轮询主循环（ui-loop-p4-multiwindows.md §3/§5/§9）----
@@ -15,7 +15,7 @@ import (
 type bareWindow struct{ cfg WindowConfig }
 
 func (w *bareWindow) Open(cfg WindowConfig) error { w.cfg = cfg; return nil }
-func (w *bareWindow) Draw(r *gxscene.Node) error  { return nil }
+func (w *bareWindow) Draw(r *scene.Node) error  { return nil }
 func (w *bareWindow) Run() error                  { return nil }
 func (w *bareWindow) Close() error                { return nil }
 func (w *bareWindow) Config() WindowConfig        { return w.cfg }

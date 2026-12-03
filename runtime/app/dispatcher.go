@@ -1,4 +1,4 @@
-package gxapp
+package app
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
-var errNoUIExecutor = errors.New("gxapp: UIExecutor 投递函数未提供")
+var errNoUIExecutor = errors.New("app: UIExecutor 投递函数未提供")
 
 // FrameDispatcher 决定「帧重绘请求」在哪个线程/goroutine 上执行。
 //

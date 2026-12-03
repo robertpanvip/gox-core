@@ -3,7 +3,7 @@ package probe
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 func TestParseSelector(t *testing.T) {
@@ -29,15 +29,15 @@ func TestParseSelector(t *testing.T) {
 }
 
 func TestFindSceneNodeAttrSelectors(t *testing.T) {
-	root := &gxscene.Node{ID: 1, Kind: "div", Props: map[string]any{"class": "page"}}
-	theme := &gxscene.Node{ID: 2, Kind: "div", Props: map[string]any{"class": "gx-tool-btn", "data-action": "theme"}}
-	row3 := &gxscene.Node{ID: 3, Kind: "div", Props: map[string]any{"class": "gx-sample-row", "data-index": "3"}}
-	named := &gxscene.Node{ID: 4, Kind: "div", Props: map[string]any{"gx-name": "runBtn"}}
-	root.Children = []*gxscene.Node{theme, row3, named}
+	root := &scene.Node{ID: 1, Kind: "div", Props: map[string]any{"class": "page"}}
+	theme := &scene.Node{ID: 2, Kind: "div", Props: map[string]any{"class": "gx-tool-btn", "data-action": "theme"}}
+	row3 := &scene.Node{ID: 3, Kind: "div", Props: map[string]any{"class": "gx-sample-row", "data-index": "3"}}
+	named := &scene.Node{ID: 4, Kind: "div", Props: map[string]any{"gx-name": "runBtn"}}
+	root.Children = []*scene.Node{theme, row3, named}
 
 	cases := []struct {
 		sel string
-		id  gxscene.NodeID
+		id  scene.NodeID
 	}{
 		{"data-action=theme", 2},
 		{"class=gx-sample-row", 3},
@@ -83,18 +83,18 @@ func TestActionNewKinds(t *testing.T) {
 func TestDispatchDeepest(t *testing.T) {
 	// 模拟 playground：外层 div 带 data-action，handler 在内层按钮。
 	var clicked []string
-	inner := &gxscene.Node{ID: 2, Kind: "button", Handlers: map[string]any{
-		"onClick": gxscene.Handler(func(gxscene.EventContext) { clicked = append(clicked, "theme") }),
+	inner := &scene.Node{ID: 2, Kind: "button", Handlers: map[string]any{
+		"onClick": scene.Handler(func(scene.EventContext) { clicked = append(clicked, "theme") }),
 	}}
-	outer := &gxscene.Node{ID: 1, Kind: "div", Props: map[string]any{"data-action": "theme"}, Children: []*gxscene.Node{inner}}
-	if !DispatchDeepest(outer, "onClick", gxscene.EventContext{}) {
+	outer := &scene.Node{ID: 1, Kind: "div", Props: map[string]any{"data-action": "theme"}, Children: []*scene.Node{inner}}
+	if !DispatchDeepest(outer, "onClick", scene.EventContext{}) {
 		t.Fatal("容器下钻应消费事件")
 	}
 	if len(clicked) != 1 || clicked[0] != "theme" {
 		t.Errorf("handler 未触发: %v", clicked)
 	}
 	// 无 handler 的容器应返回 false，不伪造成功。
-	if DispatchDeepest(&gxscene.Node{ID: 3, Kind: "div"}, "onClick", gxscene.EventContext{}) {
+	if DispatchDeepest(&scene.Node{ID: 3, Kind: "div"}, "onClick", scene.EventContext{}) {
 		t.Error("无 handler 节点不应返回消费成功")
 	}
 }

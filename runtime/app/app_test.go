@@ -1,12 +1,12 @@
-package gxapp_test
+package app_test
 
 import (
 	"fmt"
 	"strings"
 	"testing"
 
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	appapi "github.com/robertpanvip/gox-core/runtime/app"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -20,36 +20,36 @@ func lastFrameOf(all, marker string) string {
 }
 
 // helloInst 构造一个带一个静态文本子节点的场景树实例。
-func helloInst() *gxscene.Instance {
-	return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpChildText, Arg: "hello"},
-		{Code: gxscene.OpClose},
+func helloInst() *scene.Instance {
+	return scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpChildText, Arg: "hello"},
+		{Code: scene.OpClose},
 	}})
 }
 
 // countingWindow 记录 Open/Draw/Run/Close 调用次数的最小 Window 实现。
 type countingWindow struct {
-	cfg          gxapp.WindowConfig
+	cfg          appapi.WindowConfig
 	opens, draws int
 	runs, closes int
-	lastRoot     *gxscene.Node
+	lastRoot     *scene.Node
 }
 
-func (w *countingWindow) Open(c gxapp.WindowConfig) error { w.cfg = c; w.opens++; return nil }
-func (w *countingWindow) Draw(r *gxscene.Node) error {
+func (w *countingWindow) Open(c appapi.WindowConfig) error { w.cfg = c; w.opens++; return nil }
+func (w *countingWindow) Draw(r *scene.Node) error {
 	w.draws++
 	w.lastRoot = r
 	return nil
 }
 func (w *countingWindow) Run() error                 { w.runs++; return nil }
 func (w *countingWindow) Close() error               { w.closes++; return nil }
-func (w *countingWindow) Config() gxapp.WindowConfig { return w.cfg }
+func (w *countingWindow) Config() appapi.WindowConfig { return w.cfg }
 
 // openApp 以测试窗口打开 app，不渲染（用于分别验证 Open / Render 语义）。
-func openApp(t *testing.T, cfg gxapp.WindowConfig, win gxapp.Window) *gxapp.App {
+func openApp(t *testing.T, cfg appapi.WindowConfig, win appapi.Window) *appapi.App {
 	t.Helper()
-	app, err := gxapp.OpenWith(cfg, win)
+	app, err := appapi.OpenWith(cfg, win)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func openApp(t *testing.T, cfg gxapp.WindowConfig, win gxapp.Window) *gxapp.App 
 
 func TestOpenCreatesWindowWithoutTree(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.WindowConfig{Title: "Demo", Width: 1024, Height: 768}, win)
+	app := openApp(t, appapi.WindowConfig{Title: "Demo", Width: 1024, Height: 768}, win)
 	defer app.Close()
 
 	if win.opens != 1 {
@@ -82,7 +82,7 @@ func TestOpenCreatesWindowWithoutTree(t *testing.T) {
 
 func TestRenderDrawsFirstFrame(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.WindowConfig{Title: "Demo", Width: 1024, Height: 768}, win)
+	app := openApp(t, appapi.WindowConfig{Title: "Demo", Width: 1024, Height: 768}, win)
 	defer app.Close()
 
 	inst := helloInst()
@@ -102,7 +102,7 @@ func TestRenderDrawsFirstFrame(t *testing.T) {
 
 func TestOpenNormalizesZeroSize(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.WindowConfig{}, win)
+	app := openApp(t, appapi.WindowConfig{}, win)
 	defer app.Close()
 	if app.Config().Width != 800 || app.Config().Height != 600 {
 		t.Errorf("零值尺寸应补默认 800x600, got %+v", app.Config())
@@ -111,7 +111,7 @@ func TestOpenNormalizesZeroSize(t *testing.T) {
 
 func TestRenderRejectsNilAndClosed(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	if err := app.Render(nil); err == nil {
 		t.Fatal("nil 建树函数应报错")
 	}
@@ -122,17 +122,17 @@ func TestRenderRejectsNilAndClosed(t *testing.T) {
 }
 
 func TestOpenRejectsNilWindow(t *testing.T) {
-	if _, err := gxapp.OpenWith(gxapp.DefaultConfig(), nil); err == nil {
+	if _, err := appapi.OpenWith(appapi.DefaultConfig(), nil); err == nil {
 		t.Fatal("nil 窗口后端应报错")
 	}
 }
 
 func TestRenderRejectsNonInstanceBuilder(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return 42 }); err == nil {
-		t.Fatal("建树函数未返回 *gxscene.Instance 应报错")
+		t.Fatal("建树函数未返回 *scene.Instance 应报错")
 	}
 }
 
@@ -140,12 +140,12 @@ func TestUpdateRedraws(t *testing.T) {
 	win := &countingWindow{}
 	// 一个动态子节点插槽
 	val := "a"
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "p"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "p"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return val })
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
@@ -166,14 +166,14 @@ func TestRenderAutoWiresReactive(t *testing.T) {
 	title := signal.New("GX")
 
 	// 动态子节点读 signal
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "h1"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "h1"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return title() })
 
-	win := &gxapp.HeadlessWindow{Out: &buf}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	win := &appapi.HeadlessWindow{Out: &buf}
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 
 	// Render 内部自动接线：首帧已画，接线首次执行被抑制，不重复绘制。
@@ -201,13 +201,13 @@ func TestRenderAutoWiresReactive(t *testing.T) {
 
 func TestRenderSameValueNoRedraw(t *testing.T) {
 	val := signal.New(1)
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "b"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "b"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return val() })
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestRenderSameValueNoRedraw(t *testing.T) {
 
 func TestRunAndCloseIdempotent(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	if err := app.Render(func() any { return helloInst() }); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestRunAndCloseIdempotent(t *testing.T) {
 }
 
 func TestRenderTextHelper(t *testing.T) {
-	got, err := gxapp.RenderText(helloInst())
+	got, err := appapi.RenderText(helloInst())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,30 +260,30 @@ func TestStructuralChangeTriggersRedraw(t *testing.T) {
 	visible := signal.New(true)
 	count := signal.New(10)
 
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int {
 			if visible() {
 				return 0
 			}
 			return 1
 		},
-		func() *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "span"}, {Code: gxscene.OpDynChild, Slot: 0}, {Code: gxscene.OpClose},
+		func() *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "span"}, {Code: scene.OpDynChild, Slot: 0}, {Code: scene.OpClose},
 			}, N: 1}, func() any { return count() })
 		},
-		func() *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "b"}, {Code: gxscene.OpChildText, Arg: "Hidden"}, {Code: gxscene.OpClose},
+		func() *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "b"}, {Code: scene.OpChildText, Arg: "Hidden"}, {Code: scene.OpClose},
 			}, N: 0})
 		},
 	)
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"}, {Code: gxscene.OpBranch, Slot: 0}, {Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"}, {Code: scene.OpBranch, Slot: 0}, {Code: scene.OpClose},
 	}, N: 1}, func() any { return br })
 
-	win := &gxapp.HeadlessWindow{Out: &buf}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	win := &appapi.HeadlessWindow{Out: &buf}
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
@@ -307,15 +307,15 @@ func TestBatchCoalescesRedraw(t *testing.T) {
 	a := signal.New("A")
 	b := signal.New("B")
 
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpDynChild, Slot: 1},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpDynChild, Slot: 1},
+		{Code: scene.OpClose},
 	}, N: 2}, func() any { return a() }, func() any { return b() })
 
-	win := &gxapp.HeadlessWindow{Out: &buf}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	win := &appapi.HeadlessWindow{Out: &buf}
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
@@ -342,15 +342,15 @@ func TestReRenderReplacesTree(t *testing.T) {
 	oldVal := signal.New("old")
 	newVal := signal.New("new")
 
-	makeInst := func(get func() any) *gxscene.Instance {
-		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "p"},
-			{Code: gxscene.OpDynChild, Slot: 0},
-			{Code: gxscene.OpClose},
+	makeInst := func(get func() any) *scene.Instance {
+		return scene.Render(scene.Template{Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "p"},
+			{Code: scene.OpDynChild, Slot: 0},
+			{Code: scene.OpClose},
 		}, N: 1}, get)
 	}
-	win := &gxapp.HeadlessWindow{Out: &buf}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	win := &appapi.HeadlessWindow{Out: &buf}
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return makeInst(func() any { return oldVal() }) }); err != nil {
 		t.Fatal(err)
@@ -380,8 +380,8 @@ func TestReRenderReplacesTree(t *testing.T) {
 // 根 Owner，App.Close / 重复 Render 时级联执行；组件内 signal 写入照常驱动重绘。
 func TestComponentLocalStateAndCleanupOwnedByApp(t *testing.T) {
 	var buf strings.Builder
-	win := &gxapp.HeadlessWindow{Out: &buf}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	win := &appapi.HeadlessWindow{Out: &buf}
+	app := openApp(t, appapi.DefaultConfig(), win)
 
 	cleaned := 0
 	// build 模拟一个组件函数：局部 signal + computed + effect + onCleanup。
@@ -392,8 +392,8 @@ func TestComponentLocalStateAndCleanupOwnedByApp(t *testing.T) {
 			_ = title()
 			signal.OnCleanup(func() { cleaned++ })
 		})
-		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "h2"}, {Code: gxscene.OpDynChild, Slot: 0}, {Code: gxscene.OpClose},
+		return scene.Render(scene.Template{Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "h2"}, {Code: scene.OpDynChild, Slot: 0}, {Code: scene.OpClose},
 		}, N: 1}, func() any { return title() })
 	}
 	if err := app.Render(build); err != nil {
@@ -420,7 +420,7 @@ func TestComponentLocalStateAndCleanupOwnedByApp(t *testing.T) {
 
 func TestReRenderDisposesPreviousComponentCleanup(t *testing.T) {
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 
 	cleaned := 0
@@ -450,23 +450,23 @@ func TestEventDispatchToSignalRedraw(t *testing.T) {
 	clicks := signal.New(0)
 
 	// 按钮：onClick handler 内写 signal；一个动态子节点显示点击数（读 signal）。
-	// getter 返回 gxscene.Handler 签名（协议推荐），后端 Dispatch 即可调用。
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "button"},
-		{Code: gxscene.OpEvent, Key: "onClick", Slot: 0},
-		{Code: gxscene.OpElem, Arg: "span"},
-		{Code: gxscene.OpDynChild, Slot: 1},
-		{Code: gxscene.OpClose},
-		{Code: gxscene.OpClose},
+	// getter 返回 scene.Handler 签名（协议推荐），后端 Dispatch 即可调用。
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "button"},
+		{Code: scene.OpEvent, Key: "onClick", Slot: 0},
+		{Code: scene.OpElem, Arg: "span"},
+		{Code: scene.OpDynChild, Slot: 1},
+		{Code: scene.OpClose},
+		{Code: scene.OpClose},
 	}, N: 2},
 		func() any {
-			return gxscene.Handler(func(gxscene.EventContext) { clicks(clicks() + 1) })
+			return scene.Handler(func(scene.EventContext) { clicks(clicks() + 1) })
 		},
 		func() any { return clicks() },
 	)
 
-	win := &gxapp.HeadlessWindow{Out: &buf}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	win := &appapi.HeadlessWindow{Out: &buf}
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
@@ -478,10 +478,10 @@ func TestEventDispatchToSignalRedraw(t *testing.T) {
 
 	// ——模拟后端命中测试后派发事件——
 	btn := app.Instance().Root().Children[0]
-	if btn.Type != gxscene.NodeDiv {
+	if btn.Type != scene.NodeDiv {
 		t.Fatalf("button 应为 NodeDiv, got %v", btn.Type)
 	}
-	if !btn.Dispatch("onClick", gxscene.EventContext{Raw: "native-click"}) {
+	if !btn.Dispatch("onClick", scene.EventContext{Raw: "native-click"}) {
 		t.Fatal("onClick 应可派发")
 	}
 	if clicks() != 1 {
@@ -501,42 +501,42 @@ func TestEventDispatchToSignalRedraw(t *testing.T) {
 func TestWiringDrawsOnlyFirstFrame(t *testing.T) {
 	v := signal.New(true)
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 
 	branchComp := func() func() any {
 		return func() any {
-			br := gxscene.NewBranch(
+			br := scene.NewBranch(
 				func() int {
 					if v() {
 						return 0
 					}
 					return 1
 				},
-				func() *gxscene.Instance {
-					return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-						{Code: gxscene.OpElem, Arg: "span"}, {Code: gxscene.OpChildText, Arg: "T"}, {Code: gxscene.OpClose},
+				func() *scene.Instance {
+					return scene.Render(scene.Template{Ops: []scene.Op{
+						{Code: scene.OpElem, Arg: "span"}, {Code: scene.OpChildText, Arg: "T"}, {Code: scene.OpClose},
 					}})
 				},
-				func() *gxscene.Instance {
-					return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-						{Code: gxscene.OpElem, Arg: "b"}, {Code: gxscene.OpChildText, Arg: "E"}, {Code: gxscene.OpClose},
+				func() *scene.Instance {
+					return scene.Render(scene.Template{Ops: []scene.Op{
+						{Code: scene.OpElem, Arg: "b"}, {Code: scene.OpChildText, Arg: "E"}, {Code: scene.OpClose},
 					}})
 				},
 			)
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"}, {Code: gxscene.OpBranch, Slot: 0}, {Code: gxscene.OpClose},
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"}, {Code: scene.OpBranch, Slot: 0}, {Code: scene.OpClose},
 			}, N: 1}, func() any { return br })
 		}
 	}
 
 	if err := app.Render(func() any {
-		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "div"},
-			{Code: gxscene.OpComp, Arg: "A", Slot: 0},
-			{Code: gxscene.OpComp, Arg: "B", Slot: 1},
-			{Code: gxscene.OpComp, Arg: "C", Slot: 2},
-			{Code: gxscene.OpClose},
+		return scene.Render(scene.Template{Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "div"},
+			{Code: scene.OpComp, Arg: "A", Slot: 0},
+			{Code: scene.OpComp, Arg: "B", Slot: 1},
+			{Code: scene.OpComp, Arg: "C", Slot: 2},
+			{Code: scene.OpClose},
 		}, N: 3}, branchComp(), branchComp(), branchComp())
 	}); err != nil {
 		t.Fatal(err)
@@ -553,11 +553,11 @@ func TestForKeyedItemSelectorSubscribedOnce(t *testing.T) {
 	inner := signal.New(true)
 	calls := 0
 
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any { return []any{items()[0]} },
 		func(v any) any { return v },
-		func(v any) *gxscene.Instance {
-			br := gxscene.NewBranch(
+		func(v any) *scene.Instance {
+			br := scene.NewBranch(
 				func() int {
 					calls++
 					if inner() {
@@ -565,29 +565,29 @@ func TestForKeyedItemSelectorSubscribedOnce(t *testing.T) {
 					}
 					return 1
 				},
-				func() *gxscene.Instance {
-					return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-						{Code: gxscene.OpElem, Arg: "span"}, {Code: gxscene.OpChildText, Arg: "T"}, {Code: gxscene.OpClose},
+				func() *scene.Instance {
+					return scene.Render(scene.Template{Ops: []scene.Op{
+						{Code: scene.OpElem, Arg: "span"}, {Code: scene.OpChildText, Arg: "T"}, {Code: scene.OpClose},
 					}})
 				},
-				func() *gxscene.Instance {
-					return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-						{Code: gxscene.OpElem, Arg: "b"}, {Code: gxscene.OpChildText, Arg: "E"}, {Code: gxscene.OpClose},
+				func() *scene.Instance {
+					return scene.Render(scene.Template{Ops: []scene.Op{
+						{Code: scene.OpElem, Arg: "b"}, {Code: scene.OpChildText, Arg: "E"}, {Code: scene.OpClose},
 					}})
 				},
 			)
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "li"}, {Code: gxscene.OpBranch, Slot: 0}, {Code: gxscene.OpClose},
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "li"}, {Code: scene.OpBranch, Slot: 0}, {Code: scene.OpClose},
 			}, N: 1}, func() any { return br })
 		},
 	)
 
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any {
-		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "ul"}, {Code: gxscene.OpFor, Slot: 0}, {Code: gxscene.OpClose},
+		return scene.Render(scene.Template{Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "ul"}, {Code: scene.OpFor, Slot: 0}, {Code: scene.OpClose},
 		}, N: 1}, func() any { return f })
 	}); err != nil {
 		t.Fatal(err)
@@ -605,7 +605,7 @@ func TestForKeyedItemSelectorSubscribedOnce(t *testing.T) {
 func TestBatchAddWithIfDrawsOneFrame(t *testing.T) {
 	for _, n := range []int{3, 10, 50} {
 		items := signal.New([]string{"init"})
-		f := gxscene.NewFor(
+		f := scene.NewFor(
 			func() []any {
 				out := []any{}
 				for _, s := range items() {
@@ -614,37 +614,37 @@ func TestBatchAddWithIfDrawsOneFrame(t *testing.T) {
 				return out
 			},
 			func(v any) any { return v },
-			func(v any) *gxscene.Instance {
+			func(v any) *scene.Instance {
 				s := v.(string)
 				flag := signal.New(true)
-				br := gxscene.NewBranch(
+				br := scene.NewBranch(
 					func() int {
 						if flag() {
 							return 0
 						}
 						return 1
 					},
-					func() *gxscene.Instance {
-						return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-							{Code: gxscene.OpElem, Arg: "span"}, {Code: gxscene.OpDynChild, Slot: 0}, {Code: gxscene.OpClose},
+					func() *scene.Instance {
+						return scene.Render(scene.Template{Ops: []scene.Op{
+							{Code: scene.OpElem, Arg: "span"}, {Code: scene.OpDynChild, Slot: 0}, {Code: scene.OpClose},
 						}, N: 1}, func() any { return s })
 					},
-					func() *gxscene.Instance {
-						return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-							{Code: gxscene.OpElem, Arg: "b"}, {Code: gxscene.OpChildText, Arg: "x"}, {Code: gxscene.OpClose},
+					func() *scene.Instance {
+						return scene.Render(scene.Template{Ops: []scene.Op{
+							{Code: scene.OpElem, Arg: "b"}, {Code: scene.OpChildText, Arg: "x"}, {Code: scene.OpClose},
 						}})
 					},
 				)
-				return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-					{Code: gxscene.OpElem, Arg: "li"}, {Code: gxscene.OpBranch, Slot: 0}, {Code: gxscene.OpClose},
+				return scene.Render(scene.Template{Ops: []scene.Op{
+					{Code: scene.OpElem, Arg: "li"}, {Code: scene.OpBranch, Slot: 0}, {Code: scene.OpClose},
 				}, N: 1}, func() any { return br })
 			},
 		)
 		win := &countingWindow{}
-		app := openApp(t, gxapp.DefaultConfig(), win)
+		app := openApp(t, appapi.DefaultConfig(), win)
 		app.Render(func() any {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "ul"}, {Code: gxscene.OpFor, Slot: 0}, {Code: gxscene.OpClose},
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "ul"}, {Code: scene.OpFor, Slot: 0}, {Code: scene.OpClose},
 			}, N: 1}, func() any { return f })
 		})
 		defer app.Close()

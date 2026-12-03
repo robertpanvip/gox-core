@@ -24,7 +24,7 @@
 package widgets
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // Theme 是一套设计令牌。字段与 apple_theme.go / widgets.go 的常量语义一致，
@@ -266,7 +266,7 @@ func syncLegacyThemeTokens(t Theme) {
 // func() any getter（getter 形式随上游 signal 响应式切换）。
 // 语义与 Context.Provider 一致：只作用于自己的子树，嵌套时内层就近覆盖，兄弟
 // 区域互不影响；没有 Provider 的地方回落到 SetTheme 设置的全局默认主题。
-func ThemeProvider(props gxscene.Props) *gxscene.Instance {
+func ThemeProvider(props scene.Props) *scene.Instance {
 	return themeCtx.Provider(props)
 }
 

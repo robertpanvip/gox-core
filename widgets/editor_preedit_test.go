@@ -3,12 +3,12 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // findClass 深度优先找第一个 class 属性匹配的节点。
-func findClass(n *gxscene.Node, class string) *gxscene.Node {
+func findClass(n *scene.Node, class string) *scene.Node {
 	if n == nil {
 		return nil
 	}
@@ -24,15 +24,15 @@ func findClass(n *gxscene.Node, class string) *gxscene.Node {
 }
 
 // preeditNodeText 从场景树里读出 gx-preedit 节点的显示文本（子节点文本拼接）。
-func preeditNodeText(n *gxscene.Node) string {
+func preeditNodeText(n *scene.Node) string {
 	pe := findClass(n, "gx-preedit")
 	if pe == nil {
 		return ""
 	}
 	var s string
-	var walk func(*gxscene.Node)
-	walk = func(x *gxscene.Node) {
-		if x.Type == gxscene.NodeText {
+	var walk func(*scene.Node)
+	walk = func(x *scene.Node) {
+		if x.Type == scene.NodeText {
 			s += x.Text
 		}
 		for _, c := range x.Children {

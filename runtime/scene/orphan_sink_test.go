@@ -1,10 +1,10 @@
-package gxscene_test
+package scene_test
 
 import (
 	"fmt"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -22,8 +22,8 @@ func TestBindStructureAdoptsNestedSink(t *testing.T) {
 	items := signal.New([]any{0, 1, 2})
 
 	// 列表实例：div > OpFor，每项渲染一个 div 文本。
-	list := func() *gxscene.Instance {
-		forCtl := gxscene.NewFor(
+	list := func() *scene.Instance {
+		forCtl := scene.NewFor(
 			func() []any {
 				src := items()
 				out := make([]any, len(src))
@@ -31,35 +31,35 @@ func TestBindStructureAdoptsNestedSink(t *testing.T) {
 				return out
 			},
 			func(v any) any { return v },
-			func(v any) *gxscene.Instance {
-				return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-					{Code: gxscene.OpElem, Arg: "div"},
-					{Code: gxscene.OpChildText, Arg: fmt.Sprint(v)},
-					{Code: gxscene.OpClose},
+			func(v any) *scene.Instance {
+				return scene.Render(scene.Template{Ops: []scene.Op{
+					{Code: scene.OpElem, Arg: "div"},
+					{Code: scene.OpChildText, Arg: fmt.Sprint(v)},
+					{Code: scene.OpClose},
 				}, N: 0})
 			},
 		)
-		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "ul"},
-			{Code: gxscene.OpFor, Slot: 0},
-			{Code: gxscene.OpClose},
+		return scene.Render(scene.Template{Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "ul"},
+			{Code: scene.OpFor, Slot: 0},
+			{Code: scene.OpClose},
 		}, N: 1}, func() any { return forCtl })
 	}
 
 	// 内层组件：div > OpDynChild 承载列表实例（模拟 Editor 嵌 VirtualList）。
-	inner := func() *gxscene.Instance {
-		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "section"},
-			{Code: gxscene.OpDynChild, Slot: 0},
-			{Code: gxscene.OpClose},
+	inner := func() *scene.Instance {
+		return scene.Render(scene.Template{Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "section"},
+			{Code: scene.OpDynChild, Slot: 0},
+			{Code: scene.OpClose},
 		}, N: 1}, func() any { return list() })
 	}
 
 	// 根实例：div > OpComp 承载内层组件（模拟 playground 树挂 Editor()）。
-	root := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "main"},
-		{Code: gxscene.OpComp, Arg: "Inner", Slot: 0},
-		{Code: gxscene.OpClose},
+	root := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "main"},
+		{Code: scene.OpComp, Arg: "Inner", Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return inner() })
 
 	// app 场景接线顺序：EnableChanges → BindStructural + BindLeafEffects。
@@ -74,9 +74,9 @@ func TestBindStructureAdoptsNestedSink(t *testing.T) {
 	t.Logf("changes=%d", len(changes))
 	// 场景树是否扩展（区分「effect 没重跑」vs「变更进孤立 sink」）
 	nText := 0
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
-		if n.Type == gxscene.NodeText {
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
+		if n.Type == scene.NodeText {
 			nText++
 		}
 		for _, c := range n.Children {
@@ -88,7 +88,7 @@ func TestBindStructureAdoptsNestedSink(t *testing.T) {
 	structural := 0
 	for _, c := range changes {
 		switch c.Kind {
-		case gxscene.ChangeInsertBefore, gxscene.ChangeRemoveChild, gxscene.ChangeMoveChild:
+		case scene.ChangeInsertBefore, scene.ChangeRemoveChild, scene.ChangeMoveChild:
 			structural++
 		}
 	}
@@ -101,7 +101,7 @@ func TestBindStructureAdoptsNestedSink(t *testing.T) {
 	changes = root.Changes()
 	removed := false
 	for _, c := range changes {
-		if c.Kind == gxscene.ChangeRemoveChild {
+		if c.Kind == scene.ChangeRemoveChild {
 			removed = true
 		}
 	}

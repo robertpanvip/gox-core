@@ -3,7 +3,7 @@ package widgets
 import (
 	"fmt"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // 表单交互组件：Checkbox / Switch / RadioGroup / Slider。
@@ -24,8 +24,8 @@ const (
 // ---------- 事件绑定辅助（与 BindInput 对称）----------
 
 // BindBool 把 func(bool) 包装成 Checkbox / Switch 的 onChange Handler。
-func BindBool(fn func(bool)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindBool(fn func(bool)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		v := false
 		if ctx.Synthetic != nil {
 			if b, ok := ctx.Synthetic.Data[dataChecked].(bool); ok {
@@ -37,8 +37,8 @@ func BindBool(fn func(bool)) gxscene.Handler {
 }
 
 // BindValue 把 func(string) 包装成 RadioGroup / Select / Segmented 的 onChange Handler。
-func BindValue(fn func(string)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindValue(fn func(string)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		v := ""
 		if ctx.Synthetic != nil {
 			if s, ok := ctx.Synthetic.Data[dataValue].(string); ok {
@@ -50,8 +50,8 @@ func BindValue(fn func(string)) gxscene.Handler {
 }
 
 // BindNumber 把 func(float64) 包装成 Slider 的 onChange Handler。
-func BindNumber(fn func(float64)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindNumber(fn func(float64)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		var v float64
 		if ctx.Synthetic != nil {
 			if f, ok := toFloat(ctx.Synthetic.Data[dataValue]); ok {
@@ -63,9 +63,9 @@ func BindNumber(fn func(float64)) gxscene.Handler {
 }
 
 // withData 在事件上下文里附加数据键，保留原始事件信息（Raw/Synthetic）不丢。
-func withData(ctx gxscene.EventContext, key string, val any) gxscene.EventContext {
+func withData(ctx scene.EventContext, key string, val any) scene.EventContext {
 	if ctx.Synthetic == nil {
-		ctx.Synthetic = &gxscene.SyntheticEvent{Data: map[string]any{}}
+		ctx.Synthetic = &scene.SyntheticEvent{Data: map[string]any{}}
 	}
 	if ctx.Synthetic.Data == nil {
 		ctx.Synthetic.Data = map[string]any{}
@@ -74,19 +74,19 @@ func withData(ctx gxscene.EventContext, key string, val any) gxscene.EventContex
 	return ctx
 }
 
-func emitChecked(h gxscene.Handler, ctx gxscene.EventContext, v bool) {
+func emitChecked(h scene.Handler, ctx scene.EventContext, v bool) {
 	if h != nil {
 		h(withData(ctx, dataChecked, v))
 	}
 }
 
-func emitValue(h gxscene.Handler, ctx gxscene.EventContext, v string) {
+func emitValue(h scene.Handler, ctx scene.EventContext, v string) {
 	if h != nil {
 		h(withData(ctx, dataValue, v))
 	}
 }
 
-func emitNumber(h gxscene.Handler, ctx gxscene.EventContext, v float64) {
+func emitNumber(h scene.Handler, ctx scene.EventContext, v float64) {
 	if h != nil {
 		h(withData(ctx, dataValue, v))
 	}
@@ -101,11 +101,11 @@ func emitNumber(h gxscene.Handler, ctx gxscene.EventContext, v float64) {
 //	label    string           右侧文字（可选）
 //	tone     强调色（默认 primary）
 //	size     方框边长（默认 18）
-func Checkbox(props gxscene.Props) *gxscene.Instance {
-	checked := gxscene.Get[bool](props, "checked")
-	label := gxscene.Get[string](props, "label")
-	tone := gxscene.Get[string](props, "tone")
-	onChange := gxscene.Get[gxscene.Handler](props, "onChange")
+func Checkbox(props scene.Props) *scene.Instance {
+	checked := scene.Get[bool](props, "checked")
+	label := scene.Get[string](props, "label")
+	tone := scene.Get[string](props, "tone")
+	onChange := scene.Get[scene.Handler](props, "onChange")
 	box := fmtNum(propFloat(props, "size", 16))
 
 	toneOf := tkTone(tone())
@@ -115,7 +115,7 @@ func Checkbox(props gxscene.Props) *gxscene.Instance {
 	textOf := tkText()
 
 	// 派生 getter：事件处理器与动态属性在 JSX 里以函数原值/插值表达。
-	onClick := func(ctx gxscene.EventContext) { emitChecked(onChange(), ctx, !checked()) }
+	onClick := func(ctx scene.EventContext) { emitChecked(onChange(), ctx, !checked()) }
 	boxBg := func() string {
 		if checked() {
 			return toneOf()
@@ -135,17 +135,17 @@ func Checkbox(props gxscene.Props) *gxscene.Instance {
 		return "0"
 	}
 
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"checkbox",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"gap",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:0,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:2,},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"border-radius",},gxscene.Op{Code:gxscene.OpAttr,Arg:"1.5",Key:"border-width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"relative",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:4,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpAttr,Arg:"-2",Key:"top",},gxscene.Op{Code:gxscene.OpAttr,Arg:"1",Key:"left",},gxscene.Op{Code:gxscene.OpAttr,Arg:"12",Key:"font-size",},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"opacity",Slot:6,},gxscene.Op{Code:gxscene.OpChildText,Arg:"✓",},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:8,},gxscene.Op{Code:gxscene.OpDynChild,Slot:9,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:10,}, func() any{ return onClick }, func() any{ return box }, func() any{ return box }, func() any{ return boxBg() }, func() any{ return boxBorder() }, func() any{ return onAccentOf() }, func() any{ return markOpacity() }, func() any{ return FontBody }, func() any{ return textOf() }, func() any{ return label() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"checkbox",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:0,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpAttr,Arg:"1.5",Key:"border-width",},scene.Op{Code:scene.OpAttr,Arg:"relative",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:4,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpAttr,Arg:"-2",Key:"top",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"left",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:6,},scene.Op{Code:scene.OpChildText,Arg:"✓",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:8,},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:10,}, func() any{ return onClick }, func() any{ return box }, func() any{ return box }, func() any{ return boxBg() }, func() any{ return boxBorder() }, func() any{ return onAccentOf() }, func() any{ return markOpacity() }, func() any{ return FontBody }, func() any{ return textOf() }, func() any{ return label() })
 }
 
 // ---------- Switch ----------
 
 // Switch 开关。props: checked, onChange(BindBool), label, tone, width(轨道宽,默认44)。
-func Switch(props gxscene.Props) *gxscene.Instance {
-	checked := gxscene.Get[bool](props, "checked")
-	label := gxscene.Get[string](props, "label")
-	tone := gxscene.Get[string](props, "tone")
-	onChange := gxscene.Get[gxscene.Handler](props, "onChange")
+func Switch(props scene.Props) *scene.Instance {
+	checked := scene.Get[bool](props, "checked")
+	label := scene.Get[string](props, "label")
+	tone := scene.Get[string](props, "tone")
+	onChange := scene.Get[scene.Handler](props, "onChange")
 	trackW := propFloat(props, "width", 38)
 
 	// macOS switch：轨道 38×22、滑块 18、内边距 2（绿/强调色=开）。
@@ -159,7 +159,7 @@ func Switch(props gxscene.Props) *gxscene.Instance {
 	// 滑块在明暗主题下都保持白色（macOS thumb 恒为白）。
 	thumbColor := "#ffffff"
 
-	onClick := func(ctx gxscene.EventContext) { emitChecked(onChange(), ctx, !checked()) }
+	onClick := func(ctx scene.EventContext) { emitChecked(onChange(), ctx, !checked()) }
 	trackBg := func() string {
 		if checked() {
 			return toneOf()
@@ -174,7 +174,7 @@ func Switch(props gxscene.Props) *gxscene.Instance {
 		return fmtNum(left)
 	}
 
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"switch",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"10",Key:"gap",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:0,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:3,},gxscene.Op{Code:gxscene.OpAttr,Arg:"relative",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:4,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"top",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:8,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:9,},gxscene.Op{Code:gxscene.OpAttr,Arg:"0 1px 3px 0 rgba(0,0,0,0.3)",Key:"box-shadow",},gxscene.Op{Code:gxscene.OpAttr,Arg:"left 160ms ease",Key:"transition",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"left",Slot:10,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:11,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:12,},gxscene.Op{Code:gxscene.OpDynChild,Slot:13,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:14,}, func() any{ return onClick }, func() any{ return fmtNum(trackW) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return trackBg() }, func() any{ return fmtNum(pad) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb / 2) }, func() any{ return thumbColor }, func() any{ return thumbLeft() }, func() any{ return FontBody }, func() any{ return textOf() }, func() any{ return label() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"switch",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"10",Key:"gap",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:0,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"relative",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:9,},scene.Op{Code:scene.OpAttr,Arg:"0 1px 3px 0 rgba(0,0,0,0.3)",Key:"box-shadow",},scene.Op{Code:scene.OpAttr,Arg:"left 160ms ease",Key:"transition",},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:10,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:11,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:12,},scene.Op{Code:scene.OpDynChild,Slot:13,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:14,}, func() any{ return onClick }, func() any{ return fmtNum(trackW) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return trackBg() }, func() any{ return fmtNum(pad) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb / 2) }, func() any{ return thumbColor }, func() any{ return thumbLeft() }, func() any{ return FontBody }, func() any{ return textOf() }, func() any{ return label() })
 }
 
 // ---------- RadioGroup ----------
@@ -187,13 +187,13 @@ func Switch(props gxscene.Props) *gxscene.Instance {
 //	direction  "row"/"column"  排列方向（默认 column）
 //	tone       强调色
 //	gap        间距（默认 10）
-func RadioGroup(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.Get[string](props, "value")
+func RadioGroup(props scene.Props) *scene.Instance {
+	value := scene.Get[string](props, "value")
 	options := optionsFrom(props, "options")
-	onChange := gxscene.Get[gxscene.Handler](props, "onChange")
-	direction := gxscene.Get[string](props, "direction")
-	tone := gxscene.Get[string](props, "tone")
-	gap := gxscene.Get[string](props, "gap")
+	onChange := scene.Get[scene.Handler](props, "onChange")
+	direction := scene.Get[string](props, "direction")
+	tone := scene.Get[string](props, "tone")
+	gap := scene.Get[string](props, "gap")
 
 	dir := direction()
 	if dir == "" {
@@ -204,10 +204,10 @@ func RadioGroup(props gxscene.Props) *gxscene.Instance {
 		g = "10"
 	}
 
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"radiogroup",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"flex-direction",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"gap",Slot:1,},gxscene.Op{Code:gxscene.OpFor,Slot:2,},gxscene.Op{Code:gxscene.OpClose,},},N:3,}, func() any{ return dir }, func() any{ return g }, gxscene.ForGetterOfSignal[Option](func() []Option { return options() },func(o Option) any { return o.Value },func(o func() Option) *gxscene.Instance { return radioItem(o(), value, tone(), onChange()) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"radiogroup",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"flex-direction",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"gap",Slot:1,},scene.Op{Code:scene.OpFor,Slot:2,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return dir }, func() any{ return g }, scene.ForGetterOfSignal[Option](func() []Option { return options() },func(o Option) any { return o.Value },func(o func() Option) *scene.Instance { return radioItem(o(), value, tone(), onChange()) }))
 }
 
-func radioItem(o Option, value func() string, tone string, onChange gxscene.Handler) *gxscene.Instance {
+func radioItem(o Option, value func() string, tone string, onChange scene.Handler) *scene.Instance {
 	selected := func() bool { return value() == o.Value }
 	toneOf := tkTone(tone)
 	mutedOf := tkMuted()
@@ -216,7 +216,7 @@ func radioItem(o Option, value func() string, tone string, onChange gxscene.Hand
 	faintOf := tkFaint()
 
 	disabled := o.Disabled
-	onClick := func(ctx gxscene.EventContext) {
+	onClick := func(ctx scene.EventContext) {
 		if disabled {
 			return
 		}
@@ -241,7 +241,7 @@ func radioItem(o Option, value func() string, tone string, onChange gxscene.Hand
 		return textOf()
 	}
 
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"radio",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"gap",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:0,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"16",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"16",Key:"height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"border-radius",},gxscene.Op{Code:gxscene.OpAttr,Arg:"1.5",Key:"border-width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border",Slot:1,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"width",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"height",},gxscene.Op{Code:gxscene.OpAttr,Arg:"4",Key:"border-radius",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:2,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:3,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:4,},gxscene.Op{Code:gxscene.OpDynChild,Slot:5,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:6,}, func() any{ return onClick }, func() any{ return ringBorder() }, func() any{ return dotBg() }, func() any{ return FontBody }, func() any{ return labelColor() }, func() any{ return optionLabel(o) })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"radio",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:0,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"border-radius",},scene.Op{Code:scene.OpAttr,Arg:"1.5",Key:"border-width",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:1,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return onClick }, func() any{ return ringBorder() }, func() any{ return dotBg() }, func() any{ return FontBody }, func() any{ return labelColor() }, func() any{ return optionLabel(o) })
 }
 
 // ---------- Slider ----------
@@ -258,11 +258,11 @@ func radioItem(o Option, value func() string, tone string, onChange gxscene.Hand
 //
 // 交互用"分段命中条"：轨道上覆盖若干等宽透明区段，点击某段即把值落到该段，
 // 不依赖点击坐标换算，跨后端稳定。视觉层由填充条 + 滑块给出。
-func Slider(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.Get[float64](props, "value")
-	onChange := gxscene.Get[gxscene.Handler](props, "onChange")
-	tone := gxscene.Get[string](props, "tone")
-	label := gxscene.Get[string](props, "label")
+func Slider(props scene.Props) *scene.Instance {
+	value := scene.Get[float64](props, "value")
+	onChange := scene.Get[scene.Handler](props, "onChange")
+	tone := scene.Get[string](props, "tone")
+	label := scene.Get[string](props, "label")
 	min := numberGet(props, "min", 0)
 	max := numberGet(props, "max", 100)
 	step := propFloat(props, "step", 1)
@@ -304,12 +304,12 @@ func Slider(props gxscene.Props) *gxscene.Instance {
 	}
 	valueText := func() string { return fmt.Sprintf("%s  %s", label(), fmtNum(curValue())) }
 
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"slider",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"gap",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpBranch,Slot:1,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"relative",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:3,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"top",Slot:4,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:6,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:8,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"top",Slot:9,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:10,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:11,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:12,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:13,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"top",Slot:14,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:15,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:16,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:17,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:18,},gxscene.Op{Code:gxscene.OpAttr,Arg:"0 1px 3px 0 rgba(0,0,0,0.35)",Key:"box-shadow",},gxscene.Op{Code:gxscene.OpAttr,Arg:"left 120ms linear",Key:"transition",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"left",Slot:19,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpFor,Slot:20,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:21,}, func() any{ return fmtNum(width) }, gxscene.BranchGetter(func() int{if label() != "" { return 0 }
-return -1 }, func() *gxscene.Instance { return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"#frag",},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:1,},gxscene.Op{Code:gxscene.OpDynChild,Slot:2,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:3,}, func() any{ return FontCallout }, func() any{ return mutedOf() }, func() any{ return valueText() }) }), func() any{ return fmtNum(width) }, func() any{ return fmtNum(trackH + 16) }, func() any{ return fmtNum(8) }, func() any{ return fmtNum(width) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return trackOf() }, func() any{ return fmtNum(8) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return toneOf() }, func() any{ return fmtNum(pct() * width) }, func() any{ return fmtNum(3) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb / 2) }, func() any{ return thumbColor }, func() any{ return fmtNum(pct() * (width - thumb)) }, gxscene.ForGetterOfSignal[int](func() []int { return segIdx },func(i int) any { return i },func(i func() int) *gxscene.Instance { return sliderHitSegment(i(), segW, trackH, clamp(lo+float64(i())*step, lo, hi), onChange()) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"slider",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpBranch,Slot:1,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"relative",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:8,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:11,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:13,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:15,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:16,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:17,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:18,},scene.Op{Code:scene.OpAttr,Arg:"0 1px 3px 0 rgba(0,0,0,0.35)",Key:"box-shadow",},scene.Op{Code:scene.OpAttr,Arg:"left 120ms linear",Key:"transition",},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:19,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:20,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:21,}, func() any{ return fmtNum(width) }, scene.BranchGetter(func() int{if label() != "" { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return FontCallout }, func() any{ return mutedOf() }, func() any{ return valueText() }) }), func() any{ return fmtNum(width) }, func() any{ return fmtNum(trackH + 16) }, func() any{ return fmtNum(8) }, func() any{ return fmtNum(width) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return trackOf() }, func() any{ return fmtNum(8) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return toneOf() }, func() any{ return fmtNum(pct() * width) }, func() any{ return fmtNum(3) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb / 2) }, func() any{ return thumbColor }, func() any{ return fmtNum(pct() * (width - thumb)) }, scene.ForGetterOfSignal[int](func() []int { return segIdx },func(i int) any { return i },func(i func() int) *scene.Instance { return sliderHitSegment(i(), segW, trackH, clamp(lo+float64(i())*step, lo, hi), onChange()) }))
 }
 
-func sliderHitSegment(i int, segW, trackH, target float64, onChange gxscene.Handler) *gxscene.Instance {
+func sliderHitSegment(i int, segW, trackH, target float64, onChange scene.Handler) *scene.Instance {
 	left := float64(i) * segW
-	onClick := func(ctx gxscene.EventContext) { emitNumber(onChange, ctx, target) }
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"slider-hit",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"absolute",Key:"position",},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"top",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"left",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"width",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:2,},gxscene.Op{Code:gxscene.OpAttr,Arg:"0",Key:"opacity",},gxscene.Op{Code:gxscene.OpEvent,Key:"onClick",Slot:3,},gxscene.Op{Code:gxscene.OpClose,},},N:4,}, func() any{ return fmtNum(left) }, func() any{ return fmtNum(segW) }, func() any{ return fmtNum(trackH + 16) }, func() any{ return onClick })
+	onClick := func(ctx scene.EventContext) { emitNumber(onChange, ctx, target) }
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"slider-hit",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"top",},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"opacity",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:3,},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return fmtNum(left) }, func() any{ return fmtNum(segW) }, func() any{ return fmtNum(trackH + 16) }, func() any{ return onClick })
 }

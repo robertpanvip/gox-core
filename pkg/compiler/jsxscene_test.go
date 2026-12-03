@@ -13,11 +13,11 @@ func main() { _ = <div class="box">hello</div> }
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"gxscene.Render",
-		"gxscene.OpElem", `Arg:"div"`,
-		"gxscene.OpAttr", `Key:"class"`, `Arg:"box"`,
-		"gxscene.OpChildText", `Arg:"hello"`,
-		"gxscene.OpClose", "N:0",
+		"scene.Render",
+		"scene.OpElem", `Arg:"div"`,
+		"scene.OpAttr", `Key:"class"`, `Arg:"box"`,
+		"scene.OpChildText", `Arg:"hello"`,
+		"scene.OpClose", "N:0",
 		"runtime/scene",
 	} {
 		if !strings.Contains(out, want) {
@@ -41,7 +41,7 @@ func main() {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"gxscene.OpDynChild", "Slot:0", "Slot:1", "N:2",
+		"scene.OpDynChild", "Slot:0", "Slot:1", "N:2",
 		"func() any{ return title }", "func() any{ return 1 + 2 }",
 	} {
 		if !strings.Contains(out, want) {
@@ -61,7 +61,7 @@ func main() {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"gxscene.OpDynAttr", `Key:"href"`, "Slot:0", "N:1",
+		"scene.OpDynAttr", `Key:"href"`, "Slot:0", "N:1",
 		"func() any{ return url }",
 	} {
 		if !strings.Contains(out, want) {
@@ -81,18 +81,18 @@ func main() {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"gxscene.OpComp", `Arg:"Card"`, "Slot:0", "N:1",
-		"Card(gxscene.Props{",
+		"scene.OpComp", `Arg:"Card"`, "Slot:0", "N:1",
+		"Card(scene.Props{",
 		`"title":func() any{ return title }`,
 		`"class":"x"`,
-		`"children":func() any{ return gxscene.Render`,
+		`"children":func() any{ return scene.Render`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("产物应包含 %q, got:\n%s", want, out)
 		}
 	}
 	// Card 的静态属性不应变成 OpAttr（组件属性走 Props，不落在场景节点上）
-	if strings.Contains(out, `gxscene.OpAttr`) {
+	if strings.Contains(out, `scene.OpAttr`) {
 		t.Errorf("组件不应生成 OpAttr, got:\n%s", out)
 	}
 }
@@ -104,8 +104,8 @@ func main() { _ = <ui.Card n={1}/> }
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 根是组件：直接产出一次组件调用，不再包一层 gxscene.Render
-	if !strings.Contains(out, "ui.Card(gxscene.Props{") {
+	// 根是组件：直接产出一次组件调用，不再包一层 scene.Render
+	if !strings.Contains(out, "ui.Card(scene.Props{") {
 		t.Errorf("根组件应产出限定名调用, got:\n%s", out)
 	}
 	if !strings.Contains(out, `"n":func() any{ return 1 }`) {
@@ -121,10 +121,10 @@ func main() { _ = <ul><li>a</li><li>b</li></ul> }
 		t.Fatal(err)
 	}
 	// 嵌套元素应展开为多个 OpElem / OpClose，且栈平衡（各 3 个：ul + 两个 li）
-	if c := strings.Count(out, "gxscene.OpElem"); c != 3 {
+	if c := strings.Count(out, "scene.OpElem"); c != 3 {
 		t.Errorf("应有 3 个 OpElem, got %d:\n%s", c, out)
 	}
-	if c := strings.Count(out, "gxscene.OpClose"); c != 3 {
+	if c := strings.Count(out, "scene.OpClose"); c != 3 {
 		t.Errorf("应有 3 个 OpClose, got %d:\n%s", c, out)
 	}
 	if !strings.Contains(out, `Arg:"ul"`) || !strings.Contains(out, `Arg:"li"`) {
@@ -149,7 +149,7 @@ func main() {
 	for _, want := range []string{
 		"var count = Signal.New(0)",
 		"func() any{ return count() }", // 关键：插值里的 sig 读补全 ()
-		"gxscene.OpDynChild",
+		"scene.OpDynChild",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("产物应包含 %q, got:\n%s", want, out)
@@ -204,12 +204,12 @@ func main() {
 // 由管线第二次 objectlit 从签名补全 Card(CardProps{...}) 并按字段校验。
 func TestJSXSceneTypedPropsContract(t *testing.T) {
 	res, err := CompileScene("typed.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct {
 	title string
 	n     int
 }
-func Card(props CardProps) *gxscene.Instance { return nil }
+func Card(props CardProps) *scene.Instance { return nil }
 func main() {
 	_ = <div><Card title="Gox" n={42}/></div>
 }
@@ -227,8 +227,8 @@ func main() {
 		}
 	}
 	// 强类型路径不应出现 getter-map / OpComp getter 包装
-	if strings.Contains(out, `gxscene.Props{`) {
-		t.Errorf("强类型组件不应生成 gxscene.Props getter-map, got:\n%s", out)
+	if strings.Contains(out, `scene.Props{`) {
+		t.Errorf("强类型组件不应生成 scene.Props getter-map, got:\n%s", out)
 	}
 }
 
@@ -237,10 +237,10 @@ func main() {
 // 无法驱动它，否则 item 变化后子组件静默停在旧值。
 func TestJSXSceneForItemEscapesIntoCompProps(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type User struct { id int; name string }
 type CardProps struct { name string }
-func Card(props CardProps) *gxscene.Instance { return nil }
+func Card(props CardProps) *scene.Instance { return nil }
 func main() {
 	sig users = []User{{1,"Tom"}}
 	_ = <ul><For each={users} key={(u) => u.id}>{(u User) => <li><Card name={u.name}/></li>}</For></ul>
@@ -251,13 +251,13 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "gxscene.ForGetterOf[User]") {
+	if !strings.Contains(out, "scene.ForGetterOf[User]") {
 		t.Errorf("item 进组件 props 应回退 ForGetterOf（值快照）, got:\n%s", out)
 	}
 	if strings.Contains(out, "ForGetterOfSignal") {
 		t.Errorf("逃逸场景不应使用 ForGetterOfSignal, got:\n%s", out)
 	}
-	if !strings.Contains(out, "func(u User) *gxscene.Instance") {
+	if !strings.Contains(out, "func(u User) *scene.Instance") {
 		t.Errorf("render 应为值参数 func(u User), got:\n%s", out)
 	}
 	if strings.Contains(out, "u().name") {
@@ -269,10 +269,10 @@ func main() {
 // 显式声明响应式字段的用户应享受 item sig 零重建，而非被强制整项重建。
 func TestJSXSceneForItemIntoSignalFieldStaysSignal(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type User struct { id int; name string }
 type CardProps struct { sig name string }
-func Card(props CardProps) *gxscene.Instance { return nil }
+func Card(props CardProps) *scene.Instance { return nil }
 func main() {
 	sig users = []User{{1,"Tom"}}
 	_ = <ul><For each={users} key={(u) => u.id}>{(u User) => <li><Card name={u.name}/></li>}</For></ul>
@@ -283,13 +283,13 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "gxscene.ForGetterOfSignal[User]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignal[User]") {
 		t.Errorf("item 进 sig 字段 props 应保持 ForGetterOfSignal（保鲜）, got:\n%s", out)
 	}
-	if strings.Contains(out, "gxscene.ForGetterOf[") {
+	if strings.Contains(out, "scene.ForGetterOf[") {
 		t.Errorf("sig 字段场景不应回退值快照 ForGetterOf, got:\n%s", out)
 	}
-	if !strings.Contains(out, "func(u func() User) *gxscene.Instance") {
+	if !strings.Contains(out, "func(u func() User) *scene.Instance") {
 		t.Errorf("render 应保持 getter 参数 func(u func() User), got:\n%s", out)
 	}
 }
@@ -297,7 +297,7 @@ func main() {
 // 直接插值（不经过组件边界）仍应走信号化，保持 item sig 零重建。
 func TestJSXSceneForDirectInterpStaysSignal(t *testing.T) {
 	res, err := CompileScene("for-direct.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type User struct { id int; name string }
 func main() {
 	sig users = []User{{1,"Tom"}}
@@ -308,7 +308,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "gxscene.ForGetterOfSignal[User]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignal[User]") {
 		t.Errorf("直接插值应走 ForGetterOfSignal, got:\n%s", out)
 	}
 	if !strings.Contains(out, "u().name") {
@@ -329,12 +329,12 @@ func TestJSXSceneTypedPropsValidation(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := CompileScene("typed.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct {
 	title string
 	n     int
 }
-func Card(props CardProps) *gxscene.Instance { return nil }
+func Card(props CardProps) *scene.Instance { return nil }
 func main() { _ = <div>`+c.jsx+`</div> }
 `)
 			if err == nil {
@@ -347,11 +347,11 @@ func main() { _ = <div>`+c.jsx+`</div> }
 	}
 }
 
-// 老式 gxscene.Props 组件不受影响：仍走 getter-map（保鲜语义）。
+// 老式 scene.Props 组件不受影响：仍走 getter-map（保鲜语义）。
 func TestJSXScenePropsComponentUnchanged(t *testing.T) {
 	res, err := CompileScene("old.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-func Card(props gxscene.Props) *gxscene.Instance { return nil }
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func Card(props scene.Props) *scene.Instance { return nil }
 func main() {
 	v := "x"
 	_ = <div><Card title={v}/></div>
@@ -360,15 +360,15 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.GoSource, `gxscene.Props{`) {
-		t.Errorf("老式组件应保留 gxscene.Props getter-map, got:\n%s", res.GoSource)
+	if !strings.Contains(res.GoSource, `scene.Props{`) {
+		t.Errorf("老式组件应保留 scene.Props getter-map, got:\n%s", res.GoSource)
 	}
 	if !strings.Contains(res.GoSource, `func() any{ return v }`) {
 		t.Errorf("老式组件动态属性应包 getter, got:\n%s", res.GoSource)
 	}
 }
 
-// 条件分支：JSX 内的 if/else 编译成 gxscene.OpBranch + BranchGetter。
+// 条件分支：JSX 内的 if/else 编译成 scene.OpBranch + BranchGetter。
 func TestJSXSceneConditional(t *testing.T) {
 	res, err := CompileScene("cond.gx", `package main
 func main() {
@@ -388,8 +388,8 @@ func main() {
 	}
 	out := res.GoSource
 	for _, want := range []string{
-		"gxscene.OpBranch", "Slot:0", "N:1",
-		"gxscene.BranchGetter",
+		"scene.OpBranch", "Slot:0", "N:1",
+		"scene.BranchGetter",
 		"if visible()", "return 0", "return 1",
 		`Arg:"span"`, `Arg:"b"`, `Arg:"Hidden"`,
 		"func() any{ return count() }", // 分支内 sig 读补 ()
@@ -420,7 +420,7 @@ func main() {
 	}
 	out := res.GoSource
 	for _, want := range []string{
-		"gxscene.BranchGetter",
+		"scene.BranchGetter",
 		"if n() == 1", "return 0",
 		"if n() == 2", "return 1",
 		"return 2", // else 兜底索引
@@ -436,7 +436,7 @@ func main() {
 // render 参数是 item getter func() T，插值 u.name 改写为 u().name 登记依赖。
 func TestJSXSceneFor(t *testing.T) {
 	res, err := CompileScene("for.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type User struct { id int; name string }
 func main() {
 	sig users = []User{{1,"Tom"}}
@@ -448,11 +448,11 @@ func main() {
 	}
 	out := res.GoSource
 	for _, want := range []string{
-		"gxscene.OpFor", "Slot:0", "N:1",
-		"gxscene.ForGetterOfSignal[User]",
+		"scene.OpFor", "Slot:0", "N:1",
+		"scene.ForGetterOfSignal[User]",
 		"func() []User", "users()",
 		"func(u User) any", "u.id", // key 仍是值参数
-		"func(u func() User) *gxscene.Instance", // render 参数是 item getter
+		"func(u func() User) *scene.Instance", // render 参数是 item getter
 		"u().name",                              // item getter 读补 ()
 		`Arg:"li"`,
 	} {
@@ -465,7 +465,7 @@ func main() {
 // Keyed For 元素类型推断：render 参数无类型注解时，从 each 集合表达式推断元素类型。
 func TestJSXSceneForInferElemType(t *testing.T) {
 	res, err := CompileScene("for.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type User struct { id int; name string }
 func main() {
 	sig users = []User{{1,"Tom"}}
@@ -477,10 +477,10 @@ func main() {
 	}
 	out := res.GoSource
 	for _, want := range []string{
-		"gxscene.ForGetterOfSignal[User]", // 关键：从 sig users 推断出 User，而非 any
+		"scene.ForGetterOfSignal[User]", // 关键：从 sig users 推断出 User，而非 any
 		"func() []User", "users()",
 		"func(u User) any", "u.id",
-		"func(u func() User) *gxscene.Instance",
+		"func(u func() User) *scene.Instance",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("无类型 render 应推断为 User，期望产物包含 %q, got:\n%s", want, out)
@@ -494,7 +494,7 @@ func main() {
 // 普通变量（非 sig）也应能从 each 推断元素类型，走 bindings 查询路径。
 func TestJSXSceneForInferFromPlainVar(t *testing.T) {
 	res, err := CompileScene("for.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type User struct { id int; name string }
 func main() {
 	users := []User{{1,"Tom"}}
@@ -505,7 +505,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "gxscene.ForGetterOfSignal[User]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignal[User]") {
 		t.Errorf("普通变量应推断为 User, got:\n%s", out)
 	}
 	if strings.Contains(out, "ForGetterOfSignal[any]") {
@@ -516,7 +516,7 @@ func main() {
 // 显式类型注解仍优先于推断（回归保证）。
 func TestJSXSceneForExplicitTypeWins(t *testing.T) {
 	res, err := CompileScene("for.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type User struct { id int; name string }
 func main() {
 	sig users = []User{{1,"Tom"}}
@@ -527,7 +527,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "gxscene.ForGetterOfSignal[User]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignal[User]") {
 		t.Errorf("显式注解应生成 ForGetterOfSignal[User], got:\n%s", out)
 	}
 }
@@ -535,7 +535,7 @@ func main() {
 // 事件属性无条件透传为 OpEvent（前端不设白名单、不校验事件名）。
 func TestJSXSceneEventsTranspass(t *testing.T) {
 	res, err := CompileScene("evt.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 func handle() {}
 func main() {
 	_ = <button id="b" onClick={handle} onCustomThing={func(){}} onMouseEnter={handle}>hi</button>
@@ -547,7 +547,7 @@ func main() {
 	out := res.GoSource
 	// 标准事件 + 自定义事件都编成 OpEvent，Key 原样保留
 	for _, key := range []string{`"onClick"`, `"onMouseEnter"`, `"onCustomThing"`} {
-		if !strings.Contains(out, "gxscene.OpEvent,Key:"+key) {
+		if !strings.Contains(out, "scene.OpEvent,Key:"+key) {
 			t.Errorf("应生成 OpEvent Key=%s, got:\n%s", key, out)
 		}
 	}
@@ -556,7 +556,7 @@ func main() {
 		t.Errorf("事件不应编成 OpDynAttr, got:\n%s", out)
 	}
 	// 普通静态属性仍是 OpAttr，不受影响
-	if !strings.Contains(out, `gxscene.OpAttr,Arg:"b",Key:"id"`) {
+	if !strings.Contains(out, `scene.OpAttr,Arg:"b",Key:"id"`) {
 		t.Errorf("普通属性应仍是 OpAttr, got:\n%s", out)
 	}
 }
@@ -564,7 +564,7 @@ func main() {
 // 恰好以 on 开头的普通属性（第 3 字符小写）不被误判为事件。
 func TestJSXSceneEventNameNotOverreach(t *testing.T) {
 	res, err := CompileScene("attr.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 func main() {
 	_ = <div once="x" only="y">hi</div>
 }
@@ -576,7 +576,7 @@ func main() {
 	if strings.Contains(out, "OpEvent") {
 		t.Errorf("once/only 不应被当事件, got:\n%s", out)
 	}
-	if !strings.Contains(out, `gxscene.OpAttr,Arg:"x",Key:"once"`) || !strings.Contains(out, `gxscene.OpAttr,Arg:"y",Key:"only"`) {
+	if !strings.Contains(out, `scene.OpAttr,Arg:"x",Key:"once"`) || !strings.Contains(out, `scene.OpAttr,Arg:"y",Key:"only"`) {
 		t.Errorf("once/only 应编成普通 OpAttr, got:\n%s", out)
 	}
 }
@@ -585,7 +585,7 @@ func main() {
 // 根标识符 rows 是 map[string][]Row，TypeAt 只给出 key 类型 string → 旧逻辑推成 rune。
 func TestJSXSceneForInferFromIndexedMap(t *testing.T) {
 	res, err := CompileScene("for_indexed.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Row struct { id int; name string }
 func main() {
 	rows := map[string][]Row{"k": {{1, "a"}}}
@@ -598,8 +598,8 @@ func main() {
 	out := res.GoSource
 	// 直接断言元素类型 Row 与 item getter 形态，不再自我打折地只查一个子串。
 	for _, want := range []string{
-		"gxscene.ForGetterOfSignal[Row]",
-		"func() Row) *gxscene.Instance",
+		"scene.ForGetterOfSignal[Row]",
+		"func() Row) *scene.Instance",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("each 索引应推断为 Row，期望 %q, got:\n%s", want, out)
@@ -616,7 +616,7 @@ func main() {
 // 兜底，退化成 ForGetterOfSignal[any] 编译失败。
 func TestJSXSceneForInferCallWithIndexedArg(t *testing.T) {
 	res, err := CompileScene("for_call_idx.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Row struct { id int; name string }
 func filter(xs []Row) []Row { return xs }
 func main() {
@@ -628,7 +628,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "gxscene.ForGetterOfSignal[Row]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignal[Row]") {
 		t.Errorf("函数调用实参含索引仍应推断为 Row，got:\n%s", out)
 	}
 	if strings.Contains(out, "ForGetterOfSignal[any]") || strings.Contains(out, "[]rune") {
@@ -643,7 +643,7 @@ func main() {
 // 第十二轮 P3-E：each 索引集合是函数参数时也能推断元素类型（Binding.Type 优先于文本回扫）。
 func TestJSXSceneForInferFromIndexedParam(t *testing.T) {
 	res, err := CompileScene("for_param.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Row struct { id int; name string }
 func render(rows map[string][]Row) any {
 	return <ul><For each={rows["k"]} key={(r) => r.id}>{(r) => <li>{r.name}</li>}</For></ul>
@@ -654,7 +654,7 @@ func main(){}
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "gxscene.ForGetterOfSignal[Row]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignal[Row]") {
 		t.Errorf("函数参数索引应推断为 Row，got:\n%s", out)
 	}
 	if strings.Contains(out, "ForGetterOfSignal[map[string]") || strings.Contains(out, "[any]") {
@@ -665,7 +665,7 @@ func main(){}
 // 第十二轮 P3-F：each 是 map（非列表）时产出 for-not-list 诊断，不再误导成 []map[...] 编译错误。
 func TestJSXSceneForMapDiagnostic(t *testing.T) {
 	res, err := CompileScene("for_map.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Row struct { id int; name string }
 func main() {
 	m := map[string]Row{"k": {1, "a"}}
@@ -702,9 +702,9 @@ func TestJSXMultilineNoStrayNewlineBeforeClose(t *testing.T) {
 		{
 			name: "箭头后换行+JSX跨行+闭括号独立行",
 			src: `package main
-import gxapp "github.com/robertpanvip/gox-core/runtime/app"
+import app "github.com/robertpanvip/gox-core/runtime/app"
 func main() {
-	app, _ := gxapp.open(nil); _ = app
+	app, _ := app.open(nil); _ = app
 	app.render(() =>
 		<div id="app">
 			<span>hello</span>
@@ -850,13 +850,13 @@ func main() {}
 // 标量相加的类型错误（load(load + 1)）。
 func TestJSXSceneLambdaSignalCompoundRHS(t *testing.T) {
 	res, err := CompileScene("iss2.gx", `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 sig load = 42
 sig other = 8
 func main() {
 	let inc = func() { load = load + 1 } // 顶层闭包对照
 	_ = <div>
-		<button onClick={gxscene.Handler(func(ctx gxscene.EventContext) {
+		<button onClick={scene.Handler(func(ctx scene.EventContext) {
 			load = load + 1
 			load = other
 			load += other
@@ -915,9 +915,9 @@ func foo(any) {}
 		{
 			name: "lambda-body-JSX带尾注",
 			src: `package main
-import gxapp "github.com/robertpanvip/gox-core/runtime/app"
+import app "github.com/robertpanvip/gox-core/runtime/app"
 func main() {
-	app, _ := gxapp.open(nil)
+	app, _ := app.open(nil)
 	_ = app
 	app.render(() =>
 		<div id="app">
@@ -1071,8 +1071,8 @@ func main() {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"gxscene.OpOptAttr", `Key:"width"`, "Slot:0",
-		"gxscene.OpAttr", `Key:"gx-role"`, `Key:"height"`,
+		"scene.OpOptAttr", `Key:"width"`, "Slot:0",
+		"scene.OpAttr", `Key:"gx-role"`, `Key:"height"`,
 		"N:1", "func() any{ return w }",
 	} {
 		if !strings.Contains(out, want) {
@@ -1096,7 +1096,7 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, `gxscene.OpDynAttr,Key:"width"`) {
+	if !strings.Contains(out, `scene.OpDynAttr,Key:"width"`) {
 		t.Errorf("普通动态属性应保持 OpDynAttr, got:\n%s", out)
 	}
 	if strings.Contains(out, "OpOptAttr") {

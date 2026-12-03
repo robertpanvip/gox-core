@@ -1,4 +1,4 @@
-package gxapp
+package app
 
 import (
 	"fmt"
@@ -12,16 +12,16 @@ import (
 //
 // 对应 GX 接入形态（GX 编译产物落到 Use / Handle.Render / Handle.Run 三行）：
 //
-//	app := gxapp.Use(rb.NewBackend())                        // gx.use(Backend)：接口注入
-//	app.Render(func() any { return ui.App() }, gxapp.WindowConfig{ // app.render(() => <App/>, {...})
+//	app := app.Use(rb.NewBackend())                        // gx.use(Backend)：接口注入
+//	app.Render(func() any { return ui.App() }, app.WindowConfig{ // app.render(() => <App/>, {...})
 //		Title: "Main Window", Width: 1200, Height: 800,
 //	})
-//	app.Render(func() any { return ui.Settings() }, gxapp.WindowConfig{
+//	app.Render(func() any { return ui.Settings() }, app.WindowConfig{
 //		Title: "Settings", Width: 600, Height: 400,
 //	})
 //	app.Run() // 唯一主循环：全部窗口退出才返回
 //
-// 后端可插拔模型：gxapp 只定义 Backend 接口形状（backend.go），具体后端实现
+// 后端可插拔模型：app 只定义 Backend 接口形状（backend.go），具体后端实现
 // 它并注入 Use——唯一接入路径，不做字符串分发、没有工厂/注册表便利层，
 // 核心不依赖任何具体后端。
 //
@@ -177,7 +177,7 @@ func backendFromRegistry(name string) (Backend, error) {
 	}
 	f, ok := lookupBackend(name)
 	if !ok {
-		return nil, fmt.Errorf("gxapp: 未注册的 Backend %q（已注册: %v）", name, Backends())
+		return nil, fmt.Errorf("app: 未注册的 Backend %q（已注册: %v）", name, Backends())
 	}
 	return registryBackend{name: name, factory: f}, nil
 }
@@ -188,7 +188,7 @@ func (h *Host) openEntry(cfg WindowConfig, backend Backend, win Window) (*hostWi
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		return nil, fmt.Errorf("gxapp: Host 已关闭，拒绝新窗口")
+		return nil, fmt.Errorf("app: Host 已关闭，拒绝新窗口")
 	}
 	h.seq++
 	id := h.seq
@@ -205,10 +205,10 @@ func (h *Host) openEntry(cfg WindowConfig, backend Backend, win Window) (*hostWi
 		} else {
 			w, werr := backend.NewWindow(cfg)
 			if werr != nil {
-				return nil, fmt.Errorf("gxapp: 创建 Backend %q 窗口失败: %w", backend.Name(), werr)
+				return nil, fmt.Errorf("app: 创建 Backend %q 窗口失败: %w", backend.Name(), werr)
 			}
 			if w == nil {
-				return nil, fmt.Errorf("gxapp: Backend %q 的 NewWindow 返回 nil", backend.Name())
+				return nil, fmt.Errorf("app: Backend %q 的 NewWindow 返回 nil", backend.Name())
 			}
 			win = w
 		}
@@ -222,7 +222,7 @@ func (h *Host) openEntry(cfg WindowConfig, backend Backend, win Window) (*hostWi
 	// 的后端（仍在自驱 Run）直接拒绝接入——没有静默降级路径。
 	hw, ok := win.(HostedWindow)
 	if !ok {
-		return nil, fmt.Errorf("gxapp: Backend %q 的窗口未实现 gxapp.HostedWindow（P4 目标态：窗口由 Host 主循环 Poll 驱动，不再自驱 Run）", backendName)
+		return nil, fmt.Errorf("app: Backend %q 的窗口未实现 app.HostedWindow（P4 目标态：窗口由 Host 主循环 Poll 驱动，不再自驱 Run）", backendName)
 	}
 	_ = hw
 	app, err := OpenWith(cfg, win)
@@ -241,7 +241,7 @@ func (h *Host) openEntry(cfg WindowConfig, backend Backend, win Window) (*hostWi
 	if h.closed {
 		h.mu.Unlock()
 		_ = app.Close()
-		return nil, fmt.Errorf("gxapp: Host 已关闭，窗口已回收")
+		return nil, fmt.Errorf("app: Host 已关闭，窗口已回收")
 	}
 	h.windows = append(h.windows, entry)
 	h.mu.Unlock()
@@ -358,7 +358,7 @@ func (h *Host) pollWindow(w *hostWindow) {
 			if r := recover(); r != nil {
 				panicked = true
 				h.reportFault(w, "poll", r)
-				err = fmt.Errorf("gxapp: 窗口 %q Poll panic（已隔离）: %v", w.win.Config().Title, r)
+				err = fmt.Errorf("app: 窗口 %q Poll panic（已隔离）: %v", w.win.Config().Title, r)
 			}
 		}()
 		return w.win.(HostedWindow).Poll()
@@ -466,11 +466,11 @@ type Handle struct {
 
 // Use 是 GX `gx.use(Backend)` 的 Go 落点：注入后端接口实现，返回窗口组句柄。
 //
-// 后端实现形状（gxapp.Backend，见 backend.go）：
+// 后端实现形状（app.Backend，见 backend.go）：
 //
 //	type RustBackend struct{}
 //	func (RustBackend) Name() string { return "rust" }
-//	func (RustBackend) NewWindow(cfg gxapp.WindowConfig) (gxapp.Window, error) {
+//	func (RustBackend) NewWindow(cfg app.WindowConfig) (app.Window, error) {
 //	    return NewWindow(), nil
 //	}
 //
@@ -494,7 +494,7 @@ func (hd *Handle) Render(build func() any, cfg WindowConfig) (*App, error) {
 	}
 	if err := entry.app.Render(build); err != nil {
 		_ = hd.h.CloseWindow(entry.app)
-		return nil, fmt.Errorf("gxapp: 渲染窗口 %q 失败: %w", cfg.Title, err)
+		return nil, fmt.Errorf("app: 渲染窗口 %q 失败: %w", cfg.Title, err)
 	}
 	if binder, ok := entry.win.(WindowBinder); ok {
 		binder.BindApp(entry.app)

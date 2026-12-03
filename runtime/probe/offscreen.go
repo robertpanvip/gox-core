@@ -14,7 +14,7 @@
 // 关键约束（来自架构评审，写在这里防止后续实现走偏）：
 //  1. 不为了 Offscreen 再实现一套 Layout；
 //  2. 不创建独立的 Mock Renderer；
-//  3. 不绕过组件生命周期与响应式调度（必须走 gxapp.Render → drawNow → bindReactive）；
+//  3. 不绕过组件生命周期与响应式调度（必须走 app.Render → drawNow → bindReactive）；
 //  4. GPU 测试必须走真实 GPU 绘制路径；
 //  5. 测试期固定时钟、字体、DPI、窗口尺寸；
 //  6. Offscreen 与正常窗口模式共享同一套后端绘制逻辑。
@@ -183,8 +183,8 @@ func (r *ResourceStats) Normalize() {
 // AppBlueprint 描述一个可离屏运行的真实 GX 应用。
 //
 // Build 是应用的建树函数（等价于 app.Render 的入参 func() any，实际返回
-// *gxscene.Instance）。协议层不 type assert、不装配套路——由 AppDriver 实现
-// 内部走 gxapp.OpenWith + app.Render(build) 完整生命周期，确保不绕过响应式。
+// *scene.Instance）。协议层不 type assert、不装配套路——由 AppDriver 实现
+// 内部走 app.OpenWith + app.Render(build) 完整生命周期，确保不绕过响应式。
 //
 // Kind 区分能否 Offscreen：
 //   - "gx"：GX 场景树应用，可离屏；
@@ -247,7 +247,7 @@ type AppDriver interface {
 	Driver
 
 	// LoadApp 用真实应用的建树函数装载并走完整生命周期：
-	// gxapp.OpenWith(cfg, offscreenWindow) → app.Render(blueprint.Build)。
+	// app.OpenWith(cfg, offscreenWindow) → app.Render(blueprint.Build)。
 	// 因此组件生命周期、signal/effect、首帧绘制均走正常链路，不绕过。
 	LoadApp(blueprint *AppBlueprint, cfg OffscreenConfig) error
 

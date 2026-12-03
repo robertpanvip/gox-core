@@ -1,21 +1,21 @@
-package gxapp_test
+package app_test
 
 import (
 	"testing"
 
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	appapi "github.com/robertpanvip/gox-core/runtime/app"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // capableWindow 是一个实现了可选 Focuser/Measurer 的测试窗口。
 type capableWindow struct {
 	countingWindow
-	lastFocus gxscene.NodeID
-	measure   map[gxscene.NodeID]struct{ w, h float32 }
+	lastFocus scene.NodeID
+	measure   map[scene.NodeID]struct{ w, h float32 }
 }
 
-func (w *capableWindow) Focus(id gxscene.NodeID) { w.lastFocus = id }
-func (w *capableWindow) Measure(id gxscene.NodeID) (float32, float32, bool) {
+func (w *capableWindow) Focus(id scene.NodeID) { w.lastFocus = id }
+func (w *capableWindow) Measure(id scene.NodeID) (float32, float32, bool) {
 	r, ok := w.measure[id]
 	if !ok {
 		return 0, 0, false
@@ -24,18 +24,18 @@ func (w *capableWindow) Measure(id gxscene.NodeID) (float32, float32, bool) {
 }
 
 func newCapableWindow() *capableWindow {
-	return &capableWindow{measure: map[gxscene.NodeID]struct{ w, h float32 }{}}
+	return &capableWindow{measure: map[scene.NodeID]struct{ w, h float32 }{}}
 }
 
 // stylingWindow 是实现了可选 ComputedStyler 的测试窗口。
 type stylingWindow struct {
 	countingWindow
-	lastID    gxscene.NodeID
+	lastID    scene.NodeID
 	lastState string
 	values    map[string]string
 }
 
-func (w *stylingWindow) ComputedStyle(id gxscene.NodeID, state string) map[string]string {
+func (w *stylingWindow) ComputedStyle(id scene.NodeID, state string) map[string]string {
 	w.lastID, w.lastState = id, state
 	return w.values
 }
@@ -45,24 +45,24 @@ func (w *stylingWindow) ComputedStyle(id gxscene.NodeID, state string) map[strin
 // 时回退到节点 Props 的声明样式。
 func TestRefElementComputedStyle(t *testing.T) {
 	win := &stylingWindow{values: map[string]string{"bg": "rgb(9,8,7)", "font-size": "16"}}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
 
-	var el *gxscene.Element
-	tpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynAttr, Key: "style", Slot: 0},
-		{Code: gxscene.OpRef, Slot: 1},
-		{Code: gxscene.OpClose},
+	var el *scene.Element
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynAttr, Key: "style", Slot: 0},
+		{Code: scene.OpRef, Slot: 1},
+		{Code: scene.OpClose},
 	}, N: 2}
-	st := gxscene.Style{Bg: "#fff", Color: "#000"}
+	st := scene.Style{Bg: "#fff", Color: "#000"}
 	if err := app.Render(func() any {
-		return gxscene.Render(tpl,
+		return scene.Render(tpl,
 			func() any { return st },
-			func() any { return func(e *gxscene.Element) { el = e } },
+			func() any { return func(e *scene.Element) { el = e } },
 		)
 	}); err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestRefElementComputedStyle(t *testing.T) {
 	if win.lastState != "hover" {
 		t.Fatalf("后端应收到规整后的 state=hover，got %q", win.lastState)
 	}
-	if win.lastID == gxscene.NoNode {
+	if win.lastID == scene.NoNode {
 		t.Fatal("后端能力应收到已分配的节点 ID（非 NoNode）")
 	}
 
@@ -95,24 +95,24 @@ func TestRefElementComputedStyle(t *testing.T) {
 // 零改动：getComputedStyle 走 Props 回退，不 panic、不返回 nil。
 func TestComputedStyleNoCapability(t *testing.T) {
 	win := &countingWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
 
-	var el *gxscene.Element
-	tpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynAttr, Key: "style", Slot: 0},
-		{Code: gxscene.OpRef, Slot: 1},
-		{Code: gxscene.OpClose},
+	var el *scene.Element
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynAttr, Key: "style", Slot: 0},
+		{Code: scene.OpRef, Slot: 1},
+		{Code: scene.OpClose},
 	}, N: 2}
-	st := gxscene.Style{Bg: "#123456"}
+	st := scene.Style{Bg: "#123456"}
 	if err := app.Render(func() any {
-		return gxscene.Render(tpl,
+		return scene.Render(tpl,
 			func() any { return st },
-			func() any { return func(e *gxscene.Element) { el = e } },
+			func() any { return func(e *scene.Element) { el = e } },
 		)
 	}); err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestComputedStyleNoCapability(t *testing.T) {
 // TestMeasureBackfill 验证 App.Measure 登记的异步读取在下一帧 Draw 后回填真实布局。
 func TestMeasureBackfill(t *testing.T) {
 	win := newCapableWindow()
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestMeasureBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	id := gxscene.NodeID(12345)
+	id := scene.NodeID(12345)
 	win.measure[id] = struct{ w, h float32 }{200, 80}
 	got := false
 	app.Measure(id, func(w, h float32) {
@@ -159,7 +159,7 @@ func TestMeasureBackfill(t *testing.T) {
 // 不悬挂调用方。
 func TestMeasureNoMeasurer(t *testing.T) {
 	win := &countingWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestMeasureNoMeasurer(t *testing.T) {
 	}
 
 	called := false
-	app.Measure(gxscene.NodeID(7), func(w, h float32) {
+	app.Measure(scene.NodeID(7), func(w, h float32) {
 		called = true
 		if w != 0 || h != 0 {
 			t.Fatalf("非 Measurer 后端应回填 (0,0)，got (%v,%v)", w, h)
@@ -191,21 +191,21 @@ func TestMeasureNoMeasurer(t *testing.T) {
 // 下发到后端；Measure 经 Measurer 在帧后回填。组件子树/普通后端零改动。
 func TestRefElementFocusAndMeasure(t *testing.T) {
 	win := newCapableWindow()
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
 
-	var el *gxscene.Element
-	tpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "input"},
-		{Code: gxscene.OpRef, Slot: 0},
-		{Code: gxscene.OpClose},
+	var el *scene.Element
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "input"},
+		{Code: scene.OpRef, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 	if err := app.Render(func() any {
-		return gxscene.Render(tpl, func() any {
-			return func(e *gxscene.Element) { el = e }
+		return scene.Render(tpl, func() any {
+			return func(e *scene.Element) { el = e }
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -218,7 +218,7 @@ func TestRefElementFocusAndMeasure(t *testing.T) {
 	if !el.Focus() {
 		t.Fatal("实现 Focuser 后 Focus 应返回 true")
 	}
-	if win.lastFocus == gxscene.NoNode {
+	if win.lastFocus == scene.NoNode {
 		t.Fatal("Focus 未下发到后端")
 	}
 
@@ -235,21 +235,21 @@ func TestRefElementFocusAndMeasure(t *testing.T) {
 // 同步拿不到布局时登记，DrawNow 后才回填。
 func TestMeasureHookAfterRender(t *testing.T) {
 	win := newCapableWindow()
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
 
-	var el *gxscene.Element
-	tpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "img"},
-		{Code: gxscene.OpRef, Slot: 0},
-		{Code: gxscene.OpClose},
+	var el *scene.Element
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "img"},
+		{Code: scene.OpRef, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 	if err := app.Render(func() any {
-		return gxscene.Render(tpl, func() any {
-			return func(e *gxscene.Element) { el = e }
+		return scene.Render(tpl, func() any {
+			return func(e *scene.Element) { el = e }
 		})
 	}); err != nil {
 		t.Fatal(err)

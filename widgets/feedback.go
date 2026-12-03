@@ -3,7 +3,7 @@ package widgets
 import Signal "github.com/robertpanvip/gox-core/runtime/signal"
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // 反馈类组件：Alert / EmptyState / Skeleton。
@@ -22,14 +22,14 @@ type AlertProps struct {
 	Width Signal.Signal[string]
 }
 
-func Alert(props AlertProps) *gxscene.Instance {
+func Alert(props AlertProps) *scene.Instance {
 	toneName := props.Tone()
 	accent := toneColor(toneName)
 	// 语义图标：Alert 用预制矢量图标替代纯色条旁的信息层级。
 	iconName := alertIconName(toneName)
 	// OpComp 插槽，语义对齐原 opComp（AlertIcon）。
-	AlertIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(iconName, 16, toneName) }
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"alert",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:1,},gxscene.Op{Code:gxscene.OpAttr,Arg:"12",Key:"padding",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"6",Key:"gap",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:2,},gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"row",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"gap",},gxscene.Op{Code:gxscene.OpComp,Arg:"AlertIcon",Slot:3,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:4,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:5,},gxscene.Op{Code:gxscene.OpDynChild,Slot:6,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:7,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:8,},gxscene.Op{Code:gxscene.OpDynChild,Slot:9,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:10,}, func() any{ return ThemePanel }, func() any{ return RadiusCard }, func() any{ return props.Width() }, func() any{ return AlertIcon(gxscene.Props{}) }, func() any{ return FontHeadline }, func() any{ return accent }, func() any{ return props.Title() }, func() any{ return FontBody }, func() any{ return ThemeMuted }, func() any{ return props.Message() })
+	AlertIcon := func(scene.Props) *scene.Instance { return iconNode(iconName, 16, toneName) }
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"alert",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"gap",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpComp,Arg:"AlertIcon",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:5,},scene.Op{Code:scene.OpDynChild,Slot:6,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:8,},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:10,}, func() any{ return ThemePanel }, func() any{ return RadiusCard }, func() any{ return props.Width() }, func() any{ return AlertIcon(scene.Props{}) }, func() any{ return FontHeadline }, func() any{ return accent }, func() any{ return props.Title() }, func() any{ return FontBody }, func() any{ return ThemeMuted }, func() any{ return props.Message() })
 }
 
 // alertIconName 把语义 tone 映射到内置矢量图标名。
@@ -58,7 +58,7 @@ type EmptyStateProps struct {
 	Width Signal.Signal[string]
 }
 
-func EmptyState(props EmptyStateProps) *gxscene.Instance {
+func EmptyState(props EmptyStateProps) *scene.Instance {
 	iconName := func() string {
 		name := props.Icon()
 		if name == "" {
@@ -67,8 +67,8 @@ func EmptyState(props EmptyStateProps) *gxscene.Instance {
 		return name
 	}
 	// OpComp 插槽，语义对齐原 opComp（EmptyIcon）。
-	EmptyIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(iconName(), 40, "muted") }
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"empty",Key:"gx-role",},gxscene.Op{Code:gxscene.OpAttr,Arg:"column",Key:"flex-direction",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"align-items",},gxscene.Op{Code:gxscene.OpAttr,Arg:"center",Key:"justify-content",},gxscene.Op{Code:gxscene.OpAttr,Arg:"8",Key:"gap",},gxscene.Op{Code:gxscene.OpAttr,Arg:"28",Key:"padding",},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:0,},gxscene.Op{Code:gxscene.OpComp,Arg:"EmptyIcon",Slot:1,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:2,},gxscene.Op{Code:gxscene.OpAttr,Arg:"bold",Key:"weight",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:3,},gxscene.Op{Code:gxscene.OpDynChild,Slot:4,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpElem,Arg:"span",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"font-size",Slot:5,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"color",Slot:6,},gxscene.Op{Code:gxscene.OpDynChild,Slot:7,},gxscene.Op{Code:gxscene.OpClose,},gxscene.Op{Code:gxscene.OpClose,},},N:8,}, func() any{ return props.Width() }, func() any{ return EmptyIcon(gxscene.Props{}) }, func() any{ return FontTitle2 }, func() any{ return ThemeText }, func() any{ return props.Title() }, func() any{ return FontBody }, func() any{ return ThemeMuted }, func() any{ return props.Description() })
+	EmptyIcon := func(scene.Props) *scene.Instance { return iconNode(iconName(), 40, "muted") }
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"empty",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"padding",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpComp,Arg:"EmptyIcon",Slot:1,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:3,},scene.Op{Code:scene.OpDynChild,Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpDynChild,Slot:7,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:8,}, func() any{ return props.Width() }, func() any{ return EmptyIcon(scene.Props{}) }, func() any{ return FontTitle2 }, func() any{ return ThemeText }, func() any{ return props.Title() }, func() any{ return FontBody }, func() any{ return ThemeMuted }, func() any{ return props.Description() })
 }
 
 // Skeleton 骨架屏占位块。props: width, height, tone, radius。
@@ -83,7 +83,7 @@ type SkeletonProps struct {
 	Radius Signal.Signal[string] 
 }
 
-func Skeleton(props SkeletonProps) *gxscene.Instance {
+func Skeleton(props SkeletonProps) *scene.Instance {
 	fallback := tkSkeleton()
 	bg := func() string {
 		if c := props.Tone(); c != "" {
@@ -91,5 +91,5 @@ func Skeleton(props SkeletonProps) *gxscene.Instance {
 		}
 		return fallback()
 	}
-	return gxscene.Render(gxscene.Template{Ops:[]gxscene.Op{gxscene.Op{Code:gxscene.OpElem,Arg:"div",},gxscene.Op{Code:gxscene.OpAttr,Arg:"skeleton",Key:"gx-role",},gxscene.Op{Code:gxscene.OpDynAttr,Key:"bg",Slot:0,},gxscene.Op{Code:gxscene.OpOptAttr,Key:"width",Slot:1,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"height",Slot:2,},gxscene.Op{Code:gxscene.OpDynAttr,Key:"border-radius",Slot:3,},gxscene.Op{Code:gxscene.OpClose,},},N:4,}, func() any{ return bg() }, func() any{ return props.Width() }, func() any{ return props.Height() }, func() any{ return props.Radius() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"skeleton",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return bg() }, func() any{ return props.Width() }, func() any{ return props.Height() }, func() any{ return props.Radius() })
 }

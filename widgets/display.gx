@@ -1,7 +1,7 @@
 package widgets
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // 数据展示类组件：Text / Heading / Avatar / Stat / Tag / Spinner。
@@ -22,7 +22,7 @@ type TextProps struct {
 	sig Align string
 }
 
-func Text(props TextProps) *gxscene.Instance {
+func Text(props TextProps) *scene.Instance {
 	textColor := func() string {
 		if c := resolveColor(props.Tone); c != "" {
 			return c
@@ -67,7 +67,7 @@ type HeadingProps struct {
 	sig Tone string
 }
 
-func Heading(props HeadingProps) *gxscene.Instance {
+func Heading(props HeadingProps) *scene.Instance {
 	sz := "18"
 	switch props.Level {
 	case 1:
@@ -92,10 +92,10 @@ func Heading(props HeadingProps) *gxscene.Instance {
 //	name    string  用于取首字母
 //	tone    背景强调色
 //	size    直径（默认 40）
-func Avatar(props gxscene.Props) *gxscene.Instance {
-	text := gxscene.get[string](props, "text")
-	name := gxscene.get[string](props, "name")
-	tone := gxscene.get[string](props, "tone")
+func Avatar(props scene.Props) *scene.Instance {
+	text := scene.get[string](props, "text")
+	name := scene.get[string](props, "name")
+	tone := scene.get[string](props, "tone")
 	size := propFloat(props, "size", 40)
 	d := fmtNum(size)
 
@@ -136,10 +136,10 @@ type StatProps struct {
 	sig Width string
 }
 
-func Stat(props StatProps) *gxscene.Instance {
+func Stat(props StatProps) *scene.Instance {
 	accent := toneColor(props.Tone)
 	hasDelta := props.Delta != ""
-	ops := []gxscene.Op{
+	ops := []scene.Op{
 		el("div"), attr("gx-role", "stat"),
 		attr("bg", ThemePanel), attr("border", ThemeBorder), attr("border-width", HairlineWidth),
 		attr("border-radius", RadiusCard), attr("box-shadow", ShadowCard), attr("padding", "14"),
@@ -170,7 +170,7 @@ func Stat(props StatProps) *gxscene.Instance {
 		getters = append(getters, func() any { return props.Delta })
 		n = 3
 	}
-	return gxscene.render(gxscene.Template{Ops: ops, N: n}, getters...)
+	return scene.render(scene.Template{Ops: ops, N: n}, getters...)
 }
 
 // Tag 预制标签（彩色小 chip，与 Badge 不同：Tag 带实色背景）。props:
@@ -182,7 +182,7 @@ type TagProps struct {
 	sig Outline bool
 }
 
-func Tag(props TagProps) *gxscene.Instance {
+func Tag(props TagProps) *scene.Instance {
 	bg := func() string {
 		if props.Outline {
 			return ThemeInputBg
@@ -205,15 +205,15 @@ func Tag(props TagProps) *gxscene.Instance {
 // 用预制矢量 reload 图标（环形箭头）表达"加载中"，替代原先的 ◌ 字符——
 // 字符在不同字体下会渲染成奇怪的小图形，矢量图标跨后端一致且清晰。
 // 外层不再画圆环描边，避免矢量图标与描边叠成两个圆圈。
-func Spinner(props gxscene.Props) *gxscene.Instance {
-	tone := gxscene.get[string](props, "tone")
+func Spinner(props scene.Props) *scene.Instance {
+	tone := scene.get[string](props, "tone")
 	size := propFloat(props, "size", 24)
 	toneName := tone()
 	if toneName == "" {
 		toneName = "accent"
 	}
 	// OpComp 插槽，语义对齐原 opComp（SpinnerIcon）。
-	SpinnerIcon := func(gxscene.Props) *gxscene.Instance { return iconNode("reload", size*0.85, toneName) }
+	SpinnerIcon := func(scene.Props) *scene.Instance { return iconNode("reload", size*0.85, toneName) }
 	return <span gx-role="spinner" width={fmtNum(size)} height={fmtNum(size)}
 		alignItems="center" justifyContent="center">
 		<SpinnerIcon/>

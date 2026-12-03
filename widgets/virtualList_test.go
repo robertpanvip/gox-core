@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
-func countNodes(n *gxscene.Node) int {
+func countNodes(n *scene.Node) int {
 	if n == nil {
 		return 0
 	}
@@ -19,11 +19,11 @@ func countNodes(n *gxscene.Node) int {
 	return c
 }
 
-func collectText(n *gxscene.Node, out *[]string) {
+func collectText(n *scene.Node, out *[]string) {
 	if n == nil {
 		return
 	}
-	if n.Type == gxscene.NodeText && n.Text != "" {
+	if n.Type == scene.NodeText && n.Text != "" {
 		*out = append(*out, n.Text)
 	}
 	for _, c := range n.Children {
@@ -34,19 +34,19 @@ func collectText(n *gxscene.Node, out *[]string) {
 func TestVirtualListWindow(t *testing.T) {
 	const total = 1000
 	scroll := signal.New(0.0)
-	var vl *gxscene.Instance
-	vl = VirtualList(gxscene.Props{
+	var vl *scene.Instance
+	vl = VirtualList(scene.Props{
 		"count":           total,
 		"item-height":     40,
 		"viewport-height": 200, // 可见 5 项
 		"overscan":        2,
 		"scroll-top":      func() any { return scroll() },
 		"render-item": func() any {
-			return func(i int) *gxscene.Instance {
-				return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-					{Code: gxscene.OpElem, Arg: "div"},
-					{Code: gxscene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
-					{Code: gxscene.OpClose},
+			return func(i int) *scene.Instance {
+				return scene.Render(scene.Template{Ops: []scene.Op{
+					{Code: scene.OpElem, Arg: "div"},
+					{Code: scene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
+					{Code: scene.OpClose},
 				}})
 			}
 		},
@@ -72,17 +72,17 @@ func TestVirtualListWindow(t *testing.T) {
 func TestVirtualListScrollMovesWindow(t *testing.T) {
 	const total = 1000
 	scroll := signal.New(0.0)
-	vl := VirtualList(gxscene.Props{
+	vl := VirtualList(scene.Props{
 		"count":           total,
 		"item-height":     40,
 		"viewport-height": 200,
 		"overscan":        1,
 		"scroll-top":      func() any { return scroll() },
-		"render-item": func(i int) *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
-				{Code: gxscene.OpClose},
+		"render-item": func(i int) *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
+				{Code: scene.OpClose},
 			}})
 		},
 	})
@@ -121,18 +121,18 @@ func variableHeight(i int) float64 { return float64(20 + (i%5)*20) }
 func TestVirtualListVariableHeightWindow(t *testing.T) {
 	const total = 200
 	scroll := signal.New(0.0)
-	vl := VirtualList(gxscene.Props{
+	vl := VirtualList(scene.Props{
 		"count":           total,
 		"height":          variableHeight,
 		"estimate-height": 20,
 		"viewport-height": 100,
 		"overscan":        0,
 		"scroll-top":      func() any { return scroll() },
-		"render-item": func(i int) *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
-				{Code: gxscene.OpClose},
+		"render-item": func(i int) *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
+				{Code: scene.OpClose},
 			}})
 		},
 	})
@@ -163,17 +163,17 @@ func TestVirtualListVariableHeightSpacer(t *testing.T) {
 	// spacer（撑高 div）的高度 = 可见首项之前的累计高度。
 	// scrollTop=150 → first=item3 → spacer = h0+h1+h2 = 20+40+60 = 120。
 	scroll := signal.New(150.0)
-	vl := VirtualList(gxscene.Props{
+	vl := VirtualList(scene.Props{
 		"count":           50,
 		"height":          variableHeight,
 		"viewport-height": 100,
 		"overscan":        0,
 		"scroll-top":      func() any { return scroll() },
-		"render-item": func(i int) *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpChildText, Arg: fmt.Sprintf("v-%d", i)},
-				{Code: gxscene.OpClose},
+		"render-item": func(i int) *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpChildText, Arg: fmt.Sprintf("v-%d", i)},
+				{Code: scene.OpClose},
 			}})
 		},
 	})
@@ -182,10 +182,10 @@ func TestVirtualListVariableHeightSpacer(t *testing.T) {
 	root := vl.Root()
 	// 找到属性 height=120 的 spacer div（第一个子节点，在 For 之前）。
 	found := false
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
 		if n == nil { return }
-		if n.Type == gxscene.NodeDiv {
+		if n.Type == scene.NodeDiv {
 			if h, ok := n.Props["height"]; ok && fmt.Sprintf("%v", h) == "120" {
 				found = true
 			}
@@ -202,17 +202,17 @@ func TestVirtualListHeightChangeRecomputes(t *testing.T) {
 	// height(i) 依赖的数据变化时，滚动定位应随之改变（每次求值重算 offsets）。
 	scale := signal.New(1.0)
 	scroll := signal.New(100.0)
-	vl := VirtualList(gxscene.Props{
+	vl := VirtualList(scene.Props{
 		"count":           50,
 		"height":          func(i int) float64 { return 40 * scale() },
 		"viewport-height": 80,
 		"overscan":        0,
 		"scroll-top":      func() any { return scroll() },
-		"render-item": func(i int) *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpChildText, Arg: fmt.Sprintf("h-%d", i)},
-				{Code: gxscene.OpClose},
+		"render-item": func(i int) *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpChildText, Arg: fmt.Sprintf("h-%d", i)},
+				{Code: scene.OpClose},
 			}})
 		},
 	})

@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 import (
 	"sync"
@@ -46,10 +46,10 @@ func NewBranch(selector func() int, builders ...func() *Instance) *Branch {
 //
 // 编译器为 if/else 生成的 getter 形如：
 //
-//	gxscene.BranchGetter(
+//	scene.BranchGetter(
 //	    func() int { if visible() { return 0 }; return 1 },
-//	    func() *gxscene.Instance { return <then 子树> },
-//	    func() *gxscene.Instance { return <else 子树> },
+//	    func() *scene.Instance { return <then 子树> },
+//	    func() *scene.Instance { return <else 子树> },
 //	)
 func BranchGetter(selector func() int, builders ...func() *Instance) func() any {
 	b := NewBranch(selector, builders...)

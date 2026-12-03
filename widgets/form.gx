@@ -3,7 +3,7 @@ package widgets
 import (
 	"fmt"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // 表单交互组件：Checkbox / Switch / RadioGroup / Slider。
@@ -24,8 +24,8 @@ const (
 // ---------- 事件绑定辅助（与 BindInput 对称）----------
 
 // BindBool 把 func(bool) 包装成 Checkbox / Switch 的 onChange Handler。
-func BindBool(fn func(bool)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindBool(fn func(bool)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		v := false
 		if ctx.Synthetic != nil {
 			if b, ok := ctx.Synthetic.Data[dataChecked].(bool); ok {
@@ -37,8 +37,8 @@ func BindBool(fn func(bool)) gxscene.Handler {
 }
 
 // BindValue 把 func(string) 包装成 RadioGroup / Select / Segmented 的 onChange Handler。
-func BindValue(fn func(string)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindValue(fn func(string)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		v := ""
 		if ctx.Synthetic != nil {
 			if s, ok := ctx.Synthetic.Data[dataValue].(string); ok {
@@ -50,8 +50,8 @@ func BindValue(fn func(string)) gxscene.Handler {
 }
 
 // BindNumber 把 func(float64) 包装成 Slider 的 onChange Handler。
-func BindNumber(fn func(float64)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindNumber(fn func(float64)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		var v float64
 		if ctx.Synthetic != nil {
 			if f, ok := toFloat(ctx.Synthetic.Data[dataValue]); ok {
@@ -63,9 +63,9 @@ func BindNumber(fn func(float64)) gxscene.Handler {
 }
 
 // withData 在事件上下文里附加数据键，保留原始事件信息（Raw/Synthetic）不丢。
-func withData(ctx gxscene.EventContext, key string, val any) gxscene.EventContext {
+func withData(ctx scene.EventContext, key string, val any) scene.EventContext {
 	if ctx.Synthetic == nil {
-		ctx.Synthetic = &gxscene.SyntheticEvent{Data: map[string]any{}}
+		ctx.Synthetic = &scene.SyntheticEvent{Data: map[string]any{}}
 	}
 	if ctx.Synthetic.Data == nil {
 		ctx.Synthetic.Data = map[string]any{}
@@ -74,19 +74,19 @@ func withData(ctx gxscene.EventContext, key string, val any) gxscene.EventContex
 	return ctx
 }
 
-func emitChecked(h gxscene.Handler, ctx gxscene.EventContext, v bool) {
+func emitChecked(h scene.Handler, ctx scene.EventContext, v bool) {
 	if h != nil {
 		h(withData(ctx, dataChecked, v))
 	}
 }
 
-func emitValue(h gxscene.Handler, ctx gxscene.EventContext, v string) {
+func emitValue(h scene.Handler, ctx scene.EventContext, v string) {
 	if h != nil {
 		h(withData(ctx, dataValue, v))
 	}
 }
 
-func emitNumber(h gxscene.Handler, ctx gxscene.EventContext, v float64) {
+func emitNumber(h scene.Handler, ctx scene.EventContext, v float64) {
 	if h != nil {
 		h(withData(ctx, dataValue, v))
 	}
@@ -101,11 +101,11 @@ func emitNumber(h gxscene.Handler, ctx gxscene.EventContext, v float64) {
 //	label    string           右侧文字（可选）
 //	tone     强调色（默认 primary）
 //	size     方框边长（默认 18）
-func Checkbox(props gxscene.Props) *gxscene.Instance {
-	checked := gxscene.get[bool](props, "checked")
-	label := gxscene.get[string](props, "label")
-	tone := gxscene.get[string](props, "tone")
-	onChange := gxscene.get[gxscene.Handler](props, "onChange")
+func Checkbox(props scene.Props) *scene.Instance {
+	checked := scene.get[bool](props, "checked")
+	label := scene.get[string](props, "label")
+	tone := scene.get[string](props, "tone")
+	onChange := scene.get[scene.Handler](props, "onChange")
 	box := fmtNum(propFloat(props, "size", 16))
 
 	toneOf := tkTone(tone())
@@ -115,7 +115,7 @@ func Checkbox(props gxscene.Props) *gxscene.Instance {
 	textOf := tkText()
 
 	// 派生 getter：事件处理器与动态属性在 JSX 里以函数原值/插值表达。
-	onClick := func(ctx gxscene.EventContext) { emitChecked(onChange(), ctx, !checked()) }
+	onClick := func(ctx scene.EventContext) { emitChecked(onChange(), ctx, !checked()) }
 	boxBg := func() string {
 		if checked() {
 			return toneOf()
@@ -154,11 +154,11 @@ func Checkbox(props gxscene.Props) *gxscene.Instance {
 // ---------- Switch ----------
 
 // Switch 开关。props: checked, onChange(BindBool), label, tone, width(轨道宽,默认44)。
-func Switch(props gxscene.Props) *gxscene.Instance {
-	checked := gxscene.get[bool](props, "checked")
-	label := gxscene.get[string](props, "label")
-	tone := gxscene.get[string](props, "tone")
-	onChange := gxscene.get[gxscene.Handler](props, "onChange")
+func Switch(props scene.Props) *scene.Instance {
+	checked := scene.get[bool](props, "checked")
+	label := scene.get[string](props, "label")
+	tone := scene.get[string](props, "tone")
+	onChange := scene.get[scene.Handler](props, "onChange")
 	trackW := propFloat(props, "width", 38)
 
 	// macOS switch：轨道 38×22、滑块 18、内边距 2（绿/强调色=开）。
@@ -172,7 +172,7 @@ func Switch(props gxscene.Props) *gxscene.Instance {
 	// 滑块在明暗主题下都保持白色（macOS thumb 恒为白）。
 	thumbColor := "#ffffff"
 
-	onClick := func(ctx gxscene.EventContext) { emitChecked(onChange(), ctx, !checked()) }
+	onClick := func(ctx scene.EventContext) { emitChecked(onChange(), ctx, !checked()) }
 	trackBg := func() string {
 		if checked() {
 			return toneOf()
@@ -209,13 +209,13 @@ func Switch(props gxscene.Props) *gxscene.Instance {
 //	direction  "row"/"column"  排列方向（默认 column）
 //	tone       强调色
 //	gap        间距（默认 10）
-func RadioGroup(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.get[string](props, "value")
+func RadioGroup(props scene.Props) *scene.Instance {
+	value := scene.get[string](props, "value")
 	options := optionsFrom(props, "options")
-	onChange := gxscene.get[gxscene.Handler](props, "onChange")
-	direction := gxscene.get[string](props, "direction")
-	tone := gxscene.get[string](props, "tone")
-	gap := gxscene.get[string](props, "gap")
+	onChange := scene.get[scene.Handler](props, "onChange")
+	direction := scene.get[string](props, "direction")
+	tone := scene.get[string](props, "tone")
+	gap := scene.get[string](props, "gap")
 
 	dir := direction()
 	if dir == "" {
@@ -231,7 +231,7 @@ func RadioGroup(props gxscene.Props) *gxscene.Instance {
 	</div>
 }
 
-func radioItem(o Option, value func() string, tone string, onChange gxscene.Handler) *gxscene.Instance {
+func radioItem(o Option, value func() string, tone string, onChange scene.Handler) *scene.Instance {
 	selected := func() bool { return value() == o.Value }
 	toneOf := tkTone(tone)
 	mutedOf := tkMuted()
@@ -240,7 +240,7 @@ func radioItem(o Option, value func() string, tone string, onChange gxscene.Hand
 	faintOf := tkFaint()
 
 	disabled := o.Disabled
-	onClick := func(ctx gxscene.EventContext) {
+	onClick := func(ctx scene.EventContext) {
 		if disabled {
 			return
 		}
@@ -288,11 +288,11 @@ func radioItem(o Option, value func() string, tone string, onChange gxscene.Hand
 //
 // 交互用"分段命中条"：轨道上覆盖若干等宽透明区段，点击某段即把值落到该段，
 // 不依赖点击坐标换算，跨后端稳定。视觉层由填充条 + 滑块给出。
-func Slider(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.get[float64](props, "value")
-	onChange := gxscene.get[gxscene.Handler](props, "onChange")
-	tone := gxscene.get[string](props, "tone")
-	label := gxscene.get[string](props, "label")
+func Slider(props scene.Props) *scene.Instance {
+	value := scene.get[float64](props, "value")
+	onChange := scene.get[scene.Handler](props, "onChange")
+	tone := scene.get[string](props, "tone")
+	label := scene.get[string](props, "label")
 	min := numberGet(props, "min", 0)
 	max := numberGet(props, "max", 100)
 	step := propFloat(props, "step", 1)
@@ -352,9 +352,9 @@ func Slider(props gxscene.Props) *gxscene.Instance {
 	</div>
 }
 
-func sliderHitSegment(i int, segW, trackH, target float64, onChange gxscene.Handler) *gxscene.Instance {
+func sliderHitSegment(i int, segW, trackH, target float64, onChange scene.Handler) *scene.Instance {
 	left := float64(i) * segW
-	onClick := func(ctx gxscene.EventContext) { emitNumber(onChange, ctx, target) }
+	onClick := func(ctx scene.EventContext) { emitNumber(onChange, ctx, target) }
 	return <div gx-role="slider-hit" position="absolute" top="0" left={fmtNum(left)}
 		width={fmtNum(segW)} height={fmtNum(trackH + 16)} opacity="0" onClick={onClick}/>
 }

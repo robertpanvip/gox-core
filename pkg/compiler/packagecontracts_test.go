@@ -10,7 +10,7 @@ import (
 // <Popover/> 应命中 struct props，生成 Popover(PopoverProps{...})。
 func TestCrossFileStructPropsContract(t *testing.T) {
 	srcA := `package widgets
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type PopoverProps struct {
     sig label string
     width string = "240"
@@ -21,13 +21,13 @@ type PopoverProps struct {
     d string = "D"
     e string = "E"
 }
-pub func Popover(props PopoverProps) *gxscene.Instance {
+pub func Popover(props PopoverProps) *scene.Instance {
     return <div width={props.width}>{props.label}</div>
 }
 `
 	srcB := `package widgets
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
-pub func Page() *gxscene.Instance {
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+pub func Page() *scene.Instance {
     sig t = "hi"
     return <div><Popover label={t}/></div>
 }
@@ -43,7 +43,7 @@ pub func Page() *gxscene.Instance {
 		t.Fatalf("未扫到 PopoverProps struct，structs=%v", keysOf(contracts.structs))
 	}
 
-	// 不注入：跨文件调用退化为 gxscene.Props map。
+	// 不注入：跨文件调用退化为 scene.Props map。
 	plain, err := CompileWithModule("b.gx", srcB, "")
 	if err != nil {
 		t.Fatalf("plain compile: %v", err)

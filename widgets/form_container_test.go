@@ -3,19 +3,19 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // 本文件用同步 effect 接线（signal.Effect 异步，写后不保证当场刷新）。
 var _ = syncEffect
 
-func fieldControl() *gxscene.Instance {
+func fieldControl() *scene.Instance {
 	return Input(InputProps{Value: signal.New(""), Id: signal.New(""), Placeholder: signal.New(""), Width: signal.New("200"), Tone: signal.New(""), Icon: signal.New("")})
 }
 
 func TestFormStructure(t *testing.T) {
-	form := Form(gxscene.Props{
+	form := Form(scene.Props{
 		"title":    "登录",
 		"onSubmit": BindSubmit(func() {}),
 		"children": func() any { return nil },
@@ -45,7 +45,7 @@ func TestFormStructure(t *testing.T) {
 }
 
 func TestFormNoSubmitButtonWithoutHandler(t *testing.T) {
-	form := Form(gxscene.Props{"children": func() any { return nil }})
+	form := Form(scene.Props{"children": func() any { return nil }})
 	if findByGxRole(form.Root(), "form-submit") != nil {
 		t.Error("未传 onSubmit 时不应渲染提交按钮")
 	}
@@ -53,7 +53,7 @@ func TestFormNoSubmitButtonWithoutHandler(t *testing.T) {
 
 func TestFormErrorsSummary(t *testing.T) {
 	errs := signal.New(map[string]string{"email": "格式错误", "name": "必填"})
-	form := Form(gxscene.Props{
+	form := Form(scene.Props{
 		"errors":   func() any { return errs() },
 		"children": func() any { return nil },
 	})
@@ -63,13 +63,13 @@ func TestFormErrorsSummary(t *testing.T) {
 	if sum == nil {
 		t.Fatal("错误摘要未渲染")
 	}
-	text := gxscene.TextBackend{}.Paint(root)
+	text := scene.TextBackend{}.Paint(root)
 	if !containsStr(text, "email") || !containsStr(text, "格式错误") {
 		t.Errorf("摘要应含字段错误: %q", text)
 	}
 	// 错误清空 → 同步 effect 驱动摘要文本变空
 	errs(map[string]string{})
-	got := gxscene.TextBackend{}.Paint(form.Root())
+	got := scene.TextBackend{}.Paint(form.Root())
 	if containsStr(got, "格式错误") {
 		t.Errorf("错误清空后不应仍有错误文本: %q", got)
 	}
@@ -77,7 +77,7 @@ func TestFormErrorsSummary(t *testing.T) {
 
 func TestFormItem(t *testing.T) {
 	err := signal.New("邮箱必填")
-	item := FormItem(gxscene.Props{
+	item := FormItem(scene.Props{
 		"label":    "邮箱",
 		"name":     "email",
 		"required": true,
@@ -102,13 +102,13 @@ func TestFormItem(t *testing.T) {
 	if findKind(root, "input") == nil {
 		t.Error("控件子树未挂载")
 	}
-	text := gxscene.TextBackend{}.Paint(root)
+	text := scene.TextBackend{}.Paint(root)
 	if !containsStr(text, "*") {
 		t.Error("required 应显示必填星号")
 	}
 	// 错误清空
 	err("")
-	got2 := gxscene.TextBackend{}.Paint(item.Root())
+	got2 := scene.TextBackend{}.Paint(item.Root())
 	if containsStr(got2, "邮箱必填") {
 		t.Errorf("错误清空后不应仍有错误文本: %q", got2)
 	}
@@ -117,7 +117,7 @@ func TestFormItem(t *testing.T) {
 func TestBindSubmit(t *testing.T) {
 	called := false
 	h := BindSubmit(func() { called = true })
-	h(gxscene.EventContext{})
+	h(scene.EventContext{})
 	if !called {
 		t.Error("BindSubmit 回调未触发")
 	}

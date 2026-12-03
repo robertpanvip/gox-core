@@ -4,7 +4,7 @@
 //   - P0 观察：screenshot / tree / layout / 自动启动 → AI 能"看" UI
 //   - P1 测试：click / input / scroll / assert / golden diff → AI 能"测" UI
 //
-// 本包只依赖 gxscene，**不依赖任何后端**，因此三端（Skia/Rust/Web）各自实现
+// 本包只依赖 scene，**不依赖任何后端**，因此三端（Skia/Rust/Web）各自实现
 // Driver 接口即可接入。所有对外数据用可 JSON 序列化的结构表达，便于 CLI、
 // HTTP 服务或 MCP 工具消费。刻意不做 AI 视觉评判——那需要建立在结构化的
 // Snapshot 之上，是更上层的事。
@@ -14,15 +14,15 @@ import (
 	"strings"
 	"sync/atomic"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // sceneIDSeq 为声明式场景分配稳定节点 ID。用高位段起始，避免与真实 app 的
 // host 分配 ID（从 1 递增）冲突——声明式场景与真实 app 通常不同时驻留。
 var sceneIDSeq atomic.Uint64
 
-func nextSceneID() gxscene.NodeID {
-	return gxscene.NodeID(1<<40 + sceneIDSeq.Add(1))
+func nextSceneID() scene.NodeID {
+	return scene.NodeID(1<<40 + sceneIDSeq.Add(1))
 }
 
 // Rect 是屏幕坐标系下的矩形（左上角原点，单位 CSS 像素）。
@@ -34,7 +34,7 @@ type Rect struct {
 }
 
 // TreeNode 是场景树的一个结构化节点（P0 节点树观测面）。
-// ID 为后端稳定节点身份（对应 gxscene.NodeID 的字符串形式），Parent 为父 ID。
+// ID 为后端稳定节点身份（对应 scene.NodeID 的字符串形式），Parent 为父 ID。
 type TreeNode struct {
 	ID       string            `json:"id"`
 	Parent   string            `json:"parent,omitempty"`
@@ -234,7 +234,7 @@ type Driver interface {
 	// Capabilities 声明本后端具备的能力。
 	Capabilities() Capabilities
 	// Load 装载场景树并开发一个会话（width/height 为 CSS 像素视口）。
-	Load(root *gxscene.Node, width, height int) error
+	Load(root *scene.Node, width, height int) error
 	// Snapshot 产出一次 P0 观测。opts 控制是否包含截图/树。
 	Snapshot(opts SnapshotOpts) (*Snapshot, error)
 	// Apply 执行一条 P1 交互指令。
@@ -267,14 +267,14 @@ type SceneNode struct {
 	Children []SceneNode       `json:"children,omitempty"`
 }
 
-// BuildScene 把声明式 SceneNode 转成 gxscene.Node 树（props 原样字符串透传）。
-func BuildScene(n SceneNode) *gxscene.Node {
-	node := &gxscene.Node{ID: nextSceneID()}
+// BuildScene 把声明式 SceneNode 转成 scene.Node 树（props 原样字符串透传）。
+func BuildScene(n SceneNode) *scene.Node {
+	node := &scene.Node{ID: nextSceneID()}
 	if n.Kind == "text" {
-		node.Type = gxscene.NodeText
+		node.Type = scene.NodeText
 		node.Text = n.Text
 	} else {
-		node.Type = gxscene.NodeDiv
+		node.Type = scene.NodeDiv
 		node.Kind = n.Kind
 		if node.Kind == "" {
 			node.Kind = "div"

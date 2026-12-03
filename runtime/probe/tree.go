@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // 默认每节点保留的属性键（P0 节点树快照）。刻意是小集合：覆盖 AI 判断布局、
@@ -26,11 +26,11 @@ var defaultPropKeys = []string{
 
 // BoxProvider 由后端实现：给出节点 ID 对应的布局盒与裁剪盒。
 // 三端各自从自己的布局缓存取（Skia layoutCache / Rust DebugAllBoxes / Web getBoundingClientRect）。
-type BoxProvider func(id gxscene.NodeID) (box Rect, clip Rect, hasClip bool, ok bool)
+type BoxProvider func(id scene.NodeID) (box Rect, clip Rect, hasClip bool, ok bool)
 
 // BuildTree 从场景树根节点构造结构化 TreeNode 森林。
 // boxOf 可为 nil（此时不带布局信息，如 Web 未加载完成的场景）。
-func BuildTree(root *gxscene.Node, boxOf BoxProvider, propsLimit int) []*TreeNode {
+func BuildTree(root *scene.Node, boxOf BoxProvider, propsLimit int) []*TreeNode {
 	if root == nil {
 		return nil
 	}
@@ -44,7 +44,7 @@ func BuildTree(root *gxscene.Node, boxOf BoxProvider, propsLimit int) []*TreeNod
 	return []*TreeNode{one}
 }
 
-func buildTreeNode(n *gxscene.Node, parent string, boxOf BoxProvider, propsLimit int, depth int) *TreeNode {
+func buildTreeNode(n *scene.Node, parent string, boxOf BoxProvider, propsLimit int, depth int) *TreeNode {
 	if n == nil || depth > 64 {
 		return nil
 	}
@@ -54,7 +54,7 @@ func buildTreeNode(n *gxscene.Node, parent string, boxOf BoxProvider, propsLimit
 		Parent: parent,
 		Kind:   nodeKind(n),
 	}
-	if n.Type == gxscene.NodeText {
+	if n.Type == scene.NodeText {
 		t.Text = n.Text
 	} else if name := propString(n.Props, "gx-name"); name != "" {
 		t.Name = name
@@ -86,15 +86,15 @@ func buildTreeNode(n *gxscene.Node, parent string, boxOf BoxProvider, propsLimit
 	return t
 }
 
-func nodeKind(n *gxscene.Node) string {
-	if n.Type == gxscene.NodeText {
+func nodeKind(n *scene.Node) string {
+	if n.Type == scene.NodeText {
 		return "text"
 	}
 	if n.Kind != "" {
 		return n.Kind
 	}
 	switch n.Type {
-	case gxscene.NodeFragment:
+	case scene.NodeFragment:
 		return "#frag"
 	default:
 		return "div"

@@ -9,7 +9,7 @@ import (
 
 // 组件库 .gx 源必须遵循 GX 书写规范：外部 Go 包的「函数/方法/opcode 常量」
 // 一律写小写，由编译器 upperFirst 还原；只有类型名与全大写缩写保持大写。
-// 机械从 Go 迁移时容易把 gxscene.Get/signal.New 原样带成大写，此测试锁定风格。
+// 机械从 Go 迁移时容易把 scene.Get/signal.New 原样带成大写，此测试锁定风格。
 //
 // 注意：只检查代码 token，Comment/String/Template/Rune/JSX 内的大写一律放过
 // （注释描述的是 Go API 真实名字，本就该大写）。
@@ -20,15 +20,15 @@ func TestWidgetsGxUsesLowercaseExternalCalls(t *testing.T) {
 		t.Fatalf("读取 widgets 目录: %v", err)
 	}
 	extPkgs := map[string]bool{
-		"gxscene": true, "signal": true, "fmt": true, "strconv": true,
+		"scene": true, "signal": true, "fmt": true, "strconv": true,
 		"atomic": true, "time": true, "strings": true,
 	}
 	// 类型名 + 全大写缩写：按规范保持大写，不算违规。
 	keepUpper := map[string]bool{
-		"gxscene.Op": true, "gxscene.Instance": true, "gxscene.Props": true,
-		"gxscene.Handler": true, "gxscene.Template": true, "gxscene.EventContext": true,
-		"gxscene.Node": true, "gxscene.NodeID": true, "gxscene.Branch": true,
-		"gxscene.SyntheticEvent": true, "gxscene.RichText": true, "gxscene.RichSpan": true,
+		"scene.Op": true, "scene.Instance": true, "scene.Props": true,
+		"scene.Handler": true, "scene.Template": true, "scene.EventContext": true,
+		"scene.Node": true, "scene.NodeID": true, "scene.Branch": true,
+		"scene.SyntheticEvent": true, "scene.RichText": true, "scene.RichSpan": true,
 		"signal.Signal": true, "signal.Owner": true,
 		"atomic.Uint64": true, "strings.Builder": true,
 	}

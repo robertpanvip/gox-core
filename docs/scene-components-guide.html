@@ -109,16 +109,16 @@
 </div>
 
 <h2 id="rules">一、书写约定（最先要遵守）</h2>
-<p>Gox 的大小写规则<b>按 import 来源分流</b>：<b>外部 Go 包</b>（<code>fmt</code> / <code>gxscene</code> / <code>gxapp</code> 等）不读符号表、不做类型推导，只对小写形式做机械首字母大写还原（<code>upperFirst</code>），行为完全可预测；<b>本地 GX 模块</b>（import 命中项目内另一组 <code>.gx</code>）则严格查被导入方的 <code>pub</code> 导出表，写错大小写由检查器报 <code>import-case</code> 诊断、产物原样保留。权威定义见 <code>docs/language-spec.md</code> §4.1 / §13。</p>
+<p>Gox 的大小写规则<b>按 import 来源分流</b>：<b>外部 Go 包</b>（<code>fmt</code> / <code>scene</code> / <code>app</code> 等）不读符号表、不做类型推导，只对小写形式做机械首字母大写还原（<code>upperFirst</code>），行为完全可预测；<b>本地 GX 模块</b>（import 命中项目内另一组 <code>.gx</code>）则严格查被导入方的 <code>pub</code> 导出表，写错大小写由检查器报 <code>import-case</code> 诊断、产物原样保留。权威定义见 <code>docs/language-spec.md</code> §4.1 / §13。</p>
 
 <table>
   <tr><th>GX 源码（你写的）</th><th>生成的 Go</th><th>规则</th></tr>
   <tr><td><code>fmt.println()</code></td><td><code>fmt.Println()</code></td><td>包级函数：小写书写，还原</td></tr>
   <tr><td><code>req.method</code> / <code>u.path</code></td><td><code>req.Method</code> / <code>u.Path</code></td><td>结构体字段：小写书写，还原</td></tr>
   <tr><td><code>r.URL</code> / <code>http.StatusOK</code></td><td>原样保留</td><td>全大写缩写：<b>写大写</b>，不动</td></tr>
-  <tr><td><code>gxscene.get[T]()</code></td><td><code>gxscene.Get[T]()</code></td><td>runtime 符号：小写书写，还原</td></tr>
+  <tr><td><code>scene.get[T]()</code></td><td><code>scene.Get[T]()</code></td><td>runtime 符号：小写书写，还原</td></tr>
   <tr><td><code>view.bindReactive(Signal.effect)</code></td><td><code>view.BindReactive(signal.Effect)</code></td><td>方法小写；Signal API 用大写 <code>Signal.</code> 前缀</td></tr>
-  <tr><td><code>gxapp.open({ ... })</code> + <code>app.render(() => &lt;App/&gt;)</code></td><td><code>gxapp.Open(gxapp.WindowConfig{...})</code> + <code>app.Render(func() any {...})</code></td><td><b>open 只收配置</b>（裸对象字面量，从签名推断）；<b>render 收建树函数</b>（SolidJS 风格），内部建根 Owner + 接线</td></tr>
+  <tr><td><code>app.open({ ... })</code> + <code>app.render(() => &lt;App/&gt;)</code></td><td><code>app.Open(app.WindowConfig{...})</code> + <code>app.Render(func() any {...})</code></td><td><b>open 只收配置</b>（裸对象字面量，从签名推断）；<b>render 收建树函数</b>（SolidJS 风格），内部建根 Owner + 接线</td></tr>
   <tr><td><code>pub func Stat(...)</code> + <code>&lt;Stat/&gt;</code></td><td><code>func Stat(...)</code></td><td><b>组件名大写开头</b>（pub 声明与 JSX 标签一致）</td></tr>
   <tr><td><code>pub func card</code> + <code>&lt;Card/&gt;</code></td><td><code>func Card</code></td><td>pub 声明小写；<b>JSX 标签必须大写</b></td></tr>
   <tr><td><code>util.add(1, 2)</code>（本地 GX 模块）</td><td><code>util.Add(1, 2)</code></td><td><b>GX 来源</b>：严格查被导入方 <code>pub</code> 导出表（<code>add→Add</code>）；写 <code>util.ADD</code> 报 <code>import-case</code> 诊断</td></tr>
@@ -128,8 +128,8 @@
 <div class="note">
 <b>五条边界（踩过的坑）：</b>① <b>所有 Signal API 用大写 <code>Signal.</code> 前缀</b>——<code>Signal.computed</code> / <code>Signal.effect</code> / <code>Signal.createRoot</code> / <code>Signal.batch</code> 等。<code>Signal</code> 是语法糖占位包名，既避免与 <code>sig</code> 声明关键字混淆，也保证还原；<b>不要</b>写裸 <code>computed(...)</code> 或小写 <code>signal.effect(...)</code>。
 ② <b>组件名大写开头</b>——<code>pub func Stat(...)</code> 配 <code>&lt;Stat/&gt;</code>。JSX 标签首字母大写 = 组件、小写 = 原生 HTML 标签，这是硬编码判定。
-③ <b>配置对象写裸字面量、字段小写</b>——<code>gxapp.open({ title: ..., width: ... })</code>，字段写小写（大小写混写、省略可选字段也支持），编译器用 <code>go list</code> + <code>go/parser</code> 读取 <code>gxapp.open</code> 所在包的真实 Go 源码 AST，取出参数类型补全为 <code>gxapp.WindowConfig</code> 并把字段还原成真实拼写（通用机制，对任意外部包函数都有效；读不到时回退匿名 struct）。无需也不应手写 <code>gxapp.windowConfig{...}</code>。
-④ <b>open 与 render 分工</b>——<code>gxapp.open(cfg)</code> 只创建窗口外壳并返回 <code>App</code>，<code>app.render(() =&gt; &lt;App/&gt;)</code> 收一个<b>建树函数</b>（SolidJS 风格）：内部建立根 Owner、画首帧、封装 <code>bindReactive</code>（sig 变化 → 更新 + 重绘，含分支/列表结构重绘），源码无需手写接线。组件内的 <code>Signal.effect</code> / <code>onMount</code> / <code>onCleanup</code> 归属该 Owner，<code>app.close</code> 时级联清理。
+③ <b>配置对象写裸字面量、字段小写</b>——<code>app.open({ title: ..., width: ... })</code>，字段写小写（大小写混写、省略可选字段也支持），编译器用 <code>go list</code> + <code>go/parser</code> 读取 <code>app.open</code> 所在包的真实 Go 源码 AST，取出参数类型补全为 <code>app.WindowConfig</code> 并把字段还原成真实拼写（通用机制，对任意外部包函数都有效；读不到时回退匿名 struct）。无需也不应手写 <code>app.windowConfig{...}</code>。
+④ <b>open 与 render 分工</b>——<code>app.open(cfg)</code> 只创建窗口外壳并返回 <code>App</code>，<code>app.render(() =&gt; &lt;App/&gt;)</code> 收一个<b>建树函数</b>（SolidJS 风格）：内部建立根 Owner、画首帧、封装 <code>bindReactive</code>（sig 变化 → 更新 + 重绘，含分支/列表结构重绘），源码无需手写接线。组件内的 <code>Signal.effect</code> / <code>onMount</code> / <code>onCleanup</code> 归属该 Owner，<code>app.close</code> 时级联清理。
 ⑤ <b>回调用箭头函数</b>——<code>Signal.computed(() =&gt; expr)</code> / <code>Signal.effect(() =&gt; ...)</code> / <code>batch</code> / <code>onMount</code> / <code>onCleanup</code> 一律写箭头，贴近 SolidJS 习惯，别写 <code>func() T { return ... }</code>。单语句 <code>() =&gt; expr</code>，多语句 <code>() =&gt; { stmt; stmt }</code>（花括号 body 生成 <code>func(){...}</code>）；编译器从 body 反推类型，<code>() =&gt; count()</code> 单点 sig getter 会从声明类型反查（不降级 <code>any</code>），带参数的 <code>createRoot((o *Signal.owner) =&gt; {...})</code> 保留显式标注。
 </div>
 
@@ -169,8 +169,8 @@
 <pre class="code"><span class="cap">demo.gx · 编译：gox build demo.gx -o main.go && go run .</span><span class="kw">package</span> main
 
 <span class="kw">import</span> (
-    gxscene <span class="st">"github.com/robertpanvip/gox-core/runtime/scene"</span>
-    gxapp   <span class="st">"github.com/robertpanvip/gox-core/runtime/app"</span>
+    scene <span class="st">"github.com/robertpanvip/gox-core/runtime/scene"</span>
+    app   <span class="st">"github.com/robertpanvip/gox-core/runtime/app"</span>
     <span class="st">"github.com/robertpanvip/gox-core/runtime/signal"</span>
     <span class="st">"fmt"</span>
 )
@@ -178,9 +178,9 @@
 <span class="kw">type</span> <span class="ty">user</span> <span class="kw">struct</span> { id <span class="kw">int</span>; name <span class="kw">string</span> }
 
 <span class="cm">// 叶子组件：pub 小写声明；从 Props 取 getter，在插槽里 value() 读当前值</span>
-<span class="kw">pub func</span> <span class="fn">Stat</span>(props gxscene.<span class="ty">Props</span>) *gxscene.<span class="ty">Instance</span> {
-    label := gxscene.<span class="fn">get</span>[<span class="ty">string</span>](props, <span class="st">"label"</span>)
-    value := gxscene.<span class="fn">get</span>[<span class="ty">int</span>](props, <span class="st">"value"</span>)
+<span class="kw">pub func</span> <span class="fn">Stat</span>(props scene.<span class="ty">Props</span>) *scene.<span class="ty">Instance</span> {
+    label := scene.<span class="fn">get</span>[<span class="ty">string</span>](props, <span class="st">"label"</span>)
+    value := scene.<span class="fn">get</span>[<span class="ty">int</span>](props, <span class="st">"value"</span>)
     <span class="kw">return</span> &lt;<span class="jx">div</span> <span class="fn">class</span>=<span class="st">"stat"</span>&gt;&lt;<span class="jx">span</span>&gt;{label()}&lt;/<span class="jx">span</span>&gt;&lt;<span class="jx">b</span>&gt;{value()}&lt;/<span class="jx">b</span>&gt;&lt;/<span class="jx">div</span>&gt;
 }
 
@@ -196,7 +196,7 @@
     doubled := Signal.<span class="fn">computed</span>(() =&gt; count * <span class="ty">2</span>)
 
     <span class="cm">// 应用入口：open 只收配置（裸对象字面量）；render 收建树函数，内部建根 Owner + 接线</span>
-    app, err := gxapp.<span class="fn">open</span>({ title: title, width: width, height: cfg.height })
+    app, err := app.<span class="fn">open</span>({ title: title, width: width, height: cfg.height })
     <span class="kw">if</span> err != nil { <span class="fn">panic</span>(err) }
     <span class="kw">defer</span> app.<span class="fn">close</span>()
     app.<span class="fn">render</span>(() =&gt; &lt;<span class="jx">div</span> <span class="fn">id</span>=<span class="st">"app"</span>&gt;
@@ -254,7 +254,7 @@
 
 <h3>阶段 4 · GUI 调度与生命周期</h3>
 <p>应用入口把「叶子聚合 effect」与「结构插槽接线」封装进 <code>app.render</code>：<code>open(cfg)</code> 先建好窗口外壳，<code>render(() =&gt; &lt;App/&gt;)</code> 在<b>根 Owner</b> 下建树、画首帧并在内部接好响应式——分支/列表切换重建子树后自动画一帧；<code>Signal.batch</code> 合并同一轮多次写入为一次重绘；<code>app.close</code> 销毁根 Owner，级联清理组件 <code>onCleanup</code> 与所有订阅。</p>
-<pre class="code">app, err := gxapp.<span class="fn">open</span>({ title: <span class="st">"Gox"</span>, width: <span class="ty">800</span> })
+<pre class="code">app, err := app.<span class="fn">open</span>({ title: <span class="st">"Gox"</span>, width: <span class="ty">800</span> })
 <span class="kw">if</span> err != nil { <span class="fn">panic</span>(err) }
 <span class="kw">defer</span> app.<span class="fn">close</span>()
 app.<span class="fn">render</span>(() =&gt; &lt;<span class="jx">div</span>&gt;{...}&lt;/<span class="jx">div</span>&gt;)  <span class="cm">// 根 Owner 下建树 + 内部响应式接线</span>
@@ -262,7 +262,7 @@ app.<span class="fn">render</span>(() =&gt; &lt;<span class="jx">div</span>&gt;{
 
 <h3>有状态组件（SolidJS 风格，推荐）</h3>
 <p>组件函数<b>只在建树时执行一次</b>——状态是组件「自己的」，写在组件内部而非 <code>main</code> 里，靠 sig + effect 保鲜。副作用用 <code>Signal.onMount</code> 启动、<code>Signal.onCleanup</code> 清理，二者归属 <code>app.render</code> 建立的根 Owner，<code>app.close</code> 时级联执行。完整可运行示例见 <code>examples/jsxapp-solid.gx</code>（组件内定时器自增，close 时打印 unmounted）。</p>
-<pre class="code"><span class="kw">pub func</span> <span class="fn">Counter</span>(props gxscene.<span class="ty">Props</span>) *gxscene.<span class="ty">Instance</span> {
+<pre class="code"><span class="kw">pub func</span> <span class="fn">Counter</span>(props scene.<span class="ty">Props</span>) *scene.<span class="ty">Instance</span> {
     <span class="kw">sig</span> count = <span class="ty">0</span>   <span class="cm">// 组件局部状态</span>
     <span class="kw">let</span> doubled = <span class="fn">Signal</span>.<span class="fn">computed</span>(() =&gt; count * <span class="ty">2</span>)
     <span class="fn">Signal</span>.<span class="fn">effect</span>(() =&gt; { fmt.<span class="fn">println</span>(<span class="st">"tick"</span>, count, doubled) })  <span class="cm">// 状态变化逻辑</span>
@@ -279,14 +279,14 @@ app.<span class="fn">close</span>()  <span class="cm">// 级联执行 Counter �
 
 <h2>五、约束清单</h2>
 <ol class="constraints">
-  <li><b>大小写按来源分流</b>：引用<b>外部 Go 包</b>（<code>fmt</code> / <code>gxscene</code> / <code>gxapp</code>）时函数/方法/字段一律小写，编译器 <code>upperFirst</code> 还原；全大写缩写写大写原样保留。<b>类型名例外</b>：<code>gxscene.Props</code> / <code>gxscene.Instance</code> 按真实拼写大写开头、原样保留。</li>
+  <li><b>大小写按来源分流</b>：引用<b>外部 Go 包</b>（<code>fmt</code> / <code>scene</code> / <code>app</code>）时函数/方法/字段一律小写，编译器 <code>upperFirst</code> 还原；全大写缩写写大写原样保留。<b>类型名例外</b>：<code>scene.Props</code> / <code>scene.Instance</code> 按真实拼写大写开头、原样保留。</li>
   <li><b>本地 GX 模块严格大小写</b>：import 命中项目内另一组 <code>.gx</code> 时，符号/字段必须按被导入方 <code>pub</code> 导出名写——<code>util.add</code> 查表还原成 <code>util.Add</code>；写错大小写（<code>util.ADD</code>）报 <code>import-case</code> 诊断、产物原样保留。用 <code>gox build &lt;entry.gx&gt; -root &lt;根&gt;</code> 启用项目模式，详见 <code>examples/crossfile/</code>。</li>
   <li><b>Signal API 大写前缀</b>：<code>Signal.computed</code> / <code>Signal.effect</code> / <code>Signal.createRoot</code> / <code>Signal.batch</code> 等一律大写 <code>Signal.</code>，避免与 <code>sig</code> 声明关键字混淆；不要写裸 <code>computed(...)</code>。</li>
   <li><b>回调用箭头函数</b>：<code>Signal.computed(() =&gt; expr)</code> / <code>Signal.effect(() =&gt; ...)</code>，多语句用 <code>() =&gt; { ... }</code>，从 body 反推类型（含单点 sig getter），不写 <code>func() T { return ... }</code>。</li>
   <li><b>组件名大写开头</b>：<code>pub func Stat(...)</code> + <code>&lt;Stat/&gt;</code>；组件标签不能小写。</li>
-  <li><b>配置写裸对象字面量</b>：<code>gxapp.open({ ... })</code>（只收配置，返回 App），从签名推断具名类型，不手写 <code>gxapp.windowConfig{...}</code>。</li>
+  <li><b>配置写裸对象字面量</b>：<code>app.open({ ... })</code>（只收配置，返回 App），从签名推断具名类型，不手写 <code>app.windowConfig{...}</code>。</li>
   <li><b>pub 声明小写 + JSX 标签大写</b>：<code>pub func card</code> 配 <code>&lt;Card/&gt;</code>；组件标签小写会被当成原生标签。</li>
-  <li><b>Props 用 getter 保鲜</b>：<code>gxscene.get[T](props,...)</code> 得到 getter，在插槽里 <code>value()</code> 读；写成 <code>value</code> 会变成不更新的快照。</li>
+  <li><b>Props 用 getter 保鲜</b>：<code>scene.get[T](props,...)</code> 得到 getter，在插槽里 <code>value()</code> 读；写成 <code>value</code> 会变成不更新的快照。</li>
   <li><b>组件只建树一次</b>：函数体是「建树」而非「每次渲染」，不要在组件函数里放依赖刷新的副作用。</li>
   <li><b>分支 selector 必须读 sig</b> 才有响应式；<code>&lt;For&gt;</code> 必须提供 <code>key</code> 才能做 keyed 复用。</li>
   <li><b>Owner 作用域</b>：effect / cleanup 归属当前 Owner，父销毁级联子；需要独立生命周期时用 <code>Signal.createRoot</code>。</li>
@@ -295,13 +295,13 @@ app.<span class="fn">close</span>()  <span class="cm">// 级联执行 Counter �
 </ol>
 
 <h2>六、API 速查（GX 写法 → 生成 Go）</h2>
-<p>左列是你在 <code>.gx</code> 里写的，右列是生成的 Go。<b>请照抄左列。</b>函数/方法/字段写小写、编译器还原为大写；<b>类型名例外</b>——<code>gxscene.Props</code> / <code>gxscene.Instance</code> 按真实拼写大写开头，原样保留。</p>
+<p>左列是你在 <code>.gx</code> 里写的，右列是生成的 Go。<b>请照抄左列。</b>函数/方法/字段写小写、编译器还原为大写；<b>类型名例外</b>——<code>scene.Props</code> / <code>scene.Instance</code> 按真实拼写大写开头，原样保留。</p>
 <table>
   <tr><th>GX 写法（你写的）</th><th>生成 Go</th><th>作用</th></tr>
   <tr><td><code>gox build</code></td><td>CLI</td><td>转译入口，只看/产出 JSX → opcode</td></tr>
-  <tr><td><code>gxscene.Props</code> / <code>gxscene.Instance</code></td><td>原样</td><td><b>类型名按真实拼写大写开头</b>，编译器原样保留；不要写小写 <code>gxscene.props</code></td></tr>
-  <tr><td><code>gxscene.get[T]</code></td><td><code>Get[T]</code></td><td>组件 props 读取方法（小写书写，还原；getter 语义）</td></tr>
-  <tr><td><code>gxscene.render</code> / <code>gxscene.renderText</code></td><td><code>Render</code> / <code>RenderText</code></td><td>渲染模板：返回实例 / 直接返回 string</td></tr>
+  <tr><td><code>scene.Props</code> / <code>scene.Instance</code></td><td>原样</td><td><b>类型名按真实拼写大写开头</b>，编译器原样保留；不要写小写 <code>scene.props</code></td></tr>
+  <tr><td><code>scene.get[T]</code></td><td><code>Get[T]</code></td><td>组件 props 读取方法（小写书写，还原；getter 语义）</td></tr>
+  <tr><td><code>scene.render</code> / <code>scene.renderText</code></td><td><code>Render</code> / <code>RenderText</code></td><td>渲染模板：返回实例 / 直接返回 string</td></tr>
   <tr><td><code>view.update</code></td><td><code>Instance.Update</code></td><td>全量重算（sig 接线后通常无需手动调）</td></tr>
   <tr><td><code>view.bindReactive(effect)</code></td><td><code>Instance.BindReactive</code></td><td>把 effect 接到所有插槽 + 结构插槽：写入自动精确更新与重绘</td></tr>
   <tr><td><code>view.dispose()</code></td><td><code>Instance.Dispose</code></td><td>销毁实例：停订阅与结构 Owner</td></tr>
@@ -310,9 +310,9 @@ app.<span class="fn">close</span>()  <span class="cm">// 级联执行 Counter �
   <tr><td><code>Signal.effect</code></td><td><code>signal.Effect → Computation</code></td><td>可销毁 effect，幂等 dispose，自动挂 Owner</td></tr>
   <tr><td><code>Signal.createRoot</code> / <code>Signal.getOwner</code> / <code>Signal.runWithOwner</code></td><td><code>CreateRoot</code> / <code>GetOwner</code> / <code>RunWithOwner</code></td><td>Owner 树：建作用域、取当前、切换归属</td></tr>
   <tr><td><code>Signal.onCleanup</code> / <code>Signal.onMount</code> / <code>Signal.batch</code></td><td><code>OnCleanup</code> / <code>OnMount</code> / <code>Batch</code></td><td>生命周期清理 / 首挂载 / 合并写入</td></tr>
-  <tr><td><code>分支 if / else</code></td><td><code>gxscene.opBranch</code> + <code>branchGetter</code></td><td>条件分支：切换时销毁旧 Owner 重建子树</td></tr>
-  <tr><td><code>&lt;For each key&gt;</code></td><td><code>gxscene.opFor</code> + <code>forGetterOf[T]</code></td><td>Keyed 列表：按 key 复用、每元素独立 Owner，T 可推断</td></tr>
-  <tr><td><code>gxapp.open({ ... })</code> / <code>app.render(() =&gt; &lt;App/&gt;)</code> / <code>app.close</code></td><td><code>gxapp.Open</code> / <code>App.Render</code> / <code>App.Close</code></td><td>应用入口：open 只收裸对象配置（推断为 WindowConfig）返回 App；render 收建树函数，内部建根 Owner + 封装响应式接线；close 级联清理订阅与 Owner</td></tr>
+  <tr><td><code>分支 if / else</code></td><td><code>scene.opBranch</code> + <code>branchGetter</code></td><td>条件分支：切换时销毁旧 Owner 重建子树</td></tr>
+  <tr><td><code>&lt;For each key&gt;</code></td><td><code>scene.opFor</code> + <code>forGetterOf[T]</code></td><td>Keyed 列表：按 key 复用、每元素独立 Owner，T 可推断</td></tr>
+  <tr><td><code>app.open({ ... })</code> / <code>app.render(() =&gt; &lt;App/&gt;)</code> / <code>app.close</code></td><td><code>app.Open</code> / <code>App.Render</code> / <code>App.Close</code></td><td>应用入口：open 只收裸对象配置（推断为 WindowConfig）返回 App；render 收建树函数，内部建根 Owner + 封装响应式接线；close 级联清理订阅与 Owner</td></tr>
 </table>
 
 <div class="term">

@@ -5,18 +5,18 @@ import (
 	"strings"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // editorWindowLines 用与 app 场景一致的接线（叶子 + 结构两条路径）收集
 // 编辑器虚拟窗口当前渲染的行号文本（gutter 数字）。
-func editorWindowLines(t *testing.T, view *gxscene.Instance) []string {
+func editorWindowLines(t *testing.T, view *scene.Instance) []string {
 	t.Helper()
 	var texts []string
-	var collect func(*gxscene.Node)
-	collect = func(x *gxscene.Node) {
-		if x.Type == gxscene.NodeText && x.Text != "" {
+	var collect func(*scene.Node)
+	collect = func(x *scene.Node) {
+		if x.Type == scene.NodeText && x.Text != "" {
 			texts = append(texts, x.Text)
 		}
 		for _, c := range x.Children {

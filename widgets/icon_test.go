@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/runtime/canvas"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 func TestIconStructure_Builtin(t *testing.T) {
-	inst := Icon(gxscene.Props{
+	inst := Icon(scene.Props{
 		"name": "house", "size": 28, "tone": "blue",
 	})
 	n := findKind(inst.Root(), "canvas")
@@ -40,7 +40,7 @@ func TestIconStructure_Builtin(t *testing.T) {
 }
 
 func TestIconStructure_CustomColorAndStroke(t *testing.T) {
-	inst := Icon(gxscene.Props{
+	inst := Icon(scene.Props{
 		"name": "plus", "size": 20, "color": "#ffffff", "stroke-width": 3,
 	})
 	n := findKind(inst.Root(), "canvas")
@@ -59,7 +59,7 @@ func TestIconStructure_CustomColorAndStroke(t *testing.T) {
 
 func TestIconStructure_RawSVG(t *testing.T) {
 	svg := `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>`
-	inst := Icon(gxscene.Props{"src": svg, "size": 24, "color": "#ff0000"})
+	inst := Icon(scene.Props{"src": svg, "size": 24, "color": "#ff0000"})
 	n := findKind(inst.Root(), "canvas")
 	ops := canvas.Decode(n.Props[canvas.PropKey].(string))
 	if len(ops) != 1 || ops[0].Kind != canvas.OpCircle {
@@ -72,7 +72,7 @@ func TestIconStructure_RawSVG(t *testing.T) {
 
 func TestIconStructure_Alias(t *testing.T) {
 	// "home" 是 "house" 的别名，应能解析出矢量指令。
-	inst := Icon(gxscene.Props{"name": "home", "size": 20})
+	inst := Icon(scene.Props{"name": "home", "size": 20})
 	n := findKind(inst.Root(), "canvas")
 	raw := n.Props[canvas.PropKey].(string)
 	if !strings.Contains(raw, "M") {
@@ -82,7 +82,7 @@ func TestIconStructure_Alias(t *testing.T) {
 
 func TestIconStructure_InvalidGraceful(t *testing.T) {
 	// 未知 name 且无 src → 空图标，不崩溃。
-	inst := Icon(gxscene.Props{"name": "does-not-exist", "size": 20})
+	inst := Icon(scene.Props{"name": "does-not-exist", "size": 20})
 	n := findKind(inst.Root(), "canvas")
 	if n == nil {
 		t.Fatal("仍应产出 canvas 节点")

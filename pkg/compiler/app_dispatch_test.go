@@ -9,7 +9,7 @@ import (
 // 这验证了文档/评审推荐的跨线程入口在语言层可用，无需新增编译器特殊规则。
 func TestAppDispatchLowercaseMapping(t *testing.T) {
 	got := compileOK(t, "app_dispatch.gx", `package main
-import gxapp "github.com/robertpanvip/gox-core/runtime/app"
+import app "github.com/robertpanvip/gox-core/runtime/app"
 
 func load(app any) {
     app.dispatch(func() {

@@ -3,7 +3,7 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -16,7 +16,7 @@ func testInputProps(value signal.Signal[string]) InputProps {
 }
 
 // findKind 深度优先找第一个匹配 Kind 的节点。
-func findKind(n *gxscene.Node, kind string) *gxscene.Node {
+func findKind(n *scene.Node, kind string) *scene.Node {
 	if n == nil {
 		return nil
 	}
@@ -31,7 +31,7 @@ func findKind(n *gxscene.Node, kind string) *gxscene.Node {
 	return nil
 }
 
-func countKind(n *gxscene.Node, kind string) int {
+func countKind(n *scene.Node, kind string) int {
 	if n == nil {
 		return 0
 	}
@@ -48,7 +48,7 @@ func countKind(n *gxscene.Node, kind string) int {
 func TestButtonStructure(t *testing.T) {
 	btn := Button(ButtonProps{
 		Label: signal.New("GO"), Variant: signal.New("primary"),
-		OnClick: gxscene.Handler(func(gxscene.EventContext) {}),
+		OnClick: scene.Handler(func(scene.EventContext) {}),
 		Width: signal.New(""), Height: signal.New(""), Icon: signal.New(""),
 	})
 	root := btn.Root()
@@ -65,20 +65,20 @@ func TestButtonStructure(t *testing.T) {
 	if n.Handler("onClick") == nil {
 		t.Error("onClick handler 未绑定")
 	}
-	text := gxscene.TextBackend{}.Paint(root)
+	text := scene.TextBackend{}.Paint(root)
 	if !containsStr(text, "GO") {
 		t.Errorf("文本渲染未含 GO: %q", text)
 	}
 }
 
 func TestCardWithChildren(t *testing.T) {
-	inner := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "span"},
-		{Code: gxscene.OpChildText, Arg: "BODY"},
-		{Code: gxscene.OpClose},
+	inner := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "span"},
+		{Code: scene.OpChildText, Arg: "BODY"},
+		{Code: scene.OpClose},
 	}, N: 0})
 	card := Card(CardProps{Title: signal.New("HEAD"), Width: signal.New(""), Padding: "16", Tone: signal.New(""), Children: inner})
-	text := gxscene.TextBackend{}.Paint(card.Root())
+	text := scene.TextBackend{}.Paint(card.Root())
 	if !containsStr(text, "HEAD") || !containsStr(text, "BODY") {
 		t.Errorf("卡片应含标题与子内容: %q", text)
 	}
@@ -93,8 +93,8 @@ func TestProgressClampAndWidth(t *testing.T) {
 		root := p.Root()
 		// 进度条内层填充节点的 width 是动态属性，值为 trackW*value/100。
 		var fillWidth any
-		var walk func(*gxscene.Node)
-		walk = func(n *gxscene.Node) {
+		var walk func(*scene.Node)
+		walk = func(n *scene.Node) {
 			if n.Props != nil {
 				if w, ok := n.Props["width"]; ok && n.Props["bg"] == toneColor("primary") {
 					fillWidth = w

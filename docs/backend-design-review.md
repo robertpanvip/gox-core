@@ -15,9 +15,9 @@
 | 指标 | 结果 | 证据 |
 |---|---|---|
 | 核心代码改动量 | **0 行** | `git status` 显示新增仅 `backend/` + `go.work`；`runtime/`、`pkg/`、`cmd/`、`internal/` 一字未动 |
-| 后端 → host 依赖 | 仅 `gxapp.Window`/`WindowConfig` + `gxscene.Node`/`NodeType` | `grep robertpanvip/gox backend/skia/*.go` |
+| 后端 → host 依赖 | 仅 `app.Window`/`WindowConfig` + `scene.Node`/`NodeType` | `grep robertpanvip/gox backend/skia/*.go` |
 | host → 后端依赖 | **无** | `grep gox-backend-skia runtime/ pkg/ cmd/ internal/` 无命中 |
-| 后端实现接口所需方法数 | **5 个**（`Open`/`Draw`/`Run`/`Close`/`Config`） | `gxapp.Window` |
+| 后端实现接口所需方法数 | **5 个**（`Open`/`Draw`/`Run`/`Close`/`Config`） | `app.Window` |
 | 模块隔离 | 根 `go test ./...` 不含后端；后端独立 `go test ./...` 通过 | `go list ./...` 无 skia |
 | 真 Skia 绘制 | 通过（矩形/文字/背景，CGO 端到端） | 7 项测试全绿，含端到端 |
 | 核心回归 | 13 包全绿，`go.work` 未破坏任何东西 | `go test ./...` |
@@ -30,12 +30,12 @@
 ## 2. 设计合理的地方（保持）
 
 ### 2.1 单一、精简的协议面
-`gxapp.Window` 只有 5 个方法，加上被动数据 `gxscene.Node` / `Change`。没有庞大接口、
+`app.Window` 只有 5 个方法，加上被动数据 `scene.Node` / `Change`。没有庞大接口、
 没有需要后端实现的 dozens of callbacks。后端实现成本极低——本后端 1 小时内从零到端到端跑通。
 
 ### 2.2 依赖方向严格单向
 ```
-backend/skia  ──import──▶  gxapp / gxscene  ──import──▶  signal
+backend/skia  ──import──▶  app / scene  ──import──▶  signal
      ▲                          │
      └──────── 无任何反向依赖 ────┘
 ```
@@ -59,7 +59,7 @@ host 只产出「结构 + 变化」，样式语义（本后端的 `color`/`bg`/`
 ## 3. 发现的问题（按严重度）
 
 ### 3.1 【中】协议靠隐式约定，无 IDL / 无 Go 编译期契约包
-- **现象**：后端必须 `import` host 的 `gxapp`/`gxscene` 才能拿到协议类型；协议变更（改 `Window` 方法、改 `Node` 字段语义）无法被独立版本感知，只能靠文档 + 人工 pin 版本。
+- **现象**：后端必须 `import` host 的 `app`/`scene` 才能拿到协议类型；协议变更（改 `Window` 方法、改 `Node` 字段语义）无法被独立版本感知，只能靠文档 + 人工 pin 版本。
 - **影响**：两仓库独立发版时易错配（host 改了协议、后端没跟进）。
 - **建议（additive）**：抽一个极薄的 `gox/contract`（或 `runtime/proto`）包，只放 `Window`/`Node`/`Change`/事件类型，作为明确版本化的协议锚点；后端只 import 它。协议变更当 breaking change、独立发版。不必现在做，但切仓库前值得做。
 

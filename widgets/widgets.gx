@@ -1,6 +1,6 @@
 // Package widgets 是 skia 后端预制的 GX 控件库。
 //
-// 它是一组「组件函数」——签名为 func(gxscene.Props) *gxscene.Instance，与 GX
+// 它是一组「组件函数」——签名为 func(scene.Props) *scene.Instance，与 GX
 // 编译器对大写组件名的调用约定完全一致。因此 GX 侧只需：
 //
 //	import widgets "github.com/robertpanvip/gox-core/widgets"
@@ -9,7 +9,7 @@
 // 全部外观（配色、圆角、描边、间距、字号）都预制在这里，业务 JSX 只描述语义。
 // 包名小写在 GX 侧书写，编译器按 Go 来源约定还原为大写导出名（button → Button）。
 //
-// 本包只依赖 host 的 gxscene / signal，不依赖 skia 绘制代码——它产出的是「带样式
+// 本包只依赖 host 的 scene / signal，不依赖 skia 绘制代码——它产出的是「带样式
 // 属性的场景树」，任何理解这些 additive 属性的后端都能绘制。因此核心 runtime 零改动。
 //
 // Input 的焦点与键盘输入也封装在本包：
@@ -32,7 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // ---- 预制主题（Apple HIG，默认深色，SetTheme 可整体切换）----
@@ -122,7 +122,7 @@ func init() {
 }
 
 // defaultOnInput 让 Input 在没有 onInput 回调时也能安全派发（丢弃输入）。
-func defaultOnInput(_ gxscene.EventContext) {}
+func defaultOnInput(_ scene.EventContext) {}
 
 // ---------- Button ----------
 
@@ -139,10 +139,10 @@ type ButtonProps struct {
 	sig Width string
 	sig Height string
 	sig Icon string
-	OnClick gxscene.Handler
+	OnClick scene.Handler
 }
 
-func Button(props ButtonProps) *gxscene.Instance {
+func Button(props ButtonProps) *scene.Instance {
 	// 全部走主题 getter：主题切换时按钮自动重绘（浅色模式不再残留深色底）。
 	accentOf := tkTone("primary")
 	dangerOf := tkTone("danger")
@@ -186,7 +186,7 @@ func Button(props ButtonProps) *gxscene.Instance {
 	}
 
 	// 实色按钮（primary/danger）图标用白，其它用正文色。
-	ButtonIcon := func(gxscene.Props) *gxscene.Instance {
+	ButtonIcon := func(scene.Props) *scene.Instance {
 		tone := "text"
 		if v := props.Variant; v == "primary" || v == "danger" {
 			tone = "onaccent"
@@ -239,10 +239,10 @@ type InputProps struct {
 	sig Width string = "240"
 	sig Tone string
 	sig Icon string
-	OnInput gxscene.Handler
+	OnInput scene.Handler
 }
 
-func Input(props InputProps) *gxscene.Instance {
+func Input(props InputProps) *scene.Instance {
 	focusID := props.Id
 	if focusID == "" {
 		focusID = "input-" + strconv.formatUint(inputSeq.Add(1), 10)
@@ -301,10 +301,10 @@ func Input(props InputProps) *gxscene.Instance {
 	}
 	onInputHandler := props.OnInput
 	if onInputHandler == nil {
-		onInputHandler = gxscene.Handler(defaultOnInput)
+		onInputHandler = scene.Handler(defaultOnInput)
 	}
 	// 可选前置矢量图标（如 search），随主题用 muted 色（OpComp 插槽）。
-	InputIcon := func(gxscene.Props) *gxscene.Instance { return iconNode(props.Icon, 15, "muted") }
+	InputIcon := func(scene.Props) *scene.Instance { return iconNode(props.Icon, 15, "muted") }
 
 	// macOS 输入框高 28pt：固定 height + padding，13px 文字自然居中。
 	// value 写回根 Props，供 GUI 层计算插入/退格后的新文本。
@@ -328,8 +328,8 @@ func Input(props InputProps) *gxscene.Instance {
 // 新文本从 EventContext.Synthetic.Data["text"] 取出后回调 fn——业务侧写：
 //
 //	<widgets.input value={text} onInput={widgets.bindInput(func(s string) { text = s })}/>
-func BindInput(fn func(string)) gxscene.Handler {
-	return gxscene.Handler(func(ctx gxscene.EventContext) {
+func BindInput(fn func(string)) scene.Handler {
+	return scene.Handler(func(ctx scene.EventContext) {
 		s := ""
 		if ctx.Synthetic != nil {
 			if v, ok := ctx.Synthetic.Data["text"]; ok {
@@ -341,7 +341,7 @@ func BindInput(fn func(string)) gxscene.Handler {
 }
 
 // IsInput 报告节点是否是预制输入框（带焦点 id 标记）。
-func IsInput(n *gxscene.Node) bool {
+func IsInput(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}
@@ -351,7 +351,7 @@ func IsInput(n *gxscene.Node) bool {
 
 // Focus 把节点设为当前焦点输入框；非输入框则清空焦点。
 // 写焦点 id 会触发订阅了边框/光标 getter 的 effect 重绘。
-func Focus(n *gxscene.Node) {
+func Focus(n *scene.Node) {
 	if !IsInput(n) {
 		focusToken = ""
 		preeditText = "" // 失焦即结束组字，避免残留串被下一个输入框读到
@@ -374,14 +374,14 @@ func Focused() bool { return focusToken != "" }
 // FocusedInputIn 从当前帧场景树里找回焦点输入框节点。
 // 用稳定的 gx-input-id 而非裸指针定位，嵌在动态插槽里的组件被重建后仍能命中；
 // GUI 层每次按键时调用它。
-func FocusedInputIn(root *gxscene.Node) *gxscene.Node {
+func FocusedInputIn(root *scene.Node) *scene.Node {
 	id := focusToken
 	if id == "" {
 		return nil
 	}
-	var found *gxscene.Node
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var found *scene.Node
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
 		if found != nil || n == nil {
 			return
 		}
@@ -400,7 +400,7 @@ func FocusedInputIn(root *gxscene.Node) *gxscene.Node {
 }
 
 // inputValue 读输入框节点当前显示的值（由动态属性插槽写入 Props）。
-func inputValue(n *gxscene.Node) string {
+func inputValue(n *scene.Node) string {
 	if n == nil || n.Props == nil {
 		return ""
 	}
@@ -409,7 +409,7 @@ func inputValue(n *gxscene.Node) string {
 }
 
 // dispatchText 计算新文本并派发节点上的 onInput handler。
-func dispatchText(n *gxscene.Node, next string) bool {
+func dispatchText(n *scene.Node, next string) bool {
 	if n == nil {
 		return false
 	}
@@ -417,13 +417,13 @@ func dispatchText(n *gxscene.Node, next string) bool {
 	if h == nil {
 		return false
 	}
-	fn, ok := h.(gxscene.Handler)
+	fn, ok := h.(scene.Handler)
 	if !ok {
 		return false
 	}
-	fn(gxscene.EventContext{
-		Synthetic: &gxscene.SyntheticEvent{
-			Type:       gxscene.evInput,
+	fn(scene.EventContext{
+		Synthetic: &scene.SyntheticEvent{
+			Type:       scene.evInput,
 			NativeName: "onInput",
 			Target:     n,
 			Data:       map[string]any{"text": next},
@@ -438,7 +438,7 @@ func dispatchText(n *gxscene.Node, next string) bool {
 // 真正上屏时由 IME commit 调用 ClearPreedit 清掉预览，再经 InputChar 逐个 rune 落库。
 // text 为空串等价于 ClearPreedit（输入法取消组字 / unmark）。
 // 返回是否命中了焦点输入框（无焦点或 n 非输入框时不生效）。
-func InputPreedit(n *gxscene.Node, text string) bool {
+func InputPreedit(n *scene.Node, text string) bool {
 	if !IsInput(n) || !Focused() {
 		return false
 	}
@@ -450,7 +450,7 @@ func InputPreedit(n *gxscene.Node, text string) bool {
 func ClearPreedit() { preeditText = "" }
 
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
-func InputChar(n *gxscene.Node, ch rune) bool {
+func InputChar(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -458,7 +458,7 @@ func InputChar(n *gxscene.Node, ch rune) bool {
 }
 
 // InputBackspace 删除焦点输入框末尾一个字符（按 rune），返回是否处理。
-func InputBackspace(n *gxscene.Node) bool {
+func InputBackspace(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -481,7 +481,7 @@ type BadgeProps struct {
 	sig Dot bool
 }
 
-func Badge(props BadgeProps) *gxscene.Instance {
+func Badge(props BadgeProps) *scene.Instance {
 	toneOf := tkTone(props.Tone)
 	panelOf := tkPanel()
 
@@ -504,7 +504,7 @@ type ProgressProps struct {
 	sig Label string
 }
 
-func Progress(props ProgressProps) *gxscene.Instance {
+func Progress(props ProgressProps) *scene.Instance {
 	w := props.Width
 	if w == "" {
 		w = "300"
@@ -538,18 +538,18 @@ type DividerProps struct {
 	sig Width string
 }
 
-func Divider(props DividerProps) *gxscene.Instance {
+func Divider(props DividerProps) *scene.Instance {
 	borderOf := tkBorder()
 	return <div height="1" bg={borderOf()} width?={props.Width}/>
 }
 
 // Row 预制横向 flex 容器。props: gap, align, justify, children。
-func Row(props gxscene.Props) *gxscene.Instance {
+func Row(props scene.Props) *scene.Instance {
 	return flexBox(props, "row")
 }
 
 // Col 预制纵向 flex 容器。props: gap, align, justify, children。
-func Col(props gxscene.Props) *gxscene.Instance {
+func Col(props scene.Props) *scene.Instance {
 	return flexBox(props, "column")
 }
 
@@ -564,14 +564,14 @@ var flexStyleKeys = []string{
 	"overflow", "scroll-top", "scroll-left", "flex-wrap", "align-content", "row-gap", "column-gap",
 }
 
-func flexBox(props gxscene.Props, dir string) *gxscene.Instance {
-	gap := gxscene.get[string](props, "gap")
-	align := gxscene.get[string](props, "align")
-	justify := gxscene.get[string](props, "justify")
-	width := gxscene.get[string](props, "width")
-	children := gxscene.child(props)
+func flexBox(props scene.Props, dir string) *scene.Instance {
+	gap := scene.get[string](props, "gap")
+	align := scene.get[string](props, "align")
+	justify := scene.get[string](props, "justify")
+	width := scene.get[string](props, "width")
+	children := scene.child(props)
 
-	ops := []gxscene.Op{el("div"), attr("flex-direction", dir)}
+	ops := []scene.Op{el("div"), attr("flex-direction", dir)}
 	if g := gap(); g != "" {
 		ops = append(ops, attr("gap", g))
 	}
@@ -593,7 +593,7 @@ func flexBox(props gxscene.Props, dir string) *gxscene.Instance {
 		}
 	}
 	ops = append(ops, dynChild(0), closeEl())
-	return gxscene.render(gxscene.Template{Ops: ops, N: 1},
+	return scene.render(scene.Template{Ops: ops, N: 1},
 		func() any { return children() },
 	)
 }

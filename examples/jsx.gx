@@ -2,11 +2,11 @@ package main
 
 import (
     "fmt"
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
-// card 把标题与列表渲染成常驻场景树；JSX 被编译成 gxscene opcode 模板 + getter。
-pub func card(title string, items []string) *gxscene.Instance {
+// card 把标题与列表渲染成常驻场景树；JSX 被编译成 scene opcode 模板 + getter。
+pub func card(title string, items []string) *scene.Instance {
     return <div class="card">
         <h1>{title}</h1>
         <ul>

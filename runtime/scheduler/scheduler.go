@@ -7,7 +7,7 @@
 //
 // 职责切分（评审文档 §三）：
 //
-//	Scene Commit：保证状态更新正确——由 gxapp 的 commit gate / AfterEffects 负责。
+//	Scene Commit：保证状态更新正确——由 app 的 commit gate / AfterEffects 负责。
 //	Frame Present：决定什么时候把最新状态显示出来——由本包负责。
 //
 // FrameClock 是平台提供的时钟（Web=requestAnimationFrame、Android=Choreographer、
@@ -56,7 +56,7 @@ type Scheduler struct {
 	dirty    bool            // 有未绘制的变更
 	queued   bool            // clock 侧已有 pending 帧（去重，防回调堆积）
 	paused   bool            // 暂停：RequestFrame 只标脏不预约（窗口后台时用）
-	onFrame  func(FrameTime) // 用户绘制回调（gxapp.drawNow）
+	onFrame  func(FrameTime) // 用户绘制回调（app.drawNow）
 	lastTime time.Duration
 	frameID  uint64
 	closed   bool

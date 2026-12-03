@@ -1,4 +1,4 @@
-// Package gxscene 是 GX JSX「路线三」的运行时：编译期 opcode + 常驻场景树。
+// Package scene 是 GX JSX「路线三」的运行时：编译期 opcode + 常驻场景树。
 //
 // 与「每次重建整棵树 + Diff」的传统虚拟 DOM 方案不同，这里把 JSX 拆成两部分：
 //
@@ -11,10 +11,10 @@
 //
 // 这正是 lit-html「静态模板只解析一次 + 动态 part 原地更新」的思想，但终点不是
 // DOM，而是一棵可移植的场景树；host 不定义绘制后端协议——真实 GUI 后端（Skia /
-// wgpu / GLFW）实现 gxapp.Window，直接吃 *Node 树自行布局/绘制，host 不碰命中/绘制。
+// wgpu / GLFW）实现 app.Window，直接吃 *Node 树自行布局/绘制，host 不碰命中/绘制。
 // 依赖追踪也刻意留白：slot getter 是普通闭包，任何响应式系统（如 signal）都能
 // 用「读取时订阅、变化时调 Update」的方式驱动它——渲染与响应式核心解耦。
-package gxscene
+package scene
 
 import (
 	"fmt"
@@ -1909,7 +1909,7 @@ func (i *Instance) Dispose() {
 // ---------- 文本渲染工具（非后端协议） ----------
 //
 // 注意：host 不定义「绘制后端协议」。真实 GUI 后端（Skia / wgpu / GLFW）实现的是
-// gxapp.Window，直接吃 *Node 树自行布局/绘制。这里只有 TextBackend 一个具体工具，
+// app.Window，直接吃 *Node 树自行布局/绘制。这里只有 TextBackend 一个具体工具，
 // 用于把场景树渲染成确定性文本（golden / 断言 / HeadlessWindow 输出），它不是
 // 需要后端去实现的接口。曾有一个 Backend interface（Paint(root) string）已被移除：
 // 返回字符串只适合文本，对真实 GUI 后端是误导。

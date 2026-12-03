@@ -3,28 +3,28 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // fireClick 找到 kind 节点上的 onClick handler 并派发一个最小合成事件。
-func fireClick(t *testing.T, n *gxscene.Node) gxscene.EventContext {
+func fireClick(t *testing.T, n *scene.Node) scene.EventContext {
 	t.Helper()
 	if n == nil {
 		t.Fatal("节点为空，无法触发点击")
 	}
-	h, ok := n.Handler("onClick").(gxscene.Handler)
+	h, ok := n.Handler("onClick").(scene.Handler)
 	if !ok || h == nil {
 		t.Fatalf("节点 %s 未绑定 onClick handler", n.Kind)
 	}
-	ctx := gxscene.EventContext{Synthetic: &gxscene.SyntheticEvent{Type: gxscene.EvClick, NativeName: "onClick"}}
+	ctx := scene.EventContext{Synthetic: &scene.SyntheticEvent{Type: scene.EvClick, NativeName: "onClick"}}
 	h(ctx)
 	return ctx
 }
 
 func TestCheckboxToggle(t *testing.T) {
 	checked := signal.New(false)
-	inst := Checkbox(gxscene.Props{
+	inst := Checkbox(scene.Props{
 		"checked":  func() any { return checked() },
 		"onChange": BindBool(func(v bool) { checked(v) }),
 		"label":    func() any { return "同意条款" },
@@ -39,7 +39,7 @@ func TestCheckboxToggle(t *testing.T) {
 	if got := findAttrDeep(root, "opacity"); got != "0" {
 		t.Errorf("未选中勾 opacity = %v, want 0", got)
 	}
-	txt := gxscene.TextBackend{}.Paint(root)
+	txt := scene.TextBackend{}.Paint(root)
 	if !containsStr(txt, "同意条款") {
 		t.Errorf("应显示标签: %q", txt)
 	}
@@ -64,7 +64,7 @@ func TestCheckboxToggle(t *testing.T) {
 
 func TestSwitchToggle(t *testing.T) {
 	on := signal.New(false)
-	inst := Switch(gxscene.Props{
+	inst := Switch(scene.Props{
 		"checked":  func() any { return on() },
 		"onChange": BindBool(func(v bool) { on(v) }),
 		"label":    func() any { return "通知" },
@@ -86,7 +86,7 @@ func TestSwitchToggle(t *testing.T) {
 
 func TestRadioGroupSelect(t *testing.T) {
 	sel := signal.New("a")
-	inst := RadioGroup(gxscene.Props{
+	inst := RadioGroup(scene.Props{
 		"value": func() any { return sel() },
 		"options": []Option{
 			{Label: "选项 A", Value: "a"},
@@ -116,7 +116,7 @@ func TestRadioGroupSelect(t *testing.T) {
 
 func TestSliderEmitAndClamp(t *testing.T) {
 	val := signal.New(50.0)
-	inst := Slider(gxscene.Props{
+	inst := Slider(scene.Props{
 		"value":    func() any { return val() },
 		"min":      0,
 		"max":      100,
@@ -138,19 +138,19 @@ func TestSliderEmitAndClamp(t *testing.T) {
 
 func TestOptionsFromShapes(t *testing.T) {
 	// []string
-	o1 := optionsFrom(gxscene.Props{"options": []string{"a", "b"}}, "options")()
+	o1 := optionsFrom(scene.Props{"options": []string{"a", "b"}}, "options")()
 	if len(o1) != 2 || o1[0].Value != "a" || o1[0].Label != "a" {
 		t.Fatalf("[]string 解析错误: %+v", o1)
 	}
 	// func() any → []Option（响应式）
-	o2 := optionsFrom(gxscene.Props{"options": func() any {
+	o2 := optionsFrom(scene.Props{"options": func() any {
 		return []Option{{Label: "X", Value: "x"}}
 	}}, "options")()
 	if len(o2) != 1 || o2[0].Label != "X" {
 		t.Fatalf("func() any 解析错误: %+v", o2)
 	}
 	// []any + map
-	o3 := optionsFrom(gxscene.Props{"options": []any{
+	o3 := optionsFrom(scene.Props{"options": []any{
 		map[string]any{"label": "甲", "value": "jia"},
 		"简单项",
 	}}, "options")()
@@ -161,17 +161,17 @@ func TestOptionsFromShapes(t *testing.T) {
 
 func TestBindHelpersDefault(t *testing.T) {
 	gotB := true
-	BindBool(func(v bool) { gotB = v })(gxscene.EventContext{})
+	BindBool(func(v bool) { gotB = v })(scene.EventContext{})
 	if gotB {
 		t.Error("空事件下 BindBool 应回传 false 零值")
 	}
 	gotS := "x"
-	BindValue(func(v string) { gotS = v })(gxscene.EventContext{})
+	BindValue(func(v string) { gotS = v })(scene.EventContext{})
 	if gotS != "" {
 		t.Error("空事件下 BindValue 应回传空串")
 	}
 	gotN := 9.0
-	BindNumber(func(v float64) { gotN = v })(gxscene.EventContext{})
+	BindNumber(func(v float64) { gotN = v })(scene.EventContext{})
 	if gotN != 0 {
 		t.Error("空事件下 BindNumber 应回传 0")
 	}
@@ -179,7 +179,7 @@ func TestBindHelpersDefault(t *testing.T) {
 
 // findByRole / findAllByRole 按 Props["gx-role"] 查找节点（Kind 是元素类型如 div，
 // 角色标记放在 Props 里）。
-func findByRole(n *gxscene.Node, role string) *gxscene.Node {
+func findByRole(n *scene.Node, role string) *scene.Node {
 	if n == nil {
 		return nil
 	}
@@ -194,10 +194,10 @@ func findByRole(n *gxscene.Node, role string) *gxscene.Node {
 	return nil
 }
 
-func findAllByRole(n *gxscene.Node, role string) []*gxscene.Node {
-	var out []*gxscene.Node
-	var walk func(*gxscene.Node)
-	walk = func(x *gxscene.Node) {
+func findAllByRole(n *scene.Node, role string) []*scene.Node {
+	var out []*scene.Node
+	var walk func(*scene.Node)
+	walk = func(x *scene.Node) {
 		if x == nil {
 			return
 		}

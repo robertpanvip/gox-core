@@ -1,4 +1,4 @@
-package gxapp_test
+package app_test
 
 import (
 	"strings"
@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
+	appapi "github.com/robertpanvip/gox-core/runtime/app"
 	"github.com/robertpanvip/gox-core/runtime/canvas"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // rafWindow 在每次 Draw 时记录 canvas 节点的 canvas-ops，供验证 RAF 回调里的
@@ -21,7 +21,7 @@ type rafWindow struct {
 	ops []string
 }
 
-func (w *rafWindow) Draw(r *gxscene.Node) error {
+func (w *rafWindow) Draw(r *scene.Node) error {
 	w.mu.Lock()
 	w.draws++
 	w.lastRoot = r
@@ -40,7 +40,7 @@ func (w *rafWindow) lastCanvasOps() string {
 	return w.ops[len(w.ops)-1]
 }
 
-func findCanvasOps(n *gxscene.Node) string {
+func findCanvasOps(n *scene.Node) string {
 	if n == nil {
 		return ""
 	}
@@ -58,13 +58,13 @@ func findCanvasOps(n *gxscene.Node) string {
 }
 
 // canvasRAFInst 构造一个 canvas + ref 的场景，ref 回调接住 Element。
-func canvasRAFInst(capture *atomic.Value) *gxscene.Instance {
-	return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "canvas"},
-		{Code: gxscene.OpRef, Slot: 0},
-		{Code: gxscene.OpClose},
+func canvasRAFInst(capture *atomic.Value) *scene.Instance {
+	return scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "canvas"},
+		{Code: scene.OpRef, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any {
-		return func(e *gxscene.Element) { capture.Store(e) }
+		return func(e *scene.Element) { capture.Store(e) }
 	})
 }
 
@@ -72,7 +72,7 @@ func canvasRAFInst(capture *atomic.Value) *gxscene.Instance {
 // 执行：回调里 ctx.fillRect 的指令必须出现在该帧读取到的 canvas-ops 里。
 func TestRAFDrawBeforePaint(t *testing.T) {
 	win := &rafWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestRAFDrawBeforePaint(t *testing.T) {
 	if err := app.Render(func() any { return canvasRAFInst(&cap) }); err != nil {
 		t.Fatal(err)
 	}
-	el := cap.Load().(*gxscene.Element)
+	el := cap.Load().(*scene.Element)
 
 	painted := make(chan struct{})
 	el.RequestAnimationFrame(func() {
@@ -115,7 +115,7 @@ func TestRAFDrawBeforePaint(t *testing.T) {
 // 且 drain 期间的写回不会同步递归自锁。
 func TestRAFAnimationLoop(t *testing.T) {
 	win := &rafWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestRAFAnimationLoop(t *testing.T) {
 	if err := app.Render(func() any { return canvasRAFInst(&cap) }); err != nil {
 		t.Fatal(err)
 	}
-	el := cap.Load().(*gxscene.Element)
+	el := cap.Load().(*scene.Element)
 
 	const target = 4
 	var n atomic.Int32
@@ -160,7 +160,7 @@ func TestRAFAnimationLoop(t *testing.T) {
 // TestRAFCancelStopsLoop 验证在动画循环里取消句柄后，循环停止、不再预约帧。
 func TestRAFCancelStopsLoop(t *testing.T) {
 	win := &rafWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestRAFCancelStopsLoop(t *testing.T) {
 	if err := app.Render(func() any { return canvasRAFInst(&cap) }); err != nil {
 		t.Fatal(err)
 	}
-	el := cap.Load().(*gxscene.Element)
+	el := cap.Load().(*scene.Element)
 
 	var n atomic.Int32
 	stopped := make(chan struct{})
@@ -178,9 +178,9 @@ func TestRAFCancelStopsLoop(t *testing.T) {
 	// 经 scheduleRAFNext 的后台 goroutine），与测试主 goroutine 并发——句柄
 	// 读写必须同步，否则 -race 报测试自身的数据竞争。
 	var handleMu sync.Mutex
-	var handle gxscene.RAFHandle
-	setHandle := func(h gxscene.RAFHandle) { handleMu.Lock(); handle = h; handleMu.Unlock() }
-	getHandle := func() gxscene.RAFHandle {
+	var handle scene.RAFHandle
+	setHandle := func(h scene.RAFHandle) { handleMu.Lock(); handle = h; handleMu.Unlock() }
+	getHandle := func() scene.RAFHandle {
 		handleMu.Lock()
 		defer handleMu.Unlock()
 		return handle
@@ -213,7 +213,7 @@ func TestRAFCancelStopsLoop(t *testing.T) {
 // TestAppCancelAnimationFrame 验证 App 级取消入口与 Element 级共享同一 sink。
 func TestAppCancelAnimationFrame(t *testing.T) {
 	win := &rafWindow{}
-	app, err := gxapp.OpenWith(gxapp.DefaultConfig(), win)
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
 	if err != nil {
 		t.Fatal(err)
 	}

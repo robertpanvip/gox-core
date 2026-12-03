@@ -1,11 +1,11 @@
-package gxapp_test
+package app_test
 
 import (
 	"fmt"
 	"testing"
 
-	gxapp "github.com/robertpanvip/gox-core/runtime/app"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	appapi "github.com/robertpanvip/gox-core/runtime/app"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -17,18 +17,18 @@ func TestSlotLevelOnlyDependentGetterEvaluated(t *testing.T) {
 	b := signal.New("B")
 	aEval, bEval := 0, 0
 
-	tpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpDynChild, Slot: 1},
-		{Code: gxscene.OpClose},
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpDynChild, Slot: 1},
+		{Code: scene.OpClose},
 	}, N: 2}
-	inst := gxscene.Render(tpl,
+	inst := scene.Render(tpl,
 		func() any { aEval++; return a() },
 		func() any { bEval++; return b() },
 	)
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
@@ -53,15 +53,15 @@ func TestBatchNValuesDrawOneFrame(t *testing.T) {
 		v := vals[i]
 		getters[i] = func() any { return v() }
 	}
-	ops := []gxscene.Op{{Code: gxscene.OpElem, Arg: "div"}}
+	ops := []scene.Op{{Code: scene.OpElem, Arg: "div"}}
 	for i := range getters {
-		ops = append(ops, gxscene.Op{Code: gxscene.OpDynChild, Slot: i})
+		ops = append(ops, scene.Op{Code: scene.OpDynChild, Slot: i})
 	}
-	ops = append(ops, gxscene.Op{Code: gxscene.OpClose})
-	inst := gxscene.Render(gxscene.Template{Ops: ops, N: len(getters)}, getters...)
+	ops = append(ops, scene.Op{Code: scene.OpClose})
+	inst := scene.Render(scene.Template{Ops: ops, N: len(getters)}, getters...)
 
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
@@ -82,37 +82,37 @@ func TestBatchNValuesDrawOneFrame(t *testing.T) {
 func TestBranchLeafChangeRedrawsUnderSlotLevel(t *testing.T) {
 	visible := signal.New(true)
 	inner := signal.New("X")
-	br := gxscene.NewBranch(
+	br := scene.NewBranch(
 		func() int {
 			if visible() {
 				return 0
 			}
 			return 1
 		},
-		func() *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "span"},
-				{Code: gxscene.OpDynChild, Slot: 0},
-				{Code: gxscene.OpClose},
+		func() *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "span"},
+				{Code: scene.OpDynChild, Slot: 0},
+				{Code: scene.OpClose},
 			}, N: 1}, func() any { return inner() })
 		},
-		func() *gxscene.Instance {
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "b"}, {Code: gxscene.OpChildText, Arg: "E"}, {Code: gxscene.OpClose},
+		func() *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "b"}, {Code: scene.OpChildText, Arg: "E"}, {Code: scene.OpClose},
 			}})
 		},
 	)
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"}, {Code: gxscene.OpBranch, Slot: 0}, {Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"}, {Code: scene.OpBranch, Slot: 0}, {Code: scene.OpClose},
 	}, N: 1}, func() any { return br })
 
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)
 	}
-	text := gxscene.TextBackend{}.Paint(inst.Root())
+	text := scene.TextBackend{}.Paint(inst.Root())
 	if !contains(text, "X") {
 		t.Fatalf("初始帧应含 X: %s", text)
 	}
@@ -121,7 +121,7 @@ func TestBranchLeafChangeRedrawsUnderSlotLevel(t *testing.T) {
 	if got := win.draws - base; got != 1 {
 		t.Errorf("分支内叶子变化应画 1 帧, got %d", got)
 	}
-	text = gxscene.TextBackend{}.Paint(inst.Root())
+	text = scene.TextBackend{}.Paint(inst.Root())
 	if !contains(text, "Y") || contains(text, `"X"`) {
 		t.Fatalf("分支内叶子应更新为 Y: %s", text)
 	}
@@ -130,7 +130,7 @@ func TestBranchLeafChangeRedrawsUnderSlotLevel(t *testing.T) {
 // T1.1：For 列表项内叶子变化同样触发重绘。
 func TestForItemLeafChangeRedrawsUnderSlotLevel(t *testing.T) {
 	items := signal.New([]int{1, 2})
-	f := gxscene.NewFor(
+	f := scene.NewFor(
 		func() []any {
 			out := []any{}
 			for _, v := range items() {
@@ -139,22 +139,22 @@ func TestForItemLeafChangeRedrawsUnderSlotLevel(t *testing.T) {
 			return out
 		},
 		func(v any) any { return v },
-		func(v any) *gxscene.Instance {
+		func(v any) *scene.Instance {
 			n := v.(int)
 			mark := signal.New(fmt.Sprintf("n%d", n))
-			return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "li"},
-				{Code: gxscene.OpDynChild, Slot: 0},
-				{Code: gxscene.OpClose},
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "li"},
+				{Code: scene.OpDynChild, Slot: 0},
+				{Code: scene.OpClose},
 			}, N: 1}, func() any { return mark() })
 		},
 	)
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "ul"}, {Code: gxscene.OpFor, Slot: 0}, {Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "ul"}, {Code: scene.OpFor, Slot: 0}, {Code: scene.OpClose},
 	}, N: 1}, func() any { return f })
 
 	win := &countingWindow{}
-	app := openApp(t, gxapp.DefaultConfig(), win)
+	app := openApp(t, appapi.DefaultConfig(), win)
 	defer app.Close()
 	if err := app.Render(func() any { return inst }); err != nil {
 		t.Fatal(err)

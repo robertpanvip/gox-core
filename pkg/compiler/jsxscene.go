@@ -6,24 +6,24 @@ import (
 	"strings"
 )
 
-// ---------------- JSX → gxscene opcode 模板 ----------------
+// ---------------- JSX → scene opcode 模板 ----------------
 //
 // 这是唯一的 JSX 后端。JSX 被拆成两部分：
 //
-//   - 静态结构 → gxscene.Template{Ops: []gxscene.Op{...}, N: n}
-//     opcode 在编译期确定；gxscene.Render 内部按 opcode 结构缓存静态骨架，只解析一次。
+//   - 静态结构 → scene.Template{Ops: []scene.Op{...}, N: n}
+//     opcode 在编译期确定；scene.Render 内部按 opcode 结构缓存静态骨架，只解析一次。
 //   - 动态插值 {expr} / attr={expr} → func() any { return expr } getter，
 //     按 slot 顺序传给 Render，绑定到常驻场景树的对应节点。
 //
 // 产物示例：
 //
 //	<div class="card"><h1>{title}</h1></div>
-//	→ gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-//	      {Code:gxscene.OpElem,Arg:"div"},
-//	      {Code:gxscene.OpAttr,Key:"class",Arg:"card"},
-//	      {Code:gxscene.OpElem,Arg:"h1"},
-//	      {Code:gxscene.OpDynChild,Slot:0},
-//	      {Code:gxscene.OpClose}, {Code:gxscene.OpClose},
+//	→ scene.Render(scene.Template{Ops: []scene.Op{
+//	      {Code:scene.OpElem,Arg:"div"},
+//	      {Code:scene.OpAttr,Key:"class",Arg:"card"},
+//	      {Code:scene.OpElem,Arg:"h1"},
+//	      {Code:scene.OpDynChild,Slot:0},
+//	      {Code:scene.OpClose}, {Code:scene.OpClose},
 //	  }, N:1}, func() any { return title })
 
 // jsxSceneCtx 携带 JSX scene 转换所需的跨阶段信息：
@@ -31,7 +31,7 @@ import (
 //   - comps：强类型组件契约表（组件名 → props 具名 struct 类型名）。
 //     命中契约的组件生成裸对象字面量 Card({...})，由管线第二次 objectlit
 //     从签名补全 Card(CardProps{...}) 并做字段校验；未命中的走老式
-//     gxscene.Props getter-map 路径（getter 保鲜）。
+//     scene.Props getter-map 路径（getter 保鲜）。
 type jsxSceneCtx struct {
 	sigs  map[string]bool
 	comps map[string]string
@@ -71,7 +71,7 @@ type jsxSceneCtx struct {
 
 // sceneOp 是一条待发射的 opcode 描述（编译期中间结构）。
 type sceneOp struct {
-	code     string // gxscene.OpElem / OpClose / ...（不含包名）
+	code     string // scene.OpElem / OpClose / ...（不含包名）
 	argQuote string // 已 quote 的字符串（Arg），空表示无
 	key      string // 属性名（Key），空表示无
 	slot     int    // 动态插槽索引，-1 表示无
@@ -106,7 +106,7 @@ func componentNameTokens(n *jsxNode, p Pos) []Token {
 //     属性值直接是快照表达式（不包 getter）；由管线第二次 transformObjectLits
 //     补全为 Card(CardProps{...})，并校验字段存在/类型/缺失。
 //
-//  2. 老式 gxscene.Props：Card(gxscene.Props{"title": func() any{...}, ...})
+//  2. 老式 scene.Props：Card(scene.Props{"title": func() any{...}, ...})
 //     动态属性包成 getter（组件只执行一次，靠 getter 读最新值），children 编成
 //     独立子 Render 实例经 "children" 传入。
 func compCallTokens(n *jsxNode, ctx *jsxSceneCtx) []Token {
@@ -367,10 +367,10 @@ func compCallTyped(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	return out
 }
 
-// compCallProps 生成老式 gxscene.Props getter-map 组件调用。
+// compCallProps 生成老式 scene.Props getter-map 组件调用。
 func compCallProps(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	p := n.pos
-	// B11：零参数组件（func Counter() ...）用 <Counter/> 调用时，不应传 gxscene.Props。
+	// B11：零参数组件（func Counter() ...）用 <Counter/> 调用时，不应传 scene.Props。
 	// 仅当调用不带任何 props（无 attrs、无 children）且签名确为零参数时省略。
 	if len(n.attrs) == 0 && len(n.children) == 0 && ctx.bindings != nil {
 		name := n.name
@@ -384,7 +384,7 @@ func compCallProps(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	}
 	out := componentNameTokens(n, p)
 	out = append(out, tokOp("(", p),
-		tokIdent("gxscene", p), tokOp(".", p), tokIdent("Props", p), tokOp("{", p))
+		tokIdent("scene", p), tokOp(".", p), tokIdent("Props", p), tokOp("{", p))
 
 	for _, a := range n.attrs {
 		out = append(out, tokString(strconv.Quote(a.name), a.pos), tokOp(":", p))
@@ -449,7 +449,7 @@ func isEventAttrName(name string) bool {
 // normalizeEventHandlerExpr 只做一件事：把事件属性上的箭头语法 `=>`
 // 展开成 Go 的 func 字面量（JSX 属性路径不跑 transformLambdas，=> 会残留）。
 // 其余形态——具名函数 inc、func 字面量 func(ctx EventContext){...}、完整签名、
-// 以及显式的 gxscene.Handler(...)——全部原样透传，编译器不套任何包装。
+// 以及显式的 scene.Handler(...)——全部原样透传，编译器不套任何包装。
 //
 // 于是 `onClick={inc}` 编译后传入的就是 inc 函数本身；运行时 dispatchLocal 按
 // 实际签名分派（func() 无参调用，func(EventContext) 带 ctx 调用），无需包装类。
@@ -457,9 +457,9 @@ func isEventAttrName(name string) bool {
 //	onClick={inc}                                     → inc
 //	onClick={() => inc()}                             → func() { inc() }
 //	onClick={() => n = n + 1}                         → func() { n(n()+1) }   （原 B6）
-//	onClick={(e) => n = e.X}                          → func(e gxscene.EventContext) { n(e.X) }
-//	onClick={func(ctx gxscene.EventContext) { inc() }} → 原样
-//	onClick={gxscene.Handler(func(ctx ...) {...})}    → 原样（幂等兼容）
+//	onClick={(e) => n = e.X}                          → func(e scene.EventContext) { n(e.X) }
+//	onClick={func(ctx scene.EventContext) { inc() }} → 原样
+//	onClick={scene.Handler(func(ctx ...) {...})}    → 原样（幂等兼容）
 //
 // 返回的是一段 GX 表达式源码，随后照常走 lexExprScene 做 sig 读写改写。
 func normalizeEventHandlerExpr(expr string) string {
@@ -467,7 +467,7 @@ func normalizeEventHandlerExpr(expr string) string {
 	if s == "" {
 		return expr
 	}
-	// 只有箭头语法需要展开；其余（含 gxscene.Handler(...)）原样透传。
+	// 只有箭头语法需要展开；其余（含 scene.Handler(...)）原样透传。
 	if arrow := topLevelArrow(s); arrow >= 0 {
 		params := strings.TrimSpace(s[:arrow])
 		body := strings.TrimSpace(s[arrow+2:])
@@ -495,7 +495,7 @@ func topLevelArrow(s string) int {
 }
 
 // arrowToFuncLit 把箭头 `PARAMS => BODY` 展开成 Go func 字面量。
-// 参数规则：()→无参；单名字 e→补 gxscene.EventContext 类型；已带类型则原样。
+// 参数规则：()→无参；单名字 e→补 scene.EventContext 类型；已带类型则原样。
 // body 里的 sig 读写由后续 lexExprScene 改写。
 func arrowToFuncLit(params, body string) string {
 	p := strings.TrimSpace(params)
@@ -503,8 +503,8 @@ func arrowToFuncLit(params, body string) string {
 	p = strings.TrimSuffix(p, ")")
 	p = strings.TrimSpace(p)
 	if p != "" && !strings.ContainsAny(p, " \t") && isGoIdent(p) {
-		// `(e)` → `e gxscene.EventContext`
-		p = p + " gxscene.EventContext"
+		// `(e)` → `e scene.EventContext`
+		p = p + " scene.EventContext"
 	}
 	if body == "" {
 		body = " _ = nil "
@@ -552,7 +552,7 @@ func walkScene(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotCounter *
 		if msg, _ := suspiciousAttr(a.name); msg != "" {
 			ctx.report("attr-unknown", a.pos, msg)
 		}
-		// A2/A3：style 传对象字面量 → 强类型 gxscene.Style 结构体字面量。
+		// A2/A3：style 传对象字面量 → 强类型 scene.Style 结构体字面量。
 		// 普通 key 用驼峰（fontSize / backgroundColor），伪状态用单词 key
 		// （hover / active / focus / disabled，不含 "&:" 符号）。整块作为一个
 		// 动态属性插槽，runtime writeAttr 按字段展平后细粒度 diff。
@@ -568,7 +568,7 @@ func walkScene(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotCounter *
 				}
 				// 兼容既有 JSON 形态（key 带引号）：静态 parseStyle → Style。
 				if json.Valid([]byte(a.value)) {
-					a.value = "gxscene.parseStyle(" + strconv.Quote(a.value) + ")"
+					a.value = "scene.parseStyle(" + strconv.Quote(a.value) + ")"
 				} else {
 					ctx.reportAttrUnsupported(a.pos, a.name,
 						"style 对象字面量无法识别：key 请用驼峰（如 { fontSize: 12 }）或伪状态单词（如 { hover: { bg: \"#eee\" } }）")
@@ -597,7 +597,7 @@ func walkScene(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotCounter *
 			continue
 		}
 		// ref 模板引用（命令式逃生口）：ref={fn} 编成 OpRef + getter，fn 是
-		// func(*gxscene.Element)（或 func(any) 兼容形态）。建树时该节点 ID 已分配，
+		// func(*scene.Element)（或 func(any) 兼容形态）。建树时该节点 ID 已分配，
 		// 运行时回调一次 *Element 句柄，销毁时回调 nil。只认原生元素上的 attrExpr；
 		// 字符串/bool 的 ref 无意义，按普通静态属性透传（后端自行解释）。
 		if a.name == "ref" && a.kind == attrExpr {
@@ -685,7 +685,7 @@ func walkSceneChildren(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotC
 				walkScene(c.node, ops, getters, slotCounter, ctx)
 			}
 		case childCond:
-			// 条件分支：发射 OpBranch 插槽，getter 是 gxscene.BranchGetter(...)。
+			// 条件分支：发射 OpBranch 插槽，getter 是 scene.BranchGetter(...)。
 			s := *slotCounter
 			*slotCounter++
 			*ops = append(*ops, sceneOp{code: "OpBranch", slot: s})
@@ -696,10 +696,10 @@ func walkSceneChildren(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotC
 
 // branchGetterTokens 为条件分支生成 getter 表达式：
 //
-//	gxscene.BranchGetter(
+//	scene.BranchGetter(
 //	    func() int { if <test0> { return 0 }; if <test1> { return 1 }; return 2 },
-//	    func() *gxscene.Instance { return <branch0 子树> },
-//	    func() *gxscene.Instance { return <branch1 子树> },
+//	    func() *scene.Instance { return <branch0 子树> },
+//	    func() *scene.Instance { return <branch1 子树> },
 //	    ...
 //	)
 //
@@ -708,7 +708,7 @@ func walkSceneChildren(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotC
 func branchGetterTokens(c *jsxCond, ctx *jsxSceneCtx) []Token {
 	p := c.pos
 	out := []Token{
-		tokIdent("gxscene", p), tokOp(".", p), tokIdent("BranchGetter", p), tokOp("(", p),
+		tokIdent("scene", p), tokOp(".", p), tokIdent("BranchGetter", p), tokOp("(", p),
 	}
 	// selector
 	out = append(out, tokIdent("func", p), tokOp("(", p), tokOp(")", p), tokSpace(" ", p),
@@ -733,11 +733,11 @@ func branchGetterTokens(c *jsxCond, ctx *jsxSceneCtx) []Token {
 	}
 	out = append(out, tokIdent("return", p), tokSpace(" ", p), tokNumber(fallback, p), tokSpace(" ", p), tokOp("}", p))
 
-	// builders：每个分支一个 func() *gxscene.Instance { return <子树> }
+	// builders：每个分支一个 func() *scene.Instance { return <子树> }
 	for _, br := range c.branches {
 		out = append(out, tokOp(",", p), tokSpace(" ", p))
 		out = append(out, tokIdent("func", p), tokOp("(", p), tokOp(")", p), tokSpace(" ", p),
-			tokOp("*", p), tokIdent("gxscene", p), tokOp(".", p), tokIdent("Instance", p),
+			tokOp("*", p), tokIdent("scene", p), tokOp(".", p), tokIdent("Instance", p),
 			tokSpace(" ", p), tokOp("{", p), tokSpace(" ", p),
 			tokIdent("return", p), tokSpace(" ", p))
 		wrap := &jsxNode{name: "#frag", pos: br.pos, children: br.children}
@@ -820,7 +820,7 @@ func exprMentionsIdent(expr, name string) bool {
 	return false
 }
 
-// forTokens 为 <For> 节点生成 gxscene.ForGetterOf[T](each, key, render)。
+// forTokens 为 <For> 节点生成 scene.ForGetterOf[T](each, key, render)。
 //
 // 语法（render lambda 参数类型可省略，从 each 推断；显式注解优先）：
 //
@@ -830,10 +830,10 @@ func exprMentionsIdent(expr, name string) bool {
 //
 // 生成：
 //
-//	gxscene.ForGetterOf[User](
+//	scene.ForGetterOf[User](
 //	    func() []User { return users() },
 //	    func(u User) any { return u.id },
-//	    func(u User) *gxscene.Instance { return <li>..</li> },
+//	    func(u User) *scene.Instance { return <li>..</li> },
 //	)
 //
 // 元素类型推断优先级：render 参数显式注解 > each 集合类型（sig 声明字面量 /
@@ -901,7 +901,7 @@ func forTokens(n *jsxNode, ctx *jsxSceneCtx) []Token {
 		factory = "ForGetterOf"
 	}
 	out := []Token{
-		tokIdent("gxscene", p), tokOp(".", p), tokIdent(factory, p), tokOp("[", p),
+		tokIdent("scene", p), tokOp(".", p), tokIdent(factory, p), tokOp("[", p),
 		tokIdent(strings.TrimSpace(elemType), p), tokOp("]", p), tokOp("(", p),
 	}
 
@@ -962,15 +962,15 @@ func forTokens(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	out = append(out, tokOp(",", p))
 
 	// render 参数形态：
-	//   - 常规（信号化）：func(u func() T) *gxscene.Instance，renderBody 里 u.name → u().name 登记 item sig 依赖；
-	//   - 逃逸（item 进组件 props）：func(u T) *gxscene.Instance，值快照，整项重建时重跑 render 取新值。
+	//   - 常规（信号化）：func(u func() T) *scene.Instance，renderBody 里 u.name → u().name 登记 item sig 依赖；
+	//   - 逃逸（item 进组件 props）：func(u T) *scene.Instance，值快照，整项重建时重跑 render 取新值。
 	out = append(out, tokIdent("func", p), tokOp("(", p), tokIdent(paramName, p), tokSpace(" ", p))
 	if !escaped {
 		out = append(out, tokIdent("func", p), tokOp("(", p), tokOp(")", p), tokSpace(" ", p))
 	}
 	out = append(out,
 		tokIdent(elemType, p), tokOp(")", p), tokSpace(" ", p),
-		tokOp("*", p), tokIdent("gxscene", p), tokOp(".", p), tokIdent("Instance", p), tokSpace(" ", p),
+		tokOp("*", p), tokIdent("scene", p), tokOp(".", p), tokIdent("Instance", p), tokSpace(" ", p),
 		tokOp("{", p), tokSpace(" ", p), tokIdent("return", p), tokSpace(" ", p))
 	// renderBody 是 JSX（如 <li>{u.name}</li>），走 scene 表达式转换。
 	// 非逃逸时设置 forItemParam 让插值里的 u.name → u().name；保存旧值以支持嵌套 For。
@@ -1504,12 +1504,12 @@ func rootIdentOfExpr(expr string) string {
 
 // sceneOpTokens 把一个 sceneOp 转成 Go token 序列：
 //
-//	gxscene.Op{Code:gxscene.OpElem,Arg:"div"}
+//	scene.Op{Code:scene.OpElem,Arg:"div"}
 func sceneOpTokens(op sceneOp, p Pos) []Token {
 	out := []Token{
-		tokIdent("gxscene", p), tokOp(".", p), tokIdent("Op", p), tokOp("{", p),
+		tokIdent("scene", p), tokOp(".", p), tokIdent("Op", p), tokOp("{", p),
 		tokIdent("Code", p), tokOp(":", p),
-		tokIdent("gxscene", p), tokOp(".", p), tokIdent(op.code, p), tokOp(",", p),
+		tokIdent("scene", p), tokOp(".", p), tokIdent(op.code, p), tokOp(",", p),
 	}
 	if op.argQuote != "" {
 		out = append(out, tokIdent("Arg", p), tokOp(":", p), tokString(op.argQuote, p), tokOp(",", p))
@@ -1615,7 +1615,7 @@ func getterTokens(g sceneGetter, ctx *jsxSceneCtx) []Token {
 }
 
 // genSceneExpr 为一个 JSX 根元素生成完整的表达式 token 序列。
-// 根是复合组件时产出一次组件调用（返回 *Instance）；否则产出 gxscene.Render(...)。
+// 根是复合组件时产出一次组件调用（返回 *Instance）；否则产出 scene.Render(...)。
 func genSceneExpr(node *jsxNode, ctx *jsxSceneCtx) []Token {
 	if node.name == "For" {
 		return forTokens(node, ctx)
@@ -1629,12 +1629,12 @@ func genSceneExpr(node *jsxNode, ctx *jsxSceneCtx) []Token {
 	slot := 0
 	walkScene(node, &ops, &getters, &slot, ctx)
 
-	// gxscene.Render(gxscene.Template{Ops: []gxscene.Op{ ... }, N: n}, getters...)
+	// scene.Render(scene.Template{Ops: []scene.Op{ ... }, N: n}, getters...)
 	out := []Token{
-		tokIdent("gxscene", p), tokOp(".", p), tokIdent("Render", p), tokOp("(", p),
-		tokIdent("gxscene", p), tokOp(".", p), tokIdent("Template", p), tokOp("{", p),
+		tokIdent("scene", p), tokOp(".", p), tokIdent("Render", p), tokOp("(", p),
+		tokIdent("scene", p), tokOp(".", p), tokIdent("Template", p), tokOp("{", p),
 		tokIdent("Ops", p), tokOp(":", p),
-		tokOp("[", p), tokOp("]", p), tokIdent("gxscene", p), tokOp(".", p), tokIdent("Op", p), tokOp("{", p),
+		tokOp("[", p), tokOp("]", p), tokIdent("scene", p), tokOp(".", p), tokIdent("Op", p), tokOp("{", p),
 	}
 	for _, op := range ops {
 		out = append(out, sceneOpTokens(op, p)...)
@@ -1650,7 +1650,7 @@ func genSceneExpr(node *jsxNode, ctx *jsxSceneCtx) []Token {
 	return out
 }
 
-// transformJSXScene 把 token 流里的 JSX 元素替换为 gxscene opcode 渲染表达式。
+// transformJSXScene 把 token 流里的 JSX 元素替换为 scene opcode 渲染表达式。
 // 管线的唯一 JSX 后端。
 func transformJSXScene(in []Token, ctx *jsxSceneCtx) []Token {
 	found := false

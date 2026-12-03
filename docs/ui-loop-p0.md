@@ -5,7 +5,7 @@
 
 ## 1. 现有接口与生命周期事实
 
-### 1.1 `runtime/app`（gxapp）
+### 1.1 `runtime/app`（app）
 
 | 事实 | 位置 |
 | --- | --- |
@@ -33,7 +33,7 @@
 ### 1.3 两端宿主循环现状
 
 - 桌面：`examples/playground/desktop/glwindow.go` 的 `Run()` 主线程事件循环为 `WaitEventsTimeout(20ms)` + `paintNow()`，GL 调用锁定主线程（`runtime.LockOSThread`）。
-- Web：`examples/playground/web/main.go` 使用 gxweb 后端提供的 RAF `UIExecutor`（`app.SetUIExecutor(win)`），复用浏览器事件循环。
+- Web：`examples/playground/web/main.go` 使用 web 后端提供的 RAF `UIExecutor`（`app.SetUIExecutor(win)`），复用浏览器事件循环。
 
 ## 2. 接口决议
 

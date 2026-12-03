@@ -3,12 +3,12 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // newPreeditInput 建一个受控输入框并返回 [value signal, instance, input 节点]。
-func newPreeditInput(t *testing.T, initial string) (*signal.Signal[string], *gxscene.Instance, *gxscene.Node) {
+func newPreeditInput(t *testing.T, initial string) (*signal.Signal[string], *scene.Instance, *scene.Node) {
 	t.Helper()
 	text := signal.New(initial)
 	inp := Input(InputProps{

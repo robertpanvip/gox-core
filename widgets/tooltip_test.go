@@ -3,21 +3,21 @@ package widgets
 import (
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
-func tipContent() *gxscene.Instance {
-	return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpChildText, Arg: "提示内容"},
-		{Code: gxscene.OpClose},
+func tipContent() *scene.Instance {
+	return scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpChildText, Arg: "提示内容"},
+		{Code: scene.OpClose},
 	}})
 }
 
 func TestTooltipClosedByDefault(t *testing.T) {
 	st := NewPopoverState(false)
-	tp := Tooltip(gxscene.Props{
+	tp := Tooltip(scene.Props{
 		"state":   st,
 		"trigger": func() any { return triggerButton() },
 		"content": func() any { return tipContent() },
@@ -37,7 +37,7 @@ func TestTooltipClosedByDefault(t *testing.T) {
 
 func TestTooltipHoverOpensAndCloses(t *testing.T) {
 	st := NewPopoverState(false)
-	tp := Tooltip(gxscene.Props{
+	tp := Tooltip(scene.Props{
 		"state":     st,
 		"placement": "bottom",
 		"trigger":   func() any { return triggerButton() },
@@ -51,9 +51,9 @@ func TestTooltipHoverOpensAndCloses(t *testing.T) {
 		t.Fatal("缺少锚点")
 	}
 	// hover enter → 打开
-	var enter *gxscene.Node
-	var walk func(*gxscene.Node)
-	walk = func(n *gxscene.Node) {
+	var enter *scene.Node
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
 		if n.Handler("onMouseEnter") != nil {
 			enter = n
 		}
@@ -65,7 +65,7 @@ func TestTooltipHoverOpensAndCloses(t *testing.T) {
 	if enter == nil {
 		t.Fatal("trigger 包装未绑定 onMouseEnter")
 	}
-	enter.Dispatch("onMouseEnter", gxscene.EventContext{})
+	enter.Dispatch("onMouseEnter", scene.EventContext{})
 	if !st.IsOpen() {
 		t.Error("mouseEnter 后状态应打开")
 	}
@@ -86,8 +86,8 @@ func TestTooltipHoverOpensAndCloses(t *testing.T) {
 	}
 
 	// hover leave → 关闭
-	var leave *gxscene.Node
-	walk = func(n *gxscene.Node) {
+	var leave *scene.Node
+	walk = func(n *scene.Node) {
 		if n.Handler("onMouseLeave") != nil {
 			leave = n
 		}
@@ -100,7 +100,7 @@ func TestTooltipHoverOpensAndCloses(t *testing.T) {
 	if leave == nil {
 		t.Fatal("trigger 包装未绑定 onMouseLeave")
 	}
-	leave.Dispatch("onMouseLeave", gxscene.EventContext{})
+	leave.Dispatch("onMouseLeave", scene.EventContext{})
 	if st.IsOpen() {
 		t.Error("mouseLeave 后状态应关闭")
 	}

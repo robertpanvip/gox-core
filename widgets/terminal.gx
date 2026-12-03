@@ -2,7 +2,7 @@ package widgets
 
 import (
 	"fmt"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"strings"
 )
 
@@ -136,7 +136,7 @@ type TerminalProps struct {
 	sig Title string = "Console"
 }
 
-func Terminal(props TerminalProps) *gxscene.Instance {
+func Terminal(props TerminalProps) *scene.Instance {
 	h := props.Height
 	if h == "" {
 		h = "160"

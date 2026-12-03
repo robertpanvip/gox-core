@@ -39,17 +39,17 @@ func TestEventHandlerSimplifiedForms(t *testing.T) {
 		wantExpr                 string // 产物 getter 应原样/展开成此表达式
 	}{
 		{"箭头赋值", "sig n = 0\n", "() => n = n + 1", `<button onClick={%s}>a</button>`, "func() { n(n() + 1 )}"},
-		{"带参箭头", "sig n = 0\n", "(e) => n = e", `<input onInput={%s} />`, "func(e gxscene.EventContext) { n(e )}"},
+		{"带参箭头", "sig n = 0\n", "(e) => n = e", `<input onInput={%s} />`, "func(e scene.EventContext) { n(e )}"},
 		{"箭头调函数", "sig n = 0\nfunc inc(){ n = n + 1 }\n", "() => inc()", `<button onClick={%s}>a</button>`, "func() { inc() }"},
 		{"具名函数", "sig n = 0\nfunc inc(){ n = n + 1 }\n", "inc", `<button onClick={%s}>a</button>`, "return inc"},
 		{"func字面量", "sig n = 0\n", "func() { n = n + 1 }", `<button onClick={%s}>a</button>`, "func() { n(n() + 1 )}"},
-		{"完整带ctx", "sig n = 0\n", "func(ctx gxscene.EventContext) { n = n + 1 }", `<button onClick={%s}>a</button>`, "func(ctx gxscene.EventContext) { n(n() + 1 )}"},
-		{"已Handler", "sig n = 0\n", "gxscene.Handler(func(ctx gxscene.EventContext) { n = n + 1 })", `<button onClick={%s}>a</button>`, "gxscene.Handler(func("},
+		{"完整带ctx", "sig n = 0\n", "func(ctx scene.EventContext) { n = n + 1 }", `<button onClick={%s}>a</button>`, "func(ctx scene.EventContext) { n(n() + 1 )}"},
+		{"已Handler", "sig n = 0\n", "scene.Handler(func(ctx scene.EventContext) { n = n + 1 })", `<button onClick={%s}>a</button>`, "scene.Handler(func("},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			jsx := strings.Replace(c.jsx, "%s", c.handler, 1)
-			src := "package main\nimport gxscene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" + c.decl + "func main(){ _ = " + jsx + " }\n"
+			src := "package main\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n" + c.decl + "func main(){ _ = " + jsx + " }\n"
 			res, err := CompileScene("b6.gx", src)
 			if err != nil {
 				t.Fatal(err)
@@ -63,8 +63,8 @@ func TestEventHandlerSimplifiedForms(t *testing.T) {
 			if !strings.Contains(res.GoSource, c.wantExpr) {
 				t.Errorf("编译产物应含 %q:\n%s", c.wantExpr, res.GoSource)
 			}
-			if c.name != "已Handler" && strings.Contains(res.GoSource, "gxscene.Handler(") {
-				t.Errorf("编译产物不应出现 gxscene.Handler 包装:\n%s", res.GoSource)
+			if c.name != "已Handler" && strings.Contains(res.GoSource, "scene.Handler(") {
+				t.Errorf("编译产物不应出现 scene.Handler 包装:\n%s", res.GoSource)
 			}
 		})
 	}

@@ -10,7 +10,7 @@
 
 ## 1. 核心原则
 
-1. **核心只依赖契约，不依赖实现**：`runtime/app`（gxapp）定义 Backend Contract 与
+1. **核心只依赖契约，不依赖实现**：`runtime/app`（app）定义 Backend Contract 与
    注册表，永不 import 任何具体后端包。依赖方向严格单向：**后端 → 核心**。
 2. **契约分两层**：Go-facing 契约约束 Go 类型；跨语言 Wire 契约约束非 Go 运行时。
    两者职责不同，不可混为一谈（见 §2）。
@@ -73,15 +73,15 @@ gox/
 
 ```go
 // 装配层（main / examples）注册需要的后端——核心不 import 实现。
-gxapp.MustRegister("skia", func(cfg gxapp.WindowConfig) (gxapp.Window, error) {
+app.MustRegister("skia", func(cfg app.WindowConfig) (app.Window, error) {
     return skia.NewWindow(), nil
 })
-gxapp.MustRegister("rust", func(cfg gxapp.WindowConfig) (gxapp.Window, error) {
+app.MustRegister("rust", func(cfg app.WindowConfig) (app.Window, error) {
     return rust.NewWindow(), nil
 })
 
 // 业务按名字选择；未注册的名字返回清晰错误（含已注册列表）。
-app, err := gxapp.OpenBackend(gxapp.Config{Backend: "rust", ...})
+app, err := app.OpenBackend(app.Config{Backend: "rust", ...})
 ```
 
 `Open` / `OpenWith` 旧签名保持不变：`Open` 仍默认 Headless，`OpenWith` 仍支持直接

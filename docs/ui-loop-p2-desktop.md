@@ -11,7 +11,7 @@
 
 - `openGL()` 创建进程级共享 `loop.Queue`；`Wake` 使用 `glfw.PostEmptyEvent`
   （`glfw.Init` 完成后才生效，由 `glfwWokeReady` 门控）。
-- `glWindow` 实现 `gxapp.UIExecutor`：`Post` 只入队，执行一律发生在
+- `glWindow` 实现 `app.UIExecutor`：`Post` 只入队，执行一律发生在
   `Run()` 主循环的 `drainLoop()` ——即 `runtime.LockOSThread` 绑定的
   GLFW 线程，线程亲和性由宿主循环保证，Host 不比 goroutine id。
 - `main.go` 在 `Render` 前 `app.SetUIExecutor(win)`：帧合并走

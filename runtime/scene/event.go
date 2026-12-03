@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 import "strings"
 
@@ -254,7 +254,7 @@ func NormalizeEventName(name string) Event {
 }
 
 // Is 做大小写不敏感的事件名比较，兼容后端传入小写/驼峰等不同写法。
-// 精确比较直接用 ==（Type 与标准常量同为驼峰）：ev.Type == gxscene.EvMouseEnter。
+// 精确比较直接用 ==（Type 与标准常量同为驼峰）：ev.Type == scene.EvMouseEnter。
 func (e Event) Is(other Event) bool {
 	return strings.EqualFold(string(e), string(other))
 }

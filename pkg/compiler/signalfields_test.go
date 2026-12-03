@@ -177,9 +177,9 @@ func main() { p := CardProps{name: "x"}; println(p.name) }
 // 否则把 Signal 函数当值插入界面（编译通过但显示函数地址）。
 func TestSignalFieldJSXSelectorReadAddsCall(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct { sig name string }
-func Card(p CardProps) *gxscene.Instance { return <div>{p.name}</div> }
+func Card(p CardProps) *scene.Instance { return <div>{p.name}</div> }
 func main() {
 	sig s = "x"
 	_ = <div><Card name={s}/></div>
@@ -192,9 +192,9 @@ func main() {
 // 2.2：sig 变量传给 sig 字段 → 直通 getter（保鲜），不再生成 title() 非法 Go。
 func TestSignalFieldJSXPropPassthrough(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct { sig name string }
-func Card(p CardProps) *gxscene.Instance { return nil }
+func Card(p CardProps) *scene.Instance { return nil }
 func main() {
 	sig title = "hello"
 	_ = <div><Card name={title}/></div>
@@ -210,9 +210,9 @@ func main() {
 // 2.3：字面量传给 sig 字段 → 自动包 Signal.New，不再编译期类型错。
 func TestSignalFieldJSXPropLiteralWrapped(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct { sig name string }
-func Card(p CardProps) *gxscene.Instance { return nil }
+func Card(p CardProps) *scene.Instance { return nil }
 func main() { _ = <div><Card name="lit"/></div> }
 `
 	got := compileOK(t, "sfjsx_lit.gx", src)
@@ -223,10 +223,10 @@ func main() { _ = <div><Card name="lit"/></div> }
 // 保鲜，且该 For 仍走 ForGetterOfSignal 零重建（逃逸豁免语义成立）。
 func TestSignalFieldJSXForItemDerivedComputed(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type User struct { id int; name string }
 type CardProps struct { sig name string }
-func Card(p CardProps) *gxscene.Instance { return nil }
+func Card(p CardProps) *scene.Instance { return nil }
 func main() {
 	sig users = []User{{1,"Tom"}}
 	_ = <ul><For each={users} key={(u) => u.id}>{(u User) => <li><Card name={u.name}/></li>}</For></ul>
@@ -243,11 +243,11 @@ func main() {
 // 直通 getter（不 New、不 Computed），与手写结构体赋值语义一致（用户要求）。
 func TestSignalFieldJSXFieldToFieldPassthrough(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct { sig name string }
 type WrapProps struct { sig inner string }
-func Card(p CardProps) *gxscene.Instance { return <div>{p.name}</div> }
-func Wrap(p WrapProps) *gxscene.Instance { return <div><Card name={p.inner}/></div> }
+func Card(p CardProps) *scene.Instance { return <div>{p.name}</div> }
+func Wrap(p WrapProps) *scene.Instance { return <div><Card name={p.inner}/></div> }
 func main() { _ = <Wrap inner="hello"/> }
 `
 	got := compileOK(t, "sfjsx_ff.gx", src)
@@ -263,7 +263,7 @@ func main() { _ = <Wrap inner="hello"/> }
 // {u.name} 不得被补成 u.name()（那是硬编译错误：string is not a function）。
 func TestJSXSelectorNotTouchSameNamePlainField(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct { sig name string }
 type User struct { id int; name string }
 func main() {
@@ -282,11 +282,11 @@ func main() {
 // 同名字段不得误补；而真正的 sig 字段 selector 仍要补 ()。
 func TestJSXSelectorNestedFieldByReceiverType(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Addr struct { city string }
 type User struct { addr Addr }
 type CardProps struct { sig name string }
-func Card(p CardProps) *gxscene.Instance { return <div>{p.name}</div> }
+func Card(p CardProps) *scene.Instance { return <div>{p.name}</div> }
 func main() {
 	u := User{Addr{"SZ"}}
 	_ = <div>{u.addr.city}</div>
@@ -323,9 +323,9 @@ func main() {
 // 调用点生成 &CardProps{...}（而非匿名 struct），组件体内 sig 字段读补 ()。
 func TestPointerPropsComponent(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type CardProps struct { sig name string }
-func Card(p *CardProps) *gxscene.Instance { return <div>{p.name}</div> }
+func Card(p *CardProps) *scene.Instance { return <div>{p.name}</div> }
 func main() { _ = <Card name="x"/> }
 `
 	got := compileOK(t, "sfptr.gx", src)
@@ -633,12 +633,12 @@ func main() {
 // 同上，JSX sig prop 走同一入口，产物一致（判据不分裂）。
 func TestSignalFieldChainRWGetterJSX(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Leaf struct { sig c string }
 type Mid struct { sig b Leaf }
 type Outer struct { mid Mid }
 type CardProps struct { sig title string }
-func Card(p CardProps) *gxscene.Instance { return <div>{p.title}</div> }
+func Card(p CardProps) *scene.Instance { return <div>{p.title}</div> }
 func main() {
 	o := Outer{mid: Mid{b: Leaf{c: "x"}}}
 	_ = <Card title={o.mid.b.c}/>
@@ -861,11 +861,11 @@ func main() {
 // 第十一轮：JSX props / 插值里的裸写中间 sig 段同样走到链尾（用户不写 ()）。
 func TestR11JSXMiddleSigSegment(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Leaf struct { sig v string }
 type Mid struct { sig leaf Leaf }
 type CardProps struct { sig title string }
-func Card(p CardProps) *gxscene.Instance { return <div>{p.title}</div> }
+func Card(p CardProps) *scene.Instance { return <div>{p.title}</div> }
 func main() {
 	m := Mid{leaf: Leaf{v: "a"}}
 	_ = <Card title={m.leaf.v}/>
@@ -920,10 +920,10 @@ func main() {
 // 第十轮 P1-5：JSX props 里索引 receiver m["k"].v 必须作为 sig 透传（不双重包装）。
 func TestR11JSXIndexReceiver(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type P struct { sig v string }
 type CardProps struct { sig v string }
-func Card(props CardProps) *gxscene.Instance { return nil }
+func Card(props CardProps) *scene.Instance { return nil }
 func main() {
 	m := map[string]P{"k": P{v: "x"}}
 	_ = <div><Card v={m["k"].v}/></div>
@@ -942,10 +942,10 @@ func main() {
 // 第十轮 P1-4+P1-5：JSX props 里多层索引 receiver 也应正确透传。
 func TestR11JSXMultiLevelIndexReceiver(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type P struct { sig v string }
 type CardProps struct { sig v string }
-func Card(props CardProps) *gxscene.Instance { return nil }
+func Card(props CardProps) *scene.Instance { return nil }
 func main() {
 	m := map[string][][]P{"k": {{{v: "x"}}}}
 	_ = <div><Card v={m["k"][0][0].v}/></div>
@@ -981,10 +981,10 @@ func main() {
 // 第十轮 P2-2：JSX props 传复合字面量，内层 sig 字段必须递归包装。
 func TestR11JSXCompositePropInnerWrap(t *testing.T) {
 	src := `package main
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Leaf struct { sig v string }
 type CardProps struct { sig label Leaf }
-func Card(props CardProps) *gxscene.Instance { return nil }
+func Card(props CardProps) *scene.Instance { return nil }
 func main() {
 	_ = <div><Card label={Leaf{v: "a"}}/></div>
 }

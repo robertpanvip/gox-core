@@ -1,7 +1,7 @@
 package widgets
 
 import (
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // Select 下拉选择器——基于 Popover 浮层底座实现，是 Select/Dropdown/Menu 的
@@ -26,17 +26,17 @@ import (
 //	Popover
 //	├── trigger: 按钮（显示选中 label + 下拉箭头）
 //	└── content: 菜单（OpFor 选项，每项点击 → onChange + 关闭浮层）
-func Select(props gxscene.Props) *gxscene.Instance {
-	value := gxscene.get[string](props, "value")
+func Select(props scene.Props) *scene.Instance {
+	value := scene.get[string](props, "value")
 	options := optionsFrom(props, "options")
-	onChange := gxscene.get[gxscene.Handler](props, "onChange")
-	placeholder := gxscene.get[string](props, "placeholder")
-	width := gxscene.get[string](props, "width")
-	menuWidth := gxscene.get[string](props, "menu-width")
-	tone := gxscene.get[string](props, "tone")
-	placement := gxscene.get[string](props, "placement")
-	disabled := gxscene.get[bool](props, "disabled")
-	stateGet := gxscene.get[*PopoverState](props, "state")
+	onChange := scene.get[scene.Handler](props, "onChange")
+	placeholder := scene.get[string](props, "placeholder")
+	width := scene.get[string](props, "width")
+	menuWidth := scene.get[string](props, "menu-width")
+	tone := scene.get[string](props, "tone")
+	placement := scene.get[string](props, "placement")
+	disabled := scene.get[bool](props, "disabled")
+	stateGet := scene.get[*PopoverState](props, "state")
 
 	ph := placeholder()
 	if ph == "" {
@@ -66,7 +66,7 @@ func Select(props gxscene.Props) *gxscene.Instance {
 		return selectMenu(value, options, onChange, st, mw)
 	}
 
-	return Popover(gxscene.Props{
+	return Popover(scene.Props{
 		"state":     func() any { return st },
 		"placement": func() any { return pl },
 		"trigger":   trigger,
@@ -74,7 +74,7 @@ func Select(props gxscene.Props) *gxscene.Instance {
 	})
 }
 
-func selectTrigger(value func() string, options []Option, placeholder, width, tone string, disabled bool) *gxscene.Instance {
+func selectTrigger(value func() string, options []Option, placeholder, width, tone string, disabled bool) *scene.Instance {
 	labelOf := func() string {
 		v := value()
 		for _, o := range options {
@@ -95,7 +95,7 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 		opacity = "0.5"
 	}
 	// 下拉箭头用预制矢量图标组件（OpComp 插槽，语义对齐原 opComp）。
-	SelectChevron := func(gxscene.Props) *gxscene.Instance { return iconNode("chevron-down", 14, "muted") }
+	SelectChevron := func(scene.Props) *scene.Instance { return iconNode("chevron-down", 14, "muted") }
 	return <div gx-role="select-trigger" width={width} bg={ThemeInputBg}
 		border={ThemeBorder} borderWidth={HairlineWidth}
 		borderRadius={RadiusControl} padding="6" height={ControlHeight}
@@ -106,16 +106,16 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 	</div>
 }
 
-func selectMenu(value func() string, options func() []Option, onChange func() gxscene.Handler, st *PopoverState, width string) *gxscene.Instance {
+func selectMenu(value func() string, options func() []Option, onChange func() scene.Handler, st *PopoverState, width string) *scene.Instance {
 	return <div gx-role="select-menu" flexDirection="column" gap="2" width={width} padding="4">
 		<For each={options()} key={(o Option) => o.Value}>{(o Option) => selectOptionItem(o(), value, onChange, st)}</For>
 	</div>
 }
 
-func selectOptionItem(o Option, value func() string, onChange func() gxscene.Handler, st *PopoverState) *gxscene.Instance {
+func selectOptionItem(o Option, value func() string, onChange func() scene.Handler, st *PopoverState) *scene.Instance {
 	selected := func() bool { return value() == o.Value }
 	disabled := o.Disabled
-	onClick := func(ctx gxscene.EventContext) {
+	onClick := func(ctx scene.EventContext) {
 		if disabled {
 			return
 		}
@@ -135,7 +135,7 @@ func selectOptionItem(o Option, value func() string, onChange func() gxscene.Han
 		return ThemeText
 	}
 	// 选中勾用预制矢量图标组件（OpComp 插槽，语义对齐原 opComp）。
-	SelectCheck := func(gxscene.Props) *gxscene.Instance {
+	SelectCheck := func(scene.Props) *scene.Instance {
 		if selected() {
 			return iconNode("check", 15, "primary")
 		}

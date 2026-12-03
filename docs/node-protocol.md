@@ -1,6 +1,6 @@
 # GX Node 属性协议规范
 
-> 本文把 `gxscene.Node` 携带的字段按用途分为五类，明确每类的**值类型、单位、缺失行为**，
+> 本文把 `scene.Node` 携带的字段按用途分为五类，明确每类的**值类型、单位、缺失行为**，
 > 供后端实现者作为速查表。它是 [backend-integration.md](backend-integration.md) §2.2/2.3 的
 > 细化，不新增任何必做接口；`Node` 的字段全部导出，后端可自由遍历，未规定的值按「缺失行为」
 > 处理即可。
@@ -69,7 +69,7 @@ host **不计算布局**；这些只是 JSS 风格的布局提示，原样放入
 | 项 | 约定 |
 |---|---|
 | key | 原样事件名，`on*` 无条件透传（无白名单） |
-| value | handler 原值；推荐签名 `func(gxscene.EventContext)`，但后端可自定签名 |
+| value | handler 原值；推荐签名 `func(scene.EventContext)`，但后端可自定签名 |
 | 推荐读取 | `node.Handler(name) any`；若为推荐签名可 `node.Dispatch(name, ctx) bool` |
 | 合成事件 | 可选 `EventContext.Synthetic *SyntheticEvent`，字段见 event.go；未填则退回裸透传 |
 | 冒泡/捕获 | 可选 `node.DispatchBubble` / `DispatchCapture`，由后端在命中测试后决定调用 |
@@ -87,7 +87,7 @@ host **不计算布局**；这些只是 JSS 风格的布局提示，原样放入
 
 ## 6. 增量变更中的属性
 
-启用 `EnableChanges()` 后，属性变化通过 `gxscene.Change` 传出（后端可选消费做增量重绘）：
+启用 `EnableChanges()` 后，属性变化通过 `scene.Change` 传出（后端可选消费做增量重绘）：
 
 | ChangeKind | Key | Value | 触发场景 |
 |---|---|---|---|

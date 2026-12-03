@@ -14,9 +14,9 @@
 | **协议变更**（契约面变了） | `Window` 接口增删方法或改签名、**已有** `Node` 字段语义变化或删除、`NodeType` 枚举变化、`Handler`/`EventContext` 签名变化、`WindowConfig` 字段语义变化 | **必须跟着实现** |
 | **additive 字段/方法**（协议面扩展但向后兼容） | 新增 `Node.ID`（整数身份）/`Changes()`、合成事件 等——只加不删、不改已有签名，旧后端忽略即可 | **不用动**（可选采用） |
 
-**协议面**就是第 2 节列出的那几样：`gxapp.Window`（窗口生命周期）、`gxapp.FramePresenter`（可选的场景提交）、`gxapp.UIExecutor`（可选的 UI 线程投递）、`gxapp.WindowConfig`、`gxscene.Node` / `NodeType`、事件约定（`Handlers` / `Handler` / `EventContext`）。它们是后端唯一依赖的东西，其余 host 代码对后端透明。
+**协议面**就是第 2 节列出的那几样：`app.Window`（窗口生命周期）、`app.FramePresenter`（可选的场景提交）、`app.UIExecutor`（可选的 UI 线程投递）、`app.WindowConfig`、`scene.Node` / `NodeType`、事件约定（`Handlers` / `Handler` / `EventContext`）。它们是后端唯一依赖的东西，其余 host 代码对后端透明。
 
-需澄清「host 不定义绘制后端接口」的准确含义（避免误导）：host **不定义具体的渲染器抽象**（如何实现布局/命中/绘制），也不替后端做这些事；它只定义**窗口生命周期**（`Window`）与**场景树提交协议**（`FramePresenter`/`Frame`）。曾有的 `gxscene.Backend interface{Paint(root) string}` 已删除（返回字符串只适合文本，对 Skia/wgpu 是误导）；`TextBackend` 降级为具体文本工具，不是要实现的协议。线程执行环境同理：host 不管理具体 GUI 线程，只通过 `UIExecutor` 要求后端把绘制回调投递到正确的执行环境。
+需澄清「host 不定义绘制后端接口」的准确含义（避免误导）：host **不定义具体的渲染器抽象**（如何实现布局/命中/绘制），也不替后端做这些事；它只定义**窗口生命周期**（`Window`）与**场景树提交协议**（`FramePresenter`/`Frame`）。曾有的 `scene.Backend interface{Paint(root) string}` 已删除（返回字符串只适合文本，对 Skia/wgpu 是误导）；`TextBackend` 降级为具体文本工具，不是要实现的协议。线程执行环境同理：host 不管理具体 GUI 线程，只通过 `UIExecutor` 要求后端把绘制回调投递到正确的执行环境。
 
 其中 `SyntheticEvent` / `DispatchBubble` / `DispatchCapture` / `NormalizeEventName` / `Modifier`（§2.3）以及 `Node.ID` / `Changes()`（§2.4）属于 **additive 扩展**：它们只新增类型、字段与方法，`Window`/`Handler` 的既有签名一个没动，因此归入"additive 字段/方法"一类 —— 后端不采用就完全无感。
 
@@ -27,16 +27,16 @@
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ 业务项目（.gx → Go）                                         │
-│   gxapp.openWith(cfg, backend.newWindow(...))                │
+│   app.openWith(cfg, backend.newWindow(...))                │
 │   app.render(() => <App/>)                                   │
 └──────────────┬──────────────────────────┬────────────────────┘
                │ import                   │ import
                ▼                          ▼
 ┌──────────────────────────┐   ┌───────────────────────────────┐
 │ host：github.com/.../gox │   │ 外部后端项目                   │
-│  - compiler（GX → Go）   │◀──│  - 实现 gxapp.Window          │
-│  - gxscene（场景树/协议） │   │  - 读 Node.ID / Layout（可选） │
-│  - gxapp（窗口接口/调度） │   │  - 布局 / 命中 / 事件派发      │
+│  - compiler（GX → Go）   │◀──│  - 实现 app.Window          │
+│  - scene（场景树/协议） │   │  - 读 Node.ID / Layout（可选） │
+│  - app（窗口接口/调度） │   │  - 布局 / 命中 / 事件派发      │
 │  - sig（响应式）       │   │  - 胶水入口 run(app)          │
 └──────────────────────────┘   └───────────────────────────────┘
                ▲                          │
@@ -71,7 +71,7 @@ host 内置的 `HeadlessWindow` + `TextBackend` 只是参考实现/占位实现�
 **③ Node 与 App 的所有权——生命周期。**
 
 - Node 由 Host 创建/销毁：clone 骨架时分配整数 ID，节点移出树（`RemoveChild`）后其 ID 不再复用；后端按 ID 维护的缓存应在收到 `RemoveChild` 时主动释放。
-- `App` 生命周期独立于原生窗口：`gxapp.Open` 建外壳 → `Render` 在根 Owner 下建树 → `Run` 进事件循环 → `Close` 级联销毁 Owner/Cleanup、关闭派发器与窗口。
+- `App` 生命周期独立于原生窗口：`app.Open` 建外壳 → `Render` 在根 Owner 下建树 → `Run` 进事件循环 → `Close` 级联销毁 Owner/Cleanup、关闭派发器与窗口。
 - `Close` 用 `sync.Once` + 原子关闭标记实现幂等且并发安全：并发的 `Run`/`Draw`/`Update` 能立即观察到关闭状态并 no-op。`Render` 失败会统一清理本次创建的 Owner，不残留响应式资源。
 
 **④ 事件边界（重申）**：后端负责原生事件采集、命中测试、坐标转换、焦点/Hover 状态；Host 只提供事件对象、冒泡/捕获、停止传播等通用机制。Host 不承担命中/布局/焦点管理。
@@ -80,12 +80,12 @@ host 内置的 `HeadlessWindow` + `TextBackend` 只是参考实现/占位实现�
 
 所有类型都在 host 的 runtime 包中导出，后端 import 后即可使用。
 
-### 2.1 窗口接口 `gxapp.Window`
+### 2.1 窗口接口 `app.Window`
 
 ```go
 type Window interface {
     Open(cfg WindowConfig) error       // 按配置创建/打开窗口
-    Draw(root *gxscene.Node) error     // 绘制一帧：拿到场景树根，布局+绘制
+    Draw(root *scene.Node) error     // 绘制一帧：拿到场景树根，布局+绘制
     Run() error                        // 进入事件循环，直到窗口关闭
     Close() error                      // 关闭并释放资源
     Config() WindowConfig              // 返回实际生效配置
@@ -94,7 +94,7 @@ type Window interface {
 
 `WindowConfig` 字段：`Title / Width / Height / X / Y / Resizable / Fullscreen / Backend`。零值尺寸由 `normalize()` 补默认值（800×600）；`Backend` 是后端提示串（`"headless"` / `"skia"` / `"wgpu"` …），`Open` 忽略它，`OpenWith` 由调用方按此挑选实现。
 
-### 2.2 场景树节点 `gxscene.Node`
+### 2.2 场景树节点 `scene.Node`
 
 ```go
 type Node struct {
@@ -121,7 +121,7 @@ type Node struct {
 | `NodeDiv` | 元素节点 | 读 `Kind` 作标签、`Props` 作属性，递归 `Children` |
 | `NodeFragment` | 内部透明包装（`#root`/`#frag`，含条件分支/keyed 列表） | **不画**，透传 `Children` |
 
-后端通过 `Window.Draw(root *gxscene.Node)` 拿到整棵树，字段全部导出，可自由遍历。
+后端通过 `Window.Draw(root *scene.Node)` 拿到整棵树，字段全部导出，可自由遍历。
 
 ### 2.3 事件协议
 
@@ -138,9 +138,9 @@ type Node struct {
 
 host 额外提供一套**跨后端一致的合成事件 + 冒泡/捕获派发**，解决"`Raw` 形状由后端决定、业务 handler 写 `raw.(xxxEvent)` 就被绑死"的问题。这部分是**纯增量**：不填 `Synthetic` 就完全退回上面的裸透传，老后端零改动；命中测试、布局、"先捕获还是先冒泡"的调度仍归后端。
 
-- `gxscene.SyntheticEvent`：host 定义的统一事件对象，字段有 `Type`(规范化事件类型) / `NativeName` / `Target` / `CurrentTarget` / `X`,`Y` / `Button` / `Key` / `Mods` / `Raw`(原生对象不丢) / `Data`(后端扩展位)。方法 `StopPropagation()` / `PreventDefault()` 及其 `Is*` 查询。
-- `gxscene.EventContext` 多一个可选字段 `Synthetic *SyntheticEvent`（`Raw` 保留）。后端把原生事件映射进来即可；业务 handler 从此读统一字段，换后端不改业务代码。
-- `gxscene.NormalizeEventName("onMouseEnter") → "mouseEnter"`（去 `on` + 首字母小写、**保留内部驼峰**，与 `EvMouseEnter` 等常量同值可直接 `==`；`Event.Is` 做大小写不敏感比较）。保留驼峰是硬要求：自定义事件 `onCustomThing → customThing`，名字不丢，否则等于变相拦截。表外事件同样适用——不是白名单。`NewSyntheticEvent(name, target, raw)` 便捷构造。
+- `scene.SyntheticEvent`：host 定义的统一事件对象，字段有 `Type`(规范化事件类型) / `NativeName` / `Target` / `CurrentTarget` / `X`,`Y` / `Button` / `Key` / `Mods` / `Raw`(原生对象不丢) / `Data`(后端扩展位)。方法 `StopPropagation()` / `PreventDefault()` 及其 `Is*` 查询。
+- `scene.EventContext` 多一个可选字段 `Synthetic *SyntheticEvent`（`Raw` 保留）。后端把原生事件映射进来即可；业务 handler 从此读统一字段，换后端不改业务代码。
+- `scene.NormalizeEventName("onMouseEnter") → "mouseEnter"`（去 `on` + 首字母小写、**保留内部驼峰**，与 `EvMouseEnter` 等常量同值可直接 `==`；`Event.Is` 做大小写不敏感比较）。保留驼峰是硬要求：自定义事件 `onCustomThing → customThing`，名字不丢，否则等于变相拦截。表外事件同样适用——不是白名单。`NewSyntheticEvent(name, target, raw)` 便捷构造。
 - `Modifier` 位掩码（`ModShift`/`ModCtrl`/`ModAlt`/`ModMeta` + `Has`），统一各平台修饰键。
 - 两个可选派发方法（后端按需调用，替代/补充 `Dispatch`）：
   - `node.DispatchBubble(name, ctx)`：从命中节点沿 `parent` 链向根冒泡，逐节点更新 `CurrentTarget` 并调 handler；某 handler 调 `StopPropagation()` 即停止。
@@ -151,9 +151,9 @@ host 额外提供一套**跨后端一致的合成事件 + 冒泡/捕获派发**�
 
 ### 2.4 节点身份、布局缓存与增量变更通道（全部 additive）
 
-host **不定义绘制后端接口**（旧 `gxscene.Backend interface{Paint}` 已删除——返回字符串只适合文本，对 Skia/wgpu 是误导）。真实 GUI 后端实现 `Window`，直接吃 `*Node` 树。为让后端少做全量遍历，host 提供三样**可选**能力：
+host **不定义绘制后端接口**（旧 `scene.Backend interface{Paint}` 已删除——返回字符串只适合文本，对 Skia/wgpu 是误导）。真实 GUI 后端实现 `Window`，直接吃 `*Node` 树。为让后端少做全量遍历，host 提供三样**可选**能力：
 
-**① 稳定节点身份** — `Node.ID`（类型 `gxscene.NodeID`，底层 `uint64`）
+**① 稳定节点身份** — `Node.ID`（类型 `scene.NodeID`，底层 `uint64`）
 - host 在节点创建时分配**全局唯一、不复用**的整数身份；身份绑定到逻辑节点对象，而非结构位置。因此在相邻位置插入兄弟节点不会改变其他节点的 ID（解决了字符串结构路径 ID 的"插入即漂移"问题）。
 - 稳定性规则：静态节点在实例生命周期内固定；keyed 列表项按 key 复用 ID（同 key 重排/增删身份不变，重复 key 唯一化）；条件分支各实例独立；动态文本对应固定 part；真正重建才分配新 ID。
 - 用途：后端做命中缓存、焦点/hover 跟踪时按 ID 定位节点（整数是高效 map key），不依赖易失效的 `*Node` 指针。**host 只生成、不解释**。
@@ -167,11 +167,11 @@ host **不定义绘制后端接口**（旧 `gxscene.Backend interface{Paint}` �
 
 **③ Frame 提交契约（推荐）+ 增量变更通道**
 
-Host 把每帧的完整提交打包成 `gxapp.Frame`，通过可选的 `gxapp.FramePresenter` 接口主动推给后端——后端**无需反向持有 App**：
+Host 把每帧的完整提交打包成 `app.Frame`，通过可选的 `app.FramePresenter` 接口主动推给后端——后端**无需反向持有 App**：
 ```go
 type Frame struct {
-    Root     *gxscene.Node      // 当前完整场景树（建/重建全量镜像）
-    Changes  []gxscene.Change   // 自上次成功 Present 以来的有序增量（FramePresenter 自动启用）
+    Root     *scene.Node      // 当前完整场景树（建/重建全量镜像）
+    Changes  []scene.Change   // 自上次成功 Present 以来的有序增量（FramePresenter 自动启用）
     Version  uint64             // Host 提交序号，单调递增（去重/排序/判漏帧；非成功序号）
     FullSync bool               // true：忽略 Changes，必须用 Root 全量重建镜像
 }
@@ -179,7 +179,7 @@ type FramePresenter interface { Present(frame *Frame) error }
 ```
 后端实现 `Present` 即自动生效（App.drawNow 检测到后优先调用，否则回退 `Draw(root)` 兼容路径，老后端零改动；FramePresenter 模式由 Host 自动打开变更记录，无需调用 `EnableChanges`）：
 ```go
-func (w *Backend) Present(frame *gxapp.Frame) error {
+func (w *Backend) Present(frame *app.Frame) error {
     // 首帧、FullSync 或本地镜像丢失时，用 Root 建全量基线。
     if !w.hasBase || frame.FullSync {
         w.buildMirror(frame.Root)
@@ -200,13 +200,13 @@ app.EnableChanges()                  // 打开记录（不调用则零开销、�
 // ... sig 变化触发更新 ...
 for _, ch := range app.TakeChanges() { // 取走自上帧以来的有序变更
     switch ch.Kind {
-    case gxscene.ChangeSetAttr:    /* ch.NodeID / ch.Key / ch.Value */
-    case gxscene.ChangeSetText:    /* ch.Value 为新文本 */
-    case gxscene.ChangeSetHandler: /* 事件换绑 */
-    case gxscene.ChangeInsertBefore: /* ch.NodeID 下，把 ch.Value(*Node) 插到 ch.BeforeID 之前；BeforeID="" 即追加末尾 */
-    case gxscene.ChangeMoveChild:    /* 把 ch.ChildID 子节点移到 ch.BeforeID 之前 */
-    case gxscene.ChangeRemoveChild:  /* 移除 ch.ChildID 子节点 */
-    case gxscene.ChangeReplaceChildren: /* 删 ch.NodeID 下全部旧 children，重读实时树 */
+    case scene.ChangeSetAttr:    /* ch.NodeID / ch.Key / ch.Value */
+    case scene.ChangeSetText:    /* ch.Value 为新文本 */
+    case scene.ChangeSetHandler: /* 事件换绑 */
+    case scene.ChangeInsertBefore: /* ch.NodeID 下，把 ch.Value(*Node) 插到 ch.BeforeID 之前；BeforeID="" 即追加末尾 */
+    case scene.ChangeMoveChild:    /* 把 ch.ChildID 子节点移到 ch.BeforeID 之前 */
+    case scene.ChangeRemoveChild:  /* 移除 ch.ChildID 子节点 */
+    case scene.ChangeReplaceChildren: /* 删 ch.NodeID 下全部旧 children，重读实时树 */
     }
 }
 ```
@@ -249,9 +249,9 @@ for _, ch := range app.TakeChanges() { // 取走自上帧以来的有序变更
 **diff 策略可替换**：host 内建的 LIS diff 只是默认实现。若后端已维护自己的镜像树、或有更契合自身渲染模型的高效 diff，可用 `SetChildDiffer` 注入自己的算法直接产出协议 `Change`，覆盖内建——host 不再跑那一遍 LIS：
 
 ```go
-app.SetChildDiffer(func(parent *gxscene.Node, old, next []*gxscene.Node, emit func(gxscene.Change)) {
+app.SetChildDiffer(func(parent *scene.Node, old, next []*scene.Node, emit func(scene.Change)) {
     // 用后端自己的 diff 算出增删/移动，通过 emit 产出 Change
-    emit(gxscene.Change{Kind: gxscene.ChangeReplaceChildren, NodeID: parent.ID})
+    emit(scene.Change{Kind: scene.ChangeReplaceChildren, NodeID: parent.ID})
 })
 app.SetChildDiffer(nil) // 恢复 host 内建
 ```
@@ -300,7 +300,7 @@ Host 是变化驱动的（signal→effect→Draw），无变化时不会请求�
 
 **布局回流协议（Backend → Host → Component，additive）**：自动测量的数据通道。
 
-- 类型 `gxscene.Measured{ID, W, H}` + 总线（`runtime/scene/measure.go`）：后端布局后 `PublishMeasured([]Measured)`，组件按 `NodeID` `SubscribeMeasured`。0.5px 内去重，尺寸稳定后自然停——这是防环收敛条件。
+- 类型 `scene.Measured{ID, W, H}` + 总线（`runtime/scene/measure.go`）：后端布局后 `PublishMeasured([]Measured)`，组件按 `NodeID` `SubscribeMeasured`。0.5px 内去重，尺寸稳定后自然停——这是防环收敛条件。
 - **Skia**（`backend/skia`）：`renderCached` 从 `layoutCache` 导出 `(node.ID, W, H)`，`Window.Draw` 在释放 canvas 锁后投递（回调会写 signal 触发重绘，锁内会自锁）；`PaintTo`/`PaintToCached` 同步投递。
 - **Rust**（`backend/rust`）：`emit()` 按 Taffy 结果收集 `(node.id, w, h)` 到 `DisplayList.measured`，`render()` 后经 `eventCb` 以 `kind="measured"`、`text=[[id,w,h],...]` 回传；Go 侧 `goEventBridge` 识别该 kind，直接 `PublishMeasured`（走 UIExecutor 投递，不重入 Draw）。
 - **虚拟列表消费**：`render(index)` 里订阅该项根节点 ID（For 的 per-item Owner 下 `signal.OnCleanup` 负责滚出窗口时退订）；实测高度写入 `measured[index]` → offsets 重算 → 版本 signal 驱动窗口重绘。
@@ -326,7 +326,7 @@ jump += offsets[anchor] - oldOff   // 视口上方项变高 → 补偿，视觉�
 
 ### 2.7 受限样式表与伪状态样式（`&:hover` / `&:focus` / `&:active` / `&:disabled`）
 
-样式从「任意字符串 props」收敛为**受限 CSS sheet**：`gxscene.Style` 是一个**字段固定的
+样式从「任意字符串 props」收敛为**受限 CSS sheet**：`scene.Style` 是一个**字段固定的
 强类型 struct**，字段即白名单属性，标量统一为 `StyleValue`（string 别名），伪状态是
 `Hover`/`Active`/`Focus`/`Disabled *Style` 字段。字段名拼错在 Go 编译期即报错。
 
@@ -334,14 +334,14 @@ jump += offsets[anchor] - oldOff   // 视口上方项变高 → 补偿，视觉�
 
 ```go
 // Go：固定字段；伪状态是 *Style 命名字段
-gxscene.Style{
+scene.Style{
     Bg: "#3b82f6", Color: "#fff", Padding: "11",
-    Hover:  &gxscene.Style{Bg: "#2563eb"},
-    Active: &gxscene.Style{Bg: "#1d4ed8", Transform: "scale(.98)"},
+    Hover:  &scene.Style{Bg: "#2563eb"},
+    Active: &scene.Style{Bg: "#1d4ed8", Transform: "scale(.98)"},
 }
 ```
 ```jsx
-// GX：驼峰 key + 伪状态单词 key → 编译为 gxscene.Style{...} 结构体字面量
+// GX：驼峰 key + 伪状态单词 key → 编译为 scene.Style{...} 结构体字面量
 <div style={{bg:"#fff", hover:{bg:"#eee"}}}>x</div>
 ```
 带引号 key 的 JSON 对象字面量同样映射到强类型字段，伪状态也用单词 key
@@ -417,7 +417,7 @@ Linux 桌面多数不装 CLI）。后端按 `FFMPEG_PATH` → `PATH` 探测：
 **API**：
 
 ```go
-widgets.Video(gxscene.Props{
+widgets.Video(scene.Props{
     "src": "clip.mp4", "poster": "cover.png", "width": "640", "height": "360",
     "object-fit": "contain", "autoplay": true, "loop": true,
     "playing": playingSignal,        // bool / func() bool，驱动暂停/恢复
@@ -470,9 +470,9 @@ switch→toggle 等），`Names()` 列出全部。
 
 **用法**：
 ```go
-widgets.Icon(gxscene.Props{"name": "house", "size": 24, "tone": "primary"})
-widgets.Icon(gxscene.Props{"name": "heart", "size": 20, "color": "#ff453a"})
-widgets.Icon(gxscene.Props{"src": "<svg viewBox='0 0 24 24'>...</svg>", "size": 28})
+widgets.Icon(scene.Props{"name": "house", "size": 24, "tone": "primary"})
+widgets.Icon(scene.Props{"name": "heart", "size": 20, "color": "#ff453a"})
+widgets.Icon(scene.Props{"src": "<svg viewBox='0 0 24 24'>...</svg>", "size": 28})
 ```
 props：`name`（内置名/别名）、`src`（外部 SVG）、`size`（默认 20）、`color`、
 `tone`（语义色，默认 primary）、`stroke-width`（默认 1.8，随 size 缩放）。
@@ -485,8 +485,8 @@ props：`name`（内置名/别名）、`src`（外部 SVG）、`size`（默认 2
 
 ```go
 // Go 调用
-widgets.IconHouse(gxscene.Props{"size": 24, "tone": "blue"})
-widgets.IconHeart(gxscene.Props{"size": 20, "color": "#ff453a"})
+widgets.IconHouse(scene.Props{"size": 24, "tone": "blue"})
+widgets.IconHeart(scene.Props{"size": 20, "color": "#ff453a"})
 ```
 ```jsx
 // GX JSX（与其它标准库组件用法一致，编成 OpComp + Props 插槽）
@@ -527,7 +527,7 @@ canvas-ops。
    goroutine 上逐轮非阻塞泵（winit `pump_events` 嵌入 API，timeout=ZERO），返回
    0=已退出 / 1=继续 / 2=内部错误；pump 观测到 Exit 即清空渲染器槽。
    新增 `gx_window_destroy` 由 Go 在 pump 退出后释放调用方那份 Arc（Rust 侧兜底清空
-   app/el/renderer）。Go `Window` 实现 `gxapp.HostedWindow`：`Poll` 泵一轮 + 消费
+   app/el/renderer）。Go `Window` 实现 `app.HostedWindow`：`Poll` 泵一轮 + 消费
    事件通道，`ShouldClose` 读 Exit 标志，`Run` 退化为 no-op——窗口由 Host 主循环
    轮询驱动（不再有自驱 `gx_window_run` 阻塞循环）。
 3. **事件驱动重绘，停止空转**（P1）：去掉 `RedrawRequested` 结尾的无条件
@@ -631,19 +631,19 @@ require (
 package desktop
 
 import (
-    gxapp "github.com/robertpanvip/gox-core/runtime/app"
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    app "github.com/robertpanvip/gox-core/runtime/app"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 type skiaWindow struct{ /* 平台句柄 */ }
 
-func NewWindow() gxapp.Window { return &skiaWindow{} }
+func NewWindow() app.Window { return &skiaWindow{} }
 
-func (w *skiaWindow) Open(cfg gxapp.WindowConfig) error { /* 创建窗口 */; return nil }
-func (w *skiaWindow) Draw(root *gxscene.Node) error     { /* 布局+绘制 */; return nil }
+func (w *skiaWindow) Open(cfg app.WindowConfig) error { /* 创建窗口 */; return nil }
+func (w *skiaWindow) Draw(root *scene.Node) error     { /* 布局+绘制 */; return nil }
 func (w *skiaWindow) Run() error                        { /* 事件循环+命中+派发 */; return nil }
 func (w *skiaWindow) Close() error                      { return nil }
-func (w *skiaWindow) Config() gxapp.WindowConfig        { return gxapp.WindowConfig{} }
+func (w *skiaWindow) Config() app.WindowConfig        { return app.WindowConfig{} }
 ```
 
 ### 3.3 GX 侧接入（不改 host）
@@ -651,17 +651,17 @@ func (w *skiaWindow) Config() gxapp.WindowConfig        { return gxapp.WindowCon
 源码按 GX 约定写（外部符号小写，编译器还原大写）：
 
 ```gx
-import gxapp "github.com/robertpanvip/gox-core/runtime/app"
+import app "github.com/robertpanvip/gox-core/runtime/app"
 import desktop "github.com/yourorg/gox-desktop"
 
-app, err := gxapp.openWith({ title: "Demo", width: 800 }, desktop.newWindow())
+app, err := app.openWith({ title: "Demo", width: 800 }, desktop.newWindow())
 if err != nil { panic(err) }
 defer app.close()
 app.render(() => <div id="app">...</div>)
 app.run()
 ```
 
-`openWith` 的签名从外部 Go AST 读取（非特判），第二参数类型为 `gxapp.Window`，后端返回的实例满足该接口即可。
+`openWith` 的签名从外部 Go AST 读取（非特判），第二参数类型为 `app.Window`，后端返回的实例满足该接口即可。
 
 ### 3.4 胶水层：把接入面收窄到一处
 
@@ -669,8 +669,8 @@ app.run()
 
 ```go
 // 后端项目 desktop 包
-func Run(cfg gxapp.WindowConfig, build func() any) error {
-    app, err := gxapp.OpenWith(cfg, NewWindow())
+func Run(cfg app.WindowConfig, build func() any) error {
+    app, err := app.OpenWith(cfg, NewWindow())
     if err != nil { return err }
     defer app.Close()
     if err := app.Render(build); err != nil { return err }

@@ -1,11 +1,11 @@
-package gxapp
+package app
 
 import (
 	"sync"
 	"sync/atomic"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -17,7 +17,7 @@ type closeRaceWindow struct {
 }
 
 func (w *closeRaceWindow) Open(c WindowConfig) error { w.cfg = c; return nil }
-func (w *closeRaceWindow) Draw(r *gxscene.Node) error {
+func (w *closeRaceWindow) Draw(r *scene.Node) error {
 	w.draws.Add(1)
 	return nil
 }
@@ -80,10 +80,10 @@ func (e *chanExecutor) Stop() {
 func TestCloseConcurrentWithSafeMutationAndDraw(t *testing.T) {
 	for round := 0; round < 20; round++ {
 		val := signal.New(0)
-		inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-			{Code: gxscene.OpElem, Arg: "div"},
-			{Code: gxscene.OpDynChild, Slot: 0},
-			{Code: gxscene.OpClose},
+		inst := scene.Render(scene.Template{Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "div"},
+			{Code: scene.OpDynChild, Slot: 0},
+			{Code: scene.OpClose},
 		}, N: 1}, func() any { return val() })
 
 		w := &closeRaceWindow{}

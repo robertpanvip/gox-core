@@ -4,27 +4,27 @@ import (
 	"fmt"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // buildMeasureVL 构造一个自动测量模式的 VirtualList，返回每个可见项的根节点 ID。
 // itemNodeIDs[index] = 该项内容根节点的 NodeID（后端回流的键）。
-func buildMeasureVL(t *testing.T, count int, viewport float64, overscan int, scroll signal.Signal[float64], onScroll func(float64)) (*gxscene.Instance, map[int]gxscene.NodeID) {
+func buildMeasureVL(t *testing.T, count int, viewport float64, overscan int, scroll signal.Signal[float64], onScroll func(float64)) (*scene.Instance, map[int]scene.NodeID) {
 	t.Helper()
-	ids := make(map[int]gxscene.NodeID)
-	vl := VirtualList(gxscene.Props{
+	ids := make(map[int]scene.NodeID)
+	vl := VirtualList(scene.Props{
 		"count":           count,
 		"viewport-height": viewport,
 		"estimate-height": 40,
 		"overscan":        overscan,
 		"scroll-top":      func() any { return scroll() },
 		"on-scroll":       onScroll,
-		"render-item": func(i int) *gxscene.Instance {
-			inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-				{Code: gxscene.OpElem, Arg: "div"},
-				{Code: gxscene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
-				{Code: gxscene.OpClose},
+		"render-item": func(i int) *scene.Instance {
+			inst := scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
+				{Code: scene.OpClose},
 			}})
 			ids[i] = inst.Root().ID
 			return inst
@@ -34,7 +34,7 @@ func buildMeasureVL(t *testing.T, count int, viewport float64, overscan int, scr
 	return vl, ids
 }
 
-func textsOf(n *gxscene.Node) []string {
+func textsOf(n *scene.Node) []string {
 	var out []string
 	collectText(n, &out)
 	return out
@@ -44,7 +44,7 @@ func textsOf(n *gxscene.Node) []string {
 // 初始全部按 estimate=40 定位；把 item0..2 实测为 100 后，scrollTop=0 视口 120
 // 里应只放得下 item0（100）+ item1 的一部分，窗口首项仍是 item0，但 item3 不再可见。
 func TestAutoMeasureFillOffsets(t *testing.T) {
-	gxscene.ResetMeasurements()
+	scene.ResetMeasurements()
 	scroll := signal.New(0.0)
 	vl, ids := buildMeasureVL(t, 50, 120, 0, scroll, nil)
 
@@ -54,7 +54,7 @@ func TestAutoMeasureFillOffsets(t *testing.T) {
 	}
 
 	// 模拟后端回流：item0/1/2 真实高度都是 100（远大于 estimate 40）。
-	gxscene.PublishMeasured([]gxscene.Measured{
+	scene.PublishMeasured([]scene.Measured{
 		{ID: ids[0], W: 100, H: 100},
 		{ID: ids[1], W: 100, H: 100},
 		{ID: ids[2], W: 100, H: 100},
@@ -74,7 +74,7 @@ func TestAutoMeasureFillOffsets(t *testing.T) {
 // （+100，位于锚点上方）。offsets[5] 因此 +100，jump=+100，flush 后期望
 // onScroll 收到 300。
 func TestAutoMeasureAnchorCompensation(t *testing.T) {
-	gxscene.ResetMeasurements()
+	scene.ResetMeasurements()
 	var flushed []float64
 	scroll := signal.New(200.0)
 	vl, ids := buildMeasureVL(t, 50, 120, 12, scroll, func(v float64) { flushed = append(flushed, v) })
@@ -82,7 +82,7 @@ func TestAutoMeasureAnchorCompensation(t *testing.T) {
 	_ = vl
 	// item4: 40 → 140。位于锚点 item5 正上方（overscan=12 保证其在窗口内已订阅），
 	// offsets[5] 因此 +100，应触发 +100 补偿。
-	gxscene.PublishMeasured([]gxscene.Measured{
+	scene.PublishMeasured([]scene.Measured{
 		{ID: ids[4], W: 140, H: 140},
 	})
 
@@ -97,14 +97,14 @@ func TestAutoMeasureAnchorCompensation(t *testing.T) {
 
 // TestAutoMeasureBelowAnchorNoJump：锚点下方的项变高不应产生补偿。
 func TestAutoMeasureBelowAnchorNoJump(t *testing.T) {
-	gxscene.ResetMeasurements()
+	scene.ResetMeasurements()
 	var flushed []float64
 	scroll := signal.New(0.0) // 锚点 item0
 	vl, ids := buildMeasureVL(t, 50, 120, 12, scroll, func(v float64) { flushed = append(flushed, v) })
 	_ = vl
 
 	// item10 远在锚点下方，变高不应影响 offsets[0]，无补偿。
-	gxscene.PublishMeasured([]gxscene.Measured{
+	scene.PublishMeasured([]scene.Measured{
 		{ID: ids[10], W: 200, H: 200},
 	})
 
@@ -115,16 +115,16 @@ func TestAutoMeasureBelowAnchorNoJump(t *testing.T) {
 
 // TestPublishMeasuredDedup：总线去重——相同高度重复发布不应重复通知。
 func TestPublishMeasuredDedup(t *testing.T) {
-	gxscene.ResetMeasurements()
-	id := gxscene.NodeID(999999)
+	scene.ResetMeasurements()
+	id := scene.NodeID(999999)
 	calls := 0
-	unsub := gxscene.SubscribeMeasured(id, func(gxscene.Measured) { calls++ })
+	unsub := scene.SubscribeMeasured(id, func(scene.Measured) { calls++ })
 	defer unsub()
 
-	if !gxscene.PublishMeasured([]gxscene.Measured{{ID: id, W: 10, H: 10}}) {
+	if !scene.PublishMeasured([]scene.Measured{{ID: id, W: 10, H: 10}}) {
 		t.Error("首次发布应返回 changed=true")
 	}
-	if gxscene.PublishMeasured([]gxscene.Measured{{ID: id, W: 10, H: 10.2}}) {
+	if scene.PublishMeasured([]scene.Measured{{ID: id, W: 10, H: 10.2}}) {
 		t.Error("0.5px 内的抖动不应视为变化")
 	}
 	if calls != 1 {
@@ -134,11 +134,11 @@ func TestPublishMeasuredDedup(t *testing.T) {
 
 // TestSubscribeMeasuredReplay：订阅时若已有回流数据，应立即回放当前值。
 func TestSubscribeMeasuredReplay(t *testing.T) {
-	gxscene.ResetMeasurements()
-	id := gxscene.NodeID(888888)
-	gxscene.PublishMeasured([]gxscene.Measured{{ID: id, W: 30, H: 30}})
+	scene.ResetMeasurements()
+	id := scene.NodeID(888888)
+	scene.PublishMeasured([]scene.Measured{{ID: id, W: 30, H: 30}})
 	got := 0.0
-	unsub := gxscene.SubscribeMeasured(id, func(m gxscene.Measured) { got = m.H })
+	unsub := scene.SubscribeMeasured(id, func(m scene.Measured) { got = m.H })
 	defer unsub()
 	if got != 30 {
 		t.Errorf("订阅应回放已有实测值 30，实际 %g", got)

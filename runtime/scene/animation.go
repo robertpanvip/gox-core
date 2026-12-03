@@ -1,4 +1,4 @@
-package gxscene
+package scene
 
 import (
 	"encoding/json"
@@ -49,7 +49,7 @@ const (
 //
 // animation 是静态 struct，关键帧内聚其中：开发者写
 // animation: { duration: 1000, iterations: -1, keyframes: [...] }，
-// 编译器生成静态 gxscene.AnimationStyle 结构，字段拼错在编译期报错。
+// 编译器生成静态 scene.AnimationStyle 结构，字段拼错在编译期报错。
 // Props() 展平时编码成现有字符串协议：
 //   - name/duration/iterations → "animation" 简写串（兼容内置 blink 链路）
 //   - keyframes → "animation-keyframes" 紧凑 JSON 串（新增协议键）

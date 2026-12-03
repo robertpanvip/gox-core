@@ -89,12 +89,12 @@ pub func view(name string) any {
 `
 	got := compileOK(t, "jsx.gx", src)
 	containsAll(t, got,
-		`import gxscene "github.com/robertpanvip/gox-core/runtime/scene"`,
-		"gxscene.Render", "gxscene.OpElem", `Arg:"div"`,
-		"gxscene.OpAttr", `Key:"class"`, `Arg:"box"`,
-		"gxscene.OpDynAttr", `Key:"id"`,
+		`import "github.com/robertpanvip/gox-core/runtime/scene"`,
+		"scene.Render", "scene.OpElem", `Arg:"div"`,
+		"scene.OpAttr", `Key:"class"`, `Arg:"box"`,
+		"scene.OpDynAttr", `Key:"id"`,
 		`Arg:"true"`, `Key:"disabled"`,
-		"gxscene.OpChildText", `Arg:"hello"`,
+		"scene.OpChildText", `Arg:"hello"`,
 		`Arg:"span"`, `Arg:"br"`)
 }
 
@@ -313,14 +313,14 @@ func main() { _ = <Foo title="hi"/> }
 		t.Fatal(err)
 	}
 	// 组件名 Foo 应作为标识符（可调用的函数）出现，而不是被引号包成字符串标签。
-	if !strings.Contains(res.GoSource, "Foo(gxscene.Props{") {
-		t.Fatalf("组件应生成 Foo(gxscene.Props{...}):\n%s", res.GoSource)
+	if !strings.Contains(res.GoSource, "Foo(scene.Props{") {
+		t.Fatalf("组件应生成 Foo(scene.Props{...}):\n%s", res.GoSource)
 	}
 	// 原生标签仍应是字符串字面量（OpElem 的 Arg）。
 	native, _ := CompileSource(`package main
 func main() { _ = <div/> }
 `)
-	if !strings.Contains(native.GoSource, `gxscene.OpElem,Arg:"div"`) {
+	if !strings.Contains(native.GoSource, `scene.OpElem,Arg:"div"`) {
 		t.Fatalf("原生标签应生成字符串 tag:\n%s", native.GoSource)
 	}
 	if err := res.Validate(); err != nil {

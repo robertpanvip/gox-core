@@ -1,10 +1,10 @@
-package gxscene_test
+package scene_test
 
 import (
 	"strings"
 	"testing"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -14,48 +14,48 @@ import (
 // 既不手调 Update()、也不重建组件子树。
 
 // labelTpl 是叶子组件 <span>{text}</span> 的模板（一个动态子节点插槽）。
-func labelTpl() gxscene.Template {
-	return gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "span"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+func labelTpl() scene.Template {
+	return scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "span"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 }
 
 // panelTpl 是中间组件 <section><Label/></section> 的模板（一个 OpComp 插槽）。
-func panelTpl() gxscene.Template {
-	return gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "section"},
-		{Code: gxscene.OpComp, Arg: "Label", Slot: 0},
-		{Code: gxscene.OpClose},
+func panelTpl() scene.Template {
+	return scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "section"},
+		{Code: scene.OpComp, Arg: "Label", Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 }
 
 // rootTpl 是 <div><Panel/></div> 的模板（一个 OpComp 插槽）。
-func rootTpl() gxscene.Template {
-	return gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpComp, Arg: "Panel", Slot: 0},
-		{Code: gxscene.OpClose},
+func rootTpl() scene.Template {
+	return scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpComp, Arg: "Panel", Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
 }
 
 // Label 是叶子组件：从 Props 取出 signal（静态属性，signal 对象本身不变），
 // 在其动态子节点 getter 里读 signal 的值。这是"消费信号"的位置。
-func labelOf(props gxscene.Props, calls *int) *gxscene.Instance {
+func labelOf(props scene.Props, calls *int) *scene.Instance {
 	*calls++
-	text := gxscene.Get[signal.Signal[string]](props, "text")
-	return gxscene.Render(labelTpl(), func() any { return text()() })
+	text := scene.Get[signal.Signal[string]](props, "text")
+	return scene.Render(labelTpl(), func() any { return text()() })
 }
 
 // Panel 是中间组件：从 Props 取出 signal，原样转发给 Label。
 // 注意组件 slotComp 的 getter 只"转发 signal 对象"，并不读它的值——
 // 所以 signal 变化不会触发 Panel 重挂载，只会被子组件叶子的 effect 精确接住。
-func panelOf(props gxscene.Props, calls *int, labelCalls *int) *gxscene.Instance {
+func panelOf(props scene.Props, calls *int, labelCalls *int) *scene.Instance {
 	*calls++
-	text := gxscene.Get[signal.Signal[string]](props, "text")
-	return gxscene.Render(panelTpl(), func() any {
-		return labelOf(gxscene.Props{"text": text()}, labelCalls)
+	text := scene.Get[signal.Signal[string]](props, "text")
+	return scene.Render(panelTpl(), func() any {
+		return labelOf(scene.Props{"text": text()}, labelCalls)
 	})
 }
 
@@ -64,8 +64,8 @@ func TestSignalFlowsThroughComponentsAndAutoUpdates(t *testing.T) {
 	labelCalls, panelCalls := 0, 0
 
 	// 根组件 getter 把 signal 作为 Props 往下传。
-	view := gxscene.Render(rootTpl(), func() any {
-		return panelOf(gxscene.Props{"text": func() any { return title }}, &panelCalls, &labelCalls)
+	view := scene.Render(rootTpl(), func() any {
+		return panelOf(scene.Props{"text": func() any { return title }}, &panelCalls, &labelCalls)
 	})
 
 	if labelCalls != 1 || panelCalls != 1 {
@@ -104,13 +104,13 @@ func TestBindReactivePreciseSlotTargeting(t *testing.T) {
 	b := signal.New("B")
 
 	// <div>{a()}{b()}</div> —— 两个独立的动态子节点插槽。
-	tpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpDynChild, Slot: 1},
-		{Code: gxscene.OpClose},
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpDynChild, Slot: 1},
+		{Code: scene.OpClose},
 	}, N: 2}
-	view := gxscene.Render(tpl,
+	view := scene.Render(tpl,
 		func() any { return a() },
 		func() any { return b() },
 	)
@@ -141,12 +141,12 @@ func TestBindReactiveComputedDriver(t *testing.T) {
 	count := signal.New(1)
 	doubled := signal.Computed(func() int { return count() * 2 })
 
-	tpl := gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "p"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "p"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}
-	view := gxscene.Render(tpl, func() any { return doubled() })
+	view := scene.Render(tpl, func() any { return doubled() })
 	view.BindReactive(signal.Effect)
 
 	count(5) // doubled 惰性重算 → effect 命中

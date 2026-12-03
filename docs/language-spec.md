@@ -80,44 +80,44 @@ pub enum perm { read = 1 << iota, write, exec }  // 位标志 1,2,4
 
 ## 3. JSX
 
-`<tag>` → `gxscene.Render(gxscene.Template{Ops:[…]}, getters...)`：静态结构编译期编成 opcode 模板并缓存，动态插值变成 getter 插槽；是普通 Go 表达式，不含 Diff（零整树重建）。
+`<tag>` → `scene.Render(scene.Template{Ops:[…]}, getters...)`：静态结构编译期编成 opcode 模板并缓存，动态插值变成 getter 插槽；是普通 Go 表达式，不含 Diff（零整树重建）。
 
 | JSX 形态 | 生成 |
 |---|---|
-| 属性 `class="x"` / `id={name}` | `gxscene.OpAttr Key:"class" Arg:"x"` / `gxscene.OpDynAttr Key:"id" Slot:n` + getter |
-| 无值属性 `<input disabled/>` | `gxscene.OpAttr Key:"disabled" Arg:"true"` |
-| 文本 / 表达式子节点 | `gxscene.OpChildText Arg:"…"` / `gxscene.OpDynChild Slot:n` + getter |
-| `<br/>` 空元素 | `gxscene.OpElem Arg:"br"` + `gxscene.OpClose` |
-| `<Foo/>` 组件 | `gxscene.OpComp` + `Foo(gxscene.Props{…})` |
-| `<A if={c}/><B else/>` 条件指令 | `gxscene.OpBranch` + `BranchGetter`（见下） |
+| 属性 `class="x"` / `id={name}` | `scene.OpAttr Key:"class" Arg:"x"` / `scene.OpDynAttr Key:"id" Slot:n` + getter |
+| 无值属性 `<input disabled/>` | `scene.OpAttr Key:"disabled" Arg:"true"` |
+| 文本 / 表达式子节点 | `scene.OpChildText Arg:"…"` / `scene.OpDynChild Slot:n` + getter |
+| `<br/>` 空元素 | `scene.OpElem Arg:"br"` + `scene.OpClose` |
+| `<Foo/>` 组件 | `scene.OpComp` + `Foo(scene.Props{…})` |
+| `<A if={c}/><B else/>` 条件指令 | `scene.OpBranch` + `BranchGetter`（见下） |
 
-#### 应用入口：`gxapp.use` 统一装配
+#### 应用入口：`app.use` 统一装配
 
 应用的统一入口是「注入后端 → render 建树 → run 主循环」三步，web / rust / gpui 三端同一形态：
 
 ```go
 import (
-    gxapp "github.com/robertpanvip/gox-core/runtime/app"
-    gxweb "github.com/gox-projects/gox-backend/web"   // 换后端只换这一行 import
+    app "github.com/robertpanvip/gox-core/runtime/app"
+    web "github.com/gox-projects/gox-backend/web"   // 换后端只换这一行 import
 )
 
 func main() {
-    app := gxapp.use(gxweb.NewBackend())              // → gxapp.Use(gxweb.NewBackend())，返回 *Handle
+    app := app.use(web.NewBackend())              // → app.Use(web.NewBackend())，返回 *Handle
     app.render(() => <App/>, {title: "GoX", width: 800, height: 600})  // 裸对象按参数期望类型补全
     app.run()                                         // → Handle.Run()，启动宿主主循环
 }
 ```
 
-- `gxapp.use(backend)` 收一个 `gxapp.Backend` 接口值（`Name()` + `NewWindow()`），返回 `*gxapp.Handle`；core 只定义接口、不 import 任何具体后端，依赖方向单向。
+- `app.use(backend)` 收一个 `app.Backend` 接口值（`Name()` + `NewWindow()`），返回 `*app.Handle`；core 只定义接口、不 import 任何具体后端，依赖方向单向。
 - `handle.render(build, cfg)` 收「建树函数」`func() any` 而非已建好的树，在根 Owner 下建树并自动接线响应式——`sig` 变化即精确更新场景树，无需手动 `BindReactive`。
-- `cfg` 写**裸对象字面量**：编译器按 `render` 的参数期望类型（从外部包 `Handle.Render` 的方法签名读取）补全为 `gxapp.WindowConfig{...}`，字段名小写自动转大写（`title`→`Title`）。包级函数实参（如 `gxapp.open({...})`）与方法实参都支持；期望类型解析不出时回退匿名 struct（宽松，不报错）。
+- `cfg` 写**裸对象字面量**：编译器按 `render` 的参数期望类型（从外部包 `Handle.Render` 的方法签名读取）补全为 `app.WindowConfig{...}`，字段名小写自动转大写（`title`→`Title`）。包级函数实参（如 `app.open({...})`）与方法实参都支持；期望类型解析不出时回退匿名 struct（宽松，不报错）。
 - `handle.run()` 启动宿主主循环；`handle.close()` 级联关闭窗口与后端。
-- 大小写：函数/方法名写小写（`use`、`render`、`run`）由编译器按 import 来源还原真实大小写；构造函数写大写（`gxweb.NewBackend()`、`gxapp.HeadlessBackend()`）原样保留。
-- core 内置 `gxapp.HeadlessBackend()` 实现同一 `Backend` 接口，把场景树用 TextBackend 绘到 stdout，供无外部后端依赖的示例与测试使用。旧入口 `gxapp.open(cfg)`（内置 headless 的便捷封装）仍可用，但新代码统一用 `use`。
+- 大小写：函数/方法名写小写（`use`、`render`、`run`）由编译器按 import 来源还原真实大小写；构造函数写大写（`web.NewBackend()`、`app.HeadlessBackend()`）原样保留。
+- core 内置 `app.HeadlessBackend()` 实现同一 `Backend` 接口，把场景树用 TextBackend 绘到 stdout，供无外部后端依赖的示例与测试使用。旧入口 `app.open(cfg)`（内置 headless 的便捷封装）仍可用，但新代码统一用 `use`。
 
 #### 条件分支：块语法与属性指令
 
-条件渲染有两种等价写法，都编译成 `gxscene.OpBranch` + `gxscene.BranchGetter`：
+条件渲染有两种等价写法，都编译成 `scene.OpBranch` + `scene.BranchGetter`：
 
 ```jsx
 // 写法一：块语法（children 内的 if 块）
@@ -135,14 +135,14 @@ func main() {
 
 两者生成相同的分支选择器：按 `if` → `else-if` → `else` 顺序求第一个命中的分支，无匹配且无 `else` 时返回 `-1`（渲染空）。切换分支时销毁旧 Owner、只重建该区域。
 
-- **指令是编译期语法，不是 Props**：`if` / `else-if` / `else` 由 JSX 编译器识别并从元素属性中剔除，绝不会传给组件（无论组件是强类型契约还是 `gxscene.Props`）。普通属性照常保留。
+- **指令是编译期语法，不是 Props**：`if` / `else-if` / `else` 由 JSX 编译器识别并从元素属性中剔除，绝不会传给组件（无论组件是强类型契约还是 `scene.Props`）。普通属性照常保留。
 - **表达式支持任意 Go 表达式**：比较、逻辑运算（`&&` / `||` / `!`）、括号、函数调用、索引、selector 链、多行续行等均可；其中 sig 读会自动补 `()`、sig 字段 selector 也会按位置改写，与 JSX 插值共用同一套改写路径。
 - **链的规则**：连续兄弟元素（中间纯空白排版可省略）构成一条链，第一项带 `if`，后续为 `else-if`，`else` 兜底且必须最后；遇到非条件兄弟则链结束。孤立的 `else` / `else-if` 宽松作为起始分支处理，不产出非法 Go。
 - **`gox fmt` 保留属性写法**：格式化只改排版，不会把属性指令改写成块语法。
 
 #### `style={{…}}` 对象字面量（强类型结构体样式）
 
-样式既可逐个写成散属性（`bg="#fff" font-size="12"`），也可收进一个 `style` 对象字面量——key 用驼峰，值为普通 GX 表达式（静态字面量或动态 getter），`bg` 语义写作 `background`。`gxscene.Style` 是**字段固定的强类型结构体**，不是 `map[string]any`：
+样式既可逐个写成散属性（`bg="#fff" font-size="12"`），也可收进一个 `style` 对象字面量——key 用驼峰，值为普通 GX 表达式（静态字面量或动态 getter），`bg` 语义写作 `background`。`scene.Style` 是**字段固定的强类型结构体**，不是 `map[string]any`：
 
 ```jsx
 <div style={{
@@ -156,19 +156,19 @@ func main() {
 }}>
 ```
 
-编译为单个 `gxscene.Style{...}` 结构体字面量、整块作为一个 `OpDynAttr Slot` 的 getter：
+编译为单个 `scene.Style{...}` 结构体字面量、整块作为一个 `OpDynAttr Slot` 的 getter：
 
 ```go
 func() any {
-    return gxscene.Style{
+    return scene.Style{
         Background: lineGutterColor(idx), Color: "#858585", Width: "42",
         FontSize: "12", TextAlign: "right", Padding: "4",
-        Hover: &gxscene.Style{Bg: "#eee"},
+        Hover: &scene.Style{Bg: "#eee"},
     }
 }
 ```
 
-- **强类型字段**：`gxscene.Style` 的字段集合固定（见 `runtime/scene/style.go`），标量统一 `StyleValue`（string 别名）。字段名拼错在 Go 编译期即报错，不再靠运行时校验；未知 key 由编译器报 `style-unknown-prop` 诊断。
+- **强类型字段**：`scene.Style` 的字段集合固定（见 `runtime/scene/style.go`），标量统一 `StyleValue`（string 别名）。字段名拼错在 Go 编译期即报错，不再靠运行时校验；未知 key 由编译器报 `style-unknown-prop` 诊断。
 - **key 映射**：驼峰 key 按 kebab→PascalCase 映射到导出字段（`fontSize`→`FontSize`、`textAlign`→`TextAlign`、`borderRadius`→`BorderRadius`）；数字字面量自动加引号成字符串。
 - **动态值**：整块 getter 每次求值重建 Style，**运行时** `writeAttr` 展平为后端 props 后按 key 做细粒度 diff（只发变化的属性增量）；后端看到的仍是 kebab 属性名和 `&:hover` 伪状态串，协议不变。
 - **伪状态**：用单词 key `hover` / `active` / `focus` / `disabled`（**源码不写 `&:` 符号**，避免对象 key 的特殊字符转译问题），映射到 `Hover` / `Active` / `Focus` / `Disabled *Style` 字段；值为对象字面量时递归。后端 props 里的 `&:hover` 由 `Props()` 生成，与源码写法无关。
@@ -197,11 +197,11 @@ app.render(() =>
 - **lambda**：`{(t string) => <span>…</span>}` 中 `=>` 后的 JSX 递归格式化。
 - **语义保证**：属性/插值的表达式原文原样保留，文本折叠规则与编译器 `normalizeText` 相同；格式化是幂等的，前后编译产物的有效 token 序列一致。
 
-运行时 `runtime/scene/`：`Template` / `Op` / `Render` / `Instance`。`Render` 缓存静态骨架、clone 出常驻场景树；`Instance.Update()` 只回写变化的插槽（可观测指标 `Writes`），不含调度。host 不定义绘制后端接口：GUI 后端实现 `gxapp.Window`，可用 `Node.ID`（整数稳定身份）/ `Changes()` 做增量绘制；内置 `TextBackend` 只是文本工具。
+运行时 `runtime/scene/`：`Template` / `Op` / `Render` / `Instance`。`Render` 缓存静态骨架、clone 出常驻场景树；`Instance.Update()` 只回写变化的插槽（可观测指标 `Writes`），不含调度。host 不定义绘制后端接口：GUI 后端实现 `app.Window`，可用 `Node.ID`（整数稳定身份）/ `Changes()` 做增量绘制；内置 `TextBackend` 只是文本工具。
 
 #### 事件 handler（`onClick` 等）
 
-`onXxx` 属性（`onClick` / `onInput` / `onMouseEnter` …，无白名单）统一编译成 `gxscene.OpEvent`，**传入的就是你写的函数原值，编译器不加任何包装**。运行时派发按函数签名自动分派：`func()` 无参调用，`func(gxscene.EventContext)` 传入事件上下文：
+`onXxx` 属性（`onClick` / `onInput` / `onMouseEnter` …，无白名单）统一编译成 `scene.OpEvent`，**传入的就是你写的函数原值，编译器不加任何包装**。运行时派发按函数签名自动分派：`func()` 无参调用，`func(scene.EventContext)` 传入事件上下文：
 
 ```jsx
 sig count = 0
@@ -211,43 +211,43 @@ func inc() { count = count + 1 }
 <button onClick={() => inc()}>箭头 → func() { inc() }</button>
 <button onClick={() => count = count + 1}>箭头 + 赋值 → func() { count(count()+1) }</button>
 <button onClick={func() { count = count + 1 }}>func 字面量，原样传入</button>
-<button onClick={func(ctx gxscene.EventContext) { count = count + 1 }}>带 ctx 的完整签名</button>
+<button onClick={func(ctx scene.EventContext) { count = count + 1 }}>带 ctx 的完整签名</button>
 ```
 
-- 编译器只把箭头 `=>` 展开成 Go func 字面量（JSX 属性路径不做 lambda 转换）；具名函数、`func` 字面量、显式 `gxscene.Handler(...)` 全部原样透传。**编译产物不含 `gxscene.Handler(...)` 包装**。
-- 箭头可带事件参数：`(e) => ...` 展开成 `func(e gxscene.EventContext) {...}`，可读 `e.Synthetic`（归一化事件对象，含 `X`/`Y`/`Key`/`Mods` 等）。
+- 编译器只把箭头 `=>` 展开成 Go func 字面量（JSX 属性路径不做 lambda 转换）；具名函数、`func` 字面量、显式 `scene.Handler(...)` 全部原样透传。**编译产物不含 `scene.Handler(...)` 包装**。
+- 箭头可带事件参数：`(e) => ...` 展开成 `func(e scene.EventContext) {...}`，可读 `e.Synthetic`（归一化事件对象，含 `X`/`Y`/`Key`/`Mods` 等）。
 - 函数体里的 sig 读写照常按普通变量写（`count = count + 1`），编译器补 `()`；跨线程更新用 `app.dispatch(() => {...})`（单 App 兼容写法 `Signal.safe`）。
-- `gxscene.Handler` 是 `func(EventContext)` 的类型别名，老代码里显式写的 `gxscene.Handler(func(ctx ...){...})` 仍然合法、原样透传，保持兼容。
+- `scene.Handler` 是 `func(EventContext)` 的类型别名，老代码里显式写的 `scene.Handler(func(ctx ...){...})` 仍然合法、原样透传，保持兼容。
 
 ### 3.1 `ref` 模板引用（命令式逃生口）
 
-`<tag ref={fn}/>` 里的 `fn` 是 `func(*gxscene.Element)`（或兼容形态 `func(any)`）。编译器编成 `gxscene.OpRef` 插槽：建树时该节点 ID 分配完毕后回调一次 `*Element` 句柄，实例销毁（重渲染 / 关闭 / 分支切换）时回调 `nil`。ref 是一次性挂载/卸载语义，**不进响应式重新绑定**——signal 变化不会重跑 ref。
+`<tag ref={fn}/>` 里的 `fn` 是 `func(*scene.Element)`（或兼容形态 `func(any)`）。编译器编成 `scene.OpRef` 插槽：建树时该节点 ID 分配完毕后回调一次 `*Element` 句柄，实例销毁（重渲染 / 关闭 / 分支切换）时回调 `nil`。ref 是一次性挂载/卸载语义，**不进响应式重新绑定**——signal 变化不会重跑 ref。
 
-`*Element` 是命令式句柄，不暴露裸 `NodeID`。按 GX 规范用小写书写方法，编译器经 `transformExternal` 还原为首字母大写的 Go 方法；类型名 `*gxscene.Element` 保持大写：
+`*Element` 是命令式句柄，不暴露裸 `NodeID`。按 GX 规范用小写书写方法，编译器经 `transformExternal` 还原为首字母大写的 Go 方法；类型名 `*scene.Element` 保持大写：
 
 | GX 写法 | Go 方法 | 语义 |
 |---|---|---|
 | `el.focus()` | `Focus() bool` | 请求后端把焦点移到该节点；未实现焦点能力时返回 false |
-| `el.boundingClientRect()` | `BoundingClientRect() gxscene.Rect` | 同步读最近一次布局矩形；无布局返回零矩形（宽高 0） |
+| `el.boundingClientRect()` | `BoundingClientRect() scene.Rect` | 同步读最近一次布局矩形；无布局返回零矩形（宽高 0） |
 | `el.measure(cb)` | `Measure(func(w, h float32))` | 登记异步读布局：下一帧绘制后由宿主回填 `cb`；无布局能力以 `(0,0)` 回填，不悬挂 |
-| `el.getComputedStyle(pseudo?)` | `GetComputedStyle(...string) *gxscene.ComputedStyle` | 读计算样式快照，用 `style.getPropertyValue("bg")` 取值；可选伪状态参数读 hover/active 覆盖值 |
+| `el.getComputedStyle(pseudo?)` | `GetComputedStyle(...string) *scene.ComputedStyle` | 读计算样式快照，用 `style.getPropertyValue("bg")` 取值；可选伪状态参数读 hover/active 覆盖值 |
 
 ```jsx
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
-func onMount(el *gxscene.Element) {
+func onMount(el *scene.Element) {
     el.focus()
     el.measure(func(w, h float32) { println(w, h) })
 }
 
-func view() *gxscene.Instance {
+func view() *scene.Instance {
     return <input ref={onMount} placeholder="自动聚焦" />
 }
 ```
 
-后端能力是**可选契约**：实现 `gxapp.Focuser` 即获得 focus，实现 `gxapp.Measurer` 即获得布局读取；两者都不实现（含 headless）时行为零改动——Focus 为 no-op、Measure 回填零值。`App.Measure(id, cb)` 是等价的 App 级 API，供只知道 NodeID 的高级调用方登记异步读取。
+后端能力是**可选契约**：实现 `app.Focuser` 即获得 focus，实现 `app.Measurer` 即获得布局读取；两者都不实现（含 headless）时行为零改动——Focus 为 no-op、Measure 回填零值。`App.Measure(id, cb)` 是等价的 App 级 API，供只知道 NodeID 的高级调用方登记异步读取。
 
-内置两个后端均已接 `gxapp.Focuser`，且**不引入第二套焦点状态**，各自复用既有路径：
+内置两个后端均已接 `app.Focuser`，且**不引入第二套焦点状态**，各自复用既有路径：
 
 - **Rust 后端**：`Focus(id)` 把聚焦意图作为 `focus` 事件投进 `events → Dispatcher` 通道，与「点击输入框」走完全相同的闭环——应用在 `SetDispatcher` 里对 `"focus"` 事件调 `widgets.Focus(findNode(app, ev.NodeID))` 即可，node_id 就是 ref 句柄持有的那个 `NodeID.String()`。Focuser 本身不 import 组件库，分派权始终在应用层。
 - **Skia 后端**：离屏光栅后端没有平台控件，`Focus(id)` 记录焦点目标，经 `FocusedID()` 查询或 `SetFocusHandler(fn)` 回调交给真实窗口集成层，由它把键盘焦点落到原生输入框。
@@ -258,7 +258,7 @@ func view() *gxscene.Instance {
 
 #### `el.getComputedStyle()`：计算样式快照
 
-仿 Web `getComputedStyle`：`el.getComputedStyle()` 返回 `*gxscene.ComputedStyle`——一份 DOM 风格的只读样式快照，属性名即受限 CSS sheet 的白名单属性（`bg` / `color` / `padding` / `font-size` …），值是字符串。它不暴露 `NodeID` 或 `Props`，只用小写方法读数（编译器还原为大写）：
+仿 Web `getComputedStyle`：`el.getComputedStyle()` 返回 `*scene.ComputedStyle`——一份 DOM 风格的只读样式快照，属性名即受限 CSS sheet 的白名单属性（`bg` / `color` / `padding` / `font-size` …），值是字符串。它不暴露 `NodeID` 或 `Props`，只用小写方法读数（编译器还原为大写）：
 
 | GX 写法 | Go 方法 | 语义 |
 |---|---|---|
@@ -268,7 +268,7 @@ func view() *gxscene.Instance {
 | `style.propertyNames()` | `PropertyNames() []string` | 所有属性名（小写、字典序） |
 
 ```jsx
-func onMount(el *gxscene.Element) {
+func onMount(el *scene.Element) {
     let cs = el.getComputedStyle()
     let bg = cs.getPropertyValue("bg")          // "#3b82f6"
     let hoverBg = el.getComputedStyle("hover").getPropertyValue("bg") // 读 &:hover 覆盖值
@@ -277,12 +277,12 @@ func onMount(el *gxscene.Element) {
 
 - **快照语义**：每次调用生成一份独立快照，不随后续属性更新自动变化；要最新值再调一次。
 - **伪状态参数**：`getComputedStyle("hover")` / `":hover"` / `"&:hover"` 等价，在基础属性之上叠加对应 `&:hover` / `&:active` 子表的同名覆盖（与 `Style.Flatten` 同语义），非冲突属性保留。缺省为空读基础样式。
-- **两级数据源**：实现了可选契约 `gxapp.ComputedStyler` 的后端可提供**真正计算后**的值（含默认值、继承、命中伪状态、动画插值——绘制时实际采用的值），`getComputedStyle` 优先读它；后端返回 `nil` 表示放弃该节点/状态，回退到节点 `Props` 里已展平的声明样式。当前内置 Skia / Rust 后端**未实现**该契约，走 Props 回退——拿到的是声明样式而非含默认值的最终值，headless / 纯 scene 零改动。
+- **两级数据源**：实现了可选契约 `app.ComputedStyler` 的后端可提供**真正计算后**的值（含默认值、继承、命中伪状态、动画插值——绘制时实际采用的值），`getComputedStyle` 优先读它；后端返回 `nil` 表示放弃该节点/状态，回退到节点 `Props` 里已展平的声明样式。当前内置 Skia / Rust 后端**未实现**该契约，走 Props 回退——拿到的是声明样式而非含默认值的最终值，headless / 纯 scene 零改动。
 
 ```go
 // 后端可选实现：返回 nil 表示放弃，framework 回退到 Props
 type ComputedStyler interface {
-    ComputedStyle(id gxscene.NodeID, state string) map[string]string
+    ComputedStyle(id scene.NodeID, state string) map[string]string
 }
 ```
 
@@ -313,7 +313,7 @@ ctx 内部维护完整绘制状态机（变换矩阵栈、globalAlpha、合成�
 > **实现进度（v2 位图路径）**：Rust 后端（含 Android）已消费 v2 命令流，支持变换 / 混合 / 局部擦除 / 贝塞尔 / 椭圆的完整 Web 语义；Skia 与 Web 后端当前仍只读 v1，因此这两个后端的 `transform` 等状态尚未生效（v1 Op 未烘焙变换矩阵），属于已知限制，待后续统一补齐。Android 真机上的 canvas 动画走 Rust v2 路径，不受此限制。
 
 ```jsx
-func onMount(el *gxscene.Element) {
+func onMount(el *scene.Element) {
     ctx := el.getContext()
     ctx.setFillStyle("#e11d48")
     ctx.fillRect(10, 10, 80, 40)
@@ -323,7 +323,7 @@ func onMount(el *gxscene.Element) {
     ctx.stroke()
 }
 
-func view() *gxscene.Instance {
+func view() *scene.Instance {
     return <canvas ref={onMount} width="200" height="100" />
 }
 ```
@@ -332,7 +332,7 @@ func view() *gxscene.Instance {
 
 #### `el.requestAnimationFrame(fn)`：下一帧
 
-`el.requestAnimationFrame(fn)`（App 级等价：`app.RequestAnimationFrame(fn)`）登记一个**下一帧回调**，返回 `gxscene.RAFHandle` 取消句柄：它在下一帧绘制之前执行，回调里画 canvas / 写 signal 的结果当帧可见；回调里再次登记即形成动画循环。
+`el.requestAnimationFrame(fn)`（App 级等价：`app.RequestAnimationFrame(fn)`）登记一个**下一帧回调**，返回 `scene.RAFHandle` 取消句柄：它在下一帧绘制之前执行，回调里画 canvas / 写 signal 的结果当帧可见；回调里再次登记即形成动画循环。
 
 - **取消**：`el.cancelAnimationFrame(handle)`（App 级 `app.CancelAnimationFrame(handle)`）取消一个尚未开始执行的回调。语义对齐浏览器：同批里取消还没轮到的回调有效；已开始执行的回调取消为 no-op；重复取消 / 未知句柄 / 句柄 0 静默忽略。实例 `Dispose`（重渲染 / 关闭 / 分支切换）会丢弃其全部待执行回调，不会在销毁后触发。
 - 句柄是全局单调正整数（0 无效），跨重渲染的陈旧句柄不会误伤新树里的回调。
@@ -341,9 +341,9 @@ func view() *gxscene.Instance {
 - `rafPending` 去抖，高频登记不会堆积帧；单个回调 panic 不影响整帧（与浏览器 rAF 语义一致）。
 
 ```jsx
-func onMount(el *gxscene.Element) {
+func onMount(el *scene.Element) {
     var tick func()
-    var handle gxscene.RAFHandle
+    var handle scene.RAFHandle
     x := 0
     tick = func() {
         x++
@@ -664,19 +664,19 @@ func main() {
 type ButtonProps struct {
     sig Label string            // 响应式字段
     sig Variant string
-    OnClick gxscene.Handler     // 普通字段：一次性回调，非响应式
+    OnClick scene.Handler     // 普通字段：一次性回调，非响应式
 }
-pub func Button(props ButtonProps) *gxscene.Instance { ... }
+pub func Button(props ButtonProps) *scene.Instance { ... }
 
 // B. getter-map props：动态属性集的组件
-pub func Img(props gxscene.Props) *gxscene.Instance { ... }
+pub func Img(props scene.Props) *scene.Instance { ... }
 ```
 
 **A 类（struct props）** 用于属性集合固定、编译期可知的组件。JSX 调用 `<Button label="Go" variant="primary"/>` 编译成 `Button(ButtonProps{Label: Signal.New("Go"), Variant: Signal.New("primary"), ...})`：
 
 - 属性名按大小写/kebab 规范化映射到 Go 字段名（`menu-width` → `MenuWidth`，`label` → `Label`），调用点仍写小写/kebab。
 - 字段大写导出后，外部 Go 包可直接构造 `widgets.ButtonProps{...}`；手工构造时需补全全部 sig 字段（见 11.1 边界 4）。
-- 需要响应式的属性标 `sig`，一次性值（回调 Handler、子节点 `*gxscene.Instance`、静态配置）用普通字段。
+- 需要响应式的属性标 `sig`，一次性值（回调 Handler、子节点 `*scene.Instance`、静态配置）用普通字段。
 - 字段默认值：`sig Width string = "240"` 表示缺失时补 `Signal.New("240")`；普通字段 `Padding string = "16"` 缺失时补字面量。
 - **普通字段默认值的生成策略（applyDefaults + bitmask）**：sig 字段的默认值仍在调用点内联 `Signal.New(...)`（需保鲜 signal 对象）。**普通值类型字段**按默认值个数分两种：
   - **≤5 个**：直接内联到调用点的对象字面量（`Card(CardProps{Padding:"16",...})`）。字段少时集中函数的固定开销不划算，实测内联更快、产物也更小。
@@ -693,11 +693,11 @@ pub func Img(props gxscene.Props) *gxscene.Instance { ... }
 
   bit 按 struct 字段声明顺序分配（仅普通默认字段占），>64 个报错；函数名带 `genD` 前缀 + 类型名，撞已有声明则编译报错（不静默改名）；函数只在 struct 定义所在文件生成，跨文件调用点经包级契约只生成调用。手工 Go 构造不经编译器，仍需自行决定是否调用该函数。
 
-**B 类（gxscene.Props map）** 是动态属性集的**正当用例**，不是待迁移的技术债。以下情形必须用 map，struct 无法表达：
+**B 类（scene.Props map）** 是动态属性集的**正当用例**，不是待迁移的技术债。以下情形必须用 map，struct 无法表达：
 
-- **动态属性名遍历**：`for _, k := range []string{"src", "width", ...} { gxscene.get[string](props, k) }`（`Img`/`Canvas`/`Video`），属性名来自运行时列表，无法静态映射到固定字段。
+- **动态属性名遍历**：`for _, k := range []string{"src", "width", ...} { scene.get[string](props, k) }`（`Img`/`Canvas`/`Video`），属性名来自运行时列表，无法静态映射到固定字段。
 - **任意属性透传**：容器类组件把 bg/shadow/overflow/scroll-* 等一整批后端样式原样透传（`Row`/`Col`/`flexBox`），枚举成 struct 字段会固化 API、失去透传能力。
-- **多形态兼容 helper**：`optionsFrom(props, key)` / `boolGet(props, key, def)` 等从一个动态 map 里按 key 取 `bool`/`func() bool`/signal/`[]Option`/`[]any` 等多种书写形态，靠 `gxscene.Props` 的 `any` 值承载。
+- **多形态兼容 helper**：`optionsFrom(props, key)` / `boolGet(props, key, def)` 等从一个动态 map 里按 key 取 `bool`/`func() bool`/signal/`[]Option`/`[]any` 等多种书写形态，靠 `scene.Props` 的 `any` 值承载。
 
 **跨文件组件调用**：逐文件 `gox build a.gx` 时，编译器会预扫描同目录兄弟 `.gx` 的组件签名与 struct 契约并注入，使 `select.gx` 里 `<Popover/>` 这类跨文件调用也能命中对方的 struct props（生成 `Popover(PopoverProps{...})`），无需项目模式。项目模式（`gox build -root`）同样在包级预扫描注入。
 

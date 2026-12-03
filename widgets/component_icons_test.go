@@ -4,12 +4,12 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/runtime/canvas"
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
 // hasVectorIcon 报告节点子树里是否存在带矢量绘制指令的 canvas 节点。
-func hasVectorIcon(n *gxscene.Node) bool {
+func hasVectorIcon(n *scene.Node) bool {
 	if n == nil {
 		return false
 	}
@@ -105,7 +105,7 @@ func TestTableSortUsesVectorChevron(t *testing.T) {
 	if !hasVectorIcon(heads[0]) {
 		t.Error("可排序列头应含矢量 chevron 图标")
 	}
-	text := gxscene.TextBackend{}.Paint(heads[0])
+	text := scene.TextBackend{}.Paint(heads[0])
 	if containsStr(text, "⇅") {
 		t.Errorf("排序标记不应再是字符 ⇅: %q", text)
 	}
@@ -117,12 +117,12 @@ func TestTableSortUsesVectorChevron(t *testing.T) {
 
 func TestSpinnerUsesVectorIcon(t *testing.T) {
 	// Spinner 用矢量 reload 图标，不再用 ◌ 字符，且子树里没有绘制字符的节点。
-	inst := Spinner(gxscene.Props{"size": 18})
+	inst := Spinner(scene.Props{"size": 18})
 	inst.BindReactive(syncEffect)
 	if !hasVectorIcon(inst.Root()) {
 		t.Error("Spinner 应渲染矢量环形图标")
 	}
-	text := gxscene.TextBackend{}.Paint(inst.Root())
+	text := scene.TextBackend{}.Paint(inst.Root())
 	if containsStr(text, "◌") {
 		t.Errorf("Spinner 不应再用 ◌ 字符: %q", text)
 	}
@@ -143,7 +143,7 @@ func TestSkeletonHasVisibleFill(t *testing.T) {
 
 func TestTimePickerSegmentTextHasThemeColor(t *testing.T) {
 	// 时间段数字节点应带 color 属性（深色主题下为浅色文字），避免继承默认暗色。
-	inst := TimePicker(gxscene.Props{
+	inst := TimePicker(scene.Props{
 		"value":    func() any { return "09:30" },
 		"onChange": BindValue(func(string) {}),
 	})
@@ -161,7 +161,7 @@ func TestSelectUsesVectorIcons(t *testing.T) {
 	state := NewPopoverState(false)
 	opts := []Option{{Label: "A", Value: "a"}, {Label: "B", Value: "b"}}
 	// 未选中：至少下拉箭头是矢量。
-	inst := Select(gxscene.Props{
+	inst := Select(scene.Props{
 		"value": func() any { return "" }, "options": opts,
 		"state": func() any { return state }, "placeholder": "选择",
 	})
@@ -170,7 +170,7 @@ func TestSelectUsesVectorIcons(t *testing.T) {
 	}
 	// 选中态：菜单里出现 check 矢量（展开后扫描整棵树）。
 	state.Open()
-	sel := Select(gxscene.Props{
+	sel := Select(scene.Props{
 		"value": func() any { return "a" }, "options": opts,
 		"state": func() any { return state },
 	})

@@ -10,7 +10,7 @@ import (
 func TestNamedIconJSX(t *testing.T) {
 	src := `package main
 
-import gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
 func view() any {
 	return <div><IconHouse size="24" tone="blue"/><IconSearch size="20" color="#fff"/></div>
@@ -18,11 +18,11 @@ func view() any {
 `
 	got := compileOK(t, "iconjsx.gx", src)
 	containsAll(t, got,
-		"gxscene.OpComp",
+		"scene.OpComp",
 		`Arg:"IconHouse"`,
 		`Arg:"IconSearch"`,
-		"IconHouse(gxscene.Props{",
-		"IconSearch(gxscene.Props{",
+		"IconHouse(scene.Props{",
+		"IconSearch(scene.Props{",
 		`"tone":"blue"`,
 		`"color":"#fff"`,
 	)

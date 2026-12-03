@@ -320,7 +320,7 @@ pub var labelCtx = widgets.NewContext[string]("default")
 	writeFile(t, filepath.Join(root, "main.gx"), `package main
 import (
     "example.com/proj/theme"
-    gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
     "github.com/robertpanvip/gox-core/runtime/signal"
 )
 func main() {
@@ -328,7 +328,7 @@ func main() {
     _ = theme.labelCtx.use()
     view := <div>{theme.labelCtx.value()}</div>
     view.BindReactive(signal.Effect)
-    _ = gxscene.Props{}
+    _ = scene.Props{}
 }
 `)
 	p, err := LoadProject(root, "example.com/proj", PreferGX)
@@ -356,7 +356,7 @@ func main() {
 		t.Errorf("runtime import 被项目 module 前缀污染:\n%s", mainGo)
 	}
 	if !strings.Contains(mainGo, `"github.com/robertpanvip/gox-core/runtime/scene"`) {
-		t.Errorf("缺少正确的 gxscene runtime import:\n%s", mainGo)
+		t.Errorf("缺少正确的 scene runtime import:\n%s", mainGo)
 	}
 	// 不得出现重复别名 gxscene2 / Signal2（旧 bug 的症状）
 	if strings.Contains(mainGo, "gxscene2") || strings.Contains(mainGo, "Signal2") {

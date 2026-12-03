@@ -1,4 +1,4 @@
-package gxapp
+package app
 
 import (
 	"io"
@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
@@ -68,8 +68,8 @@ type scanningWindow struct {
 }
 
 func (w *scanningWindow) Open(c WindowConfig) error { w.cfg = c; return nil }
-func (w *scanningWindow) Draw(r *gxscene.Node) error {
-	_, err := io.WriteString(io.Discard, (gxscene.TextBackend{}).Paint(r))
+func (w *scanningWindow) Draw(r *scene.Node) error {
+	_, err := io.WriteString(io.Discard, (scene.TextBackend{}).Paint(r))
 	return err
 }
 func (w *scanningWindow) Run() error           { return nil }
@@ -81,10 +81,10 @@ func (w *scanningWindow) Config() WindowConfig { return w.cfg }
 // 会报 data race；有 gate 则串行化、零竞争。
 func TestConcurrentMutationAndDraw(t *testing.T) {
 	val := signal.New(0)
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"},
-		{Code: gxscene.OpDynChild, Slot: 0},
-		{Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"},
+		{Code: scene.OpDynChild, Slot: 0},
+		{Code: scene.OpClose},
 	}, N: 1}, func() any { return val() })
 
 	app, err := OpenWith(DefaultConfig(), &scanningWindow{})
@@ -128,14 +128,14 @@ type frameWindow struct {
 }
 
 func (w *frameWindow) Open(c WindowConfig) error { w.cfg = c; return nil }
-func (w *frameWindow) Draw(*gxscene.Node) error  { return nil } // 不应被调用
+func (w *frameWindow) Draw(*scene.Node) error  { return nil } // 不应被调用
 func (w *frameWindow) Run() error                { return nil }
 func (w *frameWindow) Close() error              { return nil }
 func (w *frameWindow) Config() WindowConfig      { return w.cfg }
 func (w *frameWindow) Present(f *Frame) error {
 	w.mu.Lock()
 	cp := *f
-	cp.Changes = append([]gxscene.Change(nil), f.Changes...)
+	cp.Changes = append([]scene.Change(nil), f.Changes...)
 	w.frames = append(w.frames, &cp)
 	w.mu.Unlock()
 	return nil
@@ -144,8 +144,8 @@ func (w *frameWindow) Present(f *Frame) error {
 // Frame 契约：实现 FramePresenter 的后端每帧收到 Root + 递增 Version + Changes。
 func TestFramePresenterReceivesFrame(t *testing.T) {
 	val := signal.New("A")
-	inst := gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
-		{Code: gxscene.OpElem, Arg: "div"}, {Code: gxscene.OpDynChild, Slot: 0}, {Code: gxscene.OpClose},
+	inst := scene.Render(scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "div"}, {Code: scene.OpDynChild, Slot: 0}, {Code: scene.OpClose},
 	}, N: 1}, func() any { return val() })
 
 	inst.EnableChanges()
@@ -184,7 +184,7 @@ func TestFramePresenterReceivesFrame(t *testing.T) {
 	last := w.frames[len(w.frames)-1]
 	hasText := false
 	for _, c := range last.Changes {
-		if c.Kind == gxscene.ChangeSetText {
+		if c.Kind == scene.ChangeSetText {
 			hasText = true
 		}
 	}
