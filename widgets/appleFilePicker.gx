@@ -247,6 +247,62 @@ func (s *AppleFilePickerState) matchFilter(name string) bool {
 	return false
 }
 
+// fpFileIcon 按文件名（扩展名）返回 (内置图标名, 语义 tone)。
+// 目录单独处理；文件按扩展名映射到常见文件类型图标，未识别的回退通用 doc。
+// tone 走 appleTones 语义色表，明暗主题自动适配，不写死品牌 hex。
+func fpFileIcon(name string, isDir bool) (string, string) {
+	if isDir {
+		return "folder", "cyan"
+	}
+	lower := strings.toLower(name)
+	dot := strings.lastIndex(lower, ".")
+	ext := ""
+	if dot >= 0 {
+		ext = lower[dot:]
+	}
+	switch ext {
+	case ".java":
+		return "file-java", "orange"
+	case ".md", ".markdown":
+		return "file-md", "blue"
+	case ".go":
+		return "file-go", "cyan"
+	case ".py":
+		return "file-py", "yellow"
+	case ".js", ".jsx", ".mjs", ".cjs":
+		return "file-js", "yellow"
+	case ".ts", ".tsx":
+		return "file-ts", "blue"
+	case ".json":
+		return "file-json", "orange"
+	case ".html", ".htm":
+		return "file-html", "orange"
+	case ".css", ".scss", ".less":
+		return "file-css", "blue"
+	case ".rs":
+		return "file-rust", "orange"
+	case ".c", ".h", ".cpp", ".cc", ".hpp":
+		return "file-c", "indigo"
+	case ".sh", ".bash", ".zsh":
+		return "file-shell", "green"
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg":
+		return "file-img", "purple"
+	case ".zip", ".tar", ".gz", ".7z", ".rar":
+		return "file-zip", "yellow"
+	case ".pdf":
+		return "file-pdf", "red"
+	case ".xml", ".yaml", ".yml", ".toml":
+		return "file-xml", "teal"
+	case ".csv":
+		return "file-csv", "green"
+	case ".db", ".sqlite", ".sql":
+		return "file-db", "purple"
+	case ".txt", ".log", ".rtf":
+		return "file-txt", "muted"
+	}
+	return "doc", "muted"
+}
+
 func fpFormatSize(n int64) string {
 	if n < 1024 {
 		return strconv.itoa(int(n)) + " B"
@@ -297,13 +353,15 @@ func fpNavButton(icon string, enabled bool, onClick func(scene.EventContext)) *s
 }
 
 func fpTitleBar(st *AppleFilePickerState, title string, closeFn func(scene.EventContext)) *scene.Instance {
+	textOf := tkText()
+	subtleOf := tkMuted()
 	return <div flexDirection="row" alignItems="center" gap="12" height="44"
 		padding="12" bg={ThemePanel}>
 		{fpTrafficLights()}
-		<span fontSize={FontHeadline} weight="bold" color={ThemeText} flexGrow="1">{title}</span>
+		<span fontSize={FontHeadline} weight="bold" color={textOf()} flexGrow="1">{title}</span>
 		<div gx-role="fp-close" width="28" height="28" borderRadius={RadiusSmall}
 			bg={ThemeFill} alignItems="center" justifyContent="center" onClick={closeFn}>
-			<span fontSize={FontBody} color={ThemeMuted}>×</span>
+			<span fontSize={FontBody} color={subtleOf()}>×</span>
 		</div>
 	</div>
 }
@@ -329,30 +387,33 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 		}
 		return q
 	}
+	textOf := tkText()
+	subtleOf := tkMuted()
 	return <div flexDirection="row" alignItems="center" gap="8" height="48"
 		padding="12" bg={ThemeBg}>
 		{fpNavButton("chevron-left", st.CanBack(), onBack)}
 		{fpNavButton("chevron-right", st.CanForward(), onForward)}
 		<div gx-role="fp-path" flexGrow="1" height="28" borderRadius={RadiusSmall}
 			bg={ThemeInputBg} padding="8" justifyContent="center">
-			<span fontSize={FontCallout} color={ThemeText}>{pathText()}</span>
+			<span fontSize={FontCallout} color={textOf()}>{pathText()}</span>
 		</div>
 		<input gx-role="fp-search" value={st.Query()}
 			onInput={BindInput(func(s string) { st.SetQuery(s) })}
 			width="180" height="28" borderRadius={RadiusSmall} padding="8"
 			bg={ThemeInputBg} border={ThemeBorder} borderWidth={HairlineWidth}
 			flexDirection="row" alignItems="center">
-			<span fontSize={FontCallout} color={ThemeMuted}>{queryText()}</span>
+			<span fontSize={FontCallout} color={subtleOf()}>{queryText()}</span>
 		</input>
 	</div>
 }
 
 func fpSidebar(st *AppleFilePickerState) *scene.Instance {
 	favs := fpFavorites()
+	subtleOf := tkMuted()
 	return <div gx-role="fp-sidebar" width="180" bg={ThemePanel}
 		borderRight={ThemeBorder} borderRightWidth={HairlineWidth}
 		flexDirection="column" padding="8" gap="2">
-		<span fontSize={FontFootnote} color={ThemeFaint} padding="8">收藏</span>
+		<span fontSize={FontFootnote} color={subtleOf()} padding="8">收藏</span>
 		<For each={favs} key={(f pickerFavorite) => f.Path}>
 			{(f pickerFavorite) => fpFavoriteRow(f(), st)}
 		</For>
@@ -360,6 +421,8 @@ func fpSidebar(st *AppleFilePickerState) *scene.Instance {
 }
 
 func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
+	textOf := tkText()
+	subtleOf := tkMuted()
 	active := func() bool { return st.Dir() == f.Path }
 	bg := func() string {
 		if active() {
@@ -369,12 +432,18 @@ func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
 	}
 	fg := func() string {
 		if active() {
-			return ThemeText
+			return textOf()
 		}
-		return ThemeMuted
+		return subtleOf()
 	}
 	onClick := func(scene.EventContext) { st.Navigate(f.Path) }
-	FavIcon := func(scene.Props) *scene.Instance { return iconNode(f.Icon, 16, "muted") }
+	FavIcon := func(scene.Props) *scene.Instance {
+		tone := "muted"
+		if active() {
+			tone = "text"
+		}
+		return iconNode(f.Icon, 16, tone)
+	}
 	return <div gx-role="fp-fav" flexDirection="row" alignItems="center" gap="8"
 		height="30" padding="8" borderRadius={RadiusSmall} bg={bg()}
 		onClick={onClick}>
@@ -384,17 +453,19 @@ func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
 }
 
 func fpColumnHeader() *scene.Instance {
+	headOf := tkMuted()
 	return <div gx-role="fp-colhead" flexDirection="row" alignItems="center"
 		height="28" padding="8" bg={ThemeBg} borderBottom={ThemeBorder}
 		borderBottomWidth={HairlineWidth}>
 		<span width="24"/>
-		<span width="240" fontSize={FontFootnote} color={ThemeFaint}>名称</span>
-		<span width="120" fontSize={FontFootnote} color={ThemeFaint}>修改日期</span>
-		<span fontSize={FontFootnote} color={ThemeFaint}>大小</span>
+		<span width="240" fontSize={FontFootnote} color={headOf()}>名称</span>
+		<span width="120" fontSize={FontFootnote} color={headOf()}>修改日期</span>
+		<span fontSize={FontFootnote} color={headOf()}>大小</span>
 	</div>
 }
 
 func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
+	textOf := tkText()
 	selected := func() bool { return st.Selected() == e.Path }
 	bg := func() string {
 		if selected() {
@@ -406,7 +477,7 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 		if selected() {
 			return ThemeOnAccent
 		}
-		return ThemeText
+		return textOf()
 	}
 	onClick := func(scene.EventContext) { st.SetSelected(e.Path) }
 	onDblClick := func(ctx scene.EventContext) {
@@ -417,9 +488,10 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 			confirm(ctx)
 		}
 	}
-	icon, tone := "doc", "muted"
-	if e.IsDir {
-		icon, tone = "folder", "cyan"
+	icon, tone := fpFileIcon(e.Name, e.IsDir)
+	// 选中行背景是强调色，图标与文字统一用 onaccent，保证在任意主题下可读。
+	if selected() {
+		tone = "onaccent"
 	}
 	RowIcon := func(scene.Props) *scene.Instance { return iconNode(icon, 16, tone) }
 	return <div gx-role="fp-row" flexDirection="row" alignItems="center"
@@ -444,6 +516,7 @@ func fpFileList(st *AppleFilePickerState, confirm func(scene.EventContext)) *sce
 }
 
 func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)) *scene.Instance {
+	hintOf := tkText()
 	hint := func() string {
 		p := st.Selected()
 		if p == "" {
@@ -454,7 +527,7 @@ func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)
 	return <div gx-role="fp-footer" flexDirection="row" alignItems="center"
 		justifyContent="space-between" height="56" padding="12" bg={ThemePanel}
 		borderTop={ThemeBorder} borderTopWidth={HairlineWidth}>
-		<span fontSize={FontCallout} color={ThemeMuted}>{hint()}</span>
+		<span fontSize={FontCallout} color={hintOf()}>{hint()}</span>
 		<div flexDirection="row" gap="8">
 			<div gx-role="fp-cancel" height="28" padding="12" borderRadius={RadiusSmall}
 				bg={ThemeFill} color={ThemeText} fontSize={FontBody}

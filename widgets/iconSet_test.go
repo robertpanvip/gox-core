@@ -41,6 +41,9 @@ var namedIconCases = []struct {
 	{"toggle", IconToggle},
 	{"sidebar", IconSidebar},
 	{"pencil", IconPencil},
+	// 文件类型分区代表
+	{"file-java", IconFileJava}, {"file-md", IconFileMd}, {"file-py", IconFilePy},
+	{"file-json", IconFileJson}, {"file-img", IconFileImg}, {"file-pdf", IconFilePdf},
 	{"home(alias)", IconHome},
 	{"user(alias)", IconUser},
 	{"settings(alias)", IconSettings},
@@ -134,6 +137,14 @@ func TestNamedIcon_SVGMatchBuiltin(t *testing.T) {
 		"text-field": svgTextField, "checkbox": svgCheckbox, "radio": svgRadio,
 		"toggle": svgToggle, "sidebar": svgSidebar, "pencil": svgPencil,
 		"command": svgCommand,
+		// 文件类型（源码常量须与运行时内置表逐字节一致）
+		"file-java": svgFileJava, "file-md": svgFileMd, "file-go": svgFileGo,
+		"file-py": svgFilePy, "file-ts": svgFileTs, "file-json": svgFileJson,
+		"file-html": svgFileHtml, "file-css": svgFileCss, "file-rust": svgFileRust,
+		"file-c": svgFileC, "file-sh": svgFileSh, "file-shell": svgFileShell,
+		"file-img": svgFileImg, "file-zip": svgFileZip, "file-pdf": svgFilePdf,
+		"file-txt": svgFileTxt, "file-xml": svgFileXml, "file-csv": svgFileCsv,
+		"file-db": svgFileDb,
 	}
 	for name, svg := range cases {
 		builtin, ok := gxicon.Lookup(name)
@@ -174,6 +185,12 @@ var allNamedIcons = map[string]func(scene.Props) *scene.Instance{
 	"stepper": IconStepper, "toggle": IconToggle, "slider": IconSlider,
 	"sidebar": IconSidebar, "tab": IconTab, "toolbar": IconToolbar,
 	"pencil": IconPencil, "eraser": IconEraser, "cursor": IconCursor, "command": IconCommand,
+	// 文件类型
+	"file-c": IconFileC, "file-css": IconFileCss, "file-csv": IconFileCsv, "file-db": IconFileDb,
+	"file-go": IconFileGo, "file-html": IconFileHtml, "file-img": IconFileImg, "file-java": IconFileJava,
+	"file-js": IconFileJs, "file-json": IconFileJson, "file-md": IconFileMd, "file-pdf": IconFilePdf,
+	"file-py": IconFilePy, "file-rust": IconFileRust, "file-sh": IconFileSh, "file-shell": IconFileShell,
+	"file-ts": IconFileTs, "file-txt": IconFileTxt, "file-xml": IconFileXml, "file-zip": IconFileZip,
 	"home(alias)": IconHome, "user(alias)": IconUser, "settings(alias)": IconSettings,
 }
 

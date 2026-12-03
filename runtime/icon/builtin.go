@@ -126,6 +126,30 @@ var Builtin = map[string]string{
 	"eraser":       `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20 L4 16 A2 2 0 0 1 4 13 L13 4 A2 2 0 0 1 16 4 L20 8 A2 2 0 0 1 20 11 L12 20 Z M8 20 L20 20 M9 9 L15 15"/></svg>`,
 	"cursor":       `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3 L5 19 L10 14 L13.5 21 L16.5 19.5 L13 13 L20 12 Z"/></svg>`,
 	"command":      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 A2 2 0 1 0 7 5 L7 19 A2 2 0 1 0 9 17 L15 17 A2 2 0 1 0 17 19 L17 5 A2 2 0 1 0 15 7 Z"/></svg>`,
+
+	// ---- 文件类型（文档轮廓 + 类型符号；供文件选择器/文件树按扩展名选用）----
+	// 统一约定：折角文档外形（M6 2 L14 2 L19 7 ...）+ 内部类型符号，
+	// fill=none / stroke=currentColor，颜色由调用方按语义 tone 注入。
+	"file-java": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M9 12 A3 3 0 0 0 9 18 L15 18 A2 2 0 0 0 15 14 L9 14 M11 9 C10 10 13 10 11 11"/></svg>`,
+	"file-md":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 17 L8.5 12 L11 15 L13.5 12 L13.5 17 M16.5 11 L16.5 17 M14.5 15 L16.5 17 L18.5 15"/></svg>`,
+	"file-go":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8 12 L16 12 M8 12 L8 17 M16 12 L16 17 M8 17 L11 17 M14.5 14.5 L17 14.5"/></svg>`,
+	"file-py":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M12 11 C9 11 9 14 12 14 L13 14 C16 14 16 17 13 17 L10 17 M10.5 11.5 L10.5 12 M14.5 16.5 L14.5 16"/></svg>`,
+	"file-js":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M14 14.5 A2 2 0 1 1 12 17 L12 17.5 M16.5 15 L16.5 17.5 M8 12 L8 17 M8 14.5 L10.5 14.5"/></svg>`,
+	"file-ts":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8 12 L10.5 12 M9.25 12 L9.25 17 M13 12 L17 12 M15 12 L15 17"/></svg>`,
+	"file-json": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M10 12 C8 12 8 14 8 15 C8 16 7 17 8.5 17 M14 12 C16 12 16 14 16 15 C16 16 17 17 15.5 17"/></svg>`,
+	"file-html": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M10.5 13 L8 15.5 L10.5 18 M15.5 13 L18 15.5 L15.5 18 M13.5 12 L12.5 19"/></svg>`,
+	"file-css":  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M10 12 C8 12 8 14 8 15.5 C8 17 7 18 9 18 M14 12 C16 12 16 14 16 15.5 C16 17 17 18 15 18 M12 12 L11 18"/></svg>`,
+	"file-rust": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 18 L8.5 12 L13 12 A2 2 0 0 1 13 16 L8.5 16 M12.5 16 L16 18"/></svg>`,
+	"file-c":    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M16.5 12.5 A4 4 0 1 0 16.5 17.5"/></svg>`,
+	"file-sh":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8 12.5 L11 15 L8 17.5 M13 17.5 L17 17.5"/></svg>`,
+	"file-img":  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><circle cx="10" cy="13" r="1.3"/><path d="M8 18 L11.5 14.5 L14.5 18"/></svg>`,
+	"file-zip":  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M12 11 L12 18 M9 12 L12 12 M12 12 L15 12 M9 15 L12 15 M12 15 L15 15"/></svg>`,
+	"file-pdf":  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 12 L8.5 18 M8.5 12 L11 12 A1.8 1.8 0 0 1 11 15.5 L8.5 15.5 M14 12 L16.5 12 M15.25 12 L15.25 18"/></svg>`,
+	"file-txt":  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 12 L16 12 M8.5 15 L16 15 M8.5 18 L13 18"/></svg>`,
+	"file-xml":  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8.5 12 L11 15 L8.5 18 M15.5 12 L13 15 L15.5 18"/></svg>`,
+	"file-csv":  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><rect x="8" y="12" width="8" height="6" rx="1"/><path d="M8 14 L16 14 M11 14 L11 18"/></svg>`,
+	"file-db":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><ellipse cx="12" cy="12.5" rx="4" ry="1.5"/><path d="M8 12.5 L8 17 C8 17.8 9.8 18.5 12 18.5 C14.2 18.5 16 17.8 16 17 L16 12.5"/></svg>`,
+	"file-shell": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 L14 2 L19 7 L19 21 A1 1 0 0 1 18 22 L6 22 A1 1 0 0 1 5 21 L5 3 A1 1 0 0 1 6 2 Z M14 2 L14 7 L19 7"/><path d="M8 12.5 L11 15 L8 17.5 M13 17.5 L17 17.5"/></svg>`,
 }
 
 // Aliases 是常见别名 → 规范名，方便业务侧用不同叫法。
@@ -171,6 +195,29 @@ var Aliases = map[string]string{
 	"tabbar": "tab", "tabs": "tab",
 	"edit-pencil": "pencil", "write": "pencil",
 	"cmd": "command",
+	// 文件扩展名 → 文件类型图标（含点号与裸扩展名两种写法）。
+	".java": "file-java", "java": "file-java",
+	".md": "file-md", "markdown": "file-md", ".markdown": "file-md", "md": "file-md",
+	".go": "file-go", "go": "file-go",
+	".py": "file-py", "python": "file-py", ".python": "file-py", "py": "file-py",
+	".js": "file-js", "javascript": "file-js", ".javascript": "file-js", "js": "file-js",
+	".jsx": "file-js", ".mjs": "file-js", ".cjs": "file-js",
+	".ts": "file-ts", "typescript": "file-ts", ".typescript": "file-ts", "ts": "file-ts",
+	".tsx": "file-ts",
+	".json": "file-json", "json": "file-json",
+	".html": "file-html", "htm": "file-html", ".htm": "file-html", "html": "file-html",
+	".css": "file-css", "css": "file-css", ".scss": "file-css", ".less": "file-css",
+	".rs": "file-rust", "rust": "file-rust", ".rust": "file-rust", "rs": "file-rust",
+	".c": "file-c", "c": "file-c", ".h": "file-c", ".cpp": "file-c", ".cc": "file-c", ".hpp": "file-c",
+	".sh": "file-shell", "shell": "file-shell", ".shell": "file-shell", ".bash": "file-shell", ".zsh": "file-shell",
+	".png": "file-img", ".jpg": "file-img", ".jpeg": "file-img", ".gif": "file-img",
+	".webp": "file-img", ".svg": "file-img", ".bmp": "file-img", ".ico": "file-img",
+	".zip": "file-zip", ".tar": "file-zip", ".gz": "file-zip", ".7z": "file-zip", ".rar": "file-zip", "archive": "file-zip",
+	".pdf": "file-pdf", "pdf": "file-pdf",
+	".txt": "file-txt", "txt": "file-txt", ".log": "file-txt", ".rtf": "file-txt",
+	".xml": "file-xml", "xml": "file-xml", ".yaml": "file-xml", ".yml": "file-xml", ".toml": "file-xml",
+	".csv": "file-csv", "csv": "file-csv",
+	".db": "file-db", ".sqlite": "file-db", ".sql": "file-db", "database": "file-db",
 }
 
 // Names 返回所有可用的内置图标名（规范名，不含别名），已排序。

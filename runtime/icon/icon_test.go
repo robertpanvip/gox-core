@@ -55,6 +55,45 @@ func TestParseBuiltinIconWithColor(t *testing.T) {
 	}
 }
 
+func TestFileTypeIcons(t *testing.T) {
+	// 常见文件类型图标都应能解析成真实绘制指令（SVG 路径合法）。
+	names := []string{
+		"file-java", "file-md", "file-go", "file-py", "file-js", "file-ts",
+		"file-json", "file-html", "file-css", "file-rust", "file-c", "file-shell",
+		"file-img", "file-zip", "file-pdf", "file-txt", "file-xml", "file-csv", "file-db",
+	}
+	for _, name := range names {
+		ops, err := IconOps(name, "", ParseOptions{Size: 16, Color: "#0a84ff", StrokeWidth: 1.6})
+		if err != nil {
+			t.Errorf("%s 解析失败: %v", name, err)
+			continue
+		}
+		if len(ops) < 2 {
+			t.Errorf("%s 应至少产出轮廓+符号两条指令，got %d", name, len(ops))
+		}
+	}
+}
+
+func TestFileExtensionAliases(t *testing.T) {
+	cases := map[string]string{
+		".java": "file-java", ".md": "file-md", ".go": "file-go", ".py": "file-py",
+		".js": "file-js", ".ts": "file-ts", ".json": "file-json", ".html": "file-html",
+		".css": "file-css", ".rs": "file-rust", ".pdf": "file-pdf", ".png": "file-img",
+		".zip": "file-zip", ".csv": "file-csv", ".db": "file-db",
+	}
+	for ext, want := range cases {
+		svg, ok := Lookup(ext)
+		if !ok {
+			t.Errorf("%s 别名应命中", ext)
+			continue
+		}
+		canonical, _ := Lookup(want)
+		if svg != canonical {
+			t.Errorf("%s 应解析到 %s 的 SVG", ext, want)
+		}
+	}
+}
+
 func TestParseViewBoxScale(t *testing.T) {
 	// 12x12 viewBox 的内容放大到 24：坐标应翻倍。
 	svg := `<svg viewBox="0 0 12 12"><path d="M1 1 L10 10" fill="none" stroke="currentColor" stroke-width="1"/></svg>`

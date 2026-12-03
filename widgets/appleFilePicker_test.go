@@ -229,6 +229,36 @@ func TestAppleFilePickerSearchFilter(t *testing.T) {
 	}
 }
 
+func TestAppleFilePickerFileIconMapping(t *testing.T) {
+	cases := []struct {
+		name  string
+		isDir bool
+		icon  string
+		tone  string
+	}{
+		{"src", true, "folder", "cyan"},
+		{"Main.java", false, "file-java", "orange"},
+		{"README.md", false, "file-md", "blue"},
+		{"main.go", false, "file-go", "cyan"},
+		{"app.py", false, "file-py", "yellow"},
+		{"index.tsx", false, "file-ts", "blue"},
+		{"data.json", false, "file-json", "orange"},
+		{"style.css", false, "file-css", "blue"},
+		{"photo.PNG", false, "file-img", "purple"}, // 大小写不敏感
+		{"archive.tar.gz", false, "file-zip", "yellow"},
+		{"paper.pdf", false, "file-pdf", "red"},
+		{"notes.txt", false, "file-txt", "muted"},
+		{"unknown.xyz", false, "doc", "muted"}, // 未识别回退
+	}
+	for _, c := range cases {
+		icon, tone := fpFileIcon(c.name, c.isDir)
+		if icon != c.icon || tone != c.tone {
+			t.Errorf("fpFileIcon(%q,%v) = (%q,%q), want (%q,%q)",
+				c.name, c.isDir, icon, tone, c.icon, c.tone)
+		}
+	}
+}
+
 // collectByGxRole 返回所有匹配 role 的节点（findByGxRole 只返回首个）。
 func collectByGxRole(n *scene.Node, role string) []*scene.Node {
 	var out []*scene.Node
