@@ -37,6 +37,7 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 | `pub func Stat(...)` | `func Stat(...)` | **组件名 `pub func` 大写开头** |
 | `util.add(1, 2)`（util 是本地 GX 模块） | `util.Add(1, 2)` | **GX 来源**：严格查被导入方 `pub` 导出表（`add→Add`），不猜测；写 `util.ADD` 报 `import-case` 诊断且产物原样保留 |
 | `model.box{value: 9}`（model 是本地 GX 模块） | `model.Box{Value: 9}` | **GX 字段**：查被导入方 `pub` 字段限定名导出表；写错大小写报 `import-field-case` 诊断 |
+| `gxweb.NewBackend()` / `gxapp.HeadlessBackend()` | 原样 | **建议：构造函数写大写开头**（见 §1「建议」小节）；普通函数/方法名仍写小写还原 |
 
 **边界与例外**（务必遵守，否则会写出无法编译的示例）：
 
@@ -46,6 +47,20 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 4. **裸标识符不碰**：内置函数等裸标识符一律不改，不要给它们加大小写。
 5. **回调用箭头函数**：`Signal.computed` / `Signal.effect` / `batch` / `onMount` / `onCleanup` / 集合回调（`map`/`filter`）等一律写箭头——单语句 `() => expr` / `x => expr`，多语句 `() => { stmt; stmt }`（花括号 body，生成 `func(){...}`），贴近 SolidJS/JS 习惯，别写 `func() T { return ... }`。编译器从 body 反推参数与返回类型，包括 `computed(() => count)` 单点 sig getter（裸写，从 sig 声明类型反查，不降级 `any`）；带参数的 `createRoot((o *Signal.owner) => { ... })` 保留显式类型标注。只有极少数需要显式多返回值的场合才用 `func` 字面量。
 6. **本地 GX 模块严格大小写，别套 Go 的裸写约定**：对本地 `.gx` 模块（import 命中项目内 `.gx`），符号/字段大小写必须与被导入方 `pub` 导出名一致，不能像外部 Go 包那样"随便写小写等还原"。写小写源名（如 `util.add`）可查表还原；写错大小写（如 `util.ADD`、`model.box{VALUE:9}`）由检查器报 `import-case` / `import-field-case`，产物原样保留不改赌。用 `gox build <entry.gx> -root <项目根>` 或 `gox check <entry.gx> -root <项目根>` 触发项目模式；详见 `examples/crossfile/`。
+
+### 建议：构造函数写大写开头
+
+普通函数/方法名按上面的规则**写小写**交给编译器 `upperFirst` 还原；**构造函数（创建实例的入口）建议直接写大写开头**，编译器识别后原样保留，不再还原。
+
+```gx
+// ✅ 建议：构造函数大写开头，原样保留，可读性更好、一眼能看出是构造入口
+app := gxapp.use(gxweb.NewBackend())      // 方法 use 小写（还原为 Use）；构造函数 NewBackend 大写原样
+handle := gxapp.use(gxapp.HeadlessBackend())  // core 内置无头后端同理
+```
+
+- 这是**建议（风格约定），不是硬规则**：构造函数照旧写小写（如 `gxweb.newBackend()`）编译器同样能还原成 `NewBackend`，产物一致、不会报错；只是可读性差一点，因此推荐大写。
+- 与 §1「外部 Go 包一律写小写」不冲突：那条约束的对象是普通函数/方法名；构造函数是它的风格例外，编译器对「已是大写开头」的标识符一律原样保留。
+- 类型名（如 `gxapp.WindowConfig`）、`Signal` 前缀、`pub` 组件名仍按上面的**硬规则**大写，不属于本建议范畴。
 
 ### 反面教材（本项目真实犯过的错，禁止重演）
 
