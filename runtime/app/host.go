@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -44,6 +45,8 @@ type Fault struct {
 	Phase     string // "poll"（取事件）/ "task"（UI 任务）/ "close"（关闭）/ "go"（受保护 goroutine）
 	Panic     any    // recover 捕获的 panic 值（nil 表示非 panic 故障，如 Poll 返回错误）
 	Recovered bool   // 恒为 true：Host 已隔离，未向上传播
+	Stack     string // panic 发生时的调用栈（debug.Stack；非 panic 故障为空）
+	Message   string // 故障描述（如 Poll 返回的 error.Error()）
 }
 
 // 默认空闲等待：主循环无任务无事件时的轮询间隔。Loop 有任务入队时 Wake
@@ -92,6 +95,22 @@ type HostOption func(*Host)
 // WithFaultHandler 注册窗口故障回调（Poll/任务 panic、关闭失败归因）。
 func WithFaultHandler(fn func(Fault)) HostOption {
 	return func(h *Host) { h.fault = fn }
+}
+
+// 进程级全局故障钩子：供调试工具（如 inspectbridge）在不侵入 Use/NewHost
+// 调用链的前提下旁路观察所有 Host 的窗口故障。默认 nil，零开销。
+// 与实例级 WithFaultHandler 并存；两者都会被 reportFault 调用。
+var (
+	globalFaultMu   sync.RWMutex
+	globalFaultHook func(Fault)
+)
+
+// SetGlobalFaultHandler 注册/注销进程级全局故障钩子（fn==nil 注销）。
+// 仅调试/诊断用途，实现须非阻塞。返回值可用于 defer 注销。
+func SetGlobalFaultHandler(fn func(Fault)) {
+	globalFaultMu.Lock()
+	globalFaultHook = fn
+	globalFaultMu.Unlock()
 }
 
 // WithLoop 复用外部 UI Loop（缺省自建唯一实例）。
@@ -444,15 +463,35 @@ func (h *Host) Close() error {
 	return first
 }
 
-// reportFault 归因上报窗口故障（FaultHandler 未设置时忽略）。
+// reportFault 归因上报窗口故障（无实例 handler 且无全局 hook 时忽略）。
 func (h *Host) reportFault(w *hostWindow, phase string, p any) {
-	if h.fault == nil {
+	globalFaultMu.RLock()
+	ghook := globalFaultHook
+	globalFaultMu.RUnlock()
+	h.mu.Lock()
+	fh := h.fault
+	backend := ""
+	wid := 0
+	if w != nil {
+		backend = w.backend
+		wid = w.id
+	}
+	h.mu.Unlock()
+	if fh == nil && ghook == nil {
 		return
 	}
-	h.mu.Lock()
-	backend := w.backend
-	h.mu.Unlock()
-	h.fault(Fault{WindowID: w.id, Backend: backend, Phase: phase, Panic: p, Recovered: true})
+	// 只有真正捕获 panic 才取栈（当前调用点仍在 defer 内，debug.Stack 可见触发帧）。
+	var stack string
+	if p != nil {
+		stack = string(debug.Stack())
+	}
+	f := Fault{WindowID: wid, Backend: backend, Phase: phase, Panic: p, Recovered: true, Stack: stack}
+	if fh != nil {
+		fh(f)
+	}
+	if ghook != nil {
+		ghook(f)
+	}
 }
 
 // ---- 接入层：gx.use(Backend) 的 Go 落点 ----
