@@ -1247,7 +1247,7 @@ func transformObjectLitsWithContracts(in []Token, an *Analysis, b *Bindings, def
 			}
 			toks = append(toks, tokOp("}", p))
 
-			// 包裹 applyDefaults：GAD<Type>(<Type>{...}, mask)。
+			// 包裹 applyDefaults：genD<Type>(<Type>{...}, mask)。
 			// mask 由调用方显式赋值的普通默认字段决定：显式赋值（含空串/零值）置位，
 			// 函数跳过该字段、保留显式值。指针 props 的 '&' 放最外层。
 			if info != nil && lay != nil && !lay.overflow {

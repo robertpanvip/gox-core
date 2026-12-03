@@ -66,7 +66,7 @@ pub func Page() *gxscene.Instance {
 	}
 	// 调用点用跨文件 applyDefaults 包装：width 是唯一普通默认字段（bit0），
 	// 调用方未传 width → mask=0。函数定义由 A 文件编译产出，不在此产物中。
-	if !strings.Contains(got.GoSource, "GADPopoverProps(") {
+	if !strings.Contains(got.GoSource, "genDPopoverProps(") {
 		t.Errorf("跨文件调用点应生成 applyDefaults 包装, got:\n%s", got.GoSource)
 	}
 	if !strings.Contains(got.GoSource, "PopoverProps{label:t,open:") {
@@ -83,7 +83,7 @@ pub func Page() *gxscene.Instance {
 	if err != nil {
 		t.Fatalf("a.gx compile: %v", err)
 	}
-	if !strings.Contains(aRes.GoSource, "func GADPopoverProps(a PopoverProps, assigned uint64) PopoverProps") {
+	if !strings.Contains(aRes.GoSource, "func genDPopoverProps(a PopoverProps, assigned uint64) PopoverProps") {
 		t.Errorf("定义文件应生成 applyDefaults 函数, got:\n%s", aRes.GoSource)
 	}
 	if !strings.Contains(aRes.GoSource, `a.width = "240"`) {

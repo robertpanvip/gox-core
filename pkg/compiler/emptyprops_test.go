@@ -54,8 +54,8 @@ func main() {
 	}
 	out := res.GoSource
 	containsAll(t, out,
-		`C(GADCProps(CProps{},0))`,
-		`func GADCProps(a CProps, assigned uint64) CProps`,
+		`C(genDCProps(CProps{},0))`,
+		`func genDCProps(a CProps, assigned uint64) CProps`,
 		`a.width = "200"`,
 		`a.label = "x"`,
 	)
@@ -83,7 +83,7 @@ func main() {
 	}
 	out := res.GoSource
 	containsAll(t, out,
-		`C(GADCProps(CProps{title:Signal.New("hi"),},0))`,
+		`C(genDCProps(CProps{title:Signal.New("hi"),},0))`,
 		`a.width = "200"`,
 	)
 	// sig 字段不进 applyDefaults、不占 mask 位。

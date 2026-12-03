@@ -5,12 +5,12 @@ package compiler
 // 动机：字段默认值多时，每个对象字面量都重复内联 `Field: default`，生成代码
 // 体积随「调用点数 × 默认字段数」膨胀。改为每个 struct 只生成一次
 //
-//	func GAD<Type>(a <Type>, assigned uint64) <Type> {
+//	func genD<Type>(a <Type>, assigned uint64) <Type> {
 //	    if assigned&(uint64(1)<<i) == 0 { a.Field = <default> }
 //	    return a
 //	}
 //
-// 调用点把 <Type>{...} 包成 GAD<Type>(<Type>{...}, mask)；mask 的
+// 调用点把 <Type>{...} 包成 genD<Type>(<Type>{...}, mask)；mask 的
 // 第 i 位为 1 表示调用方显式赋了该字段，函数跳过、保留显式值（含显式零值/空串）。
 //
 // 边界：
@@ -19,7 +19,7 @@ package compiler
 //   - bit 按 struct 字段声明顺序分配给普通默认字段，调用点与函数生成同源
 //     （buildApplyDefaultLayout），保证位号一致。
 //   - 普通默认字段 > 64 个返回错误（uint64 装不下）。
-//   - 函数名带 GAD 前缀 + 类型名；生成前扫描顶层声明，撞名报错，
+//   - 函数名带 genD 前缀 + 类型名；生成前扫描顶层声明，撞名报错，
 //     不静默改名（避免调用点失配）。
 //   - 函数只在 struct 定义所在文件生成（inject 时对 collectStructTypes 的结果
 //     取交集）；跨文件调用点经 PackageContracts 只生成调用、不生成定义。
@@ -30,7 +30,7 @@ import (
 	"strings"
 )
 
-const applyDefaultsFuncPrefix = "GAD"
+const applyDefaultsFuncPrefix = "genD"
 const maxApplyDefaultBits = 64
 
 // applyDefaultSlot 是一个「有默认值的普通字段」及其 mask 位号。
