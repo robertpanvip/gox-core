@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -1170,8 +1171,27 @@ func transformObjectLitsWithContracts(in []Token, an *Analysis, b *Bindings, def
 				replFrom = pp
 			}
 			p := lit.pos
+			// 调用方显式写了哪些字段（用于 applyDefaults mask 与补全跳过）。
+			var seenFields = map[string]bool{}
+			for _, f := range lit.fields {
+				seenFields[f.name] = true
+			}
+			// 该 struct 的普通默认字段位分配（有此类字段才非 nil）。sig 字段保持
+			// 现状在调用点内联，不进 applyDefaults、不占 mask 位。
+			var lay *applyDefaultLayout
+			if info != nil {
+				lay = buildApplyDefaultLayout(info)
+			}
+
+			// 类型前缀：info 已知时统一用不含 '&' 的 expectForValidate，& 单独放
+			// 最外层（配合 applyDefaults 包装，函数参数是值类型）。info 未知时
+			// 沿用 typeText（可能是匿名 struct 或外部包 selector，保持原行为）。
+			typePart := typeText
+			if info != nil {
+				typePart = expectForValidate
+			}
 			var toks []Token
-			toks = append(toks, New(typeText).AllTokens()...)
+			toks = append(toks, New(typePart).AllTokens()...)
 			for k := range toks {
 				toks[k].Pos = p
 				toks[k].IsGen = true
@@ -1183,21 +1203,26 @@ func transformObjectLitsWithContracts(in []Token, an *Analysis, b *Bindings, def
 			for k := lit.open + 1; k < lit.close; k++ {
 				toks = append(toks, out[k])
 			}
-			// 补全缺失的可选字段（有默认值）：按 struct 声明顺序追加 field: default。
+			// 补全缺失的可选字段：按 struct 声明顺序。
+			// - sig 字段：照旧内联 Signal.New（有默认值用它，无默认值用零值），保保鲜。
+			// - 普通默认字段：不内联，交给 applyDefaults 函数按 mask 补（overflow 时
+			//   回退内联，避免默认值丢失）。
 			// 仅对本文件具名 struct（info != nil）补全；外部包类型字段结构未知，跳过。
 			if info != nil {
-				var seenFields = map[string]bool{}
-				for _, f := range lit.fields {
-					seenFields[f.name] = true
-				}
 				for _, fname := range info.order {
 					if seenFields[fname] {
 						continue
 					}
 					fd, hasDefault := info.defaults[fname]
 					var val []Token
-					if hasDefault {
+					if hasDefault && fd.isSig {
 						val = fd.valueTokens(p)
+					} else if hasDefault && !fd.isSig {
+						if lay == nil || lay.overflow {
+							val = fd.valueTokens(p) // 回退：无 applyDefaults 时仍内联
+						} else {
+							continue // 交给 applyDefaults 函数
+						}
 					} else if isSignalFieldType(info.fields[fname]) {
 						// 缺失的 sig 字段无显式默认值：必须补一个持有零值的 Signal，
 						// 否则字段是 nil Signal，组件内 props.field() 读时 panic。
@@ -1212,6 +1237,26 @@ func transformObjectLitsWithContracts(in []Token, an *Analysis, b *Bindings, def
 				}
 			}
 			toks = append(toks, tokOp("}", p))
+
+			// 包裹 applyDefaults：gxApplyDefaults<Type>(<Type>{...}, mask)。
+			// mask 由调用方显式赋值的普通默认字段决定：显式赋值（含空串/零值）置位，
+			// 函数跳过该字段、保留显式值。指针 props 的 '&' 放最外层。
+			if info != nil && lay != nil && !lay.overflow {
+				mask := lay.assignedMask(seenFields)
+				wrapped := []Token{}
+				if ptrPrefix != "" {
+					wrapped = append(wrapped, tokOp("&", p))
+				}
+				wrapped = append(wrapped, tokIdent(lay.funcName(), p), tokOp("(", p))
+				wrapped = append(wrapped, toks...)
+				wrapped = append(wrapped, tokOp(",", p))
+				wrapped = append(wrapped, tokNumber(strconv.FormatUint(mask, 10), p))
+				wrapped = append(wrapped, tokOp(")", p))
+				toks = wrapped
+			} else if info != nil && ptrPrefix != "" {
+				// 无 applyDefaults 但期望类型是指针：把 '&' 补回最外层。
+				toks = append([]Token{tokOp("&", p)}, toks...)
+			}
 			reps = append(reps, repl{from: replFrom, to: lit.close + 1, toks: toks})
 		}
 

@@ -125,6 +125,12 @@ func compileWithModeContracts(file, src, module string, imports map[string]Impor
 	// （此刻 `sig` 与默认值都还在原始 token 流）。默认值表随管线传递，供
 	// transformObjectLits 补全缺失的可选字段。
 	fieldDefs := collectAndStripFieldDefaults(toks)
+	// applyDefaults 函数只为本文件定义的 struct 生成：保留 merge 前的本文件表。
+	// 跨文件契约 struct 的调用点会生成 applyDefaults 调用，但定义由各自文件产出。
+	localFieldDefs := fieldDefaultTable{}
+	for t, fs := range fieldDefs {
+		localFieldDefs[t] = fs
+	}
 	// 合并同包兄弟文件的字段默认值表（跨文件 struct props 可选字段补全）。
 	mergeFieldDefaults(fieldDefs, contracts)
 	// struct sig 字段语言特性：必须在 Bind 之前降级 `sig name TYPE`
@@ -267,6 +273,12 @@ func compileWithModeContracts(file, src, module string, imports map[string]Impor
 	// check.CheckAll / LSP 消费；单文件模式 imports 为 nil 不产生诊断（零回归）。
 	toks = transformExternal(toks, scope, names, &analysis.diags)
 	toks = transformCompositeFields(toks, scope, &analysis.diags)
+	// applyDefaults 函数定义：只为本文件定义的 struct 生成一次。放在所有
+	// transform 之后、emit 之前，避免函数体 token 被下游变换误伤。
+	toks, err = injectApplyDefaultFuncs(toks, localFieldDefs)
+	if err != nil {
+		return nil, err
+	}
 	goSrc, sm := emit(toks, file)
 	res := &Result{File: file, GoSource: goSrc, SourceMap: sm, Analysis: analysis}
 	// Bug 05：致命诊断（如 B9 多根 / return-if、B6 事件箭头赋值）在 emit 后仍
@@ -401,6 +413,10 @@ func CompileStage(src, stage string) (string, error) {
 		toks = restoreRefs(toks, names, bindings)
 		toks = transformExternal(toks, scope, names, nil)
 		toks = transformCompositeFields(toks, scope, nil)
+		toks, err = injectApplyDefaultFuncs(toks, fieldDefs)
+		if err != nil {
+			return "", err
+		}
 		// all 分支内 toks 被 := 重新声明（见上方 stripDefaults），必须在此作用域内
 		// 直接 emit 并返回，否则外层 emit 拿到的是未改写的原始 token。
 		out, _ := emit(toks, "<stage>")

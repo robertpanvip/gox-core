@@ -64,13 +64,30 @@ pub func Page() *gxscene.Instance {
 	if !strings.Contains(got.GoSource, "PopoverProps{") {
 		t.Errorf("注入后应生成 Popover(PopoverProps{...})，got:\n%s", got.GoSource)
 	}
-	// 缺失的可选字段应被补全（width 默认值 "240"）。
-	if !strings.Contains(got.GoSource, `"240"`) {
-		t.Errorf("缺失字段 width 应补默认值 \"240\"，got:\n%s", got.GoSource)
+	// 调用点用跨文件 applyDefaults 包装：width 是唯一普通默认字段（bit0），
+	// 调用方未传 width → mask=0。函数定义由 A 文件编译产出，不在此产物中。
+	if !strings.Contains(got.GoSource, "gxApplyDefaultsPopoverProps(") {
+		t.Errorf("跨文件调用点应生成 applyDefaults 包装, got:\n%s", got.GoSource)
+	}
+	if !strings.Contains(got.GoSource, "PopoverProps{label:t,open:") {
+		t.Errorf("普通默认字段 width 不应内联到字面量, got:\n%s", got.GoSource)
 	}
 	// sig 字段 label 应透传 getter t，而非快照。
 	if !strings.Contains(got.GoSource, "label: t") && !strings.Contains(got.GoSource, "label:t") {
 		t.Errorf("sig 字段 label 应透传 t，got:\n%s", got.GoSource)
+	}
+
+	// A 文件（struct 定义所在文件）单独编译时，应生成 applyDefaults 函数定义，
+	// 且默认值 "240" 集中在函数里。
+	aRes, err := CompileWithModule("a.gx", srcA, "")
+	if err != nil {
+		t.Fatalf("a.gx compile: %v", err)
+	}
+	if !strings.Contains(aRes.GoSource, "func gxApplyDefaultsPopoverProps(a PopoverProps, assigned uint64) PopoverProps") {
+		t.Errorf("定义文件应生成 applyDefaults 函数, got:\n%s", aRes.GoSource)
+	}
+	if !strings.Contains(aRes.GoSource, `a.width = "240"`) {
+		t.Errorf("applyDefaults 函数应集中普通字段默认值 width=\"240\", got:\n%s", aRes.GoSource)
 	}
 }
 

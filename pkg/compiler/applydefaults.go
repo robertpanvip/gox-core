@@ -1,0 +1,195 @@
+package compiler
+
+// applydefaults.go — struct 普通字段默认值的集中生成（applyDefaults + bitmask）。
+//
+// 动机：字段默认值多时，每个对象字面量都重复内联 `Field: default`，生成代码
+// 体积随「调用点数 × 默认字段数」膨胀。改为每个 struct 只生成一次
+//
+//	func gxApplyDefaults<Type>(a <Type>, assigned uint64) <Type> {
+//	    if assigned&(uint64(1)<<i) == 0 { a.Field = <default> }
+//	    return a
+//	}
+//
+// 调用点把 <Type>{...} 包成 gxApplyDefaults<Type>(<Type>{...}, mask)；mask 的
+// 第 i 位为 1 表示调用方显式赋了该字段，函数跳过、保留显式值（含显式零值/空串）。
+//
+// 边界：
+//   - 只接管「有默认值的普通值类型字段」。sig 字段保持现状在调用点内联
+//     Signal.New（需要保鲜 signal 对象，无法用零值判断）。
+//   - bit 按 struct 字段声明顺序分配给普通默认字段，调用点与函数生成同源
+//     （buildApplyDefaultLayout），保证位号一致。
+//   - 普通默认字段 > 64 个返回错误（uint64 装不下）。
+//   - 函数名带 gxApplyDefaults 前缀 + 类型名；生成前扫描顶层声明，撞名报错，
+//     不静默改名（避免调用点失配）。
+//   - 函数只在 struct 定义所在文件生成（inject 时对 collectStructTypes 的结果
+//     取交集）；跨文件调用点经 PackageContracts 只生成调用、不生成定义。
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+const applyDefaultsFuncPrefix = "gxApplyDefaults"
+const maxApplyDefaultBits = 64
+
+// applyDefaultSlot 是一个「有默认值的普通字段」及其 mask 位号。
+type applyDefaultSlot struct {
+	name string
+	bit  int
+	def  *fieldDefault
+}
+
+// applyDefaultLayout 是一个 struct 的普通默认字段位分配。
+type applyDefaultLayout struct {
+	typeName string
+	fields   []applyDefaultSlot
+	overflow bool // 普通默认字段 > 64，无法用 uint64 编码
+}
+
+// buildApplyDefaultLayout 从 structInfo 的字段声明顺序构建位分配。
+// 只对「有默认值的非 sig 字段」分配位；无此类字段返回 nil（该 struct 不生成函数）。
+func buildApplyDefaultLayout(info *structInfo) *applyDefaultLayout {
+	if info == nil {
+		return nil
+	}
+	lay := &applyDefaultLayout{typeName: info.name}
+	for _, fname := range info.order {
+		fd := info.defaults[fname]
+		if fd == nil || fd.isSig {
+			continue
+		}
+		if len(lay.fields) >= maxApplyDefaultBits {
+			lay.overflow = true
+			break
+		}
+		lay.fields = append(lay.fields, applyDefaultSlot{name: fname, bit: len(lay.fields), def: fd})
+	}
+	if len(lay.fields) == 0 && !lay.overflow {
+		return nil
+	}
+	return lay
+}
+
+// assignedMask 计算「显式赋值的普通默认字段」对应的 mask。
+func (l *applyDefaultLayout) assignedMask(seen map[string]bool) uint64 {
+	var m uint64
+	if l == nil {
+		return 0
+	}
+	for _, slot := range l.fields {
+		if seen[slot.name] {
+			m |= uint64(1) << uint(slot.bit)
+		}
+	}
+	return m
+}
+
+// funcName 返回该 layout 对应的 applyDefaults 函数名。
+func (l *applyDefaultLayout) funcName() string {
+	return applyDefaultsFuncPrefix + l.typeName
+}
+
+// tokensToSource 把 token 序列拼回源码文本（保留原 Space token，跳过 Skip）。
+// 默认值 token 来自 cleanDefaultTokens，含原始间隔，直接拼即可还原表达式。
+func tokensToSource(ts []Token) string {
+	var b strings.Builder
+	for _, t := range ts {
+		if t.Skip || t.Kind == EOF {
+			continue
+		}
+		b.WriteString(t.Text)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// genApplyDefaultFuncSource 生成单个 applyDefaults 函数的源码文本。
+func genApplyDefaultFuncSource(l *applyDefaultLayout) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "func %s(a %s, assigned uint64) %s {\n", l.funcName(), l.typeName, l.typeName)
+	for _, slot := range l.fields {
+		def := tokensToSource(slot.def.valueTokens(Pos{}))
+		fmt.Fprintf(&b, "if assigned&(uint64(1)<<%d) == 0 { a.%s = %s }\n", slot.bit, slot.name, def)
+	}
+	b.WriteString("return a\n}\n")
+	return b.String()
+}
+
+// collectTopLevelNames 收集 token 流里所有顶层/局部声明名（func/type/var/const），
+// 用于 applyDefaults 函数名的撞名检测。保守收集（含函数内 var）无害。
+func collectTopLevelNames(toks []Token) map[string]bool {
+	names := map[string]bool{}
+	for i := 0; i < len(toks); i++ {
+		switch toks[i].Text {
+		case "func", "type", "var", "const":
+			j := nextSig(toks, i+1)
+			if j >= 0 && toks[j].Kind == Ident {
+				names[toks[j].Text] = true
+			}
+		}
+	}
+	return names
+}
+
+// injectApplyDefaultFuncs 为本文件定义的、带普通默认字段的 struct 生成
+// applyDefaults 函数，插到 EOF 之前。只在定义文件生成：struct 集合取自
+// collectStructTypes(toks)，跨文件契约带来的 struct 不在此列。
+func injectApplyDefaultFuncs(toks []Token, defs fieldDefaultTable) ([]Token, error) {
+	structs := collectStructTypes(toks)
+	attachFieldDefaults(structs, defs)
+	existing := collectTopLevelNames(toks)
+
+	// 稳定顺序生成，保证产物可复现。
+	names := make([]string, 0, len(structs))
+	for name := range structs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var generated []Token
+	for _, name := range names {
+		lay := buildApplyDefaultLayout(structs[name])
+		if lay == nil {
+			continue
+		}
+		if lay.overflow {
+			return nil, fmt.Errorf("struct %s 的带默认值普通字段超过 %d 个，applyDefaults bitmask 无法容纳", name, maxApplyDefaultBits)
+		}
+		if existing[lay.funcName()] {
+			return nil, fmt.Errorf("applyDefaults 函数名 %s 与已有声明重名", lay.funcName())
+		}
+		src := genApplyDefaultFuncSource(lay)
+		ftoks := New(src).AllTokens()
+		for i := range ftoks {
+			ftoks[i].IsGen = true
+			ftoks[i].Skip = false
+		}
+		if len(ftoks) > 0 && ftoks[len(ftoks)-1].Kind == EOF {
+			ftoks = ftoks[:len(ftoks)-1]
+		}
+		generated = append(generated, ftoks...)
+		existing[lay.funcName()] = true
+	}
+	if len(generated) == 0 {
+		return toks, nil
+	}
+
+	out := append([]Token(nil), toks...)
+	eof := -1
+	for i := len(out) - 1; i >= 0; i-- {
+		if out[i].Kind == EOF {
+			eof = i
+			break
+		}
+	}
+	if eof < 0 {
+		return append(out, generated...), nil
+	}
+	nl := Token{Kind: Newline, Text: "\n", IsGen: true}
+	merged := make([]Token, 0, len(out)+len(generated)+2)
+	merged = append(merged, out[:eof]...)
+	merged = append(merged, nl)
+	merged = append(merged, generated...)
+	merged = append(merged, out[eof:]...)
+	return merged, nil
+}
