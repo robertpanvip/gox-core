@@ -511,6 +511,64 @@ func fpNavButton(icon string, enabled bool, onClick func(scene.EventContext)) *s
 	</div>
 }
 
+// fpSearchBox —— macOS Finder 风格搜索框：胶囊圆角 + 左侧放大镜 + 聚焦蓝框 +
+// 有内容时右侧清除按钮。占位符用 muted、已输入文字用 normal 色。保留 gx-role
+// ="fp-search" 与 gx-input-id（供焦点管理与键盘派发）。
+func fpSearchBox(st *AppleFilePickerState) *scene.Instance {
+	textOf := tkText()
+	mutedOf := tkMuted()
+	faintOf := tkFaint()
+	inputOf := tkInput()
+	pillOf := tkRadiusPill()
+	accentOf := tkTone("primary")
+	borderOfToken := tkBorder()
+	// 聚焦时蓝色描边（Finder 搜索框聚焦的强调环），平时用细描边。
+	focused := func() bool { return focusToken() == "fp-search" }
+	borderOf := func() string {
+		if focused() {
+			return accentOf()
+		}
+		return borderOfToken()
+	}
+	borderWidthOf := func() string {
+		if focused() {
+			return "2"
+		}
+		return HairlineWidth
+	}
+	textColorOf := func() string {
+		if st.Query() != "" {
+			return textOf()
+		}
+		return mutedOf()
+	}
+	onClear := func(scene.EventContext) { st.SetQuery("") }
+	SearchIcon := func(scene.Props) *scene.Instance { return iconNode("search", 13, "muted") }
+	ClearIcon := func(scene.Props) *scene.Instance { return iconNode("xmark", 10, "onaccent") }
+	return <input gx-role="fp-search" gx-input-id="fp-search"
+		value={st.Query()}
+		onInput={BindInput(func(s string) { st.SetQuery(s) })}
+		width="200" height={ControlHeight} borderRadius={pillOf()}
+		padding="6" gap="6" flexDirection="row" alignItems="center"
+		bg={inputOf()} border={borderOf()} borderWidth={borderWidthOf()}>
+		<SearchIcon/>
+		<span fontSize={FontCallout} color={textColorOf()}>{queryText(st)}</span>
+		if st.Query() != "" {
+			<span gx-role="fp-search-clear" width="16" height="16" borderRadius="999"
+				bg={faintOf()} alignItems="center" justifyContent="center" onClick={onClear}>
+				<ClearIcon/>
+			</span>
+		}
+	</input>
+}
+
+func queryText(st *AppleFilePickerState) string {
+	if st.Query() == "" {
+		return "搜索"
+	}
+	return st.Query()
+}
+
 func fpTitleBar(st *AppleFilePickerState, title string, closeFn func(scene.EventContext)) *scene.Instance {
 	textOf := tkText()
 	subtleOf := tkMuted()
@@ -539,15 +597,7 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 		}
 		return base
 	}
-	queryText := func() string {
-		q := st.Query()
-		if q == "" {
-			return "搜索"
-		}
-		return q
-	}
 	textOf := tkText()
-	subtleOf := tkMuted()
 	return <div flexDirection="row" alignItems="center" gap="8" height="48"
 		padding="12" bg={ThemeBg}>
 		{fpNavButton("chevron-left", st.CanBack(), onBack)}
@@ -556,13 +606,7 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 			bg={ThemeInputBg} padding="8" justifyContent="center">
 			<span fontSize={FontCallout} color={textOf()}>{pathText()}</span>
 		</div>
-		<input gx-role="fp-search" value={st.Query()}
-			onInput={BindInput(func(s string) { st.SetQuery(s) })}
-			width="180" height="28" borderRadius={RadiusSmall} padding="8"
-			bg={ThemeInputBg} border={ThemeBorder} borderWidth={HairlineWidth}
-			flexDirection="row" alignItems="center">
-			<span fontSize={FontCallout} color={subtleOf()}>{queryText()}</span>
-		</input>
+		{fpSearchBox(st)}
 	</div>
 }
 

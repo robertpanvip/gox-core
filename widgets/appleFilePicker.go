@@ -505,6 +505,51 @@ func fpNavButton(icon string, enabled bool, onClick func(scene.EventContext)) *s
 	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-nav",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:3,},scene.Op{Code:scene.OpComp,Arg:"NavIcon",Slot:4,},scene.Op{Code:scene.OpClose,},},N:5,}, func() any{ return RadiusSmall }, func() any{ return ThemeFill }, func() any{ return opacity }, func() any{ return onClick }, func() any{ return NavIcon(scene.Props{}) })
 }
 
+// fpSearchBox —— macOS Finder 风格搜索框：胶囊圆角 + 左侧放大镜 + 聚焦蓝框 +
+// 有内容时右侧清除按钮。占位符用 muted、已输入文字用 normal 色。保留 gx-role
+// ="fp-search" 与 gx-input-id（供焦点管理与键盘派发）。
+func fpSearchBox(st *AppleFilePickerState) *scene.Instance {
+	textOf := tkText()
+	mutedOf := tkMuted()
+	faintOf := tkFaint()
+	inputOf := tkInput()
+	pillOf := tkRadiusPill()
+	accentOf := tkTone("primary")
+	borderOfToken := tkBorder()
+	// 聚焦时蓝色描边（Finder 搜索框聚焦的强调环），平时用细描边。
+	focused := func() bool { return focusToken() == "fp-search" }
+	borderOf := func() string {
+		if focused() {
+			return accentOf()
+		}
+		return borderOfToken()
+	}
+	borderWidthOf := func() string {
+		if focused() {
+			return "2"
+		}
+		return HairlineWidth
+	}
+	textColorOf := func() string {
+		if st.Query() != "" {
+			return textOf()
+		}
+		return mutedOf()
+	}
+	onClear := func(scene.EventContext) { st.SetQuery("") }
+	SearchIcon := func(scene.Props) *scene.Instance { return iconNode("search", 13, "muted") }
+	ClearIcon := func(scene.Props) *scene.Instance { return iconNode("xmark", 10, "onaccent") }
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"input",},scene.Op{Code:scene.OpAttr,Arg:"fp-search",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"fp-search",Key:"gx-input-id",},scene.Op{Code:scene.OpDynAttr,Key:"value",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onInput",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"200",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:6,},scene.Op{Code:scene.OpComp,Arg:"SearchIcon",Slot:7,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:9,},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpBranch,Slot:11,},scene.Op{Code:scene.OpClose,},},N:12,}, func() any{ return st.Query() }, func() any{ return BindInput(func(s string) { st.SetQuery(s) }) }, func() any{ return ControlHeight }, func() any{ return pillOf() }, func() any{ return inputOf() }, func() any{ return borderOf() }, func() any{ return borderWidthOf() }, func() any{ return SearchIcon(scene.Props{}) }, func() any{ return FontCallout }, func() any{ return textColorOf() }, func() any{ return queryText(st) }, scene.BranchGetter(func() int{if st.Query() != "" { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"fp-search-clear",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"999",Key:"border-radius",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpComp,Arg:"ClearIcon",Slot:2,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return faintOf() }, func() any{ return onClear }, func() any{ return ClearIcon(scene.Props{}) }) }))
+}
+
+func queryText(st *AppleFilePickerState) string {
+	if st.Query() == "" {
+		return "搜索"
+	}
+	return st.Query()
+}
+
 func fpTitleBar(st *AppleFilePickerState, title string, closeFn func(scene.EventContext)) *scene.Instance {
 	textOf := tkText()
 	subtleOf := tkMuted()
@@ -525,16 +570,8 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 		}
 		return base
 	}
-	queryText := func() string {
-		q := st.Query()
-		if q == "" {
-			return "搜索"
-		}
-		return q
-	}
 	textOf := tkText()
-	subtleOf := tkMuted()
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"48",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynChild,Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-path",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpDynChild,Slot:7,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"input",},scene.Op{Code:scene.OpAttr,Arg:"fp-search",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"value",Slot:8,},scene.Op{Code:scene.OpEvent,Key:"onInput",Slot:9,},scene.Op{Code:scene.OpAttr,Arg:"180",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:11,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:15,},scene.Op{Code:scene.OpDynChild,Slot:16,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:17,}, func() any{ return ThemeBg }, func() any{ return fpNavButton("chevron-left", st.CanBack(), onBack) }, func() any{ return fpNavButton("chevron-right", st.CanForward(), onForward) }, func() any{ return RadiusSmall }, func() any{ return ThemeInputBg }, func() any{ return FontCallout }, func() any{ return textOf() }, func() any{ return pathText() }, func() any{ return st.Query() }, func() any{ return BindInput(func(s string) { st.SetQuery(s) }) }, func() any{ return RadiusSmall }, func() any{ return ThemeInputBg }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontCallout }, func() any{ return subtleOf() }, func() any{ return queryText() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"48",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynChild,Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-path",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpDynChild,Slot:7,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:8,},scene.Op{Code:scene.OpClose,},},N:9,}, func() any{ return ThemeBg }, func() any{ return fpNavButton("chevron-left", st.CanBack(), onBack) }, func() any{ return fpNavButton("chevron-right", st.CanForward(), onForward) }, func() any{ return RadiusSmall }, func() any{ return ThemeInputBg }, func() any{ return FontCallout }, func() any{ return textOf() }, func() any{ return pathText() }, func() any{ return fpSearchBox(st) })
 }
 
 func fpSidebar(st *AppleFilePickerState) *scene.Instance {
