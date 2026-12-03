@@ -395,6 +395,8 @@ func fpFileIcon(name string, isDir bool) (string, string) {
 		return "file-md", "original"
 	case ".go":
 		return "file-go", "original"
+	case ".gx":
+		return "file-gx", "original"
 	case ".py":
 		return "file-py", "original"
 	case ".js", ".jsx", ".mjs", ".cjs":

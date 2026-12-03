@@ -240,6 +240,7 @@ func TestAppleFilePickerFileIconMapping(t *testing.T) {
 		{"Main.java", false, "file-java", "original"},
 		{"README.md", false, "file-md", "original"},
 		{"main.go", false, "file-go", "original"},
+		{"view.gx", false, "file-gx", "original"},
 		{"app.py", false, "file-py", "original"},
 		{"index.tsx", false, "file-ts", "original"},
 		{"data.json", false, "file-json", "original"},

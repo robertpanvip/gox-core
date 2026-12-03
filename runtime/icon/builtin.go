@@ -132,7 +132,8 @@ var Builtin = map[string]string{
 	// 渲染时须走 tone="original"（不注入覆盖色），SVG 自带双色才会保留。
 	"file-java": `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#e76f00"/><path d="M7.5 9.5 h8 v3.5 a4 4 0 0 1 -8 0 z M15.5 10 h1.1 a1.6 1.6 0 0 1 0 3.2 h-1.1" fill="#fff"/></svg>`,
 	"file-md": `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#4a90d9"/><path d="M7 16 V8.5 l5 5 5 -5 V16" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`,
-	"file-go": `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#00add8"/><path d="M16 9.5 a3.6 3.6 0 1 0 0 5.2 v-2.1 h-3.2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+	"file-go": `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#00add8"/><path d="M9.8 9.4 a2.7 2.7 0 1 0 0 5.2 v-2 h2.2" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="15.3" cy="12" rx="2.3" ry="2.9" fill="none" stroke="#fff" stroke-width="1.9"/></svg>`,
+	"file-gx": `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#7c3aed"/><path d="M9.4 9.4 a2.7 2.7 0 1 0 0 5.2 v-2 h2.1" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.2 9.4 l4.2 5.2 M17.4 9.4 l-4.2 5.2" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>`,
 	"file-py": `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#3776ab"/><path d="M14 8.5 c-4.5 0 -4.5 3.5 -1 3.5 h1 c3.5 0 3.5 3.5 -1 3.5 h-3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="10" cy="9.6" r="0.9" fill="#fff"/><circle cx="14" cy="15" r="0.9" fill="#fff"/></svg>`,
 	"file-js": `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#f0c800"/><path d="M13.5 8.5 v5 a2.3 2.3 0 1 1 -3.2 0" fill="none" stroke="#2b2b2b" stroke-width="2.2" stroke-linecap="round"/><path d="M16 8.5 h-2.4 v5.2" fill="none" stroke="#2b2b2b" stroke-width="2.2" stroke-linecap="round"/></svg>`,
 	"file-ts": `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#3178c6"/><path d="M7.5 9 h9 M12 9 v7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`,
@@ -216,6 +217,7 @@ var Aliases = map[string]string{
 	".java": "file-java", "java": "file-java",
 	".md": "file-md", ".markdown": "file-md", "markdown": "file-md", "md": "file-md",
 	".go": "file-go", "go": "file-go", "golang": "file-go",
+	".gx": "file-gx", "gx": "file-gx",
 	".py": "file-py", "python": "file-py", "py": "file-py",
 	".js": "file-js", ".jsx": "file-js", ".mjs": "file-js", ".cjs": "file-js", "javascript": "file-js", "js": "file-js",
 	".ts": "file-ts", ".tsx": "file-ts", "typescript": "file-ts", "ts": "file-ts",

@@ -58,7 +58,7 @@ func TestParseBuiltinIconWithColor(t *testing.T) {
 func TestFileTypeIcons(t *testing.T) {
 	// 常见文件类型图标都应能解析成真实绘制指令（SVG 路径合法）。
 	names := []string{
-		"file-java", "file-md", "file-go", "file-py", "file-js", "file-ts",
+		"file-java", "file-md", "file-go", "file-gx", "file-py", "file-js", "file-ts",
 		"file-json", "file-html", "file-css", "file-rust", "file-c", "file-shell",
 		"file-sh", "file-img", "file-zip", "file-pdf", "file-txt", "file-xml",
 		"file-csv", "file-db", "file-folder", "file-vue", "file-php", "file-ruby",
@@ -80,7 +80,7 @@ func TestFileTypeIcons(t *testing.T) {
 
 func TestFileExtensionAliases(t *testing.T) {
 	cases := map[string]string{
-		".java": "file-java", ".md": "file-md", ".go": "file-go", ".py": "file-py",
+		".java": "file-java", ".md": "file-md", ".go": "file-go", ".gx": "file-gx", ".py": "file-py",
 		".js": "file-js", ".ts": "file-ts", ".json": "file-json", ".html": "file-html",
 		".css": "file-css", ".rs": "file-rust", ".pdf": "file-pdf", ".png": "file-img",
 		".zip": "file-zip", ".csv": "file-csv", ".db": "file-db",

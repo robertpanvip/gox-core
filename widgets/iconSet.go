@@ -112,7 +112,8 @@ const (
 	// ---- 文件类型（供文件选择器按扩展名选用）----
 	svgFileJava = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#e76f00"/><path d="M7.5 9.5 h8 v3.5 a4 4 0 0 1 -8 0 z M15.5 10 h1.1 a1.6 1.6 0 0 1 0 3.2 h-1.1" fill="#fff"/></svg>`
 	svgFileMd = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#4a90d9"/><path d="M7 16 V8.5 l5 5 5 -5 V16" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`
-	svgFileGo = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#00add8"/><path d="M16 9.5 a3.6 3.6 0 1 0 0 5.2 v-2.1 h-3.2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	svgFileGo = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#00add8"/><path d="M9.8 9.4 a2.7 2.7 0 1 0 0 5.2 v-2 h2.2" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="15.3" cy="12" rx="2.3" ry="2.9" fill="none" stroke="#fff" stroke-width="1.9"/></svg>`
+	svgFileGx = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#7c3aed"/><path d="M9.4 9.4 a2.7 2.7 0 1 0 0 5.2 v-2 h2.1" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.2 9.4 l4.2 5.2 M17.4 9.4 l-4.2 5.2" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>`
 	svgFilePy = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#3776ab"/><path d="M14 8.5 c-4.5 0 -4.5 3.5 -1 3.5 h1 c3.5 0 3.5 3.5 -1 3.5 h-3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="10" cy="9.6" r="0.9" fill="#fff"/><circle cx="14" cy="15" r="0.9" fill="#fff"/></svg>`
 	svgFileJs = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#f0c800"/><path d="M13.5 8.5 v5 a2.3 2.3 0 1 1 -3.2 0" fill="none" stroke="#2b2b2b" stroke-width="2.2" stroke-linecap="round"/><path d="M16 8.5 h-2.4 v5.2" fill="none" stroke="#2b2b2b" stroke-width="2.2" stroke-linecap="round"/></svg>`
 	svgFileTs = `<svg viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="3.5" fill="#3178c6"/><path d="M7.5 9 h9 M12 9 v7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`
@@ -635,6 +636,11 @@ const (
 // IconFileGo file-go 文件类型图标（彩色卡片，size 默认 20）。
  func IconFileGo(props scene.Props) *scene.Instance {
 	return iconFromSVG(svgFileGo, props)
+}
+
+// IconFileGx file-gx 文件类型图标（gx 源文件，彩色卡片，size 默认 20）。
+ func IconFileGx(props scene.Props) *scene.Instance {
+	return iconFromSVG(svgFileGx, props)
 }
 
 // IconFilePy file-py 文件类型图标（彩色卡片，size 默认 20）。
