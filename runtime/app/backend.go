@@ -36,6 +36,8 @@ package gxapp
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"sort"
 	"sync"
 )
@@ -196,6 +198,33 @@ func lookupBackend(name string) (BackendFactory, bool) {
 	registry.mu.RUnlock()
 	return f, ok
 }
+
+// headlessBackendImpl 是内置无头后端，实现 Backend 接口。
+// 它把 HeadlessWindow 包装成可注入 gxapp.Use 的接入值，让 core 自带示例与
+// 测试无需引入外部后端即可走统一的 Use → Render → Run 入口；与 Open 一样
+// 把场景树用 TextBackend 绘制到 Writer。
+type headlessBackendImpl struct {
+	out io.Writer // nil 表示丢弃输出（与 HeadlessWindow.Out 语义一致）
+}
+
+// HeadlessBackend 返回一个内置无头后端实例，供 gxapp.Use(HeadlessBackend())
+// 使用（GX 源码写 gxapp.use(gxapp.headlessBackend())）。输出的 Writer 可用
+// WithHeadlessOutput 指定；默认写到 os.Stdout，与 Open 行为一致。
+func HeadlessBackend() Backend { return headlessBackendImpl{out: os.Stdout} }
+
+// WithHeadlessOutput 构造输出到指定 Writer 的无头后端，便于测试与离屏捕获。
+func WithHeadlessOutput(w io.Writer) Backend { return headlessBackendImpl{out: w} }
+
+// Name 实现 Backend.Name。
+func (b headlessBackendImpl) Name() string { return "headless" }
+
+// NewWindow 实现 Backend.NewWindow：每窗构造一个独立 HeadlessWindow。
+func (b headlessBackendImpl) NewWindow(cfg WindowConfig) (Window, error) {
+	return &HeadlessWindow{Out: b.out}, nil
+}
+
+// 编译期断言：内置无头后端满足 Backend 接入契约。
+var _ Backend = headlessBackendImpl{}
 
 // OpenBackend 按 cfg.Backend 从注册表选择后端并打开应用。
 //

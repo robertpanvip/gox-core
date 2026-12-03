@@ -1,12 +1,14 @@
 package gxapp_test
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"strings"
 	"testing"
 
 	gxapp "github.com/robertpanvip/gox-core/runtime/app"
+	gxscene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // 注册表是全局状态：测试用唯一名字避免相互干扰，不清理也不影响其他用例。
@@ -82,5 +84,32 @@ func TestBackendRegistryHeadlessDefault(t *testing.T) {
 			t.Fatalf("backend=%q 应为 HeadlessWindow", name)
 		}
 		app.Close()
+	}
+}
+
+func TestHeadlessBackendUseRender(t *testing.T) {
+	// 内置无头后端走统一 Use → Render 入口，输出可按 Writer 捕获。
+	var buf bytes.Buffer
+	handle := gxapp.Use(gxapp.WithHeadlessOutput(&buf))
+	app, err := handle.Render(func() any {
+		return gxscene.Render(gxscene.Template{Ops: []gxscene.Op{
+			{Code: gxscene.OpElem, Arg: "div"},
+			{Code: gxscene.OpChildText, Arg: "hello"},
+			{Code: gxscene.OpClose},
+		}})
+	}, gxapp.WindowConfig{Width: 100, Height: 40})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	defer handle.Close()
+
+	if _, ok := app.Window().(*gxapp.HeadlessWindow); !ok {
+		t.Fatalf("应为 HeadlessWindow, got %T", app.Window())
+	}
+	if !strings.Contains(buf.String(), "hello") {
+		t.Fatalf("无头后端绘制输出应含 hello, got %q", buf.String())
+	}
+	if got := gxapp.HeadlessBackend().Name(); got != "headless" {
+		t.Fatalf("HeadlessBackend.Name() = %q, want headless", got)
 	}
 }

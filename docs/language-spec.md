@@ -91,6 +91,28 @@ pub enum perm { read = 1 << iota, write, exec }  // 位标志 1,2,4
 | `<Foo/>` 组件 | `gxscene.OpComp` + `Foo(gxscene.Props{…})` |
 | `<A if={c}/><B else/>` 条件指令 | `gxscene.OpBranch` + `BranchGetter`（见下） |
 
+#### 应用入口：`gxapp.use` 统一装配
+
+应用的统一入口是「注入后端 → render 建树 → run 主循环」三步，web / rust / gpui 三端同一形态：
+
+```go
+import (
+    gxapp "github.com/robertpanvip/gox-core/runtime/app"
+    gxweb "github.com/gox-projects/gox-backend/web"   // 换后端只换这一行 import
+)
+
+func main() {
+    app := gxapp.use(gxweb.newBackend())              // → gxapp.Use(gxweb.NewBackend())，返回 *Handle
+    app.render(() => <App/>, gxapp.WindowConfig{Title: "GoX", Width: 800, Height: 600})
+    app.run()                                         // → Handle.Run()，启动宿主主循环
+}
+```
+
+- `gxapp.use(backend)` 收一个 `gxapp.Backend` 接口值（`Name()` + `NewWindow()`），返回 `*gxapp.Handle`；core 只定义接口、不 import 任何具体后端，依赖方向单向。
+- `handle.render(build, cfg)` 收「建树函数」`func() any` 而非已建好的树，在根 Owner 下建树并自动接线响应式——`sig` 变化即精确更新场景树，无需手动 `BindReactive`；`cfg` 是具名 `gxapp.WindowConfig{Title:..., Width:...}`（结构体字面量按 Go 真实拼写书写）。
+- `handle.run()` 启动宿主主循环；`handle.close()` 级联关闭窗口与后端。
+- core 内置 `gxapp.headlessBackend()`（→ `gxapp.HeadlessBackend()`）实现同一 `Backend` 接口，把场景树用 TextBackend 绘到 stdout，供无外部后端依赖的示例与测试使用。旧入口 `gxapp.open(cfg)`（内置 headless 的便捷封装）仍可用，但新代码统一用 `use`。
+
 #### 条件分支：块语法与属性指令
 
 条件渲染有两种等价写法，都编译成 `gxscene.OpBranch` + `gxscene.BranchGetter`：

@@ -5,7 +5,7 @@
 //   - 组件函数只在建树时执行一次，状态是组件「自己的」，不在 main 里；
 //   - sig / computed / effect 在组件内部声明，靠响应式保持 UI 新鲜；
 //   - onMount 启动副作用、onCleanup 清理——归属 App 的 Owner，close 时级联执行；
-//   - app.render(() => <App/>) 收「建树函数」而非已建好的树。
+//   - gxapp.use(backend) 注入后端，handle.render(() => <App/>, cfg) 收「建树函数」而非已建好的树。
 package main
 
 import (
@@ -58,12 +58,12 @@ pub func Counter(props gxscene.Props) *gxscene.Instance {
 }
 
 func main() {
-    app, err := gxapp.open({ title: "Solid Counter", width: 2, height: 2 })
+    // 注入内置 headless 后端；render 收建树函数 + 窗口配置，根 Owner 在内部建立。
+    handle := gxapp.use(gxapp.headlessBackend())
+    _, err := handle.render(() => <div id="app"><Counter name="ticks"/></div>,
+        gxapp.WindowConfig{Title: "Solid Counter", Width: 2, Height: 2})
     if err != nil { panic(err) }
 
-    // SolidJS 风格：render 收建树函数；根 Owner 在内部建立，组件的 effect/cleanup 归属它。
-    app.render(() => <div id="app"><Counter name="ticks"/></div>)
-
     time.sleep(200 * time.millisecond)  // 等定时器自增完成
-    app.close()                          // 级联执行组件 onCleanup
+    handle.close()                      // 级联执行组件 onCleanup
 }
