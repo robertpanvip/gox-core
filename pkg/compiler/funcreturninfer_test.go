@@ -1,0 +1,266 @@
+package compiler
+
+// funcreturninfer_test.go — 函数返回类型推断（第一档）行为锁定。
+//
+// 设计契约：
+//   - 省略返回类型时从 return 语句推断并补全（Go 不允许省略函数返回类型）。
+//   - 递归/自引用函数必须显式写类型（诊断 infer-recursive）。
+//   - 多分支类型不一致 → infer-return-mismatch；裸 return 与带值混用 → infer-return-mixed。
+//   - 推断不出 → infer-return-failed，绝不静默降级 any。
+//   - 补全后同步回填签名表，? 错误传播等下游能拿到正确签名。
+
+import (
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"strings"
+	"testing"
+)
+
+// friTypeCheck 用 go/types 校验产物类型合法（能抓到 too-many-return-values 等
+// go/parser 语法检查抓不到的问题——正是本特性要保证的核心）。
+func friTypeCheck(t *testing.T, src string) error {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "fri.go", src, 0)
+	if err != nil {
+		return err
+	}
+	conf := types.Config{Importer: importer.Default(), Error: nil}
+	_, err = conf.Check("fri", fset, []*ast.File{f}, nil)
+	return err
+}
+
+func friCompileOK(t *testing.T, name, src string) string {
+	t.Helper()
+	got := compileOK(t, name, src)
+	if err := friTypeCheck(t, got); err != nil {
+		t.Fatalf("生成 Go 类型不合法: %v\n---\n%s\n---", err, got)
+	}
+	return got
+}
+
+func friDiagCodes(res *Result) []string {
+	var codes []string
+	if res.Analysis == nil {
+		return codes
+	}
+	for _, d := range res.Analysis.Diagnostics() {
+		codes = append(codes, d.Code)
+	}
+	return codes
+}
+
+func hasCode(codes []string, want string) bool {
+	for _, c := range codes {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
+// ------ 成功推断 ------
+
+func TestFuncReturnInferArithmetic(t *testing.T) {
+	got := friCompileOK(t, "fri_arith.gx", `package main
+func add(x int, y int) { return x + y }
+func main() { _ = add(1, 2) }
+`)
+	containsAll(t, got, "func add(x int, y int) int {")
+}
+
+func TestFuncReturnInferString(t *testing.T) {
+	got := friCompileOK(t, "fri_str.gx", `package main
+func greet(name string) { return "hi " + name }
+func main() { _ = greet("a") }
+`)
+	containsAll(t, got, "func greet(name string) string {")
+}
+
+func TestFuncReturnInferBoolCompare(t *testing.T) {
+	got := friCompileOK(t, "fri_bool.gx", `package main
+func gt(x, y int) { return x > y }
+func main() { _ = gt(1, 2) }
+`)
+	containsAll(t, got, "func gt(x, y int) bool {")
+}
+
+func TestFuncReturnInferMultiBranchConsistent(t *testing.T) {
+	got := friCompileOK(t, "fri_branch.gx", `package main
+func pick(x int) { if x > 0 { return 1 }; return 2 }
+func main() { _ = pick(3) }
+`)
+	containsAll(t, got, "func pick(x int) int {")
+}
+
+func TestFuncReturnInferMultipleValues(t *testing.T) {
+	got := friCompileOK(t, "fri_multi.gx", `package main
+func pair() { return 1, "a" }
+func main() { _, _ = pair() }
+`)
+	containsAll(t, got, "func pair() (int, string) {")
+}
+
+func TestFuncReturnInferMultiBranchMultipleValues(t *testing.T) {
+	got := friCompileOK(t, "fri_multibranch.gx", `package main
+func pair(x bool) { if x { return 1, "a" }; return 2, "b" }
+func main() { _, _ = pair(true) }
+`)
+	containsAll(t, got, "func pair(x bool) (int, string) {")
+}
+
+func TestFuncReturnInferMethodField(t *testing.T) {
+	got := friCompileOK(t, "fri_method.gx", `package main
+type P struct{ v int }
+func (p P) get() { return p.v }
+func main() { _ = P{1}.get() }
+`)
+	containsAll(t, got, "func (p P) get() int {")
+}
+
+func TestFuncReturnInferCallsKnownFunc(t *testing.T) {
+	got := friCompileOK(t, "fri_call.gx", `package main
+func base() int { return 1 }
+func wrapper() { return base() }
+func main() { _ = wrapper() }
+`)
+	containsAll(t, got, "func wrapper() int {")
+}
+
+func TestFuncReturnInferChainedInference(t *testing.T) {
+	// 两个都省略类型的函数链式推断：a 先推断，b 调用 a 再推断。
+	got := friCompileOK(t, "fri_chain.gx", `package main
+func a(x int) { return x + 1 }
+func b(x int) { return a(x) }
+func main() { _ = b(1) }
+`)
+	containsAll(t, got, "func a(x int) int {", "func b(x int) int {")
+}
+
+// ------ void 语义 ------
+
+func TestFuncReturnInferBareReturnIsVoid(t *testing.T) {
+	got := friCompileOK(t, "fri_void.gx", `package main
+func noop() { return }
+func main() { noop() }
+`)
+	if strings.Contains(got, "func noop() int") || strings.Contains(got, "func noop() any") {
+		t.Fatalf("裸 return 应保持 void:\n%s", got)
+	}
+	containsAll(t, got, "func noop() {")
+}
+
+func TestFuncReturnInferNoReturnIsVoid(t *testing.T) {
+	got := friCompileOK(t, "fri_noret.gx", `package main
+func noop() { x := 1; _ = x }
+func main() { noop() }
+`)
+	containsAll(t, got, "func noop() {")
+}
+
+// ------ 诊断场景 ------
+
+func TestFuncReturnInferRecursiveRequiresExplicit(t *testing.T) {
+	res, err := Compile("fri_rec.gx", `package main
+func fib(n int) { if n < 2 { return n }; return fib(n-1) + fib(n-2) }
+func main() { _ = fib(3) }
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if !hasCode(friDiagCodes(res), "infer-recursive") {
+		t.Fatalf("递归函数应报 infer-recursive 诊断, got %v", friDiagCodes(res))
+	}
+}
+
+func TestFuncReturnInferMutualRecursionRequiresExplicit(t *testing.T) {
+	res, err := Compile("fri_mutrec.gx", `package main
+func isEven(n int) { if n == 0 { return true }; return isOdd(n - 1) }
+func isOdd(n int) { if n == 0 { return false }; return isEven(n - 1) }
+func main() { _, _ = isEven(2), isOdd(2) }
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	codes := friDiagCodes(res)
+	if !hasCode(codes, "infer-recursive") {
+		t.Fatalf("互递归函数应报 infer-recursive 诊断, got %v", codes)
+	}
+}
+
+func TestFuncReturnInferMixedBareAndValue(t *testing.T) {
+	res, err := Compile("fri_mixed.gx", `package main
+func bad(x bool) { if x { return 1 }; return }
+func main() { bad(true) }
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if !hasCode(friDiagCodes(res), "infer-return-mixed") {
+		t.Fatalf("裸 return 与带值混用应报 infer-return-mixed, got %v", friDiagCodes(res))
+	}
+}
+
+func TestFuncReturnInferMismatch(t *testing.T) {
+	res, err := Compile("fri_mismatch.gx", `package main
+func bad(x bool) { if x { return 1 }; return "a" }
+func main() { _ = bad(true) }
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if !hasCode(friDiagCodes(res), "infer-return-mismatch") {
+		t.Fatalf("多分支类型不一致应报 infer-return-mismatch, got %v", friDiagCodes(res))
+	}
+}
+
+func TestFuncReturnInferFailedRequiresExplicit(t *testing.T) {
+	// nil 无法静态推断具体类型 → 报 infer-return-failed，不降级 any。
+	res, err := Compile("fri_failed.gx", `package main
+func mk() { return nil }
+func main() { _ = mk() }
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if !hasCode(friDiagCodes(res), "infer-return-failed") {
+		t.Fatalf("无法推断的类型应报 infer-return-failed, got %v", friDiagCodes(res))
+	}
+}
+
+// ------ 边界 ------
+
+func TestFuncReturnInferNestedFuncReturnExcluded(t *testing.T) {
+	// 嵌套 func 字面量内的 return 属于内层函数，不应被外层误算。
+	// 外层无 return → void；内层显式 int 不受影响。
+	got := friCompileOK(t, "fri_nested.gx", `package main
+func outer() { f := func() int { return 1 }; _ = f }
+func main() { outer() }
+`)
+	containsAll(t, got, "func outer() {", "func() int { return 1 }")
+	if strings.Contains(got, "func outer() int") {
+		t.Fatalf("内层 func 的 return 不应被外层推断:\n%s", got)
+	}
+}
+
+func TestFuncReturnInferExplicitUnchanged(t *testing.T) {
+	got := friCompileOK(t, "fri_explicit.gx", `package main
+func add(x int, y int) int { return x + y }
+func main() { _ = add(1, 2) }
+`)
+	containsAll(t, got, "func add(x int, y int) int { return x + y }")
+}
+
+func TestFuncReturnInferLambdaUnchanged(t *testing.T) {
+	// 箭头 lambda 不参与本变换，仍按 lambda 推断路径工作。
+	got := friCompileOK(t, "fri_lambda.gx", `package main
+func main() {
+	f := (x int) => x + 1
+	_ = f
+}
+`)
+	containsAll(t, got, "func(x int) int")
+}

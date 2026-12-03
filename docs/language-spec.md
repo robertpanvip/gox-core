@@ -1,6 +1,6 @@
 # GoX 语言规范
 
-GoX（`.gx`）= Go 语法 + 十四项语法糖（pub / enum / JSX / 外部符号还原 / 集合链式 / is 守卫 / 联合类型 / 模板字符串 / 参数默认值 / Lambda / 对象字面量 / 对象解构 / Signal 响应式，含 struct sig 字段 / 错误传播 `?`）。转译产物是标准 Go 源码，交给官方工具链编译。**需要 Go 1.27+**。
+GoX（`.gx`）= Go 语法 + 十五项语法糖（pub / enum / JSX / 外部符号还原 / 集合链式 / is 守卫 / 联合类型 / 模板字符串 / 参数默认值 / Lambda / 函数返回类型推断 / 对象字面量 / 对象解构 / Signal 响应式，含 struct sig 字段 / 错误传播 `?`）。转译产物是标准 Go 源码，交给官方工具链编译。**需要 Go 1.27+**。
 
 ## 书写约定（最重要）
 
@@ -464,6 +464,27 @@ joined := nums.join("-")           // "1-2-3"
 `x => x+1` → `func(x int) int { return x+1 }`。类型来源优先级：参数显式标注 → 上下文函数类型 → 集合回调元素类型 → 表达式反推（数值→int、比较→bool、len→int、字符串→string）→ 绑定推断（body 是**本文件函数调用**取函数返回类型、是**已知类型参数的字段访问** `p.Field` 取字段声明类型）；推断不出降级 `any`。仅支持单表达式 body，多语句用原生 func 字面量。
 
 跨包函数调用（如 `strconv.Itoa(x)`）、方法调用（`p.Get()`）等签名不在本文件 token 流中的形态仍保守降级 `any`——不猜类型，避免猜错生成非法 Go（与对象字面量"右侧推断不出一律放过"原则一致）。这类场景若需要精确返回类型，直接用原生 func 字面量 `func(x int) string { return strconv.Itoa(x) }`，或把 lambda 放进有显式签名的上下文（函数实参 / `var f func(int) string = ...`）。
+
+### 8.1 函数返回类型推断
+
+Go 不允许省略函数返回类型，但 GX 允许——编译器在转译时从 `return` 语句推断并补上：
+
+```gx
+func add(x int, y int) { return x + y }   // → func add(x int, y int) int { return x + y }
+func greet(name string) { return "hi " + name } // → func greet(name string) string { ... }
+func pair() { return 1, "a" }             // → func pair() (int, string) { ... }
+```
+
+推断能力与 Lambda 的表达式推断共用一套（字面量 / 算术 / 比较 / `len` / 字符串 / 本文件函数调用 / 已知类型字段链 / 方法调用）。多个 `return` 类型必须一致，多返回值按顶层逗号切分后逐项推断。无 `return` 或全部裸 `return` 视为 `void`，不补全。
+
+**必须显式写返回类型的情况**（否则给带坐标的编译诊断，而非静默降级 `any`）：
+
+- **递归 / 互递归**（函数直接或间接调用自身）：与 TS 一致，无法静态推断，须写 `func fib(n int) int {...}`。
+- **类型不一致**：多个 `return` 推断出不同类型（如一支 `int` 一支 `string`）。
+- **裸 `return` 与带值 `return` 混用**。
+- **推断不出**：如 `return nil`、`return f()`（f 返回类型未知）、返回 lambda 等——须显式标注。
+
+链式调用可正常推断：`func a(x int) { return x+1 }` 与 `func b(x int) { return a(x) }` 会按依赖顺序先推断 `a` 再推断 `b`。补全后签名同步进符号表，`?` 错误传播等下游特性可立即看到补全的签名。
 
 ## 9. 对象字面量
 

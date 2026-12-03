@@ -181,6 +181,11 @@ func compileWithModeContracts(file, src, module string, imports map[string]Impor
 	analysis := Analyze(toks) // desugar 之前的 GX 语义层（联合未擦除）
 	analysis.diags = append(crossThreadDiags, analysis.diags...)
 	analysis.diags = append(untermDiags, analysis.diags...)
+	// 函数返回类型推断：为省略返回类型的函数从 return 语句补全类型（Go 不允许省略）。
+	// 必须在 transformQuestion 之前——后者依赖当前函数签名判断 `?` 接收者形态；
+	// 也必须在任何改变 token 下标的变换之前——推断基于原始 token 流定位。
+	// 同时回填 Analysis.sigs 与 Bindings.funcSigs，保证下游看到补全后的签名。
+	toks = transformFuncReturnInfer(toks, analysis, bindings, sigTypes)
 	// 错误传播 f()? → comma-ok 取错 + 提前 return。依赖 Analysis 定位当前函数
 	// 返回签名（FuncSigAtTok 按 token 下标），必须在 Analyze 之后、任何改变 token
 	// 下标的变换之前。下游变换用 Pos/名字定位，不受本层插入 token 影响。
