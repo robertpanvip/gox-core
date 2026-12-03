@@ -532,13 +532,25 @@ func (a *App) bindReactive() {
 	}
 	// 帧边界 hook：一批 effect 跑完后统一画一帧。
 	//
-	// 为何不依赖 drawPending 标志：首帧期（applyAll）就建立的 Branch/For 子树用的是
-	// 裸 signal.Effect 接线（那时 ctx 尚未注入），其叶子变化不经过包装 effect，无法
-	// 置标志。改为「帧边界触发即重绘」——帧边界只在 signal 写入真正调度了 effect 时
-	// 触发（写相同值被 DeepEqual 短路、无关 signal 无订阅者都不触发），因此不会多画
-	// 无效帧，同时覆盖所有层级的叶子（含动态子树首帧项）。
+	// 帧边界是 signal 层的全局广播：任一 App 写 signal 都会触发所有 hook。这里
+	// 以 App 级 drawPending 为准——只有本 App 的场景 effect 本轮重跑过（wrap 置位）
+	// 才重绘，避免其它窗口无谓重绘。首帧 For/Branch 子树曾因用裸 effect 接线而
+	// 无法置标志，但现由 rebindWith/adoptBind 统一重接到 ctx.effect==wrap，覆盖
+	// 到所有层级的叶子（含动态子树），故 drawPending 已能完整表达本 App 的变化。
 	a.unFlush = signal.AfterEffects(func() {
 		if a.closed.Load() {
+			return
+		}
+		// 帧边界是响应式层的全局广播：任一 App 的 signal 写入都会触发所有
+		// 已注册 hook（评审 P0）。只对本轮确有场景变化的 App 请求重绘，
+		// 避免多窗口下无关窗口无谓重绘。
+		//
+		// drawPending 是 **App 级**（非全局）标志：wrap 是 app 注入的唯一 effect
+		// 工厂，每次本 App 的场景 effect 重跑（含 For/Branch 动态子树——它们经
+		// rebindWith/adoptBind 统一用 ctx.effect==wrap 接线）都会经 a.requestDraw
+		// 置位。首帧接线期 effect 首执也会置位，但 bindReactive 末尾统一清零，
+		// 不会多画首帧。故「本 App 标志未置位」等价于「本轮本 App 无场景变化」。
+		if !a.drawPending.Load() {
 			return
 		}
 		a.drawPending.Store(false)

@@ -3,6 +3,7 @@ package signal_test
 import (
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
@@ -140,5 +141,90 @@ func TestComputedPanicPropagatesAndRecovers(t *testing.T) {
 	other(11)
 	if got := runs.Load(); got <= base {
 		t.Fatalf("Computed panic 后依赖追踪应仍正常, base=%d got=%d", base, got)
+	}
+}
+
+// TestLockedGetterNoDeadlockWhenEffectReadsSameGetter 验收评审 P0：
+// LockedGetter/LockedGetterShared 持锁执行 Effect 会死锁——写 getter 时
+// dispatchEffects 同步跑订阅者，订阅者再读同一 getter 需重入不可重入的 mu。
+// 修复后写入必须立即返回，且 Effect 能重新执行读到新值。
+func TestLockedGetterNoDeadlockWhenEffectReadsSameGetter(t *testing.T) {
+	run := func(t *testing.T, g func(func() string, func(string)) signal.Signal[string]) {
+		t.Helper()
+		backing := "old"
+		getter := g(func() string { return backing }, func(v string) { backing = v })
+
+		var runs atomic.Int64
+		var seen atomic.Value
+		seen.Store("")
+		signal.Effect(func() {
+			v := getter() // Effect 内读取同一 getter —— 重入点
+			seen.Store(v)
+			runs.Add(1)
+		})
+		if runs.Load() != 1 {
+			t.Fatalf("首次执行应为 1 次, got=%d", runs.Load())
+		}
+
+		done := make(chan struct{})
+		go func() {
+			getter("new") // 写触发同步调度 Effect；持锁实现会卡在此处
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("DEADLOCK: 写 getter 未返回（持锁执行 Effect 导致重入死锁）")
+		}
+		if runs.Load() != 2 {
+			t.Fatalf("写入后 Effect 应再执行 1 次, got=%d", runs.Load())
+		}
+		if got := seen.Load().(string); got != "new" {
+			t.Fatalf("Effect 应读到新值 new, got=%q", got)
+		}
+		if got := getter(); got != "new" {
+			t.Fatalf("getter 读回值应为 new, got=%q", got)
+		}
+	}
+
+	t.Run("LockedGetter", func(t *testing.T) {
+		run(t, signal.LockedGetter[string])
+	})
+	t.Run("LockedGetterShared", func(t *testing.T) {
+		shared := signal.LockedGetterShared[string]
+		run(t, func(get func() string, set func(string)) signal.Signal[string] {
+			return shared("regression_shared_key", get, set)
+		})
+	})
+}
+
+// TestLockedGetterEffectWritesSameGetter 验收评审 P0 延伸：
+// Effect 内写同一个 LockedGetter（读 → 判断变化 → 再写 → 再调度）不得死锁，
+// 且由 scheduleEffect 的 queued 合并机制收敛，不会无限重跑。
+func TestLockedGetterEffectWritesSameGetter(t *testing.T) {
+	backing := 0
+	g := signal.LockedGetter(func() int { return backing }, func(v int) { backing = v })
+
+	var runs atomic.Int64
+	signal.Effect(func() {
+		v := g()
+		runs.Add(1)
+		if v < 3 {
+			g(v + 1) // Effect 内写同一 getter（重入点）
+		}
+	})
+
+	done := make(chan struct{})
+	go func() { g(0); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("DEADLOCK: Effect 内写同一 getter 卡住")
+	}
+	if got := g(); got != 3 {
+		t.Fatalf("自增应收敛到 3, got=%d", got)
+	}
+	if runs.Load() > 8 {
+		t.Fatalf("Effect 重跑次数异常（可能未收敛）: %d", runs.Load())
 	}
 }

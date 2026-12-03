@@ -282,19 +282,34 @@ func lockedGetterImpl[T any](key string, mu *sync.Mutex, get func() T, set func(
 		return defaultEquals(av, bv)
 	}
 	return func(args ...T) T {
-		mu.Lock()
-		defer mu.Unlock()
-		if len(args) > 0 {
-			next := args[0]
-			if !nd.equals(any(get()), any(next)) {
-				set(next)
-				dispatchEffects(collectDirty(nd))
+		// 先完成「相等判断 → 写入 → 读回值」并释放 mu，再调度 Effect。
+		// dispatchEffects 同步执行订阅者，Effect 内若读取本 getter 会再次获取
+		// 同一把 mu；sync.Mutex 不可重入，若持锁调度必然死锁（评审 P0）。
+		// mu 只保护外部变量的读写，不保护响应式图（后者由单线程模型保证）。
+		//
+		// 临界区放进独立闭包并用 defer 解锁：既保证 dispatchEffects 在锁外，
+		// 又保留 get/set panic 时锁必被释放的语义（原 defer mu.Unlock 契约）。
+		var changed bool
+		var value T
+		func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if len(args) > 0 {
+				next := args[0]
+				if !nd.equals(any(get()), any(next)) {
+					set(next)
+					changed = true
+				}
 			}
+			value = get()
+		}()
+		if changed {
+			dispatchEffects(collectDirty(nd))
 		}
 		if len(observers) > 0 {
 			track(nd)
 		}
-		return get()
+		return value
 	}
 }
 

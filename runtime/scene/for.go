@@ -1,8 +1,17 @@
 package scene
 
 import (
+	"fmt"
+	"reflect"
 	"sync"
 )
+
+// OnDuplicateKey 可选诊断钩子：keyed 列表出现重复 key 时调用（每次 Resolve 至多
+// 一次，参数为第一个重复的 key）。默认 nil（零开销、保持既有 dupKey 唯一化行为）。
+// 开发/测试可注入它来暴露「身份不稳定的业务 key」——重复 key 虽经 dupKey 唯一化
+// 不会塌缩，但按出现顺序编号的身份在重排后不保证对应正确业务对象（评审 P1）。
+// 非线程安全约定：在 UI Runtime 单线程内触发。
+var OnDuplicateKey func(key any)
 
 // For 是 keyed 列表控制器，对应评审里建议的 <For each={xs} key={...}>{render}</For>。
 //
@@ -84,17 +93,33 @@ func (f *For) keysForItems(items []any) (keys []any, hasDup bool) {
 	}
 	seen := f.seenBuf
 	clear(seen)
+	var dupReported bool
 	for i, item := range items {
 		k := item
 		if f.indexKey {
 			k = i
 		} else if f.key != nil {
 			k = f.key(item)
+			// 可比较性守卫（评审 P1）：key 最终作为 map[any] 的键，若用户传入
+			// 切片/map/函数等不可比较类型，Go 会在写入 map 时 panic（且信息晦涩）。
+			// 这里提前给出明确的 GX 诊断，指向「改用可比较的稳定身份 key」。
+			// reflect.TypeOf 只在 f.key 分支（显式 key）触发，且 nil key 合法。
+			if k != nil && !reflect.TypeOf(k).Comparable() {
+				panic(fmt.Sprintf("scene: For 的 key 函数返回了不可比较类型 %T（值 %v）；"+
+					"key 必须是可比较类型（字符串/整数/指针/结构体等值类型），"+
+					"切片/map/函数不能作 key——请改用稳定的业务 id", k, k))
+			}
 		}
 		if n, dup := seen[k]; dup {
 			seen[k] = n + 1
 			keys[i] = dupKey{key: k, seq: n + 1}
 			hasDup = true
+			if !dupReported {
+				dupReported = true
+				if OnDuplicateKey != nil {
+					OnDuplicateKey(k)
+				}
+			}
 		} else {
 			seen[k] = 1
 			keys[i] = k
