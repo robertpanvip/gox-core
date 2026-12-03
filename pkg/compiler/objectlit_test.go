@@ -382,3 +382,27 @@ func main() {
 		t.Errorf("不应降级为匿名 struct:\n%s", res.GoSource)
 	}
 }
+
+// TestObjectLitMethodArgExpect 验证：对象字面量作为「局部变量的方法调用」实参时，
+// 从构造函数的返回类型（Use → *Handle）推得 receiver，再读该 receiver 方法
+// （Handle.Render）的参数类型，补全为具名配置类型。字段名小写自动转大写。
+func TestObjectLitMethodArgExpect(t *testing.T) {
+	src := `package main
+import gxapp "github.com/robertpanvip/gox-core/runtime/app"
+func main() {
+	h := gxapp.use(gxapp.HeadlessBackend())
+	_, _ = h.render(() => <div/>, {title: "Gox", width: 800, height: 600})
+}
+`
+	res, err := CompileScene("obj_method_arg.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	containsAll(t, res.GoSource,
+		"gxapp.Use(gxapp.HeadlessBackend())",
+		"gxapp.WindowConfig{Title: \"Gox\", Width: 800, Height: 600}",
+	)
+	if strings.Contains(res.GoSource, "struct{ title") || strings.Contains(res.GoSource, "struct{ Title") {
+		t.Errorf("方法实参不应降级为匿名 struct:\n%s", res.GoSource)
+	}
+}

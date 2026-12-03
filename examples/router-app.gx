@@ -51,10 +51,10 @@ func main() {
     r.Register("/about",  About)
     r.Register("/user/:id", User)
 
-    // 注入内置 headless 后端；render 收建树函数 + 窗口配置。
-    handle := gxapp.use(gxapp.headlessBackend())
+    // 注入内置 headless 后端；render 收建树函数 + 窗口配置（裸对象按参数期望类型补全）。
+    handle := gxapp.use(gxapp.HeadlessBackend())
     app, err := handle.render(() => r.View(),
-        gxapp.WindowConfig{Title: "Gox Router Demo", Width: 800, Height: 600})
+        {title: "Gox Router Demo", width: 800, height: 600})
     if err != nil { panic(err) }
     defer handle.close()
 

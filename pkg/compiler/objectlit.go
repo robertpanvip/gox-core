@@ -27,8 +27,8 @@ import (
 // structInfo 是一个具名 struct 类型的字段结构。
 type structInfo struct {
 	name     string
-	fields   map[string]string  // 字段名 → 类型文本
-	order    []string           // 字段声明顺序
+	fields   map[string]string        // 字段名 → 类型文本
+	order    []string                 // 字段声明顺序
 	defaults map[string]*fieldDefault // 字段名 → 默认值（nil map 表示无默认值字段）
 }
 
@@ -800,11 +800,55 @@ func inferArgExpectType(toks []Token, open int, an *Analysis, b *Bindings) strin
 	// 函数签名，取第 argIdx 个参数类型。例：gxapp.open({ Title: ... })
 	// → 解析 <module>/runtime/app 包 Open 的签名 → gxapp.WindowConfig。
 	if pkg := selectorPkgBefore(toks, fnIdx); pkg != "" {
-		if t := externalFuncParamType(toks, pkg, funcName, argIdx); t != "" {
-			return t
+		// pkg 是 import 别名（如 gxapp.open）→ 包级函数参数类型。
+		if importPathOf(toks, pkg) != "" {
+			if t := externalFuncParamType(toks, pkg, funcName, argIdx); t != "" {
+				return t
+			}
+		} else if ctorPkg, ctorFn, ok := varCtorCall(toks, pkg, fnIdx); ok {
+			// pkg 是局部变量（如 h.render(...)）→ 找 h 的构造调用 h := gxapp.use(...)，
+			// 从 Use 返回类型得到 receiver（*Handle），再查 Handle.Render 的参数类型。
+			if t := externalMethodParamType(toks, pkg, ctorPkg, ctorFn, funcName, argIdx); t != "" {
+				return t
+			}
 		}
 	}
 	return ""
+}
+
+// varCtorCall 找局部变量 recvVar 的构造调用 `recvVar := pkg.ctor(...)`（或 `var recvVar = ...`）。
+// 仅在 fnIdx 之前、最近的该变量赋值处查找；返回构造调用的包别名与函数名。
+// 例：h := gxapp.use(...) → ("gxapp", "use")。
+func varCtorCall(toks []Token, recvVar string, before int) (pkg, ctor string, ok bool) {
+	for i := before - 1; i >= 0; i-- {
+		if toks[i].Kind != Ident || toks[i].Text != recvVar {
+			continue
+		}
+		// 赋值符 ':=' 或 '='
+		assign := nextSig(toks, i+1)
+		if assign < 0 {
+			continue
+		}
+		assignTok := toks[assign].Text
+		if assignTok != ":=" && assignTok != "=" {
+			continue
+		}
+		// 右侧第一个 token：pkg.ctor(...)
+		first := nextSig(toks, assign+1)
+		if first < 0 || toks[first].Kind != Ident {
+			continue
+		}
+		dot := nextSig(toks, first+1)
+		if dot < 0 || toks[dot].Text != "." {
+			continue
+		}
+		fn := nextSig(toks, dot+1)
+		if fn < 0 || toks[fn].Kind != Ident {
+			continue
+		}
+		return toks[first].Text, toks[fn].Text, true
+	}
+	return "", "", false
 }
 
 // selectorPkgBefore 若 fnIdx 处标识符是 selector 右侧（pkg.fn），返回左侧 pkg 名。

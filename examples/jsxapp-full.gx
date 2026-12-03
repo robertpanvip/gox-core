@@ -43,12 +43,12 @@ func main() {
     let doubled = Signal.computed(() => count * 2)
 
     // 应用入口：use 注入内置 headless 后端返回 *Handle；render 收建树函数 + 窗口配置，
-    // 内部自动接好响应式。
-    handle := gxapp.use(gxapp.headlessBackend())
+    // 内部自动接好响应式。窗口配置写裸对象，编译器按参数期望类型补全为 WindowConfig。
+    handle := gxapp.use(gxapp.HeadlessBackend())
     app, err := handle.render(() =>
         <div id="app">
             <Dashboard count={count} doubled={doubled}/>
-        </div>, gxapp.WindowConfig{Title: "Gox Dashboard", Width: 800, Height: 600})
+        </div>, {title: "Gox Dashboard", width: 800, height: 600})
     if err != nil { panic(err) }
     defer handle.close()
 

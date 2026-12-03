@@ -184,3 +184,167 @@ func qualifyExternalType(typ, pkg string) string {
 	}
 	return pkg + "." + typ
 }
+
+// ---- 方法调用 / 返回类型的签名查询（对象字面量作为方法实参时的期望类型）----
+//
+// 场景：h := gxapp.use(...); h.render(build, { Title: ... }) 里的裸对象字面量
+// 应按 *Handle.Render 的第 2 参数类型 gxapp.WindowConfig 补全，而不是匿名 struct。
+// 包级函数 gxapp.open({...}) 已由 externalFuncParamType 处理；这里补齐「方法调用」
+// 这条路径：变量 → 其构造函数的返回类型（*Handle）→ 该 receiver 的方法签名。
+
+// pkgTypeInfo 是外部包的类型信息缓存值。
+type pkgTypeInfo struct {
+	funcParams   map[string][]string            // 顶层函数名 → 参数类型列表
+	funcReturns  map[string]string              // 顶层函数名 → 返回类型文本（多返回值取第一个）
+	methodParams map[string]map[string][]string // receiver 基类型名 → 方法名 → 参数类型列表
+}
+
+var pkgTypeInfoCache sync.Map // map[pkgDir]*pkgTypeInfo
+
+// parsePkgTypeInfo 解析包目录下所有非测试 .go 文件，构建包级类型信息。
+// 与 parseFuncSigs 独立缓存（避免改动既有查询路径），同一包目录只解析一次。
+func parsePkgTypeInfo(pkgDir string) *pkgTypeInfo {
+	if v, ok := pkgTypeInfoCache.Load(pkgDir); ok {
+		return v.(*pkgTypeInfo)
+	}
+	info := &pkgTypeInfo{
+		funcParams:   map[string][]string{},
+		funcReturns:  map[string]string{},
+		methodParams: map[string]map[string][]string{},
+	}
+	if pkgDir != "" {
+		fset := token.NewFileSet()
+		pkgs, err := parser.ParseDir(fset, pkgDir, func(fi os.FileInfo) bool {
+			return !strings.HasSuffix(fi.Name(), "_test.go")
+		}, 0)
+		if err == nil || len(pkgs) > 0 {
+			for _, pkg := range pkgs {
+				for _, f := range pkg.Files {
+					for _, decl := range f.Decls {
+						fd, ok := decl.(*ast.FuncDecl)
+						if !ok || fd.Type == nil || fd.Type.Params == nil {
+							continue
+						}
+						params := fieldTypes(fd.Type.Params)
+						if fd.Recv != nil && len(fd.Recv.List) > 0 {
+							recv := receiverBaseType(fd.Recv.List[0].Type)
+							if recv != "" {
+								if info.methodParams[recv] == nil {
+									info.methodParams[recv] = map[string][]string{}
+								}
+								if _, exists := info.methodParams[recv][fd.Name.Name]; !exists {
+									info.methodParams[recv][fd.Name.Name] = params
+								}
+							}
+							continue // 方法是 receiver 的成员，不进顶层函数表
+						}
+						if _, exists := info.funcParams[fd.Name.Name]; !exists {
+							info.funcParams[fd.Name.Name] = params
+						}
+						if fd.Type.Results != nil && len(fd.Type.Results.List) > 0 {
+							rets := fieldTypes(fd.Type.Results)
+							if len(rets) > 0 {
+								info.funcReturns[fd.Name.Name] = rets[0]
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	pkgTypeInfoCache.Store(pkgDir, info)
+	return info
+}
+
+// fieldTypes 把 ast.FieldList 展开为参数/返回类型文本列表（未命名参数占一位）。
+func fieldTypes(fl *ast.FieldList) []string {
+	var out []string
+	for _, field := range fl.List {
+		t := goExprText(field.Type)
+		n := len(field.Names)
+		if n == 0 {
+			n = 1
+		}
+		for i := 0; i < n; i++ {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// receiverBaseType 从 receiver 类型表达式取基类型名（剥指针/泛型）。
+// *Handle → Handle，Handle → Handle，Handle[T] → Handle。
+func receiverBaseType(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.StarExpr:
+		return receiverBaseType(x.X)
+	case *ast.Ident:
+		return x.Name
+	case *ast.IndexExpr: // 泛型实例 Handle[T]
+		return receiverBaseType(x.X)
+	case *ast.IndexListExpr:
+		return receiverBaseType(x.X)
+	}
+	return ""
+}
+
+// externalFuncReturnType 查包级函数 fn 的返回类型文本（GX 小写 fn → Go upperFirst）。
+// 命中返回带 pkg 限定符的类型文本（如 *gxapp.Handle），否则 ""。
+func externalFuncReturnType(toks []Token, pkg, fn string) string {
+	if pkg == "" || fn == "" {
+		return ""
+	}
+	importPath := importPathOf(toks, pkg)
+	if importPath == "" {
+		return ""
+	}
+	info := parsePkgTypeInfo(goListPkgDir(importPath, ""))
+	ret, ok := info.funcReturns[upperFirst(fn)]
+	if !ok || ret == "" {
+		return ""
+	}
+	return qualifyExternalType(ret, pkg)
+}
+
+// externalMethodParamType 解析「变量调用方法」场景：recvVar 是局部变量，
+// 由 pkg.ctorFn(...) 构造；先查 ctorFn 返回类型得 receiver 基类型，再查该类型的
+// 方法 method 第 argIdx 参数类型。命中返回带 pkg 前缀的类型文本。
+func externalMethodParamType(toks []Token, recvVar, pkg, ctorFn, method string, argIdx int) string {
+	if recvVar == "" || pkg == "" || ctorFn == "" || method == "" || argIdx < 0 {
+		return ""
+	}
+	importPath := importPathOf(toks, pkg)
+	if importPath == "" {
+		return ""
+	}
+	dir := goListPkgDir(importPath, "")
+	info := parsePkgTypeInfo(dir)
+	// 构造函数返回类型 → receiver 基类型。
+	ret, ok := info.funcReturns[upperFirst(ctorFn)]
+	if !ok || ret == "" {
+		return ""
+	}
+	recv := strings.TrimPrefix(ret, "*") // *Handle → Handle
+	if i := strings.Index(recv, "."); i >= 0 {
+		recv = recv[i+1:] // gxapp.Handle → Handle
+	}
+	methods, ok := info.methodParams[recv]
+	if !ok {
+		return ""
+	}
+	params, ok := methods[upperFirst(method)]
+	if !ok || argIdx >= len(params) || params[argIdx] == "" {
+		return ""
+	}
+	return qualifyExternalType(params[argIdx], pkg)
+}
+
+// importPathOf 查 pkg 别名对应的 import path。
+func importPathOf(toks []Token, pkg string) string {
+	for _, s := range collectImportSpecs(toks) {
+		if s.pkg == pkg {
+			return s.path
+		}
+	}
+	return ""
+}

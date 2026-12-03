@@ -59,9 +59,9 @@ pub func Counter(props gxscene.Props) *gxscene.Instance {
 
 func main() {
     // 注入内置 headless 后端；render 收建树函数 + 窗口配置，根 Owner 在内部建立。
-    handle := gxapp.use(gxapp.headlessBackend())
+    handle := gxapp.use(gxapp.HeadlessBackend())
     _, err := handle.render(() => <div id="app"><Counter name="ticks"/></div>,
-        gxapp.WindowConfig{Title: "Solid Counter", Width: 2, Height: 2})
+        {title: "Solid Counter", width: 2, height: 2})
     if err != nil { panic(err) }
 
     time.sleep(200 * time.millisecond)  // 等定时器自增完成
