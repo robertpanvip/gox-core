@@ -155,18 +155,27 @@ func detectObjectLits(toks []Token) []objectLit {
 		if p < 0 || !exprStartBefore(toks, p) {
 			continue
 		}
-		// '{' 后第一个有效 token 是 Ident 且后跟 ':'
 		first := nextSig(toks, i+1)
-		if first < 0 || toks[first].Kind != Ident || isGoKeyword(toks[first].Text) {
-			continue
-		}
-		colon := nextSig(toks, first+1)
-		if colon < 0 || toks[colon].Text != ":" {
+		if first < 0 {
 			continue
 		}
 		close := matchDelimSkipSpace(toks, i, "{", "}")
 		if close <= i {
 			continue
+		}
+		// 空字面量 '{}' 也必须在表达式起始位置识别：JSX 全空属性 <C/>
+		// 会生成裸 C({})，若不补全会留下非法 Go 实参，且 sig 零值/默认值
+		// 全部丢失。此处仅放宽「无字段」这一种形态；非空仍要求 Ident+':'。
+		// 类型名后（T{}、map[K]V{}、gxscene.Props{}、func(){}...）不满足
+		// exprStartBefore，不会被误识别。
+		if toks[first].Text != "}" {
+			if toks[first].Kind != Ident || isGoKeyword(toks[first].Text) {
+				continue
+			}
+			colon := nextSig(toks, first+1)
+			if colon < 0 || toks[colon].Text != ":" {
+				continue
+			}
 		}
 		lit := objectLit{open: i, close: close, pos: toks[i].Pos}
 		// 解析字段：顶层逗号切段
