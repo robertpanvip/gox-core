@@ -47,6 +47,12 @@ func OpenFilePickerWindow(handle *app.Handle, st *AppleFilePickerState, cfg app.
 	if st == nil {
 		st = NewAppleFilePickerState("", FileOptions{})
 	}
+	// window 形态是「一扇长得跟 modal 面板一样的窗口」：默认无系统边框 +
+	// 透明 framebuffer，让面板圆角/阴影外侧透出桌面；调用方显式设置则尊重。
+	if cfg.Decorated == nil {
+		cfg.Decorated = app.NoDecorations()
+	}
+	cfg.Transparent = true
 	// window 形态常开，这里仍 Show 一次以兼容任何检查 isOpen 的逻辑。
 	st.Show()
 
@@ -104,6 +110,11 @@ func OpenModalWindow(handle *app.Handle, st *ModalState, cfg app.WindowConfig, p
 	if handle == nil {
 		return nil, errNilHandle
 	}
+	// 与 OpenFilePickerWindow 一致：默认无边框 + 透明，让面板圆角外侧透明。
+	if cfg.Decorated == nil {
+		cfg.Decorated = app.NoDecorations()
+	}
+	cfg.Transparent = true
 	p := scene.Props{}
 	for k, v := range props {
 		p[k] = v

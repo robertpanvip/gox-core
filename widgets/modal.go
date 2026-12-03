@@ -145,12 +145,13 @@ func Modal(props scene.Props) *scene.Instance {
 	maskCloseGet := boolGet(props, "maskClosable", false)
 	hasTitle := title() != ""
 
-	// type=window：面板作为独立新窗口的内容根——铺满窗口，去掉模态专属的
-	// 圆角/阴影/固定宽与 scrim。用 getter 表达差异，模板结构保持恒定。
+	// 两种形态的面板样式完全一致（标题/位置/边框/圆角/阴影/内边距同一套 token），
+	// 唯一区别是面板放在哪里：modal 浮在 scrim 之上居中；window 撑满整扇新窗口、
+	// 无 scrim。所以圆角/边框/阴影不再按 isWindow 剥离。
 	isWindow := func() bool { return typeGet() == "window" }
 	panelWidth := func() string {
 		if isWindow() {
-			return ""
+			return "" // 宽度撑满窗口；modal 用固定 420
 		}
 		return w
 	}
@@ -160,30 +161,11 @@ func Modal(props scene.Props) *scene.Instance {
 		}
 		return ""
 	}
-	panelRadius := func() string {
-		if isWindow() {
-			return ""
-		}
-		return RadiusModal
-	}
-	panelShadow := func() string {
-		if isWindow() {
-			return ""
-		}
-		return ShadowModal
-	}
-	panelBorder := func() string {
-		if isWindow() {
-			return ""
-		}
-		return ThemeHairline
-	}
-	panelBorderWidth := func() string {
-		if isWindow() {
-			return ""
-		}
-		return HairlineWidth
-	}
+	// 面板装饰与 modal 完全一致。
+	panelRadius := func() string { return RadiusModal }
+	panelShadow := func() string { return ShadowModal }
+	panelBorder := func() string { return ThemeHairline }
+	panelBorderWidth := func() string { return HairlineWidth }
 	borderOf := panelBorder
 	borderWidthOf := panelBorderWidth
 

@@ -36,14 +36,15 @@ func TestModalWindowTypeNoScrimAndFillsWindow(t *testing.T) {
 	if panel.Props["flex-grow"] != "1" {
 		t.Errorf("window 形态面板应 flexGrow 铺满, got %v", panel.Props["flex-grow"])
 	}
-	if panel.Props["border-radius"] != nil && panel.Props["border-radius"] != "" {
-		t.Errorf("window 形态不应有圆角, got %v", panel.Props["border-radius"])
+	// 面板样式必须与 modal 完全一致：同样的圆角/阴影/边框 token。
+	if panel.Props["border-radius"] != RadiusModal {
+		t.Errorf("window 形态圆角应与 modal 一致, got %v want %v", panel.Props["border-radius"], RadiusModal)
 	}
-	if panel.Props["box-shadow"] != nil && panel.Props["box-shadow"] != "" {
-		t.Errorf("window 形态不应有阴影, got %v", panel.Props["box-shadow"])
+	if panel.Props["box-shadow"] != ShadowModal {
+		t.Errorf("window 形态阴影应与 modal 一致, got %v want %v", panel.Props["box-shadow"], ShadowModal)
 	}
-	if panel.Props["border"] != nil && panel.Props["border"] != "" {
-		t.Errorf("window 形态不应有边框, got %v", panel.Props["border"])
+	if panel.Props["border"] != ThemeHairline {
+		t.Errorf("window 形态边框应与 modal 一致, got %v want %v", panel.Props["border"], ThemeHairline)
 	}
 	if !containsStr(scene.TextBackend{}.Paint(root), "独立窗口") {
 		t.Error("窗口形态应保留标题内容")
@@ -97,8 +98,11 @@ func TestFilePickerWindowTypeNoScrimAndFills(t *testing.T) {
 	if (height == nil || height == "") && grow != "1" {
 		t.Errorf("window 形态面板应有高度或 flexGrow 铺满, height=%v grow=%v", height, grow)
 	}
-	if panel.Props["border-radius"] != nil && panel.Props["border-radius"] != "" {
-		t.Errorf("window 形态不应有圆角, got %v", panel.Props["border-radius"])
+	if panel.Props["border-radius"] != RadiusModal {
+		t.Errorf("window 形态圆角应与 modal 一致, got %v want %v", panel.Props["border-radius"], RadiusModal)
+	}
+	if panel.Props["box-shadow"] != ShadowModal {
+		t.Errorf("window 形态阴影应与 modal 一致, got %v", panel.Props["box-shadow"])
 	}
 	if !containsStr(scene.TextBackend{}.Paint(root), "窗口选择器") {
 		t.Error("窗口形态应渲染标题")

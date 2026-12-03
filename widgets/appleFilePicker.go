@@ -680,46 +680,30 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 	}
 
 	// 根容器 flexGrow 铺满视口（GPUI 根挂在 size_full 容器里）。
-	// modal 形态：flex 居中 + scrim 脱流铺满，modal 作为唯一在流子节点被居中
-	// （GPUI 后端不像 Skia 那样做画布级居中，故由组件层承担）。
-	// window 形态：与 Modal.type=window 同语义——面板 flexGrow 铺满整扇窗口，
-	// 无 scrim、无圆角/阴影/边框/固定宽高，直接作为新窗口的内容根。
+	//
+	// 两种形态的「面板样式必须完全一致」（标题栏/标题位置/边框/圆角/阴影/
+	// 内边距/配色都用同一套 token），唯一区别只是面板放在哪里：
+	//   - modal：flex 居中 + scrim 脱流铺满，面板浮在遮罩之上（760×480 固定尺寸）。
+	//   - window：面板撑满整扇新窗口（无 scrim），尺寸即窗口尺寸；外观与 modal 面板一致，
+	//             看起来就是「一扇长得跟模态面板一样的窗口」。
+	// 因此圆角/边框/阴影不再按 isWindow 剥离——两种形态共享同样的样式 token。
 	panelWidth := func() string {
 		if isWindow() {
-			return ""
+			return "" // 宽度撑满窗口；modal 用固定 760
 		}
 		return w
 	}
 	panelHeight := func() string {
 		// window 形态由 helper 传入窗口高度，给 fp-file-list 一个明确的高度
 		// 约束，让 overflow=scroll 生效、底部按钮钉在窗口底部（GPUI 后端对
-		// 纯 flexGrow 的高度约束支持不完整）。未传高度时靠 flexGrow 兜底。
+		// 纯 flexGrow 的高度约束支持不完整）。未传高度时用默认 480。
 		return h
 	}
-	panelRadius := func() string {
-		if isWindow() {
-			return ""
-		}
-		return RadiusModal
-	}
-	panelShadow := func() string {
-		if isWindow() {
-			return ""
-		}
-		return ShadowModal
-	}
-	panelBorder := func() string {
-		if isWindow() {
-			return ""
-		}
-		return ThemeHairline
-	}
-	panelBorderWidth := func() string {
-		if isWindow() {
-			return ""
-		}
-		return HairlineWidth
-	}
+	// 面板装饰与 modal 完全一致：同样的圆角/边框/阴影 token。
+	panelRadius := func() string { return RadiusModal }
+	panelShadow := func() string { return ShadowModal }
+	panelBorder := func() string { return ThemeHairline }
+	panelBorderWidth := func() string { return HairlineWidth }
 	panelGrow := func() string {
 		if isWindow() {
 			if h != "" {
