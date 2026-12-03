@@ -240,7 +240,7 @@ func onMount(el *gxscene.Element) {
     el.measure(func(w, h float32) { println(w, h) })
 }
 
-func view() any {
+func view() *gxscene.Instance {
     return <input ref={onMount} placeholder="自动聚焦" />
 }
 ```
@@ -323,7 +323,7 @@ func onMount(el *gxscene.Element) {
     ctx.stroke()
 }
 
-func view() any {
+func view() *gxscene.Instance {
     return <canvas ref={onMount} width="200" height="100" />
 }
 ```

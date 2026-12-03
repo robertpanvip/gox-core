@@ -111,7 +111,7 @@ pub enum perm { read = 1 << iota, write }  // 位标志 1,2
 JSX 统一编译成 **opcode 模板 + getter**：`<tag>` 变成 `gxscene.Template{Ops:[…]}`，静态结构编译期只解析一次并缓存成骨架；每个 `{expr}` / `attr={expr}` 是一个 `func() any` getter 插槽。运行时 [`runtime/scene/`](runtime/scene/) 提供 `Render` / `Instance` / `Update`（零 Diff，只回写变化的插槽）。
 
 ```gx
-pub func render(name string) any {
+pub func render(name string) *gxscene.Instance {
     return <div class="card" id={name}>hello {name}<span>world</span></div>
 }
 ```

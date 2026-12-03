@@ -6,7 +6,7 @@ import (
 )
 
 // card 把标题与列表渲染成常驻场景树；JSX 被编译成 gxscene opcode 模板 + getter。
-pub func card(title string, items []string) any {
+pub func card(title string, items []string) *gxscene.Instance {
     return <div class="card">
         <h1>{title}</h1>
         <ul>
