@@ -494,7 +494,14 @@ func wrap() { return func(x int) int { return x+1 } } // → func wrap() func(x 
 - **裸 `return` 与带值 `return` 混用**。
 - **推断不出**：如 `return nil`、`return f()`（f 返回类型未知）等——须显式标注。
 
-链式调用可正常推断：`func a(x int) { return x+1 }` 与 `func b(x int) { return a(x) }` 会按依赖顺序先推断 `a` 再推断 `b`。补全后签名同步进符号表，`?` 错误传播等下游特性可立即看到补全的签名。
+**跨函数链式推断按调用图的拓扑序进行，与源码定义顺序无关**：被调函数即便省略返回类型、定义在调用者之后，调用者仍能拿到推断出的签名。支持前向引用、多层链（如 `c→b→a` 逆源码序）、菱形依赖、多返回值链，以及调用结果参与运算 / 字符串拼接：
+
+```gx
+func outer() { return inner() }        // 被调函数在后面定义也没关系
+func inner() { return 1, "x" }         // → outer() (int, string)
+```
+
+补全后签名同步进符号表，`?` 错误传播等下游特性可立即看到补全的签名。若被调函数自身推断失败（如 `return nil`、递归且未显式标注），调用者也会收到 `infer-return-failed` 诊断，**不会静默降级 `any`** 把错误推迟到 Go 编译期。
 
 ## 9. 对象字面量
 

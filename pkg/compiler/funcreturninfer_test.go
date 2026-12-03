@@ -324,3 +324,132 @@ func main() { _ = getN() }
 `)
 	containsAll(t, got, "func getN() int {")
 }
+
+// ------ 跨函数推断图：链式/前向引用/多返回值/菱形依赖 ------
+// 用户强调这是核心语言能力，必须扎实：被调函数自身也省略返回类型时，
+// 调用者仍要能拿到推断出的签名（拓扑序回填），且与源码定义顺序无关。
+
+func TestFuncReturnInferCrossFunctionGraph(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			"前向引用:被调函数定义在后面",
+			`package main
+func b() { return a() }
+func a() { return 42 }
+func main() { _ = b() }
+`,
+			[]string{"func b() int {", "func a() int {"},
+		},
+		{
+			"逆源码序三层链:c->b->a",
+			`package main
+func c() { return b() }
+func b() { return a() }
+func a() { return "hi" }
+func main() { _ = c() }
+`,
+			[]string{"func c() string {", "func b() string {", "func a() string {"},
+		},
+		{
+			"多返回值链式",
+			`package main
+func inner() { return 1, "x" }
+func outer() { return inner() }
+func main() { _, _ = outer() }
+`,
+			[]string{"func inner() (int, string) {", "func outer() (int, string) {"},
+		},
+		{
+			"被调函数多分支一致",
+			`package main
+func inner(flag bool) { if flag { return 1 }; return 2 }
+func outer() { return inner(true) }
+func main() { _ = outer() }
+`,
+			[]string{"func inner(flag bool) int {", "func outer() int {"},
+		},
+		{
+			"调用结果参与算术运算",
+			`package main
+func inner() { return 3 }
+func outer() { return inner() + 1 }
+func main() { _ = outer() }
+`,
+			[]string{"func inner() int {", "func outer() int {"},
+		},
+		{
+			"调用结果参与字符串拼接",
+			`package main
+func inner() { return "a" }
+func outer() { return "v=" + inner() }
+func main() { _ = outer() }
+`,
+			[]string{"func inner() string {", "func outer() string {"},
+		},
+		{
+			"菱形依赖:d调用b和c,b/c都调用a",
+			`package main
+func d() { return b() + c() }
+func b() { return a() }
+func c() { return a() }
+func a() { return 2 }
+func main() { _ = d() }
+`,
+			[]string{"func d() int {", "func b() int {", "func c() int {", "func a() int {"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := friCompileOK(t, "fri_graph.gx", c.src)
+			containsAll(t, got, c.want...)
+		})
+	}
+}
+
+func TestFuncReturnInferChainFailurePropagates(t *testing.T) {
+	// 被调函数推断不出（return nil）时，调用者 return 其结果也必须报诊断，
+	// 不能静默降级 any / void 而把错误推迟到 Go 编译期。
+	res, err := Compile("fri_chainfail.gx", `package main
+func a() { return nil }
+func b() { return a() }
+func main() { _ = b() }
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	codes := friDiagCodes(res)
+	if !hasCode(codes, "infer-return-failed") {
+		t.Fatalf("期望 infer-return-failed 诊断，实际: %v", codes)
+	}
+	// a 与 b 都应有诊断（b 因依赖 a 的空签名而无法推断）。
+	n := 0
+	for _, c := range codes {
+		if c == "infer-return-failed" {
+			n++
+		}
+	}
+	if n < 2 {
+		t.Fatalf("期望 a 和 b 都有推断失败诊断，实际 infer-return-failed 数量=%d, codes=%v", n, codes)
+	}
+}
+
+func TestFuncReturnInferChainWithRecursiveCallee(t *testing.T) {
+	// 链中夹一个递归函数：递归者报 infer-recursive（须显式），
+	// 调用者因拿不到其签名报 infer-return-failed。
+	res, err := Compile("fri_chainrec.gx", `package main
+func a(n int) { if n <= 1 { return 1 }; return n * a(n-1) }
+func b() { return a(3) }
+func main() { _ = b() }
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	codes := friDiagCodes(res)
+	if !hasCode(codes, "infer-recursive") || !hasCode(codes, "infer-return-failed") {
+		t.Fatalf("期望 infer-recursive + infer-return-failed 诊断，实际: %v", codes)
+	}
+}
