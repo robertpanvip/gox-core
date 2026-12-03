@@ -72,8 +72,10 @@ func TestFileTypeIcons(t *testing.T) {
 			t.Errorf("%s 解析失败: %v", name, err)
 			continue
 		}
-		if len(ops) < 2 {
-			t.Errorf("%s 应至少产出轮廓+符号两条指令，got %d", name, len(ops))
+		// 彩色卡片图标产出卡片+符号两条指令；官方剪影（simple-icons 单 path）
+		// 只产出一条。两者都合法，故只要能解析出绘制指令即可。
+		if len(ops) < 1 {
+			t.Errorf("%s 应至少产出一条绘制指令，got %d", name, len(ops))
 		}
 	}
 }
