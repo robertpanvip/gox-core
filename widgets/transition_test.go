@@ -1,0 +1,82 @@
+package widgets
+
+import (
+	"strings"
+	"testing"
+
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
+	"github.com/robertpanvip/gox-core/runtime/signal"
+)
+
+// assertTransition 校验节点 transition 声明存在且包含所有期望的属性名。
+func assertTransition(t *testing.T, n *scene.Node, wantProps ...string) {
+	t.Helper()
+	raw, ok := n.Props["transition"]
+	if !ok {
+		t.Fatalf("节点缺少 transition 声明（状态切换会瞬变、无渐变）")
+	}
+	s, ok := raw.(string)
+	if !ok || s == "" {
+		t.Fatalf("transition 不是非空字符串: %v", raw)
+	}
+	for _, p := range wantProps {
+		if !strings.Contains(s, p+" ") && !strings.HasPrefix(s, p+" ") {
+			t.Errorf("transition %q 未包含属性 %q", s, p)
+		}
+	}
+}
+
+// TestButtonTransition 锁定 Button 的 hover/active 底色走 transition 渐变。
+// 配合后端「伪状态先覆盖、Animator 后采样」顺序，hover 颜色才不会瞬变。
+func TestButtonTransition(t *testing.T) {
+	btn := Button(ButtonProps{
+		Label: signal.New("GO"), Variant: signal.New("primary"),
+		OnClick: scene.Handler(func(scene.EventContext) {}),
+		Width: signal.New(""), Height: signal.New(""), Icon: signal.New(""),
+	})
+	n := findKind(btn.Root(), "button")
+	if n == nil {
+		t.Fatal("未生成 button 节点")
+	}
+	assertTransition(t, n, "bg", "border")
+}
+
+// TestCheckboxTransition 锁定 Checkbox 勾选态的底色/边框/勾号透明度走渐变。
+func TestCheckboxTransition(t *testing.T) {
+	checked := signal.New(true)
+	root := Checkbox(scene.Props{
+		"checked": func() any { return checked() },
+		"label":   func() any { return "条款" },
+	}).Root()
+	box := findByRole(root, "checkbox")
+	if box == nil || len(box.Children) == 0 {
+		t.Fatal("未生成 checkbox 方框")
+	}
+	square := box.Children[0]
+	assertTransition(t, square, "bg", "border")
+	if len(square.Children) == 0 {
+		t.Fatal("方框缺少勾号")
+	}
+	assertTransition(t, square.Children[0], "opacity")
+}
+
+// TestRadioTransition 锁定 Radio 选中态的圆环边框/圆点底色走渐变。
+func TestRadioTransition(t *testing.T) {
+	sel := signal.New("a")
+	root := RadioGroup(scene.Props{
+		"value": func() any { return sel() },
+		"options": []Option{
+			{Label: "A", Value: "a"}, {Label: "B", Value: "b"},
+		},
+	}).Root()
+	radios := findAllByRole(root, "radio")
+	if len(radios) != 2 {
+		t.Fatalf("应有 2 个 radio, got %d", len(radios))
+	}
+	ring := radios[0].Children[0]
+	assertTransition(t, ring, "border")
+	if len(ring.Children) == 0 {
+		t.Fatal("圆环缺少圆点")
+	}
+	assertTransition(t, ring.Children[0], "bg")
+}
