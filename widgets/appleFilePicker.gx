@@ -683,7 +683,7 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 	icon, tone := fpFileIcon(e.Name, e.IsDir)
 	// 彩色卡片图标自带不透明底色，选中行（强调色背景）上依然清晰，
 	// 故不覆盖成 onaccent；仅文字用 onaccent。tone 保持 fpFileIcon 的 "original"。
-	RowIcon := func(scene.Props) *scene.Instance { return iconNode(icon, 20, tone) }
+	RowIcon := func(scene.Props) *scene.Instance { return iconNode(icon, 16, tone) }
 	return <div gx-role="fp-row" flexDirection="row" alignItems="center"
 		height="34" padding="8" gap="8" bg={bg()} onClick={onClick}
 		onDblClick={onDblClick}>
