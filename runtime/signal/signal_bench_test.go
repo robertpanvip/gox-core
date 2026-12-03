@@ -137,3 +137,37 @@ func BenchmarkComputedChain(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkAfterEffectsFlush 帧边界合并基准（评审第三阶段）：
+// N 个叶子 effect 各自订阅一个 signal，一轮写入 N 个 signal 后经 withFlush
+// 合并为一次帧边界。对比 hook 数 0/1/10，量化 AfterEffects 广播与帧合并成本。
+func BenchmarkAfterEffectsFlush(b *testing.B) {
+	const leaves = 100
+	for _, hooks := range []int{0, 1, 10} {
+		b.Run(fmt.Sprintf("hooks=%d", hooks), func(b *testing.B) {
+			sigs := make([]Signal[int], leaves)
+			for i := range sigs {
+				sigs[i] = New(0)
+				s := sigs[i]
+				Effect(func() { _ = s() })
+			}
+			unreg := make([]func(), 0, hooks)
+			for i := 0; i < hooks; i++ {
+				unreg = append(unreg, AfterEffects(func() {}))
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				withFlush(func() {
+					for _, s := range sigs {
+						s(i)
+					}
+				})
+			}
+			b.StopTimer()
+			for _, u := range unreg {
+				u()
+			}
+		})
+	}
+}
