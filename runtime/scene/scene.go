@@ -138,16 +138,16 @@ const (
 	EvTouchEnd    Event = "touchEnd"
 	EvTouchCancel Event = "touchCancel"
 	// 指针（PointerEvent）
-	EvPointerDown         Event = "pointerDown"
-	EvPointerUp           Event = "pointerUp"
-	EvPointerMove         Event = "pointerMove"
-	EvPointerEnter        Event = "pointerEnter"
-	EvPointerLeave        Event = "pointerLeave"
-	EvPointerCancel       Event = "pointerCancel"
-	EvPointerOver         Event = "pointerOver"
-	EvPointerOut          Event = "pointerOut"
-	EvGotPointerCapture   Event = "gotPointerCapture"
-	EvLostPointerCapture  Event = "lostPointerCapture"
+	EvPointerDown        Event = "pointerDown"
+	EvPointerUp          Event = "pointerUp"
+	EvPointerMove        Event = "pointerMove"
+	EvPointerEnter       Event = "pointerEnter"
+	EvPointerLeave       Event = "pointerLeave"
+	EvPointerCancel      Event = "pointerCancel"
+	EvPointerOver        Event = "pointerOver"
+	EvPointerOut         Event = "pointerOut"
+	EvGotPointerCapture  Event = "gotPointerCapture"
+	EvLostPointerCapture Event = "lostPointerCapture"
 	// 拖放（DragEvent）
 	EvDragStart Event = "dragStart"
 	EvDrag      Event = "drag"
@@ -170,30 +170,30 @@ const (
 	EvCompositionUpdate Event = "compositionUpdate"
 	EvCompositionEnd    Event = "compositionEnd"
 	// 剪贴板（ClipboardEvent）
-	EvCopy Event = "copy"
-	EvCut  Event = "cut"
+	EvCopy  Event = "copy"
+	EvCut   Event = "cut"
 	EvPaste Event = "paste"
 	// 媒体（HTMLMediaElement）
-	EvPlay            Event = "play"
-	EvPlaying         Event = "playing"
-	EvPause           Event = "pause"
-	EvEnded           Event = "ended"
-	EvTimeUpdate      Event = "timeUpdate"
-	EvVolumeChange    Event = "volumeChange"
-	EvDurationChange  Event = "durationChange"
-	EvLoadedMetadata  Event = "loadedMetadata"
-	EvLoadedData      Event = "loadedData"
-	EvCanPlay         Event = "canPlay"
-	EvCanPlayThrough  Event = "canPlayThrough"
-	EvRateChange      Event = "rateChange"
-	EvSeeking         Event = "seeking"
-	EvSeeked          Event = "seeked"
-	EvWaiting         Event = "waiting"
-	EvProgress        Event = "progress"
-	EvEmptied         Event = "emptied"
-	EvStalled         Event = "stalled"
-	EvLoadStart       Event = "loadStart"
-	EvSuspend         Event = "suspend"
+	EvPlay           Event = "play"
+	EvPlaying        Event = "playing"
+	EvPause          Event = "pause"
+	EvEnded          Event = "ended"
+	EvTimeUpdate     Event = "timeUpdate"
+	EvVolumeChange   Event = "volumeChange"
+	EvDurationChange Event = "durationChange"
+	EvLoadedMetadata Event = "loadedMetadata"
+	EvLoadedData     Event = "loadedData"
+	EvCanPlay        Event = "canPlay"
+	EvCanPlayThrough Event = "canPlayThrough"
+	EvRateChange     Event = "rateChange"
+	EvSeeking        Event = "seeking"
+	EvSeeked         Event = "seeked"
+	EvWaiting        Event = "waiting"
+	EvProgress       Event = "progress"
+	EvEmptied        Event = "emptied"
+	EvStalled        Event = "stalled"
+	EvLoadStart      Event = "loadStart"
+	EvSuspend        Event = "suspend"
 	// 其他 UI
 	EvShow   Event = "show"
 	EvToggle Event = "toggle"
@@ -265,12 +265,12 @@ func (e Event) DOMEventName() string {
 // 业务 handler 从 se.Data[key] 取（避免每种事件都加 struct 字段导致结构体膨胀）。
 // 取值统一为字符串或数值，三端口径一致。
 const (
-	EventFieldValue      = "value"       // onInput/onChange/beforeInput：控件当前值
-	EventFieldScrollTop  = "scrollTop"   // onScroll：滚动后垂直偏移
-	EventFieldScrollLeft = "scrollLeft"  // onScroll：滚动后水平偏移
-	EventFieldWidth      = "width"       // onResize：新视口宽
-	EventFieldHeight     = "height"      // onResize：新视口高
-	EventFieldTargetID   = "targetId"    // 目标节点稳定 ID（字符串形式）
+	EventFieldValue      = "value"      // onInput/onChange/beforeInput：控件当前值
+	EventFieldScrollTop  = "scrollTop"  // onScroll：滚动后垂直偏移
+	EventFieldScrollLeft = "scrollLeft" // onScroll：滚动后水平偏移
+	EventFieldWidth      = "width"      // onResize：新视口宽
+	EventFieldHeight     = "height"     // onResize：新视口高
+	EventFieldTargetID   = "targetId"   // 目标节点稳定 ID（字符串形式）
 
 	// 滚轮 WheelEvent
 	EventFieldDeltaX    = "deltaX"    // 水平滚动量（float64）
@@ -443,23 +443,23 @@ type subtreeController interface {
 	// adoptSink 把所属实例树的变更 sink 传给控制器，供其动态构建的子实例共享。
 	adoptSink(*changeSink)
 	// adoptBind 把统一接线上下文传给控制器，供其 Resolve 构建的新子树递归接线。
-	adoptBind(*bindCtx)
+	adoptBind(*MountContext)
 }
 
 // slot 描述一个动态插槽在场景树中的位置与绑定。
 type slot struct {
-	kind  slotKind
-	path  []int  // 从根到目标节点的子节点索引路径
+	kind     slotKind
+	path     []int  // 从根到目标节点的子节点索引路径
 	attr     string // slotAttr 时的属性名
 	optional bool   // slotAttr 且来自 OpOptAttr：值为空串/nil 时删除属性而非写入
-	get   func() any
-	last  any
-	evals int               // 响应式 effect 驱动该插槽 getter 的求值次数（T4.5 可观测指标）
-	wired bool              // 是否已建立响应式 effect（T4.5 可观测指标）
-	node  *Node             // clone 后回填的实际节点
-	child *Instance         // slotComp 时挂载的子组件实例
-	ctrl  subtreeController // slotBranch/OpFor 时挂载的动态子树控制器
-	owner *Instance         // 所属实例，供挂载子实例时共享变更 sink
+	get      func() any
+	last     any
+	evals    int               // 响应式 effect 驱动该插槽 getter 的求值次数（T4.5 可观测指标）
+	wired    bool              // 是否已建立响应式 effect（T4.5 可观测指标）
+	node     *Node             // clone 后回填的实际节点
+	child    *Instance         // slotComp 时挂载的子组件实例
+	ctrl     subtreeController // slotBranch/OpFor 时挂载的动态子树控制器
+	owner    *Instance         // 所属实例，供挂载子实例时共享变更 sink
 
 	refElem *Element // slotRef 建树时创建的句柄，Dispose 时标记销毁并回调 nil
 	refCb   any      // slotRef 的回调原值 func(*Element)，Dispose 时回填 nil
@@ -792,9 +792,9 @@ type Instance struct {
 	Writes  int           // 累计实际写入节点的次数（细粒度更新的可观测指标）
 	Updates int           // Update 调用次数
 
-	changes *changeSink // 增量变更缓冲；根实例创建，子实例共享同一 sink
-	bctx    *bindCtx    // 统一接线上下文；动态子树构建后据此递归接线
-	rebound bool        // 是否已用统一 ctx 重接过（首帧独立 effect → app 帧边界）
+	changes *changeSink   // 增量变更缓冲；根实例创建，子实例共享同一 sink
+	bctx    *MountContext // 统一接线上下文；动态子树构建后据此递归接线
+	rebound bool          // 是否已用统一 ctx 重接过（首帧独立 effect → app 帧边界）
 }
 
 // Computation 是响应式计算的可销毁句柄。用类型别名统一到 signal 包的定义，
@@ -1035,7 +1035,7 @@ func mountComp(s *slot, v any) {
 // Issue #1 保稳路径。
 //
 // 返回 true 表示本次写入了节点（组件切换或标量变化），供 Update/SetPart 计数。
-func (i *Instance) syncDynamicComp(s *slot, v any, ctx *bindCtx) bool {
+func (i *Instance) syncDynamicComp(s *slot, v any, ctx *MountContext) bool {
 	if inst, ok := v.(*Instance); ok && inst != nil {
 		newKey := templateKey(inst.tpl)
 		if s.child != nil && s.child != inst && s.dynamicCompKey() == newKey {
@@ -1074,21 +1074,13 @@ func (i *Instance) syncDynamicComp(s *slot, v any, ctx *bindCtx) bool {
 }
 
 // mountDynamicComp 把一个动态组件实例嫁接到 slotDynamic 包装节点下，
-// 并共享变更 sink、按需递归接线（app 场景由 bindCtx 提供 effect/onDirty）。
-func (i *Instance) mountDynamicComp(s *slot, inst *Instance, ctx *bindCtx) {
+// 并共享变更 sink、按需递归接线（app 场景由 MountContext 提供 effect/onDirty）。
+func (i *Instance) mountDynamicComp(s *slot, inst *Instance, ctx *MountContext) {
 	mountComp(s, inst)
 	if inst == nil {
 		return
 	}
-	adoptSinkDeep(inst, i.changes)
-	if ctx != nil {
-		ctx.withSilent(func() {
-			inst.bindLeaves(ctx.effect)
-			inst.bindStructure(ctx)
-		})
-	} else {
-		inst.BindReactive(Reactive().Effect)
-	}
+	inst.mountInto(ctx, i.changes)
 }
 
 // mountBranch 把条件分支/列表当前命中的子树嫁接到槽位包装节点下。
@@ -1625,9 +1617,10 @@ func (i *Instance) BindLeafEffects(effect func(func()) Computation) {
 }
 
 // bindLeaves 只给叶子插槽（slotChild/slotAttr/slotEvent）接线，不碰结构插槽；
-// slotComp 递归进子组件。供「已有 bindCtx 负责结构接线」的场景使用——动态子树
+// slotComp 递归进子组件。供「已有 MountContext 负责结构接线」的场景使用——动态子树
 // 的叶子需要自己的细粒度 effect（不在父级聚合 Update 的递归路径上），而结构由
-// bindRec(ctx) 统一处理，二者分工避免 selector 被双订阅。
+// bindStructure(ctx) 统一处理，二者分工避免 selector 被双订阅。普通动态子树挂载
+// 请直接用统一入口 mountInto。
 func (i *Instance) bindLeaves(effect func(func()) Computation) {
 	if i == nil || effect == nil {
 		return
@@ -1672,7 +1665,7 @@ func (i *Instance) bindLeaves(effect func(func()) Computation) {
 // onDirty 帧边界回调，导致后端（尤其增量 FramePresenter）收不到重绘请求。
 // adoptBind 拿到 ctx 后对已存在的子树调用本方法：先停掉旧订阅，再用 ctx.effect
 // 重接叶子与结构，使其变化同样走 app 的帧边界。幂等：已用 ctx 接过则跳过。
-func (i *Instance) rebindWith(ctx *bindCtx) {
+func (i *Instance) rebindWith(ctx *MountContext) {
 	if i == nil || ctx == nil || ctx.effect == nil {
 		return
 	}
@@ -1682,7 +1675,7 @@ func (i *Instance) rebindWith(ctx *bindCtx) {
 // rebindTree 深度优先遍历整棵实例树（含 slotComp / slotChild 承载的子实例、
 // slotBranch / slotDynamic 的当前子树与控制器内条目），逐层停掉首帧独立 effect
 // 并用统一 ctx 重接叶子与结构。幂等由每层的 rebound 标记保证。
-func (i *Instance) rebindTree(ctx *bindCtx) {
+func (i *Instance) rebindTree(ctx *MountContext) {
 	if i == nil || ctx == nil || ctx.effect == nil || i.rebound {
 		return
 	}
@@ -1732,26 +1725,42 @@ func (i *Instance) rebindTree(ctx *bindCtx) {
 	i.comps = nil
 	ctx.withSilent(func() {
 		i.bindLeaves(ctx.effect)
-		i.bindRec(ctx)
+		i.bindStructure(ctx)
 	})
 }
 
-// bindCtx 是结构插槽的统一接线上下文：effect 用于建立订阅，onDirty 在结构
-// 变化后回调（app 层据此重绘）。它沿实例树与动态子树向下传递，保证任意深度的
-// 条件分支 / 列表都用同一套接线，不会在某一层漏掉 effect 或丢失重绘回调。
+// MountContext 是一棵实时实例树「挂载/接线」的统一上下文（架构评审第二阶段：
+// 把原先散落的 bindCtx 提升为显式的 MountContext）。所有动态子树——组件子组件、
+// For 列表项、Branch 命中分支、Dynamic 切换实例——都通过**同一个 ctx 指针**挂载，
+// 遵守同一套身份与生命周期规则：
 //
-// silent 是共享的静音开关：接线期、以及 For/Branch 动态构建子树期间置位，
-// 此时各 effect 的首次回调不触发 onDirty（避免首帧或批量新增时重复重绘）。
-// 所有动态子树共享同一个 ctx 指针，故值字段即可全局生效。
-type bindCtx struct {
+//   - 身份：ctx 由根实例在 BindStructural 时创建一次，整棵树共享。每棵子树只被
+//     接线一次（slot.wired / Instance.rebound 幂等），不会因重复递归双订阅。
+//   - Owner：子树在其所属 Owner 下构建（For 每项、Branch 每分支各有独立 Owner），
+//     切换/销毁时随 Owner 一起释放 effect 与 Cleanup。
+//   - Sink：整棵树共享同一个变更缓冲（sink），子树挂载时深灌，结构变更汇入根，
+//     增量后端一次 TakeChanges 即可拿到全部。
+//   - 调度：所有场景 effect 经 effect 字段注入（app 层为带 UI-dirty 标记的包装
+//     effect）。结构插槽变化时由 onDirty 走 app 帧边界；叶子变化则由 app 层的
+//     AfterEffects 帧边界统一重绘——各 effect 均不自行画帧。
+//
+// 字段职责：
+//   - effect  建立响应式订阅的工厂（scene 核心不依赖具体响应式库，由调用方注入）。
+//   - onDirty 结构插槽（Branch/For/Dynamic）变化后的重绘回调；可为 nil（纯 scene
+//     场景无需重绘）。叶子插槽变化不经此回调，走 AfterEffects 帧边界。
+//   - silent  共享静音开关：接线期与 For/Branch 构建子树期间置位，使各 effect 的
+//     首次回调不触发 onDirty（避免首帧或批量新增时 N 次重绘）。因全树共享同一
+//     指针，值字段即可全局生效；withSilent 支持嵌套并恢复原值。
+//   - sink    所属实例树的变更缓冲，供首帧子树补接时深灌。
+type MountContext struct {
 	effect  func(func()) Computation
 	onDirty func()
 	silent  bool
-	sink    *changeSink // 所属实例树的变更缓冲，供首帧子树补接时深灌
+	sink    *changeSink
 }
 
 // withSilent 在静音状态下执行 fn，结束后恢复原状态（支持嵌套）。
-func (c *bindCtx) withSilent(fn func()) {
+func (c *MountContext) withSilent(fn func()) {
 	if c == nil {
 		fn()
 		return
@@ -1780,7 +1789,7 @@ func (i *Instance) BindStructural(effect func(func()) Computation, onDirty ...fu
 	if len(onDirty) > 0 {
 		dirty = onDirty[0]
 	}
-	ctx := &bindCtx{effect: effect, onDirty: dirty, sink: i.changes}
+	ctx := &MountContext{effect: effect, onDirty: dirty, sink: i.changes}
 	// 接线期整体静音：各 effect 首次立即执行会读 selector 建子树并调 onDirty，
 	// 但 Render 已画首帧，这些首次回调不该各自触发重绘（N 个结构插槽 = N 帧）。
 	ctx.silent = true
@@ -1789,7 +1798,7 @@ func (i *Instance) BindStructural(effect func(func()) Computation, onDirty ...fu
 }
 
 // bindStructure 递归为所有层级的 slotBranch 接线。
-func (i *Instance) bindStructure(ctx *bindCtx) {
+func (i *Instance) bindStructure(ctx *MountContext) {
 	if i == nil || ctx == nil {
 		return
 	}
@@ -1858,10 +1867,30 @@ func (i *Instance) bindStructure(ctx *bindCtx) {
 	}
 }
 
-// bindRec 用已有 ctx 给一棵动态子树接结构插槽。供 Branch/For 在 Resolve 构建
-// 新子树后调用——新子树内的嵌套分支需要继承同一 ctx（含 onDirty 重绘回调）。
-func (i *Instance) bindRec(ctx *bindCtx) {
-	i.bindStructure(ctx)
+// mountInto 把一棵「已建成」的动态子树按 ctx 挂载，是所有动态子树挂载的
+// 统一入口（架构评审第二阶段）：For 列表项、Branch 命中分支、Dynamic 切换实例
+// 都经由它，遵循同一身份/Owner/Sink/调度规则，消除原先散落三处的
+// 「深灌 sink + withSilent(bindLeaves+bindStructure)/退化 BindReactive」重复路径。
+//
+//   - sink 非 nil 时先深灌整棵子树，使其内部组件变更汇入所属实例树的同一缓冲。
+//   - ctx == nil 表示纯 scene 场景（无 app 包装 effect），退化为 BindReactive 一并
+//     接叶子与结构；否则静音下分别接叶子（bindLeaves）与结构（bindStructure），
+//     二者互斥避免 slotBranch 被双订阅，静音避免首帧 N 次重绘。
+func (i *Instance) mountInto(ctx *MountContext, sink *changeSink) {
+	if i == nil {
+		return
+	}
+	if sink != nil {
+		adoptSinkDeep(i, sink)
+	}
+	if ctx == nil {
+		i.BindReactive(Reactive().Effect)
+		return
+	}
+	ctx.withSilent(func() {
+		i.bindLeaves(ctx.effect)
+		i.bindStructure(ctx)
+	})
 }
 
 // Dispose 销毁该实例通过 BindReactive 建立的所有响应式计算，停止订阅并清理。

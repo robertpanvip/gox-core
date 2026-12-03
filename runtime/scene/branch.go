@@ -23,10 +23,10 @@ type Branch struct {
 	cur      *Instance
 	owner    Owner
 	disposed bool
-	init     bool        // 是否已完成首次求值（idx 初始为 0，需要区分「从未求值」）
-	sink     *changeSink // 所属实例树的变更缓冲，传给各分支子实例
-	bctx     *bindCtx    // 统一接线上下文，传给新建的分支子树
-	scope    Owner       // 建树期捕获的 Owner；分支切换重建子树时恢复它以继承 Context
+	init     bool          // 是否已完成首次求值（idx 初始为 0，需要区分「从未求值」）
+	sink     *changeSink   // 所属实例树的变更缓冲，传给各分支子实例
+	bctx     *MountContext // 统一接线上下文，传给新建的分支子树
+	scope    Owner         // 建树期捕获的 Owner；分支切换重建子树时恢复它以继承 Context
 }
 
 // NewBranch 创建一个条件分支控制器。
@@ -109,26 +109,11 @@ func (b *Branch) Resolve() *Instance {
 				build()
 			}
 			if cur != nil {
-				if b.sink != nil {
-					// 递归共享：分支子树 Render 时内部组件已 adopt 到临时 sink，
-					// 建完后必须下探覆盖，否则分支内组件变更丢失（第六轮 P1）。
-					adoptSinkDeep(cur, b.sink)
-				}
-				// 用所属实例树的统一接线上下文递归接线（含 onDirty 重绘回调）。
-				// 这替代了原先的裸 BindReactive——后者让嵌套分支切换后树变了却不重绘。
-				// 插槽级模型下，分支子树的叶子也需要自己的 effect：app 已去掉聚合
-				// Update，叶子若只靠聚合遍历就再也收不到 signal 写入。结构与叶子
-				// 分工——结构走 bindStructure（含嵌套），叶子走 bindLeaves，二者互斥。
-				if b.bctx != nil {
-					// 构建子树期间的静音：新子树内的结构 effect 首次回调不该各自触发重绘；
-					// 分支切换本身的重绘由外层 SetPart effect 的 onDirty 负责（1 帧）。
-					b.bctx.withSilent(func() {
-						cur.bindLeaves(b.bctx.effect)
-						cur.bindStructure(b.bctx)
-					})
-				} else {
-					cur.BindReactive(Reactive().Effect)
-				}
+				// 统一挂载入口（架构评审第二阶段）：深灌 sink + 有 ctx（app 场景）
+				// 时静音接叶子与结构、无 ctx（纯 scene）时退化 BindReactive。这替代
+				// 了原先的裸 BindReactive——后者让嵌套分支切换后树变了却不重绘。
+				// 静音确保结构 effect 首次回调不各自重绘，分支切换由外层 onDirty 画 1 帧。
+				cur.mountInto(b.bctx, b.sink)
 			}
 		})
 	}
@@ -165,7 +150,7 @@ func (b *Branch) adoptSinkDeep(s *changeSink) {
 
 // adoptBind 实现 subtreeController：记录统一接线上下文，供 Resolve 构建新分支时递归接线。
 // 同时对首帧已命中的分支子树补接（同 For：首帧独立 effect 缺 app 帧边界回调）。
-func (b *Branch) adoptBind(ctx *bindCtx) {
+func (b *Branch) adoptBind(ctx *MountContext) {
 	b.bctx = ctx
 	// 统一 sink：与 For.adoptBind 对称。首帧建树时 b.sink 指向创建期临时 sink，
 	// 后续 Resolve 新分支子树的变更会写进孤立 sink 而丢失。

@@ -47,9 +47,9 @@ type For struct {
 
 	// indexKey 为 true 时用元素下标作 key（未提供 key 函数时）。
 	indexKey bool
-	sink     *changeSink // 所属实例树的变更缓冲，传给各列表项子实例
-	bctx     *bindCtx    // 统一接线上下文，传给新建的列表项子树
-	scope    Owner       // 建树期捕获的 Owner；列表项重建时恢复它以继承 Context
+	sink     *changeSink   // 所属实例树的变更缓冲，传给各列表项子实例
+	bctx     *MountContext // 统一接线上下文，传给新建的列表项子树
+	scope    Owner         // 建树期捕获的 Owner；列表项重建时恢复它以继承 Context
 
 	// keysBuf / seenBuf 是 keysForItems 跨 Resolve 复用的缓冲。短路检测与完整
 	// diff 共用 keysForItems，原先每次调用都 make 一个 len(items) 的切片与 map，
@@ -449,28 +449,12 @@ func (f *For) buildEntry(entry *forEntry) {
 		if oldRoot != nil {
 			rebaseTreeIDs(entry.inst.root, oldRoot)
 		}
-		if f.sink != nil {
-			// 递归共享所属实例树的变更缓冲：子树 Render 时内部组件/嵌套控制器
-			// 已 adopt 到创建期临时 sink，这里必须下探覆盖，否则项内组件变更丢失。
-			adoptSinkDeep(entry.inst, f.sink)
-		}
-		// 叶子与结构接线互斥，避免项内 slotBranch 被双订阅（selector 调用两次）：
-		// 有统一 ctx（app 场景）时，叶子用 bindLeaves、结构用 bindRec 继承 ctx；
-		// 无 ctx（纯 scene）时，BindReactive 一并接叶子与结构。
-		if f.bctx != nil {
-			// 构建列表项子树期间静音：项内含 if 时，bindRec 建立的分支 effect 首次
-			// 回调会调 onDirty；批量新增 N 项就是 N 帧。静音后由 each 的外层 effect
-			// 统一画 1 帧。
-			f.bctx.withSilent(func() {
-				// 用 ctx 注入的 effect（app 场景为带 UI-dirty 标记的包装 effect），
-				// 使列表项内叶子的变化也能被 app 的帧边界统一重绘；纯 scene 场景
-				// 该 effect 就是当前适配器的 Effect。
-				entry.inst.bindLeaves(f.bctx.effect)
-				entry.inst.bindRec(f.bctx)
-			})
-		} else {
-			entry.inst.BindReactive(Reactive().Effect)
-		}
+		// 统一挂载入口：深灌 sink + 有 ctx（app 场景）时静音接叶子与结构、无 ctx
+		// （纯 scene）时退化 BindReactive。原先此处与 Branch/Dynamic 重复同一模式，
+		// 现统一走 mountInto（架构评审第二阶段）。
+		// 静音确保项内含 if 时批量新增 N 项只由 each 外层 effect 画 1 帧；ctx 注入
+		// 的包装 effect 使项内叶子变化也能被 app 帧边界重绘。
+		entry.inst.mountInto(f.bctx, f.sink)
 		for _, c := range entry.inst.root.Children {
 			c.parent = entry.node
 			entry.node.Children = append(entry.node.Children, c)
@@ -522,7 +506,7 @@ func (f *For) adoptSinkDeep(s *changeSink) {
 // adoptBind 实现 subtreeController：记录统一接线上下文，供 Resolve 构建新列表项时递归接线。
 // 同时对首帧已建好的列表项补接：它们建树时还没有 ctx，用的是独立 effect（无 app
 // onDirty 帧边界），不补接会导致项内叶子变化时增量后端收不到重绘请求。
-func (f *For) adoptBind(ctx *bindCtx) {
+func (f *For) adoptBind(ctx *MountContext) {
 	f.bctx = ctx
 	// 统一 sink：首帧建树时 f.sink 指向 For 创建期实例的临时 sink，从未跟随
 	// 上层换到根实例的共享 sink。不修的话，后续 Resolve 产生的增删项结构变更
