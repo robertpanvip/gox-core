@@ -75,9 +75,10 @@ func TestTimePickerSelect(t *testing.T) {
 	tp.BindReactive(signal.Effect)
 	root = tp.Root()
 
-	menu := findByGxRole(root, "timepicker-menu")
+	// 菜单浮层用标准 popover 角色（脱流 + 锚点定位），不再用旧的 timepicker-menu。
+	menu := findByGxRole(root, "popover")
 	if menu == nil {
-		t.Fatal("点时段后应弹出选项菜单")
+		t.Fatal("点时段后应弹出选项菜单（gx-role=popover）")
 	}
 	// 找到值为 "14" 的选项并点击
 	options := findAllByRole(menu, "time-option")
@@ -94,6 +95,53 @@ func TestTimePickerSelect(t *testing.T) {
 	target.Dispatch("onClick", scene.EventContext{})
 	if picked != "14:30" {
 		t.Errorf("选小时后回传 = %q, want 14:30", picked)
+	}
+}
+
+// TestTimePickerMenuOverlayProtocol 锁定时间菜单走标准浮层协议：
+// gx-role=popover（脱流）+ gx-anchor 指向段的 gx-anchor-id，避免展开时推动布局。
+func TestTimePickerMenuOverlayProtocol(t *testing.T) {
+	tp := TimePicker(scene.Props{
+		"value":    func() any { return "09:30" },
+		"onChange": BindValue(func(string) {}),
+	})
+	tp.BindReactive(signal.Effect)
+	root := tp.Root()
+
+	// 每个段触发器都应带唯一 gx-anchor-id。
+	segs := findAllByRole(root, "time-segment")
+	if len(segs) == 0 {
+		t.Fatal("无时段触发器")
+	}
+	ids := map[string]bool{}
+	for _, s := range segs {
+		id, _ := s.Props["gx-anchor-id"].(string)
+		if id == "" {
+			t.Fatalf("段触发器缺少 gx-anchor-id: props=%v", s.Props)
+		}
+		if ids[id] {
+			t.Fatalf("gx-anchor-id 不唯一: %q", id)
+		}
+		ids[id] = true
+	}
+
+	// 点小时段 → 菜单以 popover 角色出现，且 gx-anchor 指向某个段 anchor id。
+	segs[0].Dispatch("onClick", scene.EventContext{})
+	tp.BindReactive(signal.Effect)
+	root = tp.Root()
+	menu := findByGxRole(root, "popover")
+	if menu == nil {
+		t.Fatal("菜单应使用 gx-role=popover（脱流浮层）")
+	}
+	anchor, _ := menu.Props["gx-anchor"].(string)
+	if anchor == "" {
+		t.Fatal("菜单缺少 gx-anchor，无法锚定到段触发器")
+	}
+	if !ids[anchor] {
+		t.Fatalf("菜单 gx-anchor=%q 未指向任何段 gx-anchor-id", anchor)
+	}
+	if place, _ := menu.Props["gx-placement"].(string); place == "" {
+		t.Error("菜单缺少 gx-placement 定位")
 	}
 }
 
