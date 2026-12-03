@@ -109,9 +109,11 @@ func transformFuncReturnInfer(toks []Token, an *Analysis, b *Bindings, sigTypes 
 	if len(cands) == 0 {
 		return toks
 	}
-	// 环检测：只关心对「同样省略返回类型的函数」的调用。
+	// 环检测 + 拓扑序：只关心对「同样省略返回类型的函数」的调用。
 	// 递归（自调用）与互递归都在调用图中成环 → 要求显式类型。
-	cyclic := detectInferCycles(cands, byName)
+	// topo 是 DFS 后序（被依赖者在前），按它单轮推断即可保证调用者推断时
+	// 被调函数签名已回填——避免多轮重试的 O(N^2) 开销。
+	cyclic, topo := detectInferCyclesAndTopo(cands, byName)
 	for _, c := range cands {
 		if cyclic[c.plan.name] {
 			an.diags = append(an.diags, GXDiagnostic{
@@ -120,52 +122,32 @@ func transformFuncReturnInfer(toks []Token, an *Analysis, b *Bindings, sigTypes 
 			})
 		}
 	}
-	// 拓扑序推断：迭代多轮。每轮对尚未推断成功的候选尝试推断；
-	// 依赖的省略函数签名一旦回填，下一轮即可推断出调用者的类型。
-	pending := make([]*returnInferCandidate, 0, len(cands))
-	for _, c := range cands {
-		if !cyclic[c.plan.name] {
-			pending = append(pending, c)
-		}
-	}
+	// 拓扑序单轮推断：topo 已保证被依赖者排在调用者之前，每个函数推断时
+	// 其依赖的省略函数签名都已回填。O(N+E)，无多轮重试。
 	var plans []returnInferPlan
-	// inferDiag 收集本轮无法推断（依赖尚未回填）的候选，留待下一轮。
-	for len(pending) > 0 {
-		var next []*returnInferCandidate
-		progress := false
-		for _, c := range pending {
-			typeText, diag := inferReturnType(toks, c.rets, c.params, an, b, sigTypes)
-			if diag != nil && diag.Code == "infer-return-failed" {
-				// 可能依赖尚未回填的省略函数，留待下一轮；最后一轮仍未成功才报诊断。
-				next = append(next, c)
-				continue
-			}
-			if diag != nil {
-				d := *diag
-				d.Pos = c.plan.pos
-				an.diags = append(an.diags, d)
-				continue
-			}
-			progress = true
-			if typeText == "" { // 全裸 return → void，保持原样，不补全
-				continue
-			}
-			c.plan.typeText = typeText
-			plans = append(plans, c.plan)
-			// 立即回填签名表，供本轮后续及下一轮的调用者推断使用。
-			backfillResultType(an, b, c.plan.name, typeText)
+	for _, name := range topo {
+		c := byName[name]
+		if c == nil || cyclic[name] {
+			continue
 		}
-		if !progress {
-			// 无法再推进：剩下的候选都真正推断失败（依赖成环或未知），报错。
-			for _, c := range next {
-				an.diags = append(an.diags, GXDiagnostic{
-					Pos: c.plan.pos, Code: "infer-return-failed",
-					Message: fmt.Sprintf("函数 %s 的返回类型无法推断，请显式写出返回类型", c.plan.name),
-				})
+		typeText, diag := inferReturnType(toks, c.rets, c.params, an, b, sigTypes)
+		if diag != nil {
+			d := *diag
+			d.Pos = c.plan.pos
+			if d.Code == "" {
+				d.Code = "infer-return-failed"
+				d.Message = fmt.Sprintf("函数 %s 的返回类型无法推断，请显式写出返回类型", c.plan.name)
 			}
-			break
+			an.diags = append(an.diags, d)
+			continue
 		}
-		pending = next
+		if typeText == "" { // 全裸 return → void，保持原样，不补全
+			continue
+		}
+		c.plan.typeText = typeText
+		plans = append(plans, c.plan)
+		// 回填签名表，供拓扑序中其后的调用者立即使用。
+		backfillResultType(an, b, c.plan.name, typeText)
 	}
 	if len(plans) == 0 {
 		return toks
@@ -255,12 +237,14 @@ func calledNamesInBody(toks []Token, brace, bodyEnd int) []string {
 }
 
 // isExportedGoIdent 粗筛可能的函数名（排除关键字），避免把 if/for/return 当调用。
+// Go 标识符后续字符允许数字（如 f1、foo2），不能因含数字漏掉调用边。
 func isExportedGoIdent(s string) bool {
 	if s == "" || isGoKeyword(s) {
 		return false
 	}
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' {
+	for i, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' ||
+			(i > 0 && r >= '0' && r <= '9') {
 			continue
 		}
 		return false
@@ -268,9 +252,13 @@ func isExportedGoIdent(s string) bool {
 	return true
 }
 
-// detectInferCycles 在省略返回类型的函数调用图上找环，返回处于环中的函数名集合。
-// 递归（自调用）与互递归都会成环。DFS 三色标记；每个处于回边路径上的节点标为环。
-func detectInferCycles(cands []*returnInferCandidate, byName map[string]*returnInferCandidate) map[string]bool {
+// detectInferCyclesAndTopo 在省略返回类型的函数调用图上找环，并返回：
+//   - cyclic：处于环中的函数名集合（递归/互递归 → 须显式类型）。
+//   - topo：DFS 后序的拓扑序，被依赖者排在调用者之前，用于单轮推断。
+//
+// DFS 三色标记；每个处于回边路径上的节点标为环。后序 append 天然满足
+// 「callee 先于 caller」，因此按 topo 顺序推断时无需多轮重试。
+func detectInferCyclesAndTopo(cands []*returnInferCandidate, byName map[string]*returnInferCandidate) (map[string]bool, []string) {
 	inferring := map[string]bool{}
 	for name := range byName {
 		inferring[name] = true
@@ -283,6 +271,7 @@ func detectInferCycles(cands []*returnInferCandidate, byName map[string]*returnI
 	color := map[string]int{}
 	cyclic := map[string]bool{}
 	stack := []string{}
+	var topo []string
 	var visit func(string)
 	visit = func(name string) {
 		color[name] = gray
@@ -309,13 +298,14 @@ func detectInferCycles(cands []*returnInferCandidate, byName map[string]*returnI
 		}
 		stack = stack[:len(stack)-1]
 		color[name] = black
+		topo = append(topo, name) // 后序：被依赖者先入 topo
 	}
 	for _, c := range cands {
 		if color[c.plan.name] == white {
 			visit(c.plan.name)
 		}
 	}
-	return cyclic
+	return cyclic, topo
 }
 
 // collectReturnExprs 收集函数体 [brace, bodyEnd) 内属于本函数的 return 语句。

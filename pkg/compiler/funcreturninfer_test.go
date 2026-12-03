@@ -10,6 +10,7 @@ package compiler
 //   - 补全后同步回填签名表，? 错误传播等下游能拿到正确签名。
 
 import (
+	"fmt"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -452,4 +453,49 @@ func main() { _ = b() }
 	if !hasCode(codes, "infer-recursive") || !hasCode(codes, "infer-return-failed") {
 		t.Fatalf("期望 infer-recursive + infer-return-failed 诊断，实际: %v", codes)
 	}
+}
+
+// ------ 含数字的函数名：调用图识别不能漏掉 f1/foo2 这类标识符 ------
+// 曾因 isExportedGoIdent 拒绝数字字符，导致调用边丢失、链式推断失败
+// （多轮重试掩盖了该缺陷）。拓扑序优化后必须靠准确的调用图。
+
+func TestFuncReturnInferNamesWithDigits(t *testing.T) {
+	got := friCompileOK(t, "fri_digits.gx", `package main
+func f0() { return f1() }
+func f1() { return f2() }
+func f2() { return 42 }
+func main() { _ = f0() }
+`)
+	containsAll(t, got, "func f0() int {", "func f1() int {", "func f2() int {")
+}
+
+func TestFuncReturnInferRecursiveNameWithDigits(t *testing.T) {
+	// 数字名递归也必须被环检测识别。
+	res, err := Compile("fri_digitsrec.gx", `package main
+func fib2(n int) { if n < 2 { return n }; return fib2(n-1) + fib2(n-2) }
+func main() { _ = fib2(3) }
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if !hasCode(friDiagCodes(res), "infer-recursive") {
+		t.Fatalf("数字名递归应报 infer-recursive, got %v", friDiagCodes(res))
+	}
+}
+
+// ------ 压力/防退化：大规模逆序链 ------
+// 拓扑序单轮推断应为 O(N+E)；旧的多轮重试是 O(N^2)。
+// 用 400 个逆序定义的函数锁定不会死循环、不会慢到不可用、且全部推断成功。
+
+func TestFuncReturnInferLargeReverseChain(t *testing.T) {
+	const n = 400
+	var sb strings.Builder
+	sb.WriteString("package main\n")
+	for i := 0; i < n-1; i++ {
+		fmt.Fprintf(&sb, "func f%d() { return f%d() }\n", i, i+1)
+	}
+	fmt.Fprintf(&sb, "func f%d() { return 42 }\nfunc main() { _ = f0() }\n", n-1)
+	got := friCompileOK(t, "fri_large.gx", sb.String())
+	// 抽样确认首尾都补全了 int（而非静默留空）。
+	containsAll(t, got, "func f0() int {", fmt.Sprintf("func f%d() int {", n-1))
 }
