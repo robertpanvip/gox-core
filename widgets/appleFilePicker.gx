@@ -614,9 +614,9 @@ func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
 func fpColumnHeader() *scene.Instance {
 	headOf := tkMuted()
 	return <div gx-role="fp-colhead" flexDirection="row" alignItems="center"
-		height="28" padding="8" bg={ThemeBg} borderBottom={ThemeBorder}
+		gap="8" height="28" padding="8" bg={ThemeBg} borderBottom={ThemeBorder}
 		borderBottomWidth={HairlineWidth}>
-		<span width="24"/>
+		<span width="16"/>
 		<span width="240" fontSize={FontFootnote} color={headOf()}>名称</span>
 		<span width="120" fontSize={FontFootnote} color={headOf()}>修改日期</span>
 		<span fontSize={FontFootnote} color={headOf()}>大小</span>
@@ -687,7 +687,7 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 	return <div gx-role="fp-row" flexDirection="row" alignItems="center"
 		height="34" padding="8" gap="8" bg={bg()} onClick={onClick}
 		onDblClick={onDblClick}>
-		<span width="24"><RowIcon/></span>
+		<span width="16"><RowIcon/></span>
 		<span width="240" fontSize={FontBody} color={fg()}>{e.Name}</span>
 		<span width="120" fontSize={FontCallout} color={fg()}>{e.Mod}</span>
 		<span fontSize={FontCallout} color={fg()}>{e.Size}</span>
