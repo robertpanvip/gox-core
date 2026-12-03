@@ -2,7 +2,7 @@
 
 GoX 的三端统一路由内核，位于 `runtime/router`。纯 runtime 包，不依赖任何具体后端；
 页切换用 `scene.OpDynComp`（动态组件插槽），转场用 signal 驱动的 opacity，与
-`app.Render` 的响应式接线无缝对接。
+`handle.render` 的响应式接线无缝对接。
 
 完整可运行示例见 `examples/router-app.gx`。
 
@@ -30,14 +30,15 @@ func main() {
     r.Register("/about",  About)
     r.Register("/user/:id", User)
 
-    app, _ := app.Open(app.WindowConfig{Title: "Demo", Width: 800, Height: 600})
-    defer app.Close()
+    // 注入后端 → render 建树 → run 主循环；render 返回 *App
+    handle := app.use(app.HeadlessBackend())
+    app, err := handle.render(() => r.View(), {title: "Demo", width: 800, height: 600})
+    if err != nil { panic(err) }
+    defer handle.close()
 
-    // 声明式切页：整个应用只 render 一次 r.View()
-    app.Render(func() any { return r.View() })
     // 用平台帧时钟驱动转场（Web rAF / Rust 帧循环 / Skia 宿主重绘）
     r.SetFrameScheduler(app.RouterFrames())
-    app.Run()
+    handle.run()
 }
 
 // 页面签名：func(r *router.Router) *scene.Instance
@@ -58,7 +59,7 @@ func User(r *router.Router) *scene.Instance {
 |---|---|
 | `New(opts...)` | 创建；`WithInitialPath` / `WithTransition` 定制 |
 | `Register(pattern, view)` | 注册路由，`pattern` 支持 `:param` 命名段 |
-| `View() *scene.Instance` | 路由根实例，供 `app.Render` 的 build 返回 |
+| `View() *scene.Instance` | 路由根实例，供 `handle.render` 的 build 返回 |
 | `Navigate(path)` / `Replace(path)` | 导航压栈 / 替换当前项 |
 | `Back() bool` / `Forward() bool` | 回退 / 前进，返回是否发生切换 |
 | `CanBack()` / `CanForward()` / `History()` | 历史栈查询 |

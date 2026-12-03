@@ -59,14 +59,16 @@ gox run main.gx
 | **is 类型守卫** | `if (x is float64) { … }` | `if v, ok := x.(float64); ok { x := v; … }`（块内 x 窄化为 float64） |
 | **联合类型** | `func f(v int \| string)` | `func f(v any)`（擦除为 any，配合 is 守卫窄化） |
 | **参数默认值** | `func f(x int = 5)` | 调用点补全：`f()` → `f(5)`（TS 语义，区分未传与零值） |
-| **Lambda** | `x => x+1` | `func(x int) int { return x+1 }`（类型从上下文/表达式推断） |
+| **返回类型推断** | `func add(x, y int) { return x+y }` | `func add(x, y int) int {...}`（从 `return` 推断；递归须显式；按调用图拓扑序链式推断。详见语言规范 §8.1） |
+| **错误传播** | `x := mayFail()?` | comma-ok 取错 + 提前 `return zero, err`（当前函数末返回须为 error） |
+| **Lambda** | `x => x+1` | `func(x int) int { return x+1 }`（类型从上下文/表达式推断，含多行 body、一元 `!`、方法调用） |
 | **模板字符串** | `` `hi ${name}` `` | `"hi " + fmt.Sprint(name)`（拼接，自动 import fmt） |
 | **对象字面量** | `{ name: "x", age: 1 }` | `struct{ name string; age int }{...}`，有期望类型时用 `point{...}` |
 | **对象解构** | `{ name, age } := p` / `var { name, age } = p` | `name := p.name; age := p.age`（逐字段，校验字段存在） |
 | **Signal 响应式** | `sig n = 0` / `Signal.effect(() => ...)` | `Signal.New(0)` + 函数式读写 + 依赖追踪自动重跑 |
 | **条件分支** | `if cond { <A/> } else { <B/> }`（JSX 内）或属性指令 `<A if={cond}/><B else/>` | `scene.OpBranch` + `BranchGetter`，切换时销毁旧 Owner、只重建该区域；`if`/`else-if`/`else` 是编译期指令，不当 Props 传递 |
 | **Keyed 列表** | `<For each={xs} key={...}>{(x) => <Item/>}</For>` | `scene.OpFor` + `ForGetterOfSignal[T]`，元素类型从 `each` 自动推断（可显式注解），按 key 复用节点、每元素独立 Owner；item sig 使同 key 值变化只更新叶子、不重建 |
-| **应用入口** | `app.open(cfg)` + `app.render(() => <App/>)` | `app.Open(cfg)` 返回 App + `App.Render(func() any{...})`；open 只收配置，render 收建树函数（SolidJS 风格）并在内部建根 Owner + sig 自动重绘（源码小写，编译器还原大写） |
+| **应用入口** | `app.use(backend)` + `handle.render(() => <App/>, cfg)` + `handle.run()` | `app.Use(backend)` 返回 `*Handle`；render 收建树函数（SolidJS 风格）并在内部建根 Owner + sig 自动重绘（源码小写，编译器还原大写）。旧入口 `app.open(cfg)` 仍兼容 |
 
 > 响应式 UI 的 Owner / Cleanup / 条件分支 / Keyed For / 结构变化重绘等机制，详见
 > [响应式 UI 路线图落地说明](docs/reactive-ui-roadmap.md)。
@@ -121,7 +123,7 @@ pub func render(name string) *scene.Instance {
 | `<div class="x">` | `scene.OpElem Arg:"div"` + `scene.OpAttr Key:"class" Arg:"x"` |
 | `<input disabled/>` | `scene.OpAttr Key:"disabled" Arg:"true"` |
 | `{name}` 表达式子节点 | `scene.OpDynChild` + getter `func() any{ return name }` |
-| `<Foo/>` 组件 | `scene.OpComp` + `Foo(scene.Props{…})`（不加引号） |
+| `<Foo/>` 组件 | `scene.OpComp` + `Foo(FooProps{…})`（强类型，推荐；getter-map 形态为 `Foo(scene.Props{…})`） |
 | `<A if={c}/><B else/>` | `scene.OpBranch` + `BranchGetter`；`if`/`else-if`/`else` 由编译器识别、不进 Props |
 
 借鉴 lit-html 的「静态模板 + 动态 part」：`scene.Render` 按 opcode 结构缓存静态骨架，clone 得到常驻场景树；数据变化后调 `Update()` 只回写变化节点（可观测指标 `Instance.Writes`）。**host 不定义绘制后端接口**——真实 GUI 后端（Skia / wgpu / GLFW）实现 `app.Window` 直接吃 `*Node` 树自行布局/绘制；host 只通过 `Node.ID`（整数稳定身份）、`Changes()`（增量变更流）提供可选能力，命中/布局/绘制全归后端（布局缓存由后端自建 `map[NodeID]any`，不放在 Node 上）。详见[后端接入契约](docs/backend-integration.md)。
@@ -138,7 +140,8 @@ import (
     "fmt"
 )
 
-// 【约束 1】复合组件签名必须是 func(scene.Props) *scene.Instance。
+// 【约束 1】复合组件签名二选一：func(CardProps) *scene.Instance（强类型，推荐）
+//   或 func(scene.Props) *scene.Instance（getter-map）；此例用 getter-map 演示动态属性。
 // 【约束 2】组件只执行一次——函数体是「建树」而非「每次渲染」，别在这里放依赖刷新的副作用。
 pub func Card(props scene.Props) *scene.Instance {
     // 【约束 3】动态属性用 Get[T]()() 读：先取 getter，再在 JSX 里调用 title()。
@@ -180,7 +183,7 @@ scene 后端**没有 Diff、没有重建**。更新 = 重新求值 getter + 只�
 
 ##### sig 自动接线（底层 Instance 用法）
 
-> 若走**应用入口** `app.open(cfg)` + `app.render(() => <App/>)`，下面这一步已由 `render` 内部完成，无需手写。本节仅针对直接使用 `scene.Instance`（不经 App）的场景。
+> 若走**应用入口** `app.use(backend)` + `handle.render(() => <App/>, cfg)`，下面这一步已由 `render` 内部完成，无需手写。本节仅针对直接使用 `scene.Instance`（不经 App）的场景。
 
 scene 核心**不依赖**任何响应式库——`BindReactive(effect)` 接受一个形如 `signal.Effect` 的 effect 原语注入。它为每个插槽建一个 effect：普通插槽读 getter 后直接 `SetPart`（sig 变化只精确命中依赖它的插槽，不遍历全树）；复合组件插槽则递归进子组件接线（组件不重建）。sig 从根经 Props getter 一路传到叶子、在叶子的动态插槽里读取，写入即自动刷新。
 
@@ -263,52 +266,54 @@ n := view.Update()                      // 更新，返回写入节点数
 
 API：`CompileScene` / `CompileSceneWithModule`（对应默认的 `Compile` / `CompileWithModule`）；调试单步用 `gox jsxscene`。运行时见 [`runtime/scene/`](runtime/scene/)，完整示例见 `examples/jsxscene.gx`。
 
-##### 应用入口：`app.open` + `app.render`（类比 `ReactDOM.createRoot(...).render(...)`）
+##### 应用入口：`app.use` + `handle.render` + `handle.run`（类比 `ReactDOM.createRoot(...).render(...)`）
 
-`app.open(cfg)` 先创建「窗口外壳」并返回 `App`；`app.render(() => <App/>)` 收一个**建树函数**，把 JSX 场景树挂进窗口——类比 SolidJS / React 的 `render(() => <App/>, root)`。建树函数在内部建立的**根 Owner** 下运行，组件里的 `Signal.effect` / `onMount` / `onCleanup` 都归属它，`app.close()` 时级联销毁。
+应用的统一入口是「注入后端 → render 建树 → run 主循环」三步，web / rust / gpui 三端同一形态：`app.use(backend)` 注入后端并返回 `*Handle`；`handle.render(() => <App/>, cfg)` 收一个**建树函数**与窗口配置，把 JSX 场景树挂进窗口——类比 SolidJS / React 的 `render(() => <App/>, root)`。建树函数在内部建立的**根 Owner** 下运行，组件里的 `Signal.effect` / `onMount` / `onCleanup` 都归属它，`handle.close()` 时级联销毁。
 
-> **源码小写、生成大写**：`app` 是外部 Go 包，遵循 GX 对 Go 来源的「标识符一律小写书写、编译器 `upperFirst` 还原」约定（本地 GX 模块则严格大小写，见 §4.1），源码写 `app.open` / `app.render` / `app.close`，生成的 Go 是 `app.Open` / `App.Render` / `App.Close`。配置写**裸对象字面量**且字段也小写，如 `app.open({ title: "Demo", width: 800 })`，编译器从 `open` 的真实 Go 源码 AST 推断为 `app.WindowConfig` 并把字段还原成真实拼写（通用机制，非特判；大小写混写、省略可选字段也支持）。
+> **源码小写、生成大写**：`app` 是外部 Go 包，遵循 GX 对 Go 来源的「标识符一律小写书写、编译器 `upperFirst` 还原」约定（本地 GX 模块则严格大小写，见 §4.1），源码写 `app.use` / `handle.render` / `handle.run`，生成的 Go 是 `app.Use` / `Handle.Render` / `Handle.Run`。配置写**裸对象字面量**且字段也小写，如 `{ title: "Demo", width: 800 }`，编译器从 `Handle.Render` 的真实 Go 方法签名推断为 `app.WindowConfig` 并把字段还原成真实拼写（通用机制，非特判；大小写混写、省略可选字段也支持）。
 
 | 步骤 | 参数 / 返回 | 含义 |
 |---|---|---|
-| `app.open(cfg)` | 参数：**窗口配置裸对象** `{ title, width, height, ... }`（小写，编译器还原真实字段名）；返回 `(*App, error)` | 只创建窗口外壳，不收 JSX、不绘制 |
-| `app.render(build)` | 参数：**建树函数** `() => <App/>`（编译为 `func() any`，返回 `*scene.Instance`） | 在根 Owner 下建树、画首帧、完成响应式接线 |
+| `app.use(backend)` | 参数：`app.Backend` 接口值（`Name()` + `NewWindow()`）；返回 `*app.Handle` | 注入后端、创建窗口外壳，不收 JSX、不绘制 |
+| `handle.render(build, cfg)` | 参数：**建树函数** `() => <App/>`（编译为 `func() any`，返回 `*scene.Instance`）+ **窗口配置裸对象** `{ title, width, height, ... }` | 在根 Owner 下建树、画首帧、完成响应式接线 |
+| `handle.run()` / `handle.close()` | 无参 | 启动宿主主循环 / 级联关闭窗口与后端（幂等） |
 
 ```gx
 // gox build demo.gximport app "github.com/robertpanvip/gox-core/runtime/app"
+import web "github.com/gox-projects/gox-backend/web"   // 换后端只换这一行 import
 
-app, err := app.open({ title: "Demo", width: 800, height: 600 })
-if err != nil { panic(err) }
-defer app.close()
-app.render(() => <div id="app">hello</div>)
-app.run()
+handle := app.use(web.NewBackend())                       // → app.Use(...)，返回 *Handle
+handle.render(() => <div id="app">hello</div>, { title: "Demo", width: 800, height: 600 })
+handle.run()
 ```
 
 `WindowConfig` 字段：`Title` / `Width` / `Height` / `X` / `Y` / `Resizable` / `Fullscreen` / `Backend`。零值尺寸自动补 800×600，`Backend` 空值补 `"headless"`；`app.defaultConfig()` 返回一份带默认值的配置。
 
-**窗口后端是接口**，第一版内置 Headless（用 `TextBackend` 绘制到 `io.Writer`，沙箱/CI 可跑通）：
+**窗口后端是接口**，core 只定义接口、不 import 任何具体后端；内置 `app.HeadlessBackend()` 用 `TextBackend` 绘制到 stdout（沙箱/CI 可跑通）：
 
 | API | 作用 |
 |---|---|
-| `app.Open(cfg)` | 按配置打开默认 Headless 窗口，返回 `(*App, error)`（不绘制） |
-| `app.OpenWith(cfg, win)` | 注入自定义窗口后端（实现 `Window` 接口） |
-| `Window` 接口 | `Open(cfg)` / `Draw(root)` / `Run()` / `Close()` / `Config()` |
-| `App.Render(build)` | 收建树函数 `() => <App/>`：根 Owner 下建树 + 画首帧 + 内部响应式接线（sig 变化自动更新 + 重绘） |
-| `App.Draw()` / `App.Update()` | 手动重绘一帧 / 更新场景树并重绘 |
-| `App.Run()` / `App.Close()` | 进入事件循环 / 关闭（幂等，级联清理所有订阅与 Owner） |
+| `app.use(backend)` | 注入实现 `app.Backend` 接口的后端（`Name()` + `NewWindow()`），返回 `*app.Handle` |
+| `app.HeadlessBackend()` | 内置 headless 后端实现，把场景树绘到 stdout，供无外部依赖的示例与测试使用 |
+| `Backend` 接口 | `Name()` + `NewWindow()`；core 与具体后端解耦，依赖方向单向 |
+| `Handle.Render(build, cfg)` | 收建树函数 `() => <App/>` + 配置：根 Owner 下建树 + 画首帧 + 内部响应式接线（sig 变化自动更新 + 重绘） |
+| `Handle.Draw()` / `Handle.Update()` | 手动重绘一帧 / 更新场景树并重绘 |
+| `Handle.Run()` / `Handle.Close()` | 进入事件循环 / 关闭（幂等，级联清理所有订阅与 Owner） |
 | `app.RenderText(view)` | 不建窗口，直接把场景树绘制成字符串（测试用） |
 
-**sig 自动重绘（已封装进 render）**：`app.render` 内部建一个聚合 effect——`Instance.Update()` 递归读所有 getter 登记依赖并裁剪写入，随后 `Draw()` 一帧；条件分支 / keyed 列表的结构变化另有独立 effect 接线，重建子树后同样自动画一帧。一次 sig 写入 = **一帧**，不会出现「部分插槽已更新」的中间态画面（这是应用入口该有的批处理语义，区别于底层 `Instance.BindReactive` 的逐插槽精确模式）。源码**无需手写 `BindReactive`**。
+> 旧入口 `app.open(cfg)`（内置 headless 的便捷封装，`app.Open(cfg)` + `App.Render(build)` + `App.Run()/Close()`）仍可用，但新代码统一用 `app.use`。
+
+**sig 自动重绘（已封装进 render）**：`handle.render` 内部建一个聚合 effect——`Instance.Update()` 递归读所有 getter 登记依赖并裁剪写入，随后 `Draw()` 一帧；条件分支 / keyed 列表的结构变化另有独立 effect 接线，重建子树后同样自动画一帧。一次 sig 写入 = **一帧**，不会出现「部分插槽已更新」的中间态画面（这是应用入口该有的批处理语义，区别于底层 `Instance.BindReactive` 的逐插槽精确模式）。源码**无需手写 `BindReactive`**。
 
 ```gx
 sig count = 0
 let doubled = Signal.computed(() => count * 2)
-app, _ := app.open({ title: "Demo", width: 800, height: 600 })
-app.render(() => <div><span>{count}</span><b>{doubled}</b></div>)   // 根 Owner 下建树 + 接线
+handle := app.use(app.HeadlessBackend())
+handle.render(() => <div><span>{count}</span><b>{doubled}</b></div>, { title: "Demo" })  // 根 Owner 下建树 + 接线
 count = 5                          // 自动更新 + 只画一帧：count=5、doubled=10 一致
 ```
 
-**有状态组件（SolidJS 风格）**：组件函数**只在建树时执行一次**，状态写在组件内部、不在 `main` 里；`sig` / `Signal.computed` / `Signal.effect` 在组件内声明，靠响应式保鲜；`Signal.onMount` 启动副作用、`Signal.onCleanup` 清理，二者归属 App 根 Owner，`app.close()` 时级联执行。完整可运行示例见 [`examples/jsxapp-solid.gx`](examples/jsxapp-solid.gx)：
+**有状态组件（SolidJS 风格）**：组件函数**只在建树时执行一次**，状态写在组件内部、不在 `main` 里；`sig` / `Signal.computed` / `Signal.effect` 在组件内声明，靠响应式保鲜；`Signal.onMount` 启动副作用、`Signal.onCleanup` 清理，二者归属 App 根 Owner，`handle.close()` 时级联执行。完整可运行示例见 [`examples/jsxapp-solid.gx`](examples/jsxapp-solid.gx)：
 
 ```gx
 pub func Counter(props scene.Props) *scene.Instance {
@@ -322,11 +327,12 @@ pub func Counter(props scene.Props) *scene.Instance {
     Signal.onCleanup(() => { close(stop); fmt.println("unmounted") })  // close 时触发
     return <div>{count} / {doubled}</div>
 }
-app.render(() => <div><Counter/></div>)
-app.close()   // 级联执行 Counter 的 onCleanup
+handle := app.use(app.HeadlessBackend())
+handle.render(() => <div><Counter/></div>, { title: "Demo" })
+handle.close()   // 级联执行 Counter 的 onCleanup
 ```
 
-> **接入真实 GUI**：实现 `Window` 接口的 `Open/Draw/Run/Close/Config`，用 `OpenWith` 注入即可，后端无需改动 `app` 或编译器。当前生产桌面统一走 Rust/wgpu 后端（`app.Use(rb.NewBackend())`），无硬件 GPU 时由 llvmpipe 软件模拟；Skia 仅作语义交叉校验。Headless/Offscreen 后端让整条链路在无 GUI 环境端到端可验证。最小示例见 [`examples/jsxapp.gx`](examples/jsxapp.gx)；**复合组件 + sig 响应式**见 [`examples/jsxapp-full.gx`](examples/jsxapp-full.gx)；**SolidJS 风格有状态组件**（组件内局部状态 + 定时器自增 + onMount/onCleanup 生命周期）见 [`examples/jsxapp-solid.gx`](examples/jsxapp-solid.gx)，运行时见 [`runtime/app/`](runtime/app/)。
+> **接入真实 GUI**：实现 `app.Backend` 接口的 `Name()/NewWindow()`，用 `app.use(backend)` 注入即可，后端无需改动 `app` 或编译器。当前生产桌面统一走 Rust/wgpu 后端（`app.Use(rb.NewBackend())`），无硬件 GPU 时由 llvmpipe 软件模拟；Skia 仅作语义交叉校验。Headless/Offscreen 后端让整条链路在无 GUI 环境端到端可验证。最小示例见 [`examples/jsxapp.gx`](examples/jsxapp.gx)；**复合组件 + sig 响应式**见 [`examples/jsxapp-full.gx`](examples/jsxapp-full.gx)；**SolidJS 风格有状态组件**（组件内局部状态 + 定时器自增 + onMount/onCleanup 生命周期）见 [`examples/jsxapp-solid.gx`](examples/jsxapp-solid.gx)，运行时见 [`runtime/app/`](runtime/app/)。
 >
 > **预制控件库**：本仓的 [`widgets/`](widgets/)（`github.com/robertpanvip/gox-core/widgets`）提供 `widgets.button` / `input` / `card` /
 > `badge` / `progress` / `row` / `col` 等预制组件，外观全部沉淀在控件库，业务 JSX 只写语义；
@@ -645,9 +651,11 @@ make build          # gox、gox-lsp、libgox.so（需 Go 1.27+）
 make test           # 24 项转译自检 + go test ./...
 make lsp-test       # LSP 单元测试 + 端到端脚本
 
-gox build demo.gx -o out.go                       # 转译
+gox build demo.gx                                 # 转译，默认在源码旁生成 demo.gx.go（-o 可显式覆盖）
 gox build demo.gx -check -module example.com/app \
     -replace example.com/app=/path/to/runtime     # 转译 + 真实编译检查（错误回投 .gx）
+gox run demo.gx                                   # 转译到临时目录并直接 go run（不污染源码树）
+gox dist . -out ./dist -module example.com/app    # 源码 + 转译产物 + go.mod 整体外迁到独立目录
 gox sourcemap demo.gx -o map.json                 # sourcemap
 gox map-lookup -to-go map.json 5 16               # 位置正查
 gox fmt demo.gx                                   # 格式化 JSX（输出到 stdout）

@@ -42,7 +42,7 @@ func (f file) close() {}                         // -> close()，满足 reader
 var _ reader = file{}
 ```
 
-`pub type` 只大写类型名，**不会**连带把方法一起导出——方法要导出就逐个加 `pub`。`ScanExports` 会把 `pub` 接口方法收进导出表（原名→导出名），跨 GX 模块实现/调用时按表精确还原，不靠 `upperFirst` 猜测。
+`pub type` 只大写类型名，**不会**连带把方法一起导出——方法要导出就逐个加 `pub`。Binder 在原始 token 流上统一扫描 `pub` 符号与 `enum` 的三类符号（类型名 / 成员常量 / String/Parse 方法）进导出表，`ScanExports` 会把 `pub` 接口方法也收进导出表（原名→导出名）；跨 GX 模块实现/调用时按表精确还原，不靠 `upperFirst` 猜测。
 
 ## 2. enum 枚举
 
@@ -85,11 +85,23 @@ pub enum perm { read = 1 << iota, write, exec }  // 位标志 1,2,4
 | JSX 形态 | 生成 |
 |---|---|
 | 属性 `class="x"` / `id={name}` | `scene.OpAttr Key:"class" Arg:"x"` / `scene.OpDynAttr Key:"id" Slot:n` + getter |
+| 可选属性 `title?={expr}` | `scene.OpOptAttr Key:"title" Slot:n` + getter（值为空串/nil 时不写入该属性；见下） |
 | 无值属性 `<input disabled/>` | `scene.OpAttr Key:"disabled" Arg:"true"` |
 | 文本 / 表达式子节点 | `scene.OpChildText Arg:"…"` / `scene.OpDynChild Slot:n` + getter |
 | `<br/>` 空元素 | `scene.OpElem Arg:"br"` + `scene.OpClose` |
 | `<Foo/>` 组件 | `scene.OpComp` + `Foo(scene.Props{…})` |
 | `<A if={c}/><B else/>` 条件指令 | `scene.OpBranch` + `BranchGetter`（见下） |
+
+##### 可选属性 `attr?={expr}`
+
+普通动态属性 `id={expr}` 即使值为空串也会写入该属性；可选属性在属性名后加 `?`，编成 `scene.OpOptAttr` 而非 `OpDynAttr`——值为空串 / nil 时**不写入（已存在的则删除）**该属性，语义等价于手写 `if v != "" { attr(key, v) }`：
+
+```jsx
+<div width?={w} height="40"/>   // w 为空串时不写 width，height 照常写入
+```
+
+- 只影响该属性本身，同元素其他普通属性不受影响；不带 `?` 的写法仍是普通动态属性（向后兼容）。
+- 与 `style={{…}}` 里的可选 key（如 `borderRadius?={s}`）语义一致，都走 `OpOptAttr` 插槽。
 
 #### 应用入口：`app.use` 统一装配
 
@@ -142,7 +154,7 @@ func main() {
 
 #### `style={{…}}` 对象字面量（强类型结构体样式）
 
-样式既可逐个写成散属性（`bg="#fff" font-size="12"`），也可收进一个 `style` 对象字面量——key 用驼峰，值为普通 GX 表达式（静态字面量或动态 getter），`bg` 语义写作 `background`。`scene.Style` 是**字段固定的强类型结构体**，不是 `map[string]any`：
+样式既可逐个写成散属性（`bg="#fff" fontSize="12"`），也可收进一个 `style` 对象字面量——key 用驼峰，值为普通 GX 表达式（静态字面量或动态 getter），`bg` 语义写作 `background`。散属性名在源码里统一写 camelCase（`fontSize` / `textAlign` / `borderRadius`），编译期转回后端约定的 kebab key（`font-size` / `text-align` / `border-radius`）。`scene.Style` 是**字段固定的强类型结构体**，不是 `map[string]any`：
 
 ```jsx
 <div style={{
@@ -461,9 +473,9 @@ joined := nums.join("-")           // "1-2-3"
 
 ## 8. Lambda 表达式
 
-`x => x+1` → `func(x int) int { return x+1 }`。类型来源优先级：参数显式标注 → 上下文函数类型 → 集合回调元素类型 → 表达式反推（数值→int、比较→bool、len→int、字符串→string）→ 绑定推断（body 是**本文件函数调用**取函数返回类型、是**已知类型参数的字段访问** `p.Field` 取字段声明类型）；推断不出降级 `any`。仅支持单表达式 body，多语句用原生 func 字面量。
+`x => x+1` → `func(x int) int { return x+1 }`。类型来源优先级：参数显式标注 → 上下文函数类型 → 集合回调元素类型 → 表达式反推（数值→int、比较→bool、一元 `!`→bool、len→int、字符串→string）→ 绑定推断（body 是**本文件函数调用**取函数返回类型、是**已知类型参数的字段访问** `p.Field` 取字段声明类型、是**方法调用** `p.Get()` 按 receiver 方法签名取返回类型）；推断不出降级 `any`。支持**多行表达式 body**（如跨行续行的运算/调用链），多语句仍用原生 func 字面量。
 
-跨包函数调用（如 `strconv.Itoa(x)`）、方法调用（`p.Get()`）等签名不在本文件 token 流中的形态仍保守降级 `any`——不猜类型，避免猜错生成非法 Go（与对象字面量"右侧推断不出一律放过"原则一致）。这类场景若需要精确返回类型，直接用原生 func 字面量 `func(x int) string { return strconv.Itoa(x) }`，或把 lambda 放进有显式签名的上下文（函数实参 / `var f func(int) string = ...`）。
+跨包函数调用（如 `strconv.Itoa(x)`）签名不在本文件 token 流中、无法确认接收者类型的方法调用仍保守降级 `any`——不猜类型，避免猜错生成非法 Go（与对象字面量"右侧推断不出一律放过"原则一致）。这类场景若需要精确返回类型，直接用原生 func 字面量 `func(x int) string { return strconv.Itoa(x) }`，或把 lambda 放进有显式签名的上下文（函数实参 / `var f func(int) string = ...`）。
 
 ### 8.1 函数返回类型推断
 
@@ -533,6 +545,11 @@ func show(v int | string) string { // → func show(v any) string
 }
 ```
 
+- **守卫形态**：支持前置 `&&` 串联（`if x != nil && x is T`）、`!` 取反（`if !(x is T)`），
+  以及 selector 链守卫（`if b.val is int`）。守卫目标必须是单个类型——联合目标
+  （`x is int|string`）暂不支持、会给编译诊断；不在联合成员内的守卫报 `union-member`。
+  收窄在守卫块内生效，块外恢复原联合类型。
+
 - **擦除规则**：所有出现联合类型的位置（变量声明、函数参数/返回值、类型别名、
   struct 字段）都擦除为 `any`；`x is T` 改写为 Go 类型断言 / type switch。类型别名
   `type V = int|string` 生成 `type V = any`。`is` 守卫链由编译器的语义层（Analysis）
@@ -540,11 +557,13 @@ func show(v int | string) string { // → func show(v any) string
   覆盖不全报 `non-exhaustive`、类型不匹配报 `type-mismatch`。
 - **定位**：当前路线刻意保留 `any` 擦除、不自建 Union Runtime，实现成本低、复用 Go
   运行时。它是**语法便利层**，尚未演进为真正的静态类型系统。
-- **静态检查边界（当前不做，需知晓）**：因为擦除为 `any`，以下约束被削弱或不具备——
-  ① 不同联合类型之间的赋值兼容性不再检查（`type A=int|string` 与 `type B=int|bool`
-  擦除后都是 `any`，可互相赋值）；② 函数调用可能接受联合声明之外的类型（底层是
-  `any`）；③ 不经过 `is` 守卫时编译器不知道当前具体类型；④ 守卫的控制流分析只覆盖
-  本文件可直接判定的形态。需要强约束的场景请用 Go 原生类型与 `interface`。
+- **静态检查边界（需知晓）**：联合成员、收窄、穷尽性等 GX 特有规则由 AST 侧检查器
+  在降级后的 Go 上做，诊断经 sourcemap 回投 GX 坐标——包括 `union-assign`（联合赋值
+  类型不兼容，覆盖复合字面量）、`union-call-arg` / `union-return` / `union-operand`、
+  `non-exhaustive`（守卫覆盖不全）等。但以下约束仍被削弱：① 不同联合别名之间
+  （`type A=int|string` 与 `type B=int|bool` 擦除后都是 `any`）的兼容性弱于原生静态联合；
+  ② 不经过 `is` 守卫时编译器不知道当前具体类型；③ 守卫的控制流分析只覆盖本文件
+  可直接判定的形态。需要更强静态约束的场景请用 Go 原生类型与 `interface`。
 
 ## 11. Signal 响应式
 

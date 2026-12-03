@@ -123,6 +123,8 @@
 
 **编译器发射面已切换**：`pkg/compiler/jsxscene.go` 在元素类型与 key 类型都能静态确认 `comparable` 时，发射 `ForGetterOfSignalTyped[T, K]` 且 key 为 `func(T) K`；否则保守回退旧 `ForGetterOfSignal[T]`（`func(T) any`）。`isComparableType` 只认确定形态（基础类型/指针/channel/数组/可查证的 struct），`inferForKeyType` 只认纯 `.field` 链与单标识符——未知一律回退，绝不误切导致生成代码编译失败。`for_typed_emit_test.go` 用真实 `go build` 验证产物合法，并覆盖不可比较元素、省略 key 两条回退路径。现有 `<For>` 编译产物在可确认场景下已自动获得零装箱收益。
 
+**`diffChildren` 增删改快速路径**：`runtime/scene/change.go` 的 `diffChildren` 先用逐指针前缀/后缀比较识别常见操作（纯尾部追加、纯头部删除、整体替换等），命中时直接发增量指令、**跳过通用 LIS 构建**；未命中才回退 `diffChildrenGeneric` 的 LIS diff。后端也可经 `SetChildDiffer` 注入自己的 diff 算法。两条路径对拍测试（`change_test.go`）保证快速路径产出的指令流与通用 LIS 等价。
+
 ## 七、后续优化建议（基于实测）
 
 1. ~~`[]any` 擦除~~：**已在第六节实施**，运行时零装箱快路径 + 编译器发射面切换均完成。可选后续：扩展 `inferForKeyType` 支持的 key 表达式形态（当前只认纯 `.field` 链与单标识符），让更多复杂 key 走上快路径。
