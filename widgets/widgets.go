@@ -300,12 +300,33 @@ func Input(props InputProps) *scene.Instance {
 	// 可选前置矢量图标（如 search），随主题用 muted 色（OpComp 插槽）。
 	InputIcon := func(scene.Props) *scene.Instance { return iconNode(props.Icon(), 15, "muted") }
 
+	// 光标位置语义：空值且无组字时光标停在起始位置（占位符左侧），与原生输入框一致；
+	// 有真实值或组字中时光标跟在文本/组字串末尾。
+	// 前置/末尾各放一个光标 span，用动态 width getter 控制显隐（0=隐藏、2=显示）。
+	// 动态属性 getter 每次 Update 都重算，不依赖 Branch 的独立 effect，场景树测试亦可见。
+	caretAtStart := func() bool {
+		return props.Value() == "" && !(focused() && preeditText() != "")
+	}
+	caretWidthStart := func() string {
+		if caretAtStart() {
+			return "2"
+		}
+		return "0"
+	}
+	caretWidthEnd := func() string {
+		if caretAtStart() {
+			return "0"
+		}
+		return "2"
+	}
+
 	// macOS 输入框高 28pt：固定 height + padding，13px 文字自然居中。
 	// value 写回根 Props，供 GUI 层计算插入/退格后的新文本。
 	// 组字态 span：IME 未上屏的临时串带下划线、强调色，紧跟已提交文本；
 	// 空串时不可见，只读 preeditText，不参与 value/onInput。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"input",},scene.Op{Code:scene.OpDynAttr,Key:"gx-input-id",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"value",Slot:7,},scene.Op{Code:scene.OpEvent,Key:"onInput",Slot:8,},scene.Op{Code:scene.OpBranch,Slot:9,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"underline",Key:"text-decoration-line",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:14,},scene.Op{Code:scene.OpDynChild,Slot:15,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:16,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:17,}, func() any{ return focusID }, func() any{ return RadiusSmall }, func() any{ return HairlineWidth }, func() any{ return ControlHeight }, func() any{ return w }, func() any{ return inputBgOf() }, func() any{ return border() }, func() any{ return props.Value() }, func() any{ return onInputHandler }, scene.BranchGetter(func() int{if hasIcon { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpComp,Arg:"InputIcon",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return InputIcon(scene.Props{}) }) }), func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return text() }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return preedit() }, func() any{ return cursorBg() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"input",},scene.Op{Code:scene.OpDynAttr,Key:"gx-input-id",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"value",Slot:7,},scene.Op{Code:scene.OpEvent,Key:"onInput",Slot:8,},scene.Op{Code:scene.OpBranch,Slot:9,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"caret-start",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:11,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:13,},scene.Op{Code:scene.OpDynChild,Slot:14,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:15,},scene.Op{Code:scene.OpAttr,Arg:"underline",Key:"text-decoration-line",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:16,},scene.Op{Code:scene.OpDynChild,Slot:17,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"caret-end",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:18,},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:19,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:20,},func() any{ return focusID }, func() any{ return RadiusSmall }, func() any{ return HairlineWidth }, func() any{ return ControlHeight }, func() any{ return w }, func() any{ return inputBgOf() }, func() any{ return border() }, func() any{ return props.Value() }, func() any{ return onInputHandler }, scene.BranchGetter(func() int{if hasIcon { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpComp,Arg:"InputIcon",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return InputIcon(scene.Props{}) }) }), func() any{ return caretWidthStart() }, func() any{ return cursorBg() }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return text() }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return preedit() }, func() any{ return caretWidthEnd() }, func() any{ return cursorBg() })
+
 }
 
 // BindInput 把 func(string) 包装成 Input 的 onInput Handler。
