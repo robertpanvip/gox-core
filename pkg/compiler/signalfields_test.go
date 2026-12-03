@@ -234,7 +234,7 @@ func main() {
 `
 	got := compileOK(t, "sfjsx_for.gx", src)
 	containsAll(t, got,
-		`ForGetterOfSignal[User]`,
+		`ForGetterOfSignalTyped[User,int]`,
 		`Signal.Computed(func() string { return u().name })`,
 	)
 }

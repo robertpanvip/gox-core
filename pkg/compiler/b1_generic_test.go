@@ -33,8 +33,8 @@ func List(props scene.Props) *scene.Instance {
 			goSrc := res.GoSource
 			// 元素类型必须是 Row，不是 rune；key/render 参数都用 Row。
 			for _, want := range []string{
-				"ForGetterOfSignal[Row]",
-				"func(r Row) any { return r.id }",
+				"ForGetterOfSignalTyped[Row,int]",
+				"func(r Row) int { return r.id }",
 				"func(r func() Row)",
 				"func() any{ return r().name }",
 			} {

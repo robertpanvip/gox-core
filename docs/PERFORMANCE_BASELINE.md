@@ -121,11 +121,11 @@
 
 **语义保障**：`for_typed_test.go` 四个回归测试覆盖同 key 值更新（只 SetText、不重建、ID 稳定）、增删重排（Owner cleanup + 节点复用）、重复 key 唯一化与诊断、Dispose/Len——与旧路径逐条对齐。`go test ./...` 全量通过。
 
-**采用条件**：编译器当前仍发射 `ForGetterOfSignal[T]`（key 为 `func(T) any`），故现有编译产物暂未自动获得零装箱收益；要让生成代码走上快路径，需让 key 发射成 `func(T) K`（具体 K）并改用 `ForGetterOfSignalTyped[T, K]`。这是后续编译器发射面的独立改动，本轮不混入。
+**编译器发射面已切换**：`pkg/compiler/jsxscene.go` 在元素类型与 key 类型都能静态确认 `comparable` 时，发射 `ForGetterOfSignalTyped[T, K]` 且 key 为 `func(T) K`；否则保守回退旧 `ForGetterOfSignal[T]`（`func(T) any`）。`isComparableType` 只认确定形态（基础类型/指针/channel/数组/可查证的 struct），`inferForKeyType` 只认纯 `.field` 链与单标识符——未知一律回退，绝不误切导致生成代码编译失败。`for_typed_emit_test.go` 用真实 `go build` 验证产物合法，并覆盖不可比较元素、省略 key 两条回退路径。现有 `<For>` 编译产物在可确认场景下已自动获得零装箱收益。
 
 ## 七、后续优化建议（基于实测）
 
-1. ~~`[]any` 擦除~~：**已在第六节实施**，运行时提供零装箱快路径。剩余工作是编译器发射面切换到 `ForGetterOfSignalTyped[T, K]`。
+1. ~~`[]any` 擦除~~：**已在第六节实施**，运行时零装箱快路径 + 编译器发射面切换均完成。可选后续：扩展 `inferForKeyType` 支持的 key 表达式形态（当前只认纯 `.field` 链与单标识符），让更多复杂 key 走上快路径。
 2. **Computed 深链**（P2）：depth=1000 时 10,007 allocs，约每层 1 次。属预期，非热点时不优化。
 3. **暂不做**：Subscriber 调度（分配已很低）、帧边界 hook（开销可忽略）、稳定组件嵌套（分配不随深度增长）。评审强调"不要过早追求零分配"，以上非热点保持不动。
 

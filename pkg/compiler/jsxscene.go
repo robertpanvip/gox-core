@@ -896,14 +896,40 @@ func forTokens(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	// 保持与 item sig 引入前一致的行为——静默旧值比重建更危险。
 	escaped := itemEscapesIntoComponentProps(rBody, paramName, ctx)
 
+	// 零装箱快路径判定：仅当元素类型与 key 类型都能静态确认满足 Go 的
+	// comparable 约束时，发射 ForGetterOfSignalTyped[T, K]（key 为 func(T) K）。
+	// 任一环节推断失败即回退旧 ForGetterOfSignal[T]（key 为 func(T) any），
+	// 绝不误切导致生成的 Go 代码编译失败。
+	typedKeyType := ""
 	factory := "ForGetterOfSignal"
+	if !escaped && keyLambda != "" {
+		kParams, kBody, kOK := parseForLambda(keyLambda)
+		kName, kType := paramName, elemType
+		if kOK {
+			if kParams.name != "" {
+				kName = kParams.name
+			}
+			if kParams.typ != "" {
+				kType = kParams.typ
+			}
+		}
+		kt := inferForKeyType(ctx.bindings.toks, kBody, kName, kType)
+		if kt != "" && isComparableType(ctx.bindings.toks, kt, 0) && isComparableType(ctx.bindings.toks, elemType, 0) {
+			factory = "ForGetterOfSignalTyped"
+			typedKeyType = strings.TrimSpace(kt)
+		}
+	}
 	if escaped {
 		factory = "ForGetterOf"
 	}
 	out := []Token{
 		tokIdent("scene", p), tokOp(".", p), tokIdent(factory, p), tokOp("[", p),
-		tokIdent(strings.TrimSpace(elemType), p), tokOp("]", p), tokOp("(", p),
+		tokIdent(strings.TrimSpace(elemType), p),
 	}
+	if typedKeyType != "" {
+		out = append(out, tokOp(",", p), tokIdent(typedKeyType, p))
+	}
+	out = append(out, tokOp("]", p), tokOp("(", p))
 
 	// each getter: func() []T { return <eachExpr> }
 	out = append(out, tokIdent("func", p), tokOp("(", p), tokOp(")", p), tokSpace(" ", p),
@@ -935,8 +961,12 @@ func forTokens(n *jsxNode, ctx *jsxSceneCtx) []Token {
 				kType = kParams.typ
 			}
 		}
+		keyRetType := "any"
+		if typedKeyType != "" {
+			keyRetType = typedKeyType
+		}
 		out = append(out, tokIdent("func", p), tokOp("(", p), tokIdent(kName, p), tokSpace(" ", p),
-			tokIdent(kType, p), tokOp(")", p), tokSpace(" ", p), tokIdent("any", p), tokSpace(" ", p),
+			tokIdent(kType, p), tokOp(")", p), tokSpace(" ", p), tokIdent(keyRetType, p), tokSpace(" ", p),
 			tokOp("{", p), tokSpace(" ", p), tokIdent("return", p), tokSpace(" ", p))
 		// key body 是以 kName 为自由变量的表达式，需补 sig 读 ()。
 		bodyToks := New(kBody).AllTokens()
@@ -1127,6 +1157,134 @@ func (ctx *jsxSceneCtx) inferForElemType(eachExpr string, pos Pos) string {
 		return ""
 	}
 	return sliceElemType(collType)
+}
+
+// inferForKeyType 推断 <For key={...}> 表达式的具体类型 K。
+// 不能直接用 inferExprType：后者在「表达式局部 token 流」里查 struct 字段声明，
+// 而 `type User struct {...}` 定义在全局 token 流，局部流查不到 u.id 的类型，
+// 会静默降级 any。这里用全局 toks 查字段，只认纯 `.field` 链与单标识符，
+// 其余形态返回 ""（调用方回退旧 func(T) any 路径，绝不误判）。
+func inferForKeyType(toks []Token, kBody, kName, kType string) string {
+	var idxs []int
+	for i, t := range New(kBody).AllTokens() {
+		if t.Kind == Space || t.Kind == Comment || t.Kind == Newline || t.Kind == EOF {
+			continue
+		}
+		idxs = append(idxs, i)
+	}
+	if len(idxs) == 0 {
+		return ""
+	}
+	bodyToks := New(kBody).AllTokens()
+	if bodyToks[idxs[0]].Text != kName {
+		return ""
+	}
+	base := strings.TrimSpace(kType)
+	for p := 1; p < len(idxs); p++ {
+		if bodyToks[idxs[p]].Text != "." {
+			return ""
+		}
+		p++
+		if p >= len(idxs) || bodyToks[idxs[p]].Kind != Ident {
+			return ""
+		}
+		ft := structFieldTypeFromToks(toks, base, bodyToks[idxs[p]].Text)
+		if ft == "" {
+			return ""
+		}
+		base = strings.TrimSpace(strings.TrimPrefix(ft, "*"))
+	}
+	if base == "" || base == "any" || base == "interface{}" {
+		return ""
+	}
+	return base
+}
+
+// isComparableType 判断 GX 源码类型文本能否满足 Go 泛型 comparable 约束。
+// 只认确定形态；interface（含 any/error）、map、slice、func 以及查不到声明的
+// 具名类型一律返回 false——调用方据此回退旧的 ForGetterOfSignal，绝不误切导致
+// 生成的 Go 代码编译失败。struct 递归检查每个字段，深度上限防循环定义。
+func isComparableType(toks []Token, typ string, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	t := strings.TrimSpace(typ)
+	if t == "" {
+		return false
+	}
+	switch t {
+	case "bool", "string", "byte", "rune",
+		"int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+		"float32", "float64", "complex64", "complex128":
+		return true
+	}
+	// 指针与 channel 是可比较的（interface 不算，故不在此列）。
+	if strings.HasPrefix(t, "*") || strings.HasPrefix(t, "chan ") ||
+		strings.HasPrefix(t, "<-chan ") || strings.HasPrefix(t, "chan<- ") {
+		return true
+	}
+	// [N]T 数组在 T 可比较时可比较；[]T 切片（"]" 后无内容）不可比较。
+	if strings.HasPrefix(t, "[") {
+		close := strings.Index(t, "]")
+		if close <= 0 {
+			return false
+		}
+		return isComparableType(toks, t[close+1:], depth+1)
+	}
+	// interface / any / error / map / func / 匿名 struct 保守放弃。
+	if strings.HasPrefix(t, "map[") || strings.HasPrefix(t, "func(") ||
+		strings.HasPrefix(t, "interface{") || strings.HasPrefix(t, "struct{") ||
+		strings.HasPrefix(t, "struct {") || t == "any" || t == "error" {
+		return false
+	}
+	// 具名类型：查本文件 type 声明，递归底层类型。
+	for i := 0; i < len(toks); i++ {
+		if !toks[i].is("type") {
+			continue
+		}
+		j := nextSig(toks, i+1)
+		if j < 0 || j >= len(toks) || toks[j].Text != t {
+			continue
+		}
+		k := nextSig(toks, j+1)
+		if k < 0 || k >= len(toks) {
+			return false
+		}
+		if toks[k].is("struct") {
+			br := nextSig(toks, k+1)
+			if br < 0 || br >= len(toks) || toks[br].Text != "{" {
+				return false
+			}
+			cl := matchDelim(toks, br, "{", "}")
+			if cl < 0 {
+				return false
+			}
+			for _, fi := range structFieldIdxs(toks, br, cl) {
+				fname := toks[fi].Text
+				ft := fieldTypeInStruct(toks, br+1, cl, fname)
+				if ft == "" || !isComparableType(toks, ft, depth+1) {
+					return false
+				}
+			}
+			return true
+		}
+		if toks[k].Text == "=" {
+			k = nextSig(toks, k+1)
+			if k < 0 || k >= len(toks) {
+				return false
+			}
+		}
+		var sb strings.Builder
+		for q := k; q < len(toks) && toks[q].Kind != Newline && toks[q].Text != ";"; q++ {
+			if toks[q].Kind == Space || toks[q].Kind == Comment {
+				continue
+			}
+			sb.WriteString(toks[q].Text)
+		}
+		return isComparableType(toks, sb.String(), depth+1)
+	}
+	return false
 }
 
 // structFieldTypeFromToks 在原始 token 流中定位 `type <typeName> struct { ... }`，

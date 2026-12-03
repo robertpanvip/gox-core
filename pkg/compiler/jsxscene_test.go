@@ -283,7 +283,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "scene.ForGetterOfSignal[User]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignalTyped[User,int]") {
 		t.Errorf("item 进 sig 字段 props 应保持 ForGetterOfSignal（保鲜）, got:\n%s", out)
 	}
 	if strings.Contains(out, "scene.ForGetterOf[") {
@@ -308,7 +308,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "scene.ForGetterOfSignal[User]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignalTyped[User,int]") {
 		t.Errorf("直接插值应走 ForGetterOfSignal, got:\n%s", out)
 	}
 	if !strings.Contains(out, "u().name") {
@@ -449,9 +449,9 @@ func main() {
 	out := res.GoSource
 	for _, want := range []string{
 		"scene.OpFor", "Slot:0", "N:1",
-		"scene.ForGetterOfSignal[User]",
+		"scene.ForGetterOfSignalTyped[User,int]",
 		"func() []User", "users()",
-		"func(u User) any", "u.id", // key 仍是值参数
+		"func(u User) int", "u.id", // key 仍是值参数
 		"func(u func() User) *scene.Instance", // render 参数是 item getter
 		"u().name",                              // item getter 读补 ()
 		`Arg:"li"`,
@@ -477,9 +477,9 @@ func main() {
 	}
 	out := res.GoSource
 	for _, want := range []string{
-		"scene.ForGetterOfSignal[User]", // 关键：从 sig users 推断出 User，而非 any
+		"scene.ForGetterOfSignalTyped[User,int]", // 关键：从 sig users 推断出 User，而非 any
 		"func() []User", "users()",
-		"func(u User) any", "u.id",
+		"func(u User) int", "u.id",
 		"func(u func() User) *scene.Instance",
 	} {
 		if !strings.Contains(out, want) {
@@ -505,7 +505,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "scene.ForGetterOfSignal[User]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignalTyped[User,int]") {
 		t.Errorf("普通变量应推断为 User, got:\n%s", out)
 	}
 	if strings.Contains(out, "ForGetterOfSignal[any]") {
@@ -527,7 +527,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "scene.ForGetterOfSignal[User]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignalTyped[User,int]") {
 		t.Errorf("显式注解应生成 ForGetterOfSignal[User], got:\n%s", out)
 	}
 }
@@ -598,7 +598,7 @@ func main() {
 	out := res.GoSource
 	// 直接断言元素类型 Row 与 item getter 形态，不再自我打折地只查一个子串。
 	for _, want := range []string{
-		"scene.ForGetterOfSignal[Row]",
+		"scene.ForGetterOfSignalTyped[Row,int]",
 		"func() Row) *scene.Instance",
 	} {
 		if !strings.Contains(out, want) {
@@ -628,7 +628,7 @@ func main() {
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "scene.ForGetterOfSignal[Row]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignalTyped[Row,int]") {
 		t.Errorf("函数调用实参含索引仍应推断为 Row，got:\n%s", out)
 	}
 	if strings.Contains(out, "ForGetterOfSignal[any]") || strings.Contains(out, "[]rune") {
@@ -654,7 +654,7 @@ func main(){}
 		t.Fatal(err)
 	}
 	out := res.GoSource
-	if !strings.Contains(out, "scene.ForGetterOfSignal[Row]") {
+	if !strings.Contains(out, "scene.ForGetterOfSignalTyped[Row,int]") {
 		t.Errorf("函数参数索引应推断为 Row，got:\n%s", out)
 	}
 	if strings.Contains(out, "ForGetterOfSignal[map[string]") || strings.Contains(out, "[any]") {
@@ -1014,7 +1014,7 @@ func main() {
 		"func() any{ return n() }",
 		"func() any{ return d() }",
 		"func() any{ return r().name }",
-		"func(r Row) any { return r.id }",
+		"func(r Row) int { return r.id }",
 	} {
 		if !strings.Contains(goSrc, want) {
 			t.Errorf("产物应包含 %q, got:\n%s", want, goSrc)
