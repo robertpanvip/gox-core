@@ -23,7 +23,7 @@ func main() {
 
     // 注入后端（内置 headless）：use 返回 *Handle，render 收建树函数 + 窗口配置。
     handle := app.use(app.HeadlessBackend())
-    win, err := handle.render(() => <div id="app">
+    app, err := handle.render(() => <div id="app">
         <h1>Counter</h1>
         <span>count = {count}</span>
         <b>doubled = {doubled}</b>
@@ -35,5 +35,5 @@ func main() {
 
     // count = 5 后，count 与 doubled 两行自动刷新到新帧。
     count = 5
-    win.run()
+    app.run()
 }

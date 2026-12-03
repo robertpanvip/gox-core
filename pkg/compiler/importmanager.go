@@ -19,7 +19,7 @@ import (
 type ImportManager struct {
 	toks          []Token
 	pathAlias     map[string]string // import 路径 → 实际别名
-	used          map[string]bool   // 已被占用的别名
+	names         *NameManager      // 通用名称管理器：登记占用名并分配无冲突别名
 	module        string
 	pendingInject []runtimeImport // 需要新增的 import
 }
@@ -35,7 +35,7 @@ func newImportManager(toks []Token, module string) *ImportManager {
 	m := &ImportManager{
 		toks:      toks,
 		pathAlias: map[string]string{},
-		used:      map[string]bool{},
+		names:     NewNameManager(),
 		module:    module,
 	}
 	for i := 0; i < len(toks); i++ {
@@ -65,18 +65,15 @@ func newImportManager(toks []Token, module string) *ImportManager {
 	// 复用原名 Signal，用户手写与生成代码指向同一包，避免 `Signal2` 别名导致
 	// 用户手写 Signal.New 未定义。局部变量遮蔽（Signal := ...）不带 '.'，仍照常占用。
 	// 仅对 Signal 放宽：其余占位包（list/scene 等）保持原遮蔽保护，避免新风险。
-	for i := 0; i < len(toks); i++ {
-		t := toks[i]
-		if t.Kind != Ident || t.IsGen || isGoKeyword(t.Text) {
-			continue
-		}
+	m.names.ReserveIdents(toks, func(i int, t Token) bool {
+		// 用户写 Signal.xxx：期望 Signal 作为包名，不占用（GX 特有例外）
 		if t.Text == "Signal" {
 			if j := nextSig(toks, i+1); j >= 0 && toks[j].Text == "." {
-				continue // 用户写 Signal.xxx：期望 Signal 作为包名，不占用
+				return true
 			}
 		}
-		m.used[t.Text] = true
-	}
+		return false
+	})
 	return m
 }
 
@@ -106,7 +103,7 @@ func (m *ImportManager) recordImport(toks []Token, start, limit int) int {
 				alias = pkgNameFromPath(toks[k].Text)
 			}
 			m.pathAlias[path] = alias
-			m.used[alias] = true
+			m.names.Reserve(alias)
 			return k + 1
 		}
 		if toks[k].Kind == Newline || toks[k].Text == ";" {
@@ -145,18 +142,8 @@ func (m *ImportManager) resolve(dep runtimeDep, used bool) string {
 	if alias, ok := m.pathAlias[dep.path]; ok {
 		return alias // 源码已导入（可能带别名），直接复用
 	}
-	alias := dep.placeholder
-	if m.used[alias] {
-		// 占位名被占用，分配一个唯一别名
-		for n := 2; ; n++ {
-			cand := dep.placeholder + strconv.Itoa(n)
-			if !m.used[cand] {
-				alias = cand
-				break
-			}
-		}
-	}
-	m.used[alias] = true
+	// 占位名被占用时由通用管理器分配无冲突别名（base2、base3…），并登记占用。
+	alias := m.names.Alloc(dep.placeholder)
 	m.pathAlias[dep.path] = alias
 	m.pendingInject = append(m.pendingInject, runtimeImport{alias: alias, path: dep.path})
 	return alias

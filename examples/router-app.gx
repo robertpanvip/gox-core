@@ -53,13 +53,13 @@ func main() {
 
     // 注入内置 headless 后端；render 收建树函数 + 窗口配置（裸对象按参数期望类型补全）。
     handle := app.use(app.HeadlessBackend())
-    win, err := handle.render(() => r.View(),
+    app, err := handle.render(() => r.View(),
         {title: "Gox Router Demo", width: 800, height: 600})
     if err != nil { panic(err) }
     defer handle.close()
 
     // 用平台帧时钟驱动转场（Web rAF / Rust 帧循环 / Skia 宿主重绘）。
-    r.SetFrameScheduler(win.RouterFrames())
+    r.SetFrameScheduler(app.RouterFrames())
 
     handle.run()
 }

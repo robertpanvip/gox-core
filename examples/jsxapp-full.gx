@@ -45,7 +45,7 @@ func main() {
     // 应用入口：use 注入内置 headless 后端返回 *Handle；render 收建树函数 + 窗口配置，
     // 内部自动接好响应式。窗口配置写裸对象，编译器按参数期望类型补全为 WindowConfig。
     handle := app.use(app.HeadlessBackend())
-    win, err := handle.render(() =>
+    app, err := handle.render(() =>
         <div id="app">
             <Dashboard count={count} doubled={doubled}/>
         </div>, {title: "Gox Dashboard", width: 800, height: 600})
@@ -54,5 +54,5 @@ func main() {
 
     // count=5 后，count→5、doubled→10，两行在同一次重绘里一致更新
     count = 5
-    win.run()
+    app.run()
 }
