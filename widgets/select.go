@@ -1,6 +1,8 @@
 package widgets
 
 import (
+	"github.com/robertpanvip/gox-core/runtime/canvas"
+	gxicon "github.com/robertpanvip/gox-core/runtime/icon"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
@@ -59,8 +61,8 @@ func Select(props scene.Props) *scene.Instance {
 		st = NewPopoverState(false)
 	}
 
-	// trigger：显示当前选中 label。
-	trigger := func() any { return selectTrigger(value, options(), ph, w, tone(), disabled()) }
+	// trigger：显示当前选中 label。把 st 透传进去，箭头据此感知展开态做旋转动画。
+	trigger := func() any { return selectTrigger(value, options(), ph, w, tone(), disabled(), st.IsOpen) }
 	// content：菜单列表。点击选项 → 回传 + 关闭。
 	content := func() any {
 		return selectMenu(value, options, onChange, st, mw)
@@ -74,7 +76,7 @@ func Select(props scene.Props) *scene.Instance {
 	})
 }
 
-func selectTrigger(value func() string, options []Option, placeholder, width, tone string, disabled bool) *scene.Instance {
+func selectTrigger(value func() string, options []Option, placeholder, width, tone string, disabled bool, isOpen func() bool) *scene.Instance {
 	labelOf := func() string {
 		v := value()
 		for _, o := range options {
@@ -94,9 +96,38 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 	if disabled {
 		opacity = "0.5"
 	}
-	// 下拉箭头用预制矢量图标组件（OpComp 插槽，语义对齐原 opComp）。
-	SelectChevron := func(scene.Props) *scene.Instance { return iconNode("chevron-down", 14, "muted") }
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"select-trigger",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"space-between",Key:"justify-content",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:7,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:8,},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpComp,Arg:"SelectChevron",Slot:10,},scene.Op{Code:scene.OpClose,},},N:11,}, func() any{ return width }, func() any{ return ThemeInputBg }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return ControlHeight }, func() any{ return opacity }, func() any{ return textColor() }, func() any{ return FontBody }, func() any{ return labelOf() }, func() any{ return SelectChevron(scene.Props{}) })
+	// 下拉箭头经 OpComp 插槽挂载；节点内 transform 随展开态旋转 180°，
+	// 并带 transition 让后端 animator 逐帧插值出平滑翻转动画。
+	SelectChevron := func(scene.Props) *scene.Instance { return selectChevronNode(isOpen) }
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"select-trigger",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"space-between",Key:"justify-content",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:7,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:8,},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpComp,Arg:"SelectChevron",Slot:10,},scene.Op{Code:scene.OpClose,},	},N:11,}, func() any{ return width }, func() any{ return ThemeInputBg }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return ControlHeight }, func() any{ return opacity }, func() any{ return textColor() }, func() any{ return FontBody }, func() any{ return labelOf() }, func() any{ return SelectChevron(scene.Props{}) })
+}
+
+// selectChevronNode 下拉箭头（canvas 矢量节点）。transform 必须落在 canvas 节点
+// 自身——后端把 rotate 烘焙进该节点的绘制图元，父容器旋转不影响子节点。
+// 展开时绕中心旋转 180°（chevron-down → 视觉朝上），transition 让后端 animator
+// 按稳定 nid 跨帧插值出平滑翻转动画，收起时反向插回。
+func selectChevronNode(isOpen func() bool) *scene.Instance {
+	ops, _ := gxicon.IconOps("chevron-down", "", gxicon.ParseOptions{
+		Size:        14,
+		Color:       ThemeMuted,
+		StrokeWidth: 1.8,
+	})
+	transform := func() any {
+		if isOpen() {
+			return "rotate(180deg)"
+		}
+		return "rotate(0deg)"
+	}
+	return scene.Render(scene.Template{Ops: []scene.Op{
+		el("canvas"),
+		attr("gx-role", "select-chevron"),
+		attr("width", "14"),
+		attr("height", "14"),
+		attr(canvas.PropKey, canvas.Encode(ops)),
+		attr("transition", "transform 180ms ease"),
+		dynAttr("transform", 0),
+		closeEl(),
+	}, N: 1}, transform)
 }
 
 func selectMenu(value func() string, options func() []Option, onChange func() scene.Handler, st *PopoverState, width string) *scene.Instance {
