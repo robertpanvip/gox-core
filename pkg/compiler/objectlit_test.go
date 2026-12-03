@@ -216,6 +216,91 @@ func main() {
 	}
 }
 
+// TestObjectLitFuncCallFieldTypes 验证对象字面量字段值是函数调用时，字段类型从
+// 被调函数的声明返回类型推断（跨函数调用），而非降级为 any。
+// 签名索引在管线早期收集，因此函数定义出现在调用点之后（前向引用）同样可解析。
+func TestObjectLitFuncCallFieldTypes(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"named", `package main
+type Inner struct { v int }
+func makeInner() Inner { return Inner{v: 1} }
+func main() {
+	p := { inner: makeInner(), n: 1 }
+	_ = p
+}
+`, `struct{ inner Inner; n int }{ inner: makeInner(), n: 1 }`},
+		{"forward", `package main
+func main() {
+	p := { inner: makeInner() }
+	_ = p
+}
+type Inner struct { v int }
+func makeInner() Inner { return Inner{v: 1} }
+`, `struct{ inner Inner }{ inner: makeInner() }`},
+		{"pointer", `package main
+type Inner struct { v int }
+func mk() *Inner { return &Inner{v: 1} }
+func main() { p := { inner: mk() }; _ = p }
+`, `struct{ inner *Inner }{ inner: mk() }`},
+		{"primitive", `package main
+func getAge() int { return 20 }
+func main() { p := { age: getAge() }; _ = p }
+`, `struct{ age int }{ age: getAge() }`},
+		{"nested", `package main
+func mk() Inner { return Inner{} }
+type Inner struct { v int }
+func main() { p := { wrap: { inner: mk() } }; _ = p }
+`, `struct{ wrap struct{ inner Inner } }{ wrap: struct{ inner Inner }{ inner: mk() } }`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := compileOK(t, "objcall_"+c.name+".gx", c.src)
+			containsAll(t, got, c.want)
+			if strings.Contains(got, " inner any") || strings.Contains(got, " age any") || strings.Contains(got, " wrap any") {
+				t.Errorf("函数调用字段不应推断为 any:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestObjectLitFuncCallFieldComparedWithExpected 验证函数调用字段返回类型参与期望
+// struct 的类型校验：兼容时正常补全为具名类型，不兼容时报类型不匹配（不再被 any 掩盖）。
+func TestObjectLitFuncCallFieldComparedWithExpected(t *testing.T) {
+	src := `package main
+type Inner struct { v int }
+type Outer struct {
+	inner Inner
+	age int
+}
+func makeInner() Inner { return Inner{v: 1} }
+func getAge() int { return 20 }
+func main() {
+	var o Outer = { inner: makeInner(), age: getAge() }
+	_ = o
+}
+`
+	got := compileOK(t, "objcall_expected.gx", src)
+	containsAll(t, got, `var o Outer = Outer{ inner: makeInner(), age: getAge() }`)
+
+	bad := `package main
+type Inner struct { v int }
+type Outer struct { inner Inner }
+func makeStr() string { return "x" }
+func main() {
+	var o Outer = { inner: makeStr() }
+	_ = o
+}
+`
+	_, err := Compile("objcall_mismatch.gx", bad)
+	if err == nil || !strings.Contains(err.Error(), "类型不匹配") {
+		t.Errorf("返回类型与字段不兼容应报类型不匹配, got: %v", err)
+	}
+}
+
 func TestIsAnyLikeType(t *testing.T) {
 	for _, s := range []string{"any", " any ", "interface{}", "interface {}", "interface { }"} {
 		if !isAnyLikeType(s) {

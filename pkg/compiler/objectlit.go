@@ -290,6 +290,15 @@ func inferValueType(toks []Token, from, to int, b *Bindings) string {
 			}
 		}
 	}
+	// 函数调用返回类型（跨函数调用）：值区间以 `name(...)` 形态出现时，
+	// 从 Bindings.funcSigs 取该函数的声明返回类型文本。签名索引在管线早期
+	// （Bind→prescanFuncSigs）收集，故函数定义出现在调用点之后同样可解析。
+	// 必须先于 bool/字符串/数字扫描：实参里可能含这些字面量，不能误判为基础类型。
+	if firstSig >= 0 {
+		if t := inferCallResultType(toks, firstSig, to, b); t != "" {
+			return t
+		}
+	}
 	// bool 字面量（值区间可能含尾随空白，不能只判单 token）
 	for i := from; i < to; i++ {
 		if toks[i].is("true") || toks[i].is("false") {
@@ -314,6 +323,42 @@ func inferValueType(toks []Token, from, to int, b *Bindings) string {
 		}
 	}
 	return "any"
+}
+
+// inferCallResultType 识别 [from,to) 是否为一次具名函数调用 `name(...)`，
+// 返回其声明的返回类型文本（保留指针/包限定等原始形态）。
+//
+// 用于对象字面量字段值是工厂/工具函数调用的场景（如 `{ inner: makeInner() }`
+// → 字段类型取 makeInner 的返回类型 Inner），解决「推断不出跨函数调用返回类型」。
+// 依赖 Bindings.funcSigs（prescanFuncSigs 在管线早期收集，先于 transformObjectLits），
+// 因此函数定义出现在调用点之后同样可解析。
+//
+// 保守策略：只认值区间起始就是 ident(...) 且实参括号在值区间内闭合的形态；
+// 无条件时返回 ""（交回调用方按基础类型扫描 / 降级 any）。多值返回仅取首个，
+// 与方法链 / 运算表达式等复杂形态一并交回调用方降级。
+func inferCallResultType(toks []Token, from, to int, b *Bindings) string {
+	if b == nil || from < 0 || from >= to || toks[from].Kind != Ident || isGoKeyword(toks[from].Text) {
+		return ""
+	}
+	lp := nextSigIn(toks, from+1, to)
+	if lp < 0 || toks[lp].Text != "(" {
+		return ""
+	}
+	rp := matchDelim(toks, lp, "(", ")")
+	if rp < 0 || rp >= to {
+		return ""
+	}
+	// 调用必须是整个值表达式：')' 之后到 to 之间不能有有效 token。
+	// 否则形如 mk().v / mk() + 1 的表达式会被误判为裸返回类型。
+	// 这类复合形态交回调用方降级（any），由后续字段校验 / Go 编译器兜底。
+	if nextSigIn(toks, rp+1, to) >= 0 {
+		return ""
+	}
+	rt := b.FuncResult(toks[from].Text)
+	if rt == "" {
+		return ""
+	}
+	return strings.TrimSpace(rt)
 }
 
 // buildAnonymousStructType 为 [open,close) 内的对象字面量生成 `struct{ name T; ... }` 类型文本。
