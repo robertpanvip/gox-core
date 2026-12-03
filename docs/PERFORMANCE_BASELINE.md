@@ -90,13 +90,44 @@
 
 **说明**：每轮写入全部 n 个叶子（模拟一帧内多插槽同时变化），再一次性 `TakeChanges` 取走增量补丁。成本随 n 近线性增长，分配主要来自 `fmt.Sprintf` 生成新文本值与 Change 记录。
 
-## 六、后续优化建议（基于实测，未实施）
+## 六、装箱消除与净成本基准（本轮新增，已实施）
 
-评审强调"不要过早追求零分配"，以下按优先级，需先有真实应用热点再动手：
+第三节指出 `[]T→[]any` 擦除是最大可优化点。本轮做了两件事并实测：
 
-1. **`[]any` 擦除**（P1，有明确数据）：`ForGetterOfSignal` 每次读把 `[]T` 转成 `[]any`，10 万项 = 2.4 MB / 10 万 alloc。若未来把 For 做成泛型运行时（保留 `[]T`，避免擦除），可直接消除。但需评估编译器发射面与 API 兼容成本。
+1. **基准方法学修正**：原 `ForSingleItemUpdate` / `ForPrependHead` 把「构造变化后列表」（整切片 append 拷贝、`fmt.Sprintf`）计入计时，10 万项分配虚高。新增 `Net` 系列用 `b.StopTimer()` / `b.StartTimer()` 把构造移出计时，只测 `Resolve` 净成本。
+2. **泛型快路径 `ForGetterOfSignalTyped[T comparable, K comparable]`**：内部全程 `[]T` + `map[typedKey[K]]`，值比较用 `T` 的 `==`，key 用具体 `K`——不做任何 `any` 擦除。对外仍返回 `*For`（API 兼容）；旧 `ForGetterOfSignal` 原样保留，`T` 不可比较或省略 key 时继续走旧路径。
+
+同一环境、`-benchtime=100x -count=1` 实测对比（新行均为本轮真实运行）：
+
+| 基准 | n | 旧 ns/op | 旧 B/op | 旧 allocs | 新 ns/op | 新 B/op | 新 allocs |
+|---|---|---|---|---|---|---|---|
+| BoxingAlloc → Typed（稳态） | 1,000 | 51,089 | 24,000 | 1,000 | 12,335 | 0 | **0** |
+| | 10,000 | 519,371 | 240,000 | 10,000 | 146,345 | 0 | **0** |
+| | 100,000 | 8,497,379 | 2,400,000 | 100,000 | 2,257,218 | 0 | **0** |
+| SingleItemUpdate Net → Typed | 1,000 | 184,713 | 134,453 | 764 | 120,256 | 120,471 | **27** |
+| | 10,000 | 1,741,714 | 1,385,035 | 9,708 | 1,337,899 | 1,218,674 | **62** |
+| | 100,000 | 28,836,564 | 14,257,947 | 99,040 | 20,994,435 | 12,673,403 | **294** |
+| PrependHead Net → Typed | 1,000 | 205,785 | 174,960 | 863 | 151,073 | 176,814 | **70** |
+| | 10,000 | 1,776,499 | 1,565,820 | 9,897 | 1,391,231 | 1,566,574 | **104** |
+| | 100,000 | 30,459,303 | 16,010,297 | 100,131 | 21,465,131 | 16,015,455 | **338** |
+| Reshuffle Net → Typed | 1,000 | 23,020 | 1,358 | 7 | 14,651 | 1,215 | **0** |
+| | 10,000 | 273,508 | 13,989 | 98 | 157,637 | 12,308 | **0** |
+| | 100,000 | 4,988,354 | 144,013 | 1,000 | 2,992,707 | 128,005 | **2** |
+
+**结论**：
+- 稳态 Resolve 从「2.4 MB / 10 万 alloc」降为 **零分配**，耗时降约 3.8 倍——`[]T→[]any` 擦除被彻底消除。
+- 单项更新 / 头插的分配从约 10 万次降到数百次（降 99.7%）。剩余 B/op 主要仍是构造期整切片拷贝（在 `StopTimer` 外，但 `b.ReportAllocs` 统计整个循环），不是 For 净成本；用 Reshuffle Net 对照可见 For 实现侧只剩个位数分配。
+- 重排 10 万项从 1,000 alloc / 4.99 ms 降到 **2 alloc / 2.99 ms**。
+
+**语义保障**：`for_typed_test.go` 四个回归测试覆盖同 key 值更新（只 SetText、不重建、ID 稳定）、增删重排（Owner cleanup + 节点复用）、重复 key 唯一化与诊断、Dispose/Len——与旧路径逐条对齐。`go test ./...` 全量通过。
+
+**采用条件**：编译器当前仍发射 `ForGetterOfSignal[T]`（key 为 `func(T) any`），故现有编译产物暂未自动获得零装箱收益；要让生成代码走上快路径，需让 key 发射成 `func(T) K`（具体 K）并改用 `ForGetterOfSignalTyped[T, K]`。这是后续编译器发射面的独立改动，本轮不混入。
+
+## 七、后续优化建议（基于实测）
+
+1. ~~`[]any` 擦除~~：**已在第六节实施**，运行时提供零装箱快路径。剩余工作是编译器发射面切换到 `ForGetterOfSignalTyped[T, K]`。
 2. **Computed 深链**（P2）：depth=1000 时 10,007 allocs，约每层 1 次。属预期，非热点时不优化。
-3. **暂不做**：Subscriber 调度（分配已很低）、帧边界 hook（开销可忽略）、稳定组件嵌套（分配不随深度增长）。
+3. **暂不做**：Subscriber 调度（分配已很低）、帧边界 hook（开销可忽略）、稳定组件嵌套（分配不随深度增长）。评审强调"不要过早追求零分配"，以上非热点保持不动。
 
 ## 复现命令
 
@@ -104,4 +135,10 @@
 cd gox-core
 go test ./runtime/signal -run '^$' -bench 'Benchmark(SignalRead|SignalWrite|PlainVariableRead|ComputedRead|ComputedChain|SignalReadInEffect|SignalWriteSubscribers|EffectCreateDispose|AfterEffectsFlush|Vec)' -benchmem -benchtime=100x -count=1
 go test ./runtime/scene -run '^$' -bench 'Benchmark(ForResolveScale|ForBoxingAlloc|ForSingleItemUpdate|ForPrependHead|ForReshuffle|BranchSwitch|NestedComponentUpdate|FrameIncrementalCommit|ForResolveUnchanged|ForGetterOfSignalUnchanged|Diff)' -benchmem -benchtime=100x -count=1
+
+# 第六节：构造成本净额 + 泛型快路径对比
+go test ./runtime/scene -run '^$' -bench 'BenchmarkFor(BoxingAlloc|BoxingAllocTyped|SingleItemUpdateNet|SingleItemUpdateTypedNet|PrependHeadNet|PrependHeadTypedNet|ReshuffleNet|ReshuffleTypedNet)' -benchmem -benchtime=100x -count=1
+
+# 泛型快路径语义回归
+go test ./runtime/scene -run 'TestForTyped' -count=1
 ```

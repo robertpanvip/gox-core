@@ -144,3 +144,214 @@ func BenchmarkForBoxingAlloc(b *testing.B) {
 		})
 	}
 }
+
+// ============ 净成本基准（架构评审性能复核） ============
+//
+// 上面三项基准把「构造变化后的列表」计入了计时：10 万项时 append 整切片拷贝、
+// fmt.Sprintf 造字符串的成本远大于 For 实现本身，导致 ForSingleItemUpdate /
+// ForPrependHead 的 B/op 虚高（文档已诚实标注）。这里用 StopTimer/StartTimer
+// 把构造移出计时，只测 Resolve 的净成本，便于与 ForResolveScale / ForReshuffle
+// 对比，也作为泛型快路径改造前后的可比基线。
+
+// BenchmarkForSingleItemUpdateNet 净成本：构造阶段停在计时外，只计 f.Resolve。
+func BenchmarkForSingleItemUpdateNet(b *testing.B) {
+	for _, n := range benchScales {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			itemsSig := signal.New(benchItems(n))
+			f := scene.NewForSignal(
+				func() []any { return itemsSig() },
+				benchForKey,
+				func(item func() any) *scene.Instance {
+					return scene.Render(itemTpl(), func() any { return item().(benchUser).name })
+				},
+			)
+			f.Resolve() // 预热
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				next := append([]any(nil), itemsSig()...)
+				u := next[0].(benchUser)
+				u.name = fmt.Sprintf("u%d", i)
+				next[0] = u
+				itemsSig(next)
+				b.StartTimer()
+				f.Resolve()
+			}
+		})
+	}
+}
+
+// BenchmarkForPrependHeadNet 净成本：头插构造停在计时外。
+func BenchmarkForPrependHeadNet(b *testing.B) {
+	for _, n := range benchScales {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			var cur []any
+			f := newScaleFor(n, &cur)
+			f.Resolve()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				fresh := make([]any, 0, len(cur)+1)
+				fresh = append(fresh, benchUser{id: -i - 1, name: "head"})
+				fresh = append(fresh, cur...)
+				cur = fresh
+				b.StartTimer()
+				f.Resolve()
+			}
+		})
+	}
+}
+
+// BenchmarkForReshuffleNet 净成本：逆序构造停在计时外。
+func BenchmarkForReshuffleNet(b *testing.B) {
+	for _, n := range benchScales {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			base := benchItems(n)
+			var cur []any
+			f := newScaleFor(n, &cur)
+			f.Resolve()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				next := make([]any, len(base))
+				for j := range base {
+					next[j] = base[len(base)-1-j]
+				}
+				cur = next
+				b.StartTimer()
+				f.Resolve()
+			}
+		})
+	}
+}
+
+// ============ 泛型快路径（零装箱）对比基准 ============
+//
+// 与上面同名 Net 基准一一对应，只把 ForGetterOfSignal（T→any 擦除）换成
+// ForGetterOfSignalTyped（保留 []T 与具体 K）。用于实测消除装箱后的净收益。
+
+func benchTypedItems(n int) []benchUser {
+	out := make([]benchUser, n)
+	for i := range out {
+		out[i] = benchUser{id: i, name: fmt.Sprintf("u%d", i)}
+	}
+	return out
+}
+
+// BenchmarkForBoxingAllocTyped 稳态 Resolve：与 BenchmarkForBoxingAlloc 同输入，
+// 验证泛型快路径把 24B/元素 + 1 alloc/元素 的装箱降为零。
+func BenchmarkForBoxingAllocTyped(b *testing.B) {
+	for _, n := range benchScales {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			src := benchTypedItems(n)
+			getter := scene.ForGetterOfSignalTyped(
+				func() []benchUser { return src },
+				func(u benchUser) int { return u.id },
+				func(get func() benchUser) *scene.Instance {
+					return scene.Render(itemTpl(), func() any { return get().name })
+				},
+			)
+			f := getter().(*scene.For)
+			f.Resolve()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				f.Resolve()
+			}
+		})
+	}
+}
+
+// BenchmarkForSingleItemUpdateTypedNet 单项更新净成本（泛型快路径）。
+func BenchmarkForSingleItemUpdateTypedNet(b *testing.B) {
+	for _, n := range benchScales {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			itemsSig := signal.New(benchTypedItems(n))
+			getter := scene.ForGetterOfSignalTyped(
+				func() []benchUser { return itemsSig() },
+				func(u benchUser) int { return u.id },
+				func(item func() benchUser) *scene.Instance {
+					return scene.Render(itemTpl(), func() any { return item().name })
+				},
+			)
+			f := getter().(*scene.For)
+			f.Resolve()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				next := append([]benchUser(nil), itemsSig()...)
+				u := next[0]
+				u.name = fmt.Sprintf("u%d", i)
+				next[0] = u
+				itemsSig(next)
+				b.StartTimer()
+				f.Resolve()
+			}
+		})
+	}
+}
+
+// BenchmarkForPrependHeadTypedNet 头插净成本（泛型快路径）。
+func BenchmarkForPrependHeadTypedNet(b *testing.B) {
+	for _, n := range benchScales {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			base := benchTypedItems(n)
+			cur := base
+			getter := scene.ForGetterOfSignalTyped(
+				func() []benchUser { return cur },
+				func(u benchUser) int { return u.id },
+				func(item func() benchUser) *scene.Instance {
+					return scene.Render(itemTpl(), func() any { return item().name })
+				},
+			)
+			f := getter().(*scene.For)
+			f.Resolve()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				fresh := make([]benchUser, 0, len(cur)+1)
+				fresh = append(fresh, benchUser{id: -i - 1, name: "head"})
+				fresh = append(fresh, cur...)
+				cur = fresh
+				b.StartTimer()
+				f.Resolve()
+			}
+		})
+	}
+}
+
+// BenchmarkForReshuffleTypedNet 逆序重排净成本（泛型快路径）。
+func BenchmarkForReshuffleTypedNet(b *testing.B) {
+	for _, n := range benchScales {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			base := benchTypedItems(n)
+			cur := base
+			getter := scene.ForGetterOfSignalTyped(
+				func() []benchUser { return cur },
+				func(u benchUser) int { return u.id },
+				func(item func() benchUser) *scene.Instance {
+					return scene.Render(itemTpl(), func() any { return item().name })
+				},
+			)
+			f := getter().(*scene.For)
+			f.Resolve()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				next := make([]benchUser, len(base))
+				for j := range base {
+					next[j] = base[len(base)-1-j]
+				}
+				cur = next
+				b.StartTimer()
+				f.Resolve()
+			}
+		})
+	}
+}

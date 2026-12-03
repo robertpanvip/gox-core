@@ -59,6 +59,11 @@ type For struct {
 	// 这些缓冲的底层数组，故覆盖安全。
 	keysBuf []any
 	seenBuf map[any]int
+
+	// typed 非 nil 时走泛型快路径（for_typed.go）：元素与 key 不擦除成 any，
+	// 消除 []T→[]any 装箱。对外仍是 *For，本文件的 Resolve/Dispose/Len/adopt*
+	// 在入口处委托给 typed，其余字段（sink/bctx/scope/mu/disposed）由外壳共享。
+	typed typedForRunner
 }
 
 type forEntry struct {
@@ -286,6 +291,9 @@ func (f *For) Resolve() *Instance {
 	if f == nil {
 		return nil
 	}
+	if f.typed != nil {
+		return f.typed.resolve()
+	}
 	f.mu.Lock()
 	if f.disposed {
 		f.mu.Unlock()
@@ -486,12 +494,21 @@ func rebaseTreeIDs(n, old *Node) {
 }
 
 // adoptSink 实现 subtreeController：记录所属实例树的变更缓冲，传给各列表项子实例。
-func (f *For) adoptSink(s *changeSink) { f.sink = s }
+func (f *For) adoptSink(s *changeSink) {
+	if f.typed != nil {
+		f.typed.adoptSink(s)
+	}
+	f.sink = s
+}
 
 // adoptSinkDeep 实现 deepSinkAdopter：换 sink 时递归覆盖所有已建列表项子树
 // （含项内组件与嵌套控制器），保证整棵实时树的变更汇入同一 sink。
 func (f *For) adoptSinkDeep(s *changeSink) {
 	if f == nil {
+		return
+	}
+	if f.typed != nil {
+		f.typed.adoptSinkDeep(s)
 		return
 	}
 	f.mu.Lock()
@@ -508,6 +525,13 @@ func (f *For) adoptSinkDeep(s *changeSink) {
 // onDirty 帧边界），不补接会导致项内叶子变化时增量后端收不到重绘请求。
 func (f *For) adoptBind(ctx *MountContext) {
 	f.bctx = ctx
+	if f.typed != nil {
+		if ctx.sink != nil {
+			f.sink = ctx.sink
+		}
+		f.typed.adoptBind(ctx)
+		return
+	}
 	// 统一 sink：首帧建树时 f.sink 指向 For 创建期实例的临时 sink，从未跟随
 	// 上层换到根实例的共享 sink。不修的话，后续 Resolve 产生的增删项结构变更
 	// （InsertBefore/RemoveChild）全部写进孤立 sink，增量后端永远收不到
@@ -538,6 +562,17 @@ func (f *For) Dispose() {
 	if f == nil {
 		return
 	}
+	if f.typed != nil {
+		f.mu.Lock()
+		if f.disposed {
+			f.mu.Unlock()
+			return
+		}
+		f.disposed = true
+		f.mu.Unlock()
+		f.typed.dispose()
+		return
+	}
 	f.mu.Lock()
 	if f.disposed {
 		f.mu.Unlock()
@@ -561,6 +596,9 @@ func (f *For) Dispose() {
 
 // Len 当前元素数（调试/测试用）。
 func (f *For) Len() int {
+	if f.typed != nil {
+		return f.typed.length()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.entries)
