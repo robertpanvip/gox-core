@@ -72,7 +72,9 @@ func (in *Importer) Complete(src string, cursor int) []Candidate {
 		if sel != nil {
 			return false
 		}
-		if sx, is := n.(*ast.SelectorExpr); is && sx.Sel != nil && sx.Sel.Name == completeDummy {
+		// 占位符后可能紧跟原有标识符（如点号后已有 `Println` 时拼成
+		// GxCompleteX_Println），必须前缀匹配而非等值匹配。
+		if sx, is := n.(*ast.SelectorExpr); is && sx.Sel != nil && strings.HasPrefix(sx.Sel.Name, completeDummy) {
 			sel = sx
 		}
 		return true

@@ -68,3 +68,27 @@ func TestCompleteExcludesUnexportedForeign(t *testing.T) {
 		}
 	}
 }
+
+// TestCompleteDotFollowedByIdentifier 点号后紧跟已有代码（真实编辑场景：用户在
+// `fmt.Println(...)` 的点号后触发补全）。占位符与后文拼接后是 GxCompleteX_Println，
+// 此前用等值匹配导致永远失配、返回 0 候选——回归钉死。
+func TestCompleteDotFollowedByIdentifier(t *testing.T) {
+	imp := NewImporter(stdLookup(t))
+	src := "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n"
+	off := strings.Index(src, "fmt.") + len("fmt.")
+	cs := imp.Complete(src, off)
+	if !strings.Contains(names(cs), "Println") {
+		t.Fatalf("fmt. 点号后跟 Println 时应含 Println, got %s", names(cs))
+	}
+}
+
+// TestCompleteTypedPrefix 点号后已敲部分前缀（`fmt.Pr`），同样必须出候选。
+func TestCompleteTypedPrefix(t *testing.T) {
+	imp := NewImporter(stdLookup(t))
+	src := "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n"
+	off := strings.Index(src, "fmt.Pr") + len("fmt.Pr")
+	cs := imp.Complete(src, off)
+	if !strings.Contains(names(cs), "Println") {
+		t.Fatalf("fmt.Pr 应含 Println, got %s", names(cs))
+	}
+}
