@@ -139,6 +139,10 @@ func (s *Server) dispatch(req *RequestMessage, body []byte) (any, *RPCError) {
 				CodeActionProvider:         &CodeActionOptions{CodeActionKinds: []string{"quickfix", "source.organizeImports"}},
 				DiagnosticProvider:         &DiagnosticOptions{},
 				WorkspaceSymbolProvider:    true,
+				SemanticTokensProvider: &SemanticTokensOptions{
+					Legend: SemanticTokensLegend{TokenTypes: typecheck.Legend(), TokenModifiers: []string{}},
+					Full:   true,
+				},
 				Workspace: &WorkspaceOptions{FileOperations: &FileOperationOptions{
 					WillRenameFiles: &FileOperationRegistrationOptions{Filters: []FileOperationFilter{{Pattern: FileOperationPattern{Glob: "**/*.gx"}}}},
 					DidRenameFiles:  &FileOperationRegistrationOptions{Filters: []FileOperationFilter{{Pattern: FileOperationPattern{Glob: "**/*.gx"}}}},
