@@ -2,6 +2,8 @@
 
 预制控件库 `widgets` 的视觉语言以 **Apple Human Interface Guidelines** 为参照，覆盖 macOS 桌面风格的明暗双主题。两个后端（Skia/Yoga、Rust/Taffy）共享同一套 `Node.Props` 样式协议，因此组件只描述语义与令牌，不绑定具体绘制后端。
 
+> **色值快照**：2025-11-19 HIG（Liquid Glass 时代）。Apple 系统色在 2025-06-09 做过一次整体更新，本系统已跟进；对照与差距审计见 `docs/APPLE_DESIGN_GAP.md`。
+
 ## 1. 设计令牌（Design Tokens）
 
 令牌定义分布在三个文件：
@@ -10,29 +12,40 @@
 - `widgets/theme.gx`：`Theme` 结构、`DarkTheme` / `LightTheme`、`SetTheme` / `UseToken` / `UseTone` / `ThemeProvider`。
 - `widgets/tokens.gx`：给组件插槽使用的 `tk*` getter 快捷方式。
 
-### 系统色（明暗双套）
+### 系统色（明暗双套 + 高对比）
 
-| 语义 | 浅色 | 深色 |
-|---|---|---|
-| 主强调 Blue | `#007aff` | `#0a84ff` |
-| 成功 Green | `#34c759` | `#30D158` |
-| 危险 Red | `#ff3b30` | `#FF453A` |
-| 警告 Orange | `#ff9500` | `#FF9F0A` |
-| 紫 / 粉 / 靛 | `#af52de` / `#ff2d55` / `#5856d6` | `#BF5AF2` / `#FF375F` / `#5E5CE6` |
-| 窗口底 | `#ffffff` | `#1e1e1e` |
-| 分组底 | `#f2f2f7` | `#000000` |
-| 卡片 / 抬升层 | `#ffffff` | `#2c2c2e` |
-| 输入底 | `#ffffff` | `#1c1c1e` |
-| 描边 | `#c6c6c8` | `#38383a` |
-| 主文字 | `#1d1d1f` | `#f5f5f7` |
-| 次文字 | `#86868b` | `#a1a1a6` |
+2025-06 更新后的当前值（**勿再用 stale 的 `#007AFF`/`#FF3B30`/`#FF9500`**）：
 
-`tone` 名（primary/success/warning/danger/info/purple/pink/teal/indigo…）映射到当前主题的系统色；传 `#rrggbb` / `#rrggbbaa` 则原样使用。
+| 语义 | 浅色 | 深色 | 浅色 IC | 深色 IC |
+|---|---|---|---|---|
+| 主强调 Blue | `#0088FF` | `#0091FF` | `#1E6EF4` | `#5CB8FF` |
+| 成功 Green | `#34C759` | `#30D158` | `#008932` | `#4AD968` |
+| 危险 Red | `#FF383C` | `#FF4245` | `#E9152D` | `#FF6165` |
+| 警告 Orange | `#FF8D28` | `#FF9230` | `#C55300` | `#FFA056` |
+| 紫 / 粉 / 靛 | `#CB30E0` / `#FF2D55` / `#6155F5` | `#DB34F2` / `#FF375F` / `#6D7CFF` | `#B02FC2` / `#E7124D` / `#564ADE` | `#EA8DFF` / `#FF8AC4` / `#A7AAFF` |
+| Teal / Cyan | `#00C3D0` / `#00C0E8` | `#00D2E0` / `#3CD3FE` | `#008198` / `#007EAE` | `#3BDDEC` / `#6DD9FF` |
+| 窗口底 | `#ffffff` | `#1e1e1e` | — | — |
+| 分组底 | `#f2f2f7` | `#000000` | — | — |
+| 卡片 / 抬升层 | `#ffffff` | `#2c2c2e` | — | — |
+| 输入底 | `#ffffff` | `#1c1c1e` | — | — |
+| 描边 | `#c6c6c8` | `#38383a` | — | — |
+| 主文字 | `#1d1d1f` | `#f5f5f7` | — | — |
+| 次文字 | `#6e6e73` | `#a1a1a6` | — | — |
+| 三级文字 | `#75757f` | `#8e8e93` | — | — |
+
+- **IC（Increased Contrast）**：HIG 要求每个色都有 light/dark/高对比三套。默认 tint 作小号文字在浅底对比度不足（蓝 3.52:1 < 4.5:1），≤17pt 彩色文字或高对比主题应改用 IC 值（约 4.5–4.6:1），或用 label 色。通过 `UseToken("accent-ic")` / `"success-ic"` / `"teal-ic"` 等读取；自定义 `Theme` 未配置 IC 时自动回退常规色。
+- 次文字由旧 `#86868b`（白底 3.62:1，不达标）改为 `#6e6e73`（5.07:1）；三级文字同样调整为 ≥4.5:1。
+- `tone` 名（primary/success/warning/danger/info/purple/pink/teal/cyan/indigo…）映射到当前主题的系统色；`teal` 与 `cyan` 是**两个独立颜色**（旧实现都错误地指向 cyan）。传 `#rrggbb` / `#rrggbbaa` 则原样使用。
+
+### 材质角色（Liquid Glass 用法）
+
+HIG 2025+ 的核心约束：**玻璃/材质只用于功能性浮层**（工具栏、导航栏、tab bar、popover、sheet），**内容层保持不透明**（卡片、列表行、背景）。玻璃有"受光边缘"（上下亮边、两侧暗），不是均匀描边；需要玻璃观感的内容卡片应是不透明的受光面，而非模糊玻璃。本框架没有 `backdrop-filter`，材质用半透明底色 + hairline 描边 + 柔和阴影近似，`AppleMaterialThin/Reg/Thick` 只应绑定到控制层/浮层角色，内容层用 `Panel`/`GroupedBg` 等不透明令牌。
 
 ### 排版与布局
 
-- 字号：largeTitle 26 / title1 22 / title2 17 / title3 15 / headline 13 bold / body 13 / callout 12 / subheadline 11 / footnote 10。
-- 圆角：xsmall 4 / small 6 / control 6 / card 12 / panel 14 / modal 16 / pill 999。
+- 字号：largeTitle 26 / title1 22 / title2 17 / title3 15 / headline 13 bold / body 13 / callout 12 / subheadline 11 / footnote 10。默认 13pt、最小 10pt，符合 macOS HIG。
+- 这些是**裸字号常量**，尚未封装成 Apple text style（size/weight/leading/tracking 成套结构）；headline 的 bold 目前靠调用方另传 `weight`。组件若要精确对齐 HIG 的 text style 表，需自行组合字号+字重+行高。
+- 圆角：xsmall 4 / small 6 / control 6 / card 12 / panel 14 / modal 16 / pill 999。当前三端画的是**四分之一圆角**；Apple 当前规范用连续圆角（squircle，曲率系数约 1.53×r），这是已知差距，见 `docs/APPLE_DESIGN_GAP.md` P0-2。嵌套元素理想应是内圆角 = 外圆角 − inset（concentric）。
 - 控件高度：small 24 / regular 28 / large 32；列表行高 28。
 - 间距：4 / 8 / 12 / 16 / 20 / 24 / 32，遵循 8pt 网格。
 - 阴影：card / float / modal 为低 alpha、大扩散的多层近似，浅色主题自动减弱。
@@ -66,9 +79,11 @@ inst := widgets.Button(widgets.ButtonProps{ /* ... */ })
 
 Apple HIG 的阴影是**极低不透明度的多层柔和叠加**（大 blur、近零 offset），深色背景上需约 2× alpha 才可见。三端共用同一套 token 与同一套 **24 层矩形近似高斯算法**，因此同一 token 在三端视觉一致：
 
-- **Skia（桌面）** `backend/skia/paint.go:paintShadow`：for i=24..1，`expand = spread + blur·(i/24)`，`a = baseA·(1−i/24)/24·1.8`，画圆角矩形。
-- **Rust（原生）** `backend/rust/rust/src/render.rs:build_gpu_frame`：逐行同算法。
-- **Web（浏览器）** `backend/web/stylemap.go:expandBoxShadow`：不再用浏览器原生高斯，而是把单层 token 展开成 24 层 CSS `box-shadow`（`ox oy 0px expand rgba(...,a/255)`），逐层复刻上面两端公式，输出顺序 i=1..24 对应 CSS 首个阴影在最上层。
+> 后端实现位于独立的 **`gox-backend`** 仓（不在本仓 `backend/` 目录）。
+
+- **Skia（桌面）** `gox-backend/skia/paint.go:paintShadow`：for i=24..1，`expand = spread + blur·(i/24)`，`a = baseA·(1−i/24)/24·1.8`，画圆角矩形。
+- **Rust（原生）** `gox-backend/rust/rust/src/render.rs:build_gpu_frame`：逐行同算法。
+- **Web（浏览器）** `gox-backend/web/stylemap.go:expandBoxShadow`：不再用浏览器原生高斯，而是把单层 token 展开成 24 层 CSS `box-shadow`（`ox oy 0px expand rgba(...,a/255)`），逐层复刻上面两端公式，输出顺序 i=1..24 对应 CSS 首个阴影在最上层。
 
 > 层数需足够多才柔和：早期 6 层时层间距 `blur/6`（如 blur=56 约 9px），每层硬边叠加形成肉眼可见的同心"靶环"台阶；24 层把间距降到 ~2.3px，剖面平滑递减且贴近高斯参照。`a` 系数 1.8 保持不变，总阴影深度与旧 6 层基本一致。
 
@@ -100,3 +115,15 @@ xvfb-run -a --server-args="-screen 0 1100x3800x24" bash -c \
 ```
 
 仓库内保留的最终对照图：`examples/widget-showcase/preview-dark.png`、`preview-light.png`（若以截图产物形式提交）。
+
+## 5. 图标体系说明
+
+Apple 平台原生用 **SF Symbols**（单一图标族、与相邻文字字重匹配、不用 emoji 当图标）。本框架是跨平台 UI 语言，无法使用 Apple 专有字体资源，`widgets/iconSet.gx` 改用**统一线性 SVG 图标族**（`iconNode(name, size, tone)` 按语义色渲染）。这里不追求 SF Symbols 的字形一致，但保留其设计原则：单一族、语义 tone、随文字字重匹配。业务侧若接入自有图标，建议同样保持一族线性风格，避免与系统控件观感冲突。
+
+## 6. 无障碍与动效（已知差距）
+
+当前设计系统已修对比度（见 §1 的 IC 色阶），但以下仍是已知差距，详见 `docs/APPLE_DESIGN_GAP.md`：
+
+- **动效**：尚无 spring/duration 令牌，也未实现 Reduce Motion 下的静态替代。
+- **点击热区**：macOS 最小 20×20pt（默认 28×28）；个别装饰性小元素无 onClick 不受约束，但可点击的小图标应扩展透明热区。
+- **连续圆角 / concentric 嵌套**：见 §排版与布局的说明。

@@ -554,9 +554,14 @@ func fpSearchBox(st *AppleFilePickerState) *scene.Instance {
 		<SearchIcon/>
 		<span fontSize={FontCallout} color={textColorOf()}>{queryText(st)}</span>
 		if st.Query() != "" {
-			<span gx-role="fp-search-clear" width="16" height="16" borderRadius="999"
-				bg={faintOf()} alignItems="center" justifyContent="center" onClick={onClear}>
-				<ClearIcon/>
+			// HIG macOS 最小点击目标 20×20pt：外层透明热区承载 onClick，
+			// 内层 16×16 保持视觉尺寸，避免放大圆点破坏观感。
+			<span gx-role="fp-search-clear-hit" width="20" height="20"
+				alignItems="center" justifyContent="center" onClick={onClear}>
+				<span gx-role="fp-search-clear" width="16" height="16" borderRadius="999"
+					bg={faintOf()} alignItems="center" justifyContent="center">
+					<ClearIcon/>
+				</span>
 			</span>
 		}
 	</input>

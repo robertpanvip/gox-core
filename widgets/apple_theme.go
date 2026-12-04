@@ -3,47 +3,80 @@ package widgets
 // Apple macOS 设计系统（对齐 Apple Human Interface Guidelines）。
 //
 // 所有取值来自 Apple HIG 的 system colors / typography / layout 规范：
-//   - 系统色：Blue #007aff(亮)/#0a84ff(暗) 等 12 色明暗双套；
+//   - 系统色：Blue #0088FF(亮)/#0091FF(暗) 等 12 色明暗双套（2025-06 更新值）；
 //     label / secondaryLabel / tertiaryLabel；systemGroupedBackground 分层。
 //   - 排版：macOS 字号阶梯 body=13 / callout=12 / subheadline=11 / headline=13bold /
 //     title3=15 / title2=17 / title1=22 / largeTitle=26。
 //   - 布局：8pt 间距标度；连续圆角 sm=6/md=10/lg=12/panel=14；控件高 28pt。
 //   - 材质：半透明 background + hairline 描边 + 分层阴影（vibrancy 的近似）。
 //
+// 色值快照：2025-11-19 HIG。Apple 的系统色"可能随版本变动"，本文件用 hex 固化
+// 该快照（框架没有系统色 API）；升级时需对照 developer.apple.com/design/human-interface-guidelines/color。
+// 每色另附 increased-contrast 变体（*IC），用于高对比主题与小号彩色文字。
+//
 // 说明：后端没有 backdrop-filter（读回背景像素做模糊），"毛玻璃"用带 alpha 的
 // 半透明底色 + 细描边 + 柔和阴影近似。Rust/TinySkia 端若不混合 alpha 会退化为
 // 不透明实色。所有常量是纯字符串/数值，host 只透传，两个后端语义一致。
 
 // ---- 系统色：亮色模式（Apple HIG system colors, Light Appearance）----
+// 2025-06-09 更新后的当前值；stale 旧值（#007AFF/#FF3B30/#FF9500…）勿再用。
 const (
-	LightBlue   = "#007aff"
-	LightGreen  = "#34c759"
-	LightRed    = "#ff3b30"
-	LightOrange = "#ff9500"
-	LightYellow = "#ffcc00"
-	LightPurple = "#af52de"
-	LightPink   = "#ff2d55"
-	LightTeal   = "#30b0c7"
-	LightCyan   = "#32ade6"
-	LightIndigo = "#5856d6"
-	LightMint   = "#00c7be"
-	LightGray   = "#8e8e93"
+	LightBlue   = "#0088FF"
+	LightGreen  = "#34C759"
+	LightRed    = "#FF383C"
+	LightOrange = "#FF8D28"
+	LightYellow = "#FFCC00"
+	LightPurple = "#CB30E0"
+	LightPink   = "#FF2D55"
+	LightTeal   = "#00C3D0"
+	LightCyan   = "#00C0E8"
+	LightIndigo = "#6155F5"
+	LightMint   = "#00C8B3"
+	LightGray   = "#8E8E93"
 )
 
 // ---- 系统色：暗色模式（Apple HIG system colors, Dark Appearance）----
 const (
-	DarkBlue   = "#0a84ff"
+	DarkBlue   = "#0091FF"
 	DarkGreen  = "#30D158"
-	DarkRed    = "#FF453A"
-	DarkOrange = "#FF9F0A"
-	DarkYellow = "#FFD60A"
-	DarkPurple = "#BF5AF2"
+	DarkRed    = "#FF4245"
+	DarkOrange = "#FF9230"
+	DarkYellow = "#FFD600"
+	DarkPurple = "#DB34F2"
 	DarkPink   = "#FF375F"
-	DarkTeal   = "#40CBE0"
-	DarkCyan   = "#64D2FF"
-	DarkIndigo = "#5E5CE6"
-	DarkMint   = "#63E6E2"
+	DarkTeal   = "#00D2E0"
+	DarkCyan   = "#3CD3FE"
+	DarkIndigo = "#6D7CFF"
+	DarkMint   = "#00DAC3"
 	DarkGray   = "#8E8E93"
+)
+
+// ---- Increased Contrast 变体（HIG color：每个自定义色需 light/dark/IC 三套）----
+// 默认 tint 作小号文字在浅底对比度不足（蓝 3.52:1 < 4.5:1），
+// 高对比主题或 ≤17pt 彩色文字应改用 *IC 值（约 4.54–4.59:1）。
+const (
+	LightBlueIC   = "#1E6EF4"
+	LightRedIC    = "#E9152D"
+	LightOrangeIC = "#C55300"
+	LightGreenIC  = "#008932"
+	LightYellowIC = "#A16A00"
+	LightPurpleIC = "#B02FC2"
+	LightPinkIC   = "#E7124D"
+	LightTealIC   = "#008198"
+	LightCyanIC   = "#007EAE"
+	LightIndigoIC = "#564ADE"
+	LightMintIC   = "#008575"
+	DarkBlueIC    = "#5CB8FF"
+	DarkRedIC     = "#FF6165"
+	DarkOrangeIC  = "#FFA056"
+	DarkGreenIC   = "#4AD968"
+	DarkYellowIC  = "#FEDF43"
+	DarkPurpleIC  = "#EA8DFF"
+	DarkPinkIC    = "#FF8AC4"
+	DarkTealIC    = "#3BDDEC"
+	DarkCyanIC    = "#6DD9FF"
+	DarkIndigoIC  = "#A7AAFF"
+	DarkMintIC    = "#54DFCB"
 )
 
 // ---- 背景分层（macOS grouped / window / control backgrounds）----
@@ -72,7 +105,8 @@ const (
 	AppleYellow = DarkYellow
 	ApplePurple = DarkPurple
 	ApplePink   = DarkPink
-	AppleTeal   = DarkCyan
+	AppleTeal   = DarkTeal
+	AppleCyan   = DarkCyan
 	AppleIndigo = DarkIndigo
 )
 
@@ -105,10 +139,10 @@ const HairlineWidth = "0.5"
 
 // ---- 控件高度（macOS regular=28pt, small=24, large=32）----
 const (
-	ControlHeightSmall  = "24"
-	ControlHeight       = "28"
-	ControlHeightLarge  = "32"
-	RowHeight           = "28" // 表格/列表行高（default）
+	ControlHeightSmall = "24"
+	ControlHeight      = "28"
+	ControlHeightLarge = "32"
+	RowHeight          = "28" // 表格/列表行高（default）
 )
 
 // ---- 字号阶梯（macOS HIG typography scale, pt）----
@@ -151,7 +185,7 @@ const (
 var appleTones = map[string]string{
 	"primary": AppleBlue,
 	"blue":    AppleBlue,
-	"cyan":    AppleTeal,
+	"cyan":    AppleCyan,
 	"teal":    AppleTeal,
 	"purple":  ApplePurple,
 	"orange":  AppleOrange,

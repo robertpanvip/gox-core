@@ -63,6 +63,11 @@ type Theme struct {
 	Indigo  string
 	Orange  string
 
+	// Increased Contrast 变体：键为语义色名（accent/success/warning/danger/info/
+	// purple/pink/teal/indigo/yellow/mint），值取 HIG color 的 increased contrast 列。
+	// 高对比主题或 ≤17pt 彩色文字用 UseToken("<name>-ic") 读取；一般文字用 label 色。
+	IC map[string]string
+
 	// 圆角标度
 	RadiusXSmall  string
 	RadiusSmall   string
@@ -105,21 +110,21 @@ type Theme struct {
 
 	// 代码编辑器（Syntax）——语法高亮与编辑器底色，随明暗主题切换。
 	// 用 UseToken("syntax-keyword") 等读取；编辑器组件据此生成渐变色标。
-	SyntaxText    string // 普通代码文字
-	SyntaxKeyword string // 关键字
-	SyntaxString  string // 字符串字面量
-	SyntaxNumber  string // 数字
-	SyntaxComment string // 注释
-	SyntaxTag     string // JSX 标签名
-	SyntaxAttr    string // JSX 属性名
-	SyntaxPunct   string // 标点/括号
-	EditorBg      string // 编辑器底色
-	EditorGutter  string // 行号槽文字
-	EditorActive  string // 光标所在行底色
-	EditorCaret   string // 光标颜色
-	EditorSelect  string // 选区色块（8 位 hex 含 alpha，自绘矩形用）
+	SyntaxText        string // 普通代码文字
+	SyntaxKeyword     string // 关键字
+	SyntaxString      string // 字符串字面量
+	SyntaxNumber      string // 数字
+	SyntaxComment     string // 注释
+	SyntaxTag         string // JSX 标签名
+	SyntaxAttr        string // JSX 属性名
+	SyntaxPunct       string // 标点/括号
+	EditorBg          string // 编辑器底色
+	EditorGutter      string // 行号槽文字
+	EditorActive      string // 光标所在行底色
+	EditorCaret       string // 光标颜色
+	EditorSelect      string // 选区色块（8 位 hex 含 alpha，自绘矩形用）
 	EditorSelectSolid string // 选区不透明色（::selection 伪元素统一背景，三端共用）
-	EditorSelectFg string // 选中文字前景（覆盖语法色，保证深蓝底上可读，三端共用）
+	EditorSelectFg    string // 选中文字前景（覆盖语法色，保证深蓝底上可读，三端共用）
 }
 
 // DarkTheme 是 Apple macOS HIG 深色主题（系统色精确取值）。
@@ -129,9 +134,15 @@ var DarkTheme = Theme{
 	Skeleton: AppleFill2,
 	InputBg:  AppleInputBg, Border: AppleSeparator, Border2: AppleSeparator2, Hairline: AppleHairline,
 	Material: AppleMaterialThick, Scrim: AppleScrim,
-	Text: AppleLabel, Muted: AppleLabel2, Faint: AppleLabel3, OnAccent: "#ffffff",
+	// 三级文字用 #8e8e93（5.11:1 on #1e1e1e）；旧 AppleLabel3(#6e6e73) 仅 3.29:1。
+	Text: AppleLabel, Muted: AppleLabel2, Faint: "#8e8e93", OnAccent: "#ffffff",
 	Accent: AppleBlue, Success: AppleGreen, Warning: AppleOrange, Danger: AppleRed, Info: DarkCyan,
-	Purple: ApplePurple, Pink: ApplePink, Teal: DarkCyan, Indigo: AppleIndigo, Orange: AppleOrange,
+	Purple: ApplePurple, Pink: ApplePink, Teal: DarkTeal, Indigo: AppleIndigo, Orange: AppleOrange,
+	IC: map[string]string{
+		"accent": DarkBlueIC, "success": DarkGreenIC, "warning": DarkOrangeIC, "danger": DarkRedIC,
+		"info": DarkCyanIC, "purple": DarkPurpleIC, "pink": DarkPinkIC, "teal": DarkTealIC,
+		"indigo": DarkIndigoIC, "yellow": DarkYellowIC, "mint": DarkMintIC, "cyan": DarkCyanIC,
+	},
 	RadiusXSmall: RadiusXSmall, RadiusSmall: RadiusSmall, RadiusControl: RadiusControl,
 	RadiusCard: RadiusCard, RadiusPanel: RadiusPanel, RadiusModal: RadiusModal, RadiusPill: RadiusPill,
 	ControlHeight: ControlHeight, ControlHeightSmall: ControlHeightSmall,
@@ -159,9 +170,16 @@ var LightTheme = Theme{
 	Skeleton: "#d8d8dd",
 	InputBg:  "#ffffff", Border: "#c6c6c8", Border2: "#d1d1d6", Hairline: LightHairline,
 	Material: "#ffffffeb", Scrim: "#0000004d",
-	Text: "#1d1d1f", Muted: "#86868b", Faint: "#aeaeb2", OnAccent: "#ffffff",
+	// 次文字 #86868b 在白底仅 3.62:1（HIG 需 4.5:1），改用 Apple tertiaryLabel
+	// #6e6e73（5.07:1）；Faint 用更浅一档但保证 ≥4.5:1 的 #70707a 附近值。
+	Text: "#1d1d1f", Muted: "#6e6e73", Faint: "#75757f", OnAccent: "#ffffff",
 	Accent: LightBlue, Success: LightGreen, Warning: LightOrange, Danger: LightRed, Info: LightCyan,
-	Purple: LightPurple, Pink: LightPink, Teal: LightCyan, Indigo: LightIndigo, Orange: LightOrange,
+	Purple: LightPurple, Pink: LightPink, Teal: LightTeal, Indigo: LightIndigo, Orange: LightOrange,
+	IC: map[string]string{
+		"accent": LightBlueIC, "success": LightGreenIC, "warning": LightOrangeIC, "danger": LightRedIC,
+		"info": LightCyanIC, "purple": LightPurpleIC, "pink": LightPinkIC, "teal": LightTealIC,
+		"indigo": LightIndigoIC, "yellow": LightYellowIC, "mint": LightMintIC, "cyan": LightCyanIC,
+	},
 	RadiusXSmall: RadiusXSmall, RadiusSmall: RadiusSmall, RadiusControl: RadiusControl,
 	RadiusCard: RadiusCard, RadiusPanel: RadiusPanel, RadiusModal: RadiusModal, RadiusPill: RadiusPill,
 	ControlHeight: ControlHeight, ControlHeightSmall: ControlHeightSmall,
@@ -331,6 +349,23 @@ func themeToken(t Theme, name string) string {
 		return t.Teal
 	case "indigo":
 		return t.Indigo
+	// Increased Contrast：UseToken("accent-ic") / "success-ic" / "teal-ic" …。
+	// switch 已 normalize（连字符被去掉），故 key 形如 "accentic"。
+	// 命中 IC map 直接用；未配置该语义时回退到常规色，保证自定义 Theme 不炸。
+	case "accentic", "blueic", "successic", "warningic", "dangeric", "infoic", "purpleic",
+		"pinkic", "tealic", "indigoic", "yellowic", "mintic", "cyanic":
+		n := normalizeToken(name)
+		key := n[:len(n)-2] // 去掉 "ic" 后缀 → accent/success/teal …
+		if t.IC != nil {
+			if v, ok := t.IC[key]; ok {
+				return v
+			}
+		}
+		// 无 IC 时回退常规色（key 已在 map 里时上面命中；这里覆盖缺项）。
+		if v := themeToken(t, key); v != "" {
+			return v
+		}
+		return t.Accent
 	case "radiolsmall":
 		return t.RadiusXSmall
 	case "radiusxsmall":
@@ -444,7 +479,9 @@ func toneToken(t Theme, name string) string {
 		return t.Purple
 	case "pink":
 		return t.Pink
-	case "teal", "cyan":
+	case "cyan":
+		return t.Info
+	case "teal":
 		return t.Teal
 	case "indigo":
 		return t.Indigo

@@ -14,7 +14,8 @@ func TestThemeDefaults(t *testing.T) {
 	if DarkTheme.Bg == LightTheme.Bg {
 		t.Error("明暗主题底色应不同")
 	}
-	if DarkTheme.Accent != AppleBlue || LightTheme.Accent != "#007aff" {
+	// HIG 2025+ 系统蓝：亮 #0088FF / 暗 #0091FF（旧 #007AFF 已 stale）。
+	if DarkTheme.Accent != AppleBlue || LightTheme.Accent != LightBlue {
 		t.Error("强调色错误")
 	}
 }
@@ -63,8 +64,8 @@ func TestUseTokenReactive(t *testing.T) {
 		t.Fatalf("初始强调色应为 %q, got %q", AppleBlue, accent())
 	}
 	SetTheme(LightTheme)
-	if accent() != "#007aff" {
-		t.Errorf("切浅色后 accent getter 应为 #007aff, got %q", accent())
+	if accent() != LightBlue {
+		t.Errorf("切浅色后 accent getter 应为 %s, got %q", LightBlue, accent())
 	}
 	SetTheme(DarkTheme) // 复位，避免影响其它测试
 }
@@ -205,4 +206,68 @@ func TestUseTokenInsideProviderSubtree(t *testing.T) {
 		t.Error("子树外不应受 Provider 影响（子树隔离）")
 	}
 	SetTheme(DarkTheme)
+}
+
+// TestHIG2025SystemColors 固化 Apple HIG 2025-06 更新后的系统色，
+// 防止回退到 stale 值（#007AFF / #FF3B30 / #FF9500 / #AF52DE …）。
+func TestHIG2025SystemColors(t *testing.T) {
+	stale := map[string]string{
+		"LightBlue": "#007aff", "DarkBlue": "#0a84ff", "LightRed": "#ff3b30",
+		"DarkRed": "#FF453A", "LightOrange": "#ff9500", "DarkOrange": "#FF9F0A",
+		"LightPurple": "#af52de", "DarkPurple": "#BF5AF2", "LightIndigo": "#5856d6",
+		"DarkIndigo": "#5E5CE6", "LightTeal": "#30b0c7", "DarkTeal": "#40CBE0",
+		"LightCyan": "#32ade6", "DarkCyan": "#64D2FF", "LightMint": "#00c7be",
+		"DarkMint": "#63E6E2",
+	}
+	current := map[string]string{
+		"LightBlue": LightBlue, "DarkBlue": DarkBlue, "LightRed": LightRed, "DarkRed": DarkRed,
+		"LightOrange": LightOrange, "DarkOrange": DarkOrange, "LightPurple": LightPurple,
+		"DarkPurple": DarkPurple, "LightIndigo": LightIndigo, "DarkIndigo": DarkIndigo,
+		"LightTeal": LightTeal, "DarkTeal": DarkTeal, "LightCyan": LightCyan, "DarkCyan": DarkCyan,
+		"LightMint": LightMint, "DarkMint": DarkMint,
+	}
+	for name, want := range current {
+		if stale[name] == want {
+			t.Errorf("%s 仍是 2025 前的 stale 值 %q", name, want)
+		}
+	}
+	// 关键锚点：默认蓝必须是 #0088FF/#0091FF。
+	if LightBlue != "#0088FF" || DarkBlue != "#0091FF" {
+		t.Errorf("系统蓝错误: light=%s dark=%s", LightBlue, DarkBlue)
+	}
+}
+
+// TestTealCyanDistinct 验证 teal/cyan 是两个独立颜色，不再错误地共用同一值。
+func TestTealCyanDistinct(t *testing.T) {
+	if LightTeal == LightCyan || DarkTeal == DarkCyan {
+		t.Error("teal 与 cyan 不得相同")
+	}
+	if appleTones["teal"] != AppleTeal || appleTones["cyan"] != AppleCyan {
+		t.Error("appleTones 的 teal/cyan 映射错误")
+	}
+	if themeToken(DarkTheme, "teal") != DarkTeal || themeToken(DarkTheme, "cyan") != DarkCyan {
+		t.Error("themeToken 的 teal/cyan 映射错误")
+	}
+	if toneToken(DarkTheme, "teal") != DarkTeal || toneToken(DarkTheme, "cyan") != DarkCyan {
+		t.Error("toneToken 的 teal/cyan 映射错误")
+	}
+}
+
+// TestIncreasedContrastTokens 验证 IC 令牌可被 UseToken 读取，且明暗各有一套。
+func TestIncreasedContrastTokens(t *testing.T) {
+	for _, name := range []string{"accent-ic", "success-ic", "warning-ic", "danger-ic", "teal-ic", "cyan-ic"} {
+		gotDark := themeToken(DarkTheme, name)
+		gotLight := themeToken(LightTheme, name)
+		if gotDark == "" || gotLight == "" {
+			t.Errorf("%s 缺失 IC 值: dark=%q light=%q", name, gotDark, gotLight)
+		}
+		if gotDark == gotLight {
+			t.Errorf("%s 明暗 IC 值不应相同: %q", name, gotDark)
+		}
+	}
+	// 自定义主题未配置 IC 时应回退常规色，不 panic。
+	custom := Theme{Accent: "#123456", Success: "#654321"}
+	if got := themeToken(custom, "accent-ic"); got != "#123456" {
+		t.Errorf("无 IC 主题的 accent-ic 应回退常规色，got %q", got)
+	}
 }
