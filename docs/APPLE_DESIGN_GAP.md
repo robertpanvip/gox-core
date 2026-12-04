@@ -13,6 +13,8 @@
 >   内容层/控制层材质角色）、P1-5（spring/duration 动效令牌 + Reduce Motion 静态替代）。
 > - 第三批：P1-7（concentric 嵌套圆角——`ConcentricRadius` 帮助函数 + inset 标度 +
 >   预计算派生令牌，file picker 收藏项已示范应用）。
+> - 第四批：P2-10（text style 结构化——`TextStyle` 四元组 + 9 级 macOS HIG 令牌，
+>   裸字号常量保留兼容）。至此 12 项全部逐条落地并标注。
 >
 > 下方为原始审计记录，修复处已在对应条目末尾标注。
 
@@ -185,6 +187,13 @@ Liquid Glass 正确用法）。按严重程度分为 P0/P1/P2。
 有完整的 text style 表（含 tracking/leading），我们只有裸字号，没有字重/行高/字距
 的成套定义（headline 仅注释 "+bold"）。建议把 text style 做成结构（size/weight/
 leading/tracking），而不是散落的常量。
+
+- ✅ **已修复**：新增 `TextStyle` 结构（Size/Weight/Leading/Tracking 四元组）与 9 级
+  令牌 `TextStyle{LargeTitle,Title1,Title2,Title3,Headline,Body,Callout,Subheadline,Footnote}`，
+  数值严格对齐官方 macOS HIG 表（Large 档）：size/leading 取官方 pt、weight 取官方字重
+  （Headline=Bold）、tracking 取 SF Pro size-specific 值。四字段直通 scene 的
+  `font-size`/`weight`/`line-height`/`letter-spacing` 属性；裸字号常量 `FontXxx` 保留兼容
+  且与 `Size` 一致。补 9 级四元组断言 + Size 一致性 + 场景属性直通单测，三端无需改动。
 
 ### 11. 图标体系
 

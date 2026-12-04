@@ -56,7 +56,12 @@ HIG 2025+ 的核心约束：**玻璃/材质只用于功能性浮层**（工具�
 ### 排版与布局
 
 - 字号：largeTitle 26 / title1 22 / title2 17 / title3 15 / headline 13 bold / body 13 / callout 12 / subheadline 11 / footnote 10。默认 13pt、最小 10pt，符合 macOS HIG。
-- 这些是**裸字号常量**，尚未封装成 Apple text style（size/weight/leading/tracking 成套结构）；headline 的 bold 目前靠调用方另传 `weight`。组件若要精确对齐 HIG 的 text style 表，需自行组合字号+字重+行高。
+- **Text style 成套结构**：`widgets.TextStyle` 是 size/weight/leading/tracking 四元组，9 级令牌 `widgets.TextStyle{LargeTitle,Title1,Title2,Title3,Headline,Body,Callout,Subheadline,Footnote}` 严格对齐 Apple HIG「Text styles: macOS」表（Large 档）——size/leading 取官方 pt 行高，weight 取官方字重（Headline 为 Bold，其余 Regular），tracking 取 SF Pro size-specific 值（pt）。四个字段都是字符串，可直接作为 scene 的 `font-size`/`weight`/`line-height`/`letter-spacing` 属性（后端 `line-height ≥4` 按绝对像素解析、`letter-spacing` 纯数值即 pt，均直通）。用法：
+  ```go
+  s := widgets.TextStyleHeadline   // {Size:"13", Weight:"bold", Leading:"16", Tracking:"-0.08"}
+  // <span fontSize={s.Size} weight={s.Weight} line-height={s.Leading} letter-spacing={s.Tracking}>
+  ```
+  既有裸字号常量 `widgets.FontXxx` 保留兼容，其值与对应 text style 的 `Size` 完全相同；headline 的字重现在由 `TextStyleHeadline.Weight` 提供，不再需要调用方另传 `weight="bold"`。注意：tracking 主要按拉丁字体 SF Pro 标定，中文等字形可按需要省略 `letter-spacing`。
 - 圆角：xsmall 4 / small 6 / control 6 / card 12 / panel 14 / modal 16 / pill 999。默认画**四分之一圆角**；给元素加 `corner-style="continuous"` 即切换为 **Apple 连续圆角（squircle）**——三端统一实现：Skia 用 cubic bezier 近似、Rust GPU 用 superellipse SDF（指数 1.38）、Web 用 CSS `corner-shape: superellipse(1.38)` + 1.24×r（渐进增强，胶囊自动豁免）。`appleFilePicker` 主面板与面板内控件已启用。令牌常量 `widgets.CornerStyleContinuous`。
 
 - **Concentric 嵌套圆角**：嵌套在圆角容器内的表面，内圆角 = 父圆角 − inset，避免 pinched/flared 角。用 `widgets.ConcentricRadius(parent, inset)` 推导（带 floor=4 防 pinch、解析失败安全降级）；inset 标度 `widgets.ConcentricInsetXS/S/M`（2/4/8），预计算派生令牌 `widgets.RadiusNestedInModalM/PanelS/CardS`。`appleFilePicker` 的 `fp-fav` 已示范应用。注意：独立控件（图标/文字按钮、路径栏）仍用圆角矩形/capsule，不套 concentric；比 concentric 更圆可容忍，更方不可。三端无需改动，后端只收数值 radius + corner-style。

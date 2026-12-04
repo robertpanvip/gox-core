@@ -195,11 +195,39 @@ const (
 	FontTitle1      = "22"
 	FontTitle2      = "17"
 	FontTitle3      = "15"
-	FontHeadline    = "13" // + bold
+	FontHeadline    = "13" // 字重见 TextStyle.Headline（bold）
 	FontBody        = "13"
 	FontCallout     = "12"
 	FontSubheadline = "11"
 	FontFootnote    = "10"
+)
+
+// ---- Apple text style 结构化令牌（size/weight/leading/tracking 四元组）----
+// 数值严格对齐 Apple HIG「Text styles: macOS」表（Large 档，144ppi @2x）：
+//   - Size/Leading：官方 pt 行高，后端 line-height ≥4 按绝对像素解析，直通。
+//   - Weight：官方字重（Headline 是 Bold，其余 Regular；Emphasized 见注释）。
+//   - Tracking：官方 SF Pro size-specific tracking（pt），letter-spacing 纯数值
+//     即 pt 像素，直通。Apple 建议运行中让系统处理 tracking，本框架无系统字体
+//     API，故显式落到令牌；中文等字形可按需要忽略（tracking 主要为拉丁字体标定）。
+// 全部字段为字符串，直接作为 scene 属性（font-size/weight/line-height/letter-spacing）
+// 使用；既有裸字号常量 FontXxx 保留兼容，二者 Size 一致。
+type TextStyle struct {
+	Size     string
+	Weight   string
+	Leading  string
+	Tracking string
+}
+
+var (
+	TextStyleLargeTitle  = TextStyle{FontLargeTitle, "regular", "32", "0.07"}
+	TextStyleTitle1      = TextStyle{FontTitle1, "regular", "26", "-0.26"}
+	TextStyleTitle2      = TextStyle{FontTitle2, "regular", "22", "-0.43"}
+	TextStyleTitle3      = TextStyle{FontTitle3, "regular", "20", "-0.23"}
+	TextStyleHeadline    = TextStyle{FontHeadline, "bold", "16", "-0.08"} // Emphasized: Heavy
+	TextStyleBody        = TextStyle{FontBody, "regular", "16", "-0.08"}  // Emphasized: Semibold
+	TextStyleCallout     = TextStyle{FontCallout, "regular", "15", "0"}    // Emphasized: Semibold
+	TextStyleSubheadline = TextStyle{FontSubheadline, "regular", "14", "0.06"}
+	TextStyleFootnote    = TextStyle{FontFootnote, "regular", "13", "0.06"}
 )
 
 // ---- 柔和多层阴影（Apple HIG：低 alpha、大 blur、近零 offset）----
