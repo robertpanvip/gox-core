@@ -100,4 +100,62 @@ func TestThreadGuardCatchesBackgroundWrite(t *testing.T) {
 	if !seen["collectDirty"] {
 		t.Fatalf("写信号的 collectDirty 检查点应被上报, got ops=%v", seen)
 	}
+	// 评审 P2：写入口检查点必须上报——否则无订阅者 signal 的后台写会完全漏检。
+	if !seen["signalWrite"] {
+		t.Fatalf("写入口 signalWrite 检查点应被上报, got ops=%v", seen)
+	}
+}
+
+// 评审 P2：无订阅者的 signal 被后台 goroutine 写入时也必须被诊断。
+// 旧实现只在 collectDirty 内检查，无订阅者时 collectDirty 早退，gxthreadcheck
+// 构建下完全漏检；现在写入口 signalWrite 先检查，覆盖这一场景。
+func TestThreadGuardCatchesUnsubscribedWrite(t *testing.T) {
+	if !signal.ThreadGuardEnabled() {
+		t.Skip("默认构建未启用线程守卫")
+	}
+	signal.BindUIThread()
+	var mu sync.Mutex
+	var got []signal.ThreadViolation
+	un := signal.SetThreadViolationHook(func(v signal.ThreadViolation) {
+		mu.Lock()
+		got = append(got, v)
+		mu.Unlock()
+	})
+	defer un()
+
+	// 刻意不建任何 Effect/Computed：无订阅者，collectDirty 会早退。
+	src := signal.New(0)
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 100; i++ {
+			src(i)
+		}
+		close(done)
+	}()
+	<-done
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) == 0 {
+		t.Fatal("gxthreadcheck 构建下无订阅者 signal 的后台写应被守卫上报")
+	}
+	found := false
+	for _, v := range got {
+		if v.Op == "signalWrite" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应有 signalWrite 检查点上报, got %+v", got)
+	}
 }

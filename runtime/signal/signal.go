@@ -206,6 +206,12 @@ func NewWithEquals[T any](v T, equals func(a, b T) bool) Signal[T] {
 			if n.equals != nil && n.equals(st.value, next) {
 				return st.value // 相等：跳过标脏与调度
 			}
+			// 评审 P2：线程检查放在写入口而非依赖传播阶段。旧实现只在
+			// collectDirty 内检查，无订阅者时 collectDirty 早退，gxthreadcheck
+			// 构建下后台 goroutine 写「无订阅者 signal」不会被诊断——但写入
+			// st.value 本身就是触碰共享响应式状态的结构变更，必须在 UI 线程。
+			// 默认构建 checkUIThread 是空函数，零开销、不影响读热路径。
+			checkUIThread("signalWrite")
 			st.value = next
 			dispatchEffects(collectDirty(st.n))
 		}
