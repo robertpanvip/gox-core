@@ -577,7 +577,7 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 func fpSidebar(st *AppleFilePickerState) *scene.Instance {
 	favs := fpFavorites()
 	subtleOf := tkMuted()
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-sidebar",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"180",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-right",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-right-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"gap",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpChildText,Arg:"收藏",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontFootnote }, func() any{ return subtleOf() }, scene.ForGetterOfSignalTyped[pickerFavorite,string](func() []pickerFavorite { return favs },func(f pickerFavorite) string { return f.Path },func(f func() pickerFavorite) *scene.Instance { return fpFavoriteRow(f(), st) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-sidebar",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"180",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-right",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-right-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpChildText,Arg:"收藏",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontFootnote }, func() any{ return subtleOf() }, scene.ForGetterOfSignalTyped[pickerFavorite,string](func() []pickerFavorite { return favs },func(f pickerFavorite) string { return f.Path },func(f func() pickerFavorite) *scene.Instance { return fpFavoriteRow(f(), st) }))
 }
 
 func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
@@ -720,7 +720,8 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 	if w == "" {
 		w = "760"
 	}
-	h := height()
+	heightRaw := height() // 调用方是否显式指定高度：指定则固定，未指定则随内容自适应
+	h := heightRaw
 	if h == "" {
 		h = "480"
 	}
@@ -762,10 +763,25 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 		return w
 	}
 	panelHeight := func() string {
-		// window 形态由 helper 传入窗口高度，给 fp-file-list 一个明确的高度
-		// 约束，让 overflow=scroll 生效、底部按钮钉在窗口底部（GPUI 后端对
-		// 纯 flexGrow 的高度约束支持不完整）。未传高度时用默认 480。
-		return h
+		// window 形态由 helper 传入窗口高度，面板撑满窗口。
+		// modal 且调用方显式传了 height：尊重固定值（兼容既有契约）。
+		if isWindow() || heightRaw != "" {
+			return h
+		}
+		// modal 且未传 height：面板高度随内容自适应。GPUI 后端不处理 flex-grow，
+		// 固定高度会强制列表填满、内容少时留下大片空白，故按文件数算高度：
+		// 固定部分（标题栏44 + 工具栏48 + 列头28 + 底栏56 = 176）+ 行数×34，
+		// clamp 到 [minH, 480]，超出时列表滚动。
+		maxH := 480
+		minH := 176 + 34 // 至少 1 行，空目录也不至于过矮
+		px := 176 + len(st.Entries())*34
+		if px < minH {
+			px = minH
+		}
+		if px > maxH {
+			px = maxH
+		}
+		return strconv.FormatFloat(float64(px), 'f', 0, 64)
 	}
 	// 面板装饰与 modal 完全一致：同样的圆角/边框/阴影 token。
 	panelRadius := func() string { return RadiusModal }
