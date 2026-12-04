@@ -768,10 +768,11 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 		if isWindow() || heightRaw != "" {
 			return h
 		}
-		// modal 且未传 height：面板高度随内容自适应。GPUI 后端不处理 flex-grow，
-		// 固定高度会强制列表填满、内容少时留下大片空白，故按文件数算高度：
-		// 固定部分（标题栏44 + 工具栏48 + 列头28 + 底栏56 = 176）+ 行数×34，
-		// clamp 到 [minH, 480]，超出时列表滚动。
+		// modal 且未传 height：面板高度随内容自适应（确定性布局，给 overflow=scroll
+		// 一个明确边界）。固定高度会强制列表填满、内容少时留下大片空白，故按文件数
+		// 算高度：固定部分（标题栏44 + 工具栏48 + 列头28 + 底栏56 = 176）+ 行数×34，
+		// clamp 到 [minH, 480]，超出时列表滚动。（GPUI 后端现已支持 flex-grow，
+		// 此处按内容定高仍是 modal 的既定设计，不依赖 flex 求解。）
 		maxH := 480
 		minH := 176 + 34 // 至少 1 行，空目录也不至于过矮
 		px := 176 + len(st.Entries())*34

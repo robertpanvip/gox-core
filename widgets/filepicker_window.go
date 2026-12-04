@@ -68,7 +68,8 @@ func OpenFilePickerWindow(handle *app.Handle, st *AppleFilePickerState, cfg app.
 	}
 
 	// 把窗口高度传给面板：给文件列表一个明确高度约束，overflow=scroll 才能
-	// 生效、底部按钮钉在窗口底部（GPUI 后端对纯 flexGrow 高度约束支持不完整）。
+	// 生效、底部按钮钉在窗口底部（确定性布局：明确高度保证列表滚动边界，
+	// 不依赖 flex 求解；GPUI 后端现已支持 flex-grow）。
 	height := ""
 	if cfg.Height > 0 {
 		height = strconv.Itoa(cfg.Height)

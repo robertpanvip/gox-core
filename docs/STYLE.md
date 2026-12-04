@@ -322,6 +322,15 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 | pointer-events / cursor | ✅ | ✅（HitBox 过滤 + Cursor 字段 → glwindow 切换系统光标） | ✅（hitbox 过滤 + cursor 随命中框透出） |
 | 伪状态 hover/focus/active/disabled + ::selection | ✅ | ✅ | ✅ |
 
+> **GPUI 桌面后端**（`gox-backend-gpui`，独立于上表三端）：场景节点 → GPUI `Style`
+> 映射覆盖 width/height/padding/gap/border/radius/shadow/overflow/flex-direction/
+> align-items/justify-content/z-index 等；`flex-grow`/`flex-shrink`/`flex-basis` 与
+> `flex:` 简写按 CSS/RN 语义解析（grow/shrink clamp≥0、`flex:1` 置 basis=0 以等分），
+> 此前遗漏 flex 因子导致 flex-grow 被静默忽略（曾被迫用显式 height 绕过），现已修复。
+> 真实像素验证：`gox-backend-gpui/go/native_window_e2e_test.go`（X11 窗口 XGetImage
+> 回读，同一 app 会话内重渲染 flex-grow 场景，断言 2:1 子块宽度 ≈167:133，
+> 负对照去掉属性后红块退回 100px）。
+
 ### 三端一致的文本语义细节
 
 - **white-space**：默认（未声明/pre/pre-wrap）**逐字节渲染**（编辑器代码行缩进依赖原样空格）；显式 `normal`/`nowrap` 才折叠空白（连续空白 → 单空格、去首尾）。测量与绘制同口径（Go `collapseWhitespace` + `buildYogaTree` measure / Rust `collapse_whitespace` + `TextMeasure`）。
