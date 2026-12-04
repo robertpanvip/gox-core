@@ -239,7 +239,7 @@ func inc() { count = count + 1 }
 
 | GX 写法 | Go 方法 | 语义 |
 |---|---|---|
-| `el.focus()` | `Focus() bool` | 请求后端把焦点移到该节点；未实现焦点能力时返回 false |
+| `el.focus()` | `Focus() bool` | 请求后端把焦点移到该节点；返回「此刻是否落焦」（建树/ref 期入队时返回 false，但请求会在首帧后补执行）；未实现焦点能力时返回 false |
 | `el.boundingClientRect()` | `BoundingClientRect() scene.Rect` | 同步读最近一次布局矩形；无布局返回零矩形（宽高 0） |
 | `el.measure(cb)` | `Measure(func(w, h float32))` | 登记异步读布局：下一帧绘制后由宿主回填 `cb`；无布局能力以 `(0,0)` 回填，不悬挂 |
 | `el.getComputedStyle(pseudo?)` | `GetComputedStyle(...string) *scene.ComputedStyle` | 读计算样式快照，用 `style.getPropertyValue("bg")` 取值；可选伪状态参数读 hover/active 覆盖值 |
@@ -256,6 +256,12 @@ func view() *scene.Instance {
     return <input ref={onMount} placeholder="自动聚焦" />
 }
 ```
+
+**挂载即聚焦（focus 的时序）**：`ref` 回调在建树期（`build()`）触发，早于宿主能力注入。若 `el.focus()` 在此时直接调用注入函数会拿到 `nil` 而被静默丢弃，导致游戏画布 / 搜索框 / 聊天输入框 / 命令面板都要先鼠标点一下才能收键盘。修复做法与 `requestAnimationFrame` 同源：能力未就绪时把焦点请求挂到共享 sink 的 `pendingFocus` 队列（**按节点去重**），由 `App` 在**首帧 Present/Draw 之后**（DOM 镜像与布局就绪）统一 `FlushPendingFocus` 补执行——放在能力注入末尾无效，那时 Web 后端镜像 `w.nodes[id]` 还是空的会 no-op。因此：
+
+- 在 `ref` 里直接 `el.focus()` 即可可靠实现自动聚焦，无需 `setTimeout` / 下一帧重试；
+- `Focus()` 返回值语义不变：入队不算落焦，仍返回 `false`（建树/ref 期），后端此刻接受才返回 `true`；
+- 队列在实例 `Dispose` 时清空；能力始终未注入（headless / 未实现 `Focuser`）时保留队列待重试，并按 sink 去重输出一次警告，不再静默失败。
 
 后端能力是**可选契约**：实现 `app.Focuser` 即获得 focus，实现 `app.Measurer` 即获得布局读取；两者都不实现（含 headless）时行为零改动——Focus 为 no-op、Measure 回填零值。`App.Measure(id, cb)` 是等价的 App 级 API，供只知道 NodeID 的高级调用方登记异步读取。
 

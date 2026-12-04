@@ -268,3 +268,119 @@ func TestRefMeasureAsyncHook(t *testing.T) {
 		t.Fatal("回填后 callback 应被调用")
 	}
 }
+
+// newFocusRefInst 构造一个带 ref 句柄的场景实例（build 期自然触发 ref）。
+func newFocusRefInst(t *testing.T, ref func(*Element)) (*Instance, *Element) {
+	t.Helper()
+	var el *Element
+	tpl := Template{Ops: []Op{
+		{Code: OpElem, Arg: "canvas"},
+		{Code: OpRef, Slot: 0},
+		{Code: OpClose},
+	}, N: 1}
+	inst := Render(tpl, func() any {
+		return func(e *Element) {
+			el = e
+			if ref != nil {
+				ref(e)
+			}
+		}
+	})
+	if el == nil {
+		t.Fatal("ref 未收到 Element 句柄")
+	}
+	return inst, el
+}
+
+// TestFocusDuringRefQueuedThenFlushed 验证 ref 期（能力注入前）的 Focus 请求
+// 入队，注入能力后 FlushPendingFocus 补执行（Issue 1 核心回归）。
+func TestFocusDuringRefQueuedThenFlushed(t *testing.T) {
+	refReturn := true
+	inst, el := newFocusRefInst(t, func(e *Element) {
+		refReturn = e.Focus() // build 期，caps.focus==nil
+	})
+	defer inst.Dispose()
+
+	if refReturn {
+		t.Fatal("ref 期 Focus 应返回 false（入队不算落焦）")
+	}
+	// 尚未 flush：队列里有 1 条，后端还没收到。
+	if got := len(inst.changes.pendingFocus); got != 1 || inst.changes.pendingFocus[0] != el.id {
+		t.Fatalf("ref 期应入队 1 条焦点请求（id=%d），got %v", el.id, inst.changes.pendingFocus)
+	}
+	// 注入能力 + flush → 后端收到焦点。
+	focused := NoNode
+	inst.SetElementCaps(func(id NodeID) bool { focused = id; return true }, nil)
+	n := inst.FlushPendingFocus()
+	if n != 1 {
+		t.Fatalf("FlushPendingFocus 应成功落焦 1 个，got %d", n)
+	}
+	if focused != el.id {
+		t.Fatalf("落焦节点应等于句柄 id=%d，got %d", el.id, focused)
+	}
+	if len(inst.changes.pendingFocus) != 0 {
+		t.Fatal("flush 后队列应清空")
+	}
+	// 二次 flush 无副作用。
+	if got := inst.FlushPendingFocus(); got != 0 {
+		t.Fatalf("空队列 flush 应返回 0，got %d", got)
+	}
+}
+
+// TestFocusQueueDedup 验证同节点重复请求去重。
+func TestFocusQueueDedup(t *testing.T) {
+	inst, _ := newFocusRefInst(t, func(e *Element) {
+		e.Focus()
+		e.Focus()
+		e.Focus()
+	})
+	defer inst.Dispose()
+	if got := len(inst.changes.pendingFocus); got != 1 {
+		t.Fatalf("同节点 3 次 Focus 应去重为 1 条，got %d", got)
+	}
+}
+
+// TestFocusQueueNotConsumedWithoutCaps 验证能力仍未注入时 flush 不消费队列
+// （保留供注入后重试），并输出一次警告（消除静默失败）。
+func TestFocusQueueNotConsumedWithoutCaps(t *testing.T) {
+	oldWarn := focusWarn
+	var warnings []string
+	focusWarn = func(format string, args ...any) { warnings = append(warnings, format) }
+	defer func() { focusWarn = oldWarn }()
+
+	inst, _ := newFocusRefInst(t, func(e *Element) { e.Focus() })
+	defer inst.Dispose()
+	// 无能力时 flush：返回 0，队列保留，警告 1 次。
+	if got := inst.FlushPendingFocus(); got != 0 {
+		t.Fatalf("无能力时 flush 应返回 0，got %d", got)
+	}
+	if len(inst.changes.pendingFocus) != 1 {
+		t.Fatal("无能力时 flush 不应消费队列（应保留供重试）")
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("无能力丢焦应警告 1 次，got %d", len(warnings))
+	}
+	// 再次 flush：警告不重复（按 sink 去重）。
+	inst.FlushPendingFocus()
+	if len(warnings) != 1 {
+		t.Fatalf("警告应按 sink 去重，实际 %d 次", len(warnings))
+	}
+	// 注入能力后重试：队列被消费，落焦成功。
+	focused := NoNode
+	inst.SetElementCaps(func(id NodeID) bool { focused = id; return true }, nil)
+	if got := inst.FlushPendingFocus(); got != 1 || focused == NoNode {
+		t.Fatalf("注入能力后重试应落焦 1 个，got n=%d focused=%d", got, focused)
+	}
+}
+
+// TestFocusQueueClearedOnDispose 验证 Dispose 清空焦点队列（销毁后不残留请求）。
+func TestFocusQueueClearedOnDispose(t *testing.T) {
+	inst, _ := newFocusRefInst(t, func(e *Element) { e.Focus() })
+	if len(inst.changes.pendingFocus) != 1 {
+		t.Fatal("前置：应有 1 条待落焦请求")
+	}
+	inst.Dispose()
+	if len(inst.changes.pendingFocus) != 0 {
+		t.Fatal("Dispose 应清空焦点队列")
+	}
+}

@@ -114,6 +114,16 @@ type changeSink struct {
 	// 回调开始执行就从 live 移除，之后的取消为 no-op（与浏览器语义一致）。
 	rafPending []*rafEntry
 	rafLive    []*rafEntry
+
+	// pendingFocus 是「能力注入前登记的焦点请求」队列，与 rafPending 同一套
+	// 时序绕过思路：ref 回调在 build 期触发、早于任何能力注入，此时调用的
+	// el.Focus() 直接调注入函数会拿到 nil 而被静默丢弃，导致「挂载即聚焦」
+	// 失效。故 build 期先入队（按节点去重），能力注入且首帧绘制后由
+	// FlushPendingFocus 统一补执行——此时后端 DOM 镜像/布局已就绪。
+	pendingFocus []NodeID
+	// focusWarned 保证「后端未注入 focus 能力导致焦点请求无法落焦」的警告
+	// 每个 sink 只输出一次，避免重渲染/ref 多次触发刷屏。
+	focusWarned bool
 }
 
 // RAFHandle 是 requestAnimationFrame 返回的取消句柄。0 为无效句柄。
@@ -220,6 +230,48 @@ func (s *changeSink) clearRAF() {
 	s.mu.Lock()
 	s.rafPending = nil
 	s.rafLive = nil
+	s.pendingFocus = nil
+	s.mu.Unlock()
+}
+
+// addPendingFocus 在能力注入前登记一个焦点请求（ref 回调 build 期典型场景）。
+// 同一节点重复请求只保留一条（去重），避免重渲染/ref 多次触发导致重复落焦。
+func (s *changeSink) addPendingFocus(id NodeID) {
+	if s == nil || id == NoNode {
+		return
+	}
+	s.mu.Lock()
+	for _, existing := range s.pendingFocus {
+		if existing == id {
+			s.mu.Unlock()
+			return
+		}
+	}
+	s.pendingFocus = append(s.pendingFocus, id)
+	s.mu.Unlock()
+}
+
+// takePendingFocus 取走并清空当前所有待落焦节点（保持登记顺序）。由
+// Instance.FlushPendingFocus 在首帧绘制后调用。
+func (s *changeSink) takePendingFocus() []NodeID {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	batch := s.pendingFocus
+	s.pendingFocus = nil
+	s.mu.Unlock()
+	return batch
+}
+
+// clearPendingFocus 仅清空焦点队列（Dispose 时随 clearRAF 一并处理，单独暴露
+// 供未来按节点撤销使用）。
+func (s *changeSink) clearPendingFocus() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.pendingFocus = nil
 	s.mu.Unlock()
 }
 

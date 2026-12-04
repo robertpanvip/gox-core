@@ -341,6 +341,10 @@ func (a *App) drawNowErr() error {
 	// 真正重绘仍由帧边界统一派发。
 	if err == nil {
 		a.flushMeasures()
+		// ref 回调在 build 期（能力注入之前）调用的 el.Focus() 已入队；首帧
+		// Present/Draw 使后端 DOM 镜像与布局就绪，此刻补执行才能真正落焦。
+		// 与 Measure 回填并列，同理：不能放在 installElementCaps 末尾（镜像未建）。
+		inst.FlushPendingFocus()
 	}
 	// RAF 续帧：若上面的回调登记了下一帧，异步预约一帧形成动画循环。
 	// 放在 commit gate 释放后？不能——defer 在函数末尾才释放；schedule 内部

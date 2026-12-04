@@ -10,11 +10,15 @@ import (
 // capableWindow 是一个实现了可选 Focuser/Measurer 的测试窗口。
 type capableWindow struct {
 	countingWindow
-	lastFocus scene.NodeID
-	measure   map[scene.NodeID]struct{ w, h float32 }
+	lastFocus  scene.NodeID
+	focusCalls int // 记录 Focus 被调用次数（挂载即聚焦 E2E 断言用）
+	measure    map[scene.NodeID]struct{ w, h float32 }
 }
 
-func (w *capableWindow) Focus(id scene.NodeID) { w.lastFocus = id }
+func (w *capableWindow) Focus(id scene.NodeID) {
+	w.lastFocus = id
+	w.focusCalls++
+}
 func (w *capableWindow) Measure(id scene.NodeID) (float32, float32, bool) {
 	r, ok := w.measure[id]
 	if !ok {
@@ -271,5 +275,83 @@ func TestMeasureHookAfterRender(t *testing.T) {
 	}
 	if !got {
 		t.Fatal("帧后应回填 el.Measure 的 callback")
+	}
+}
+
+// TestFocusOnMountFlushedAfterFirstFrame 验证「挂载即聚焦」：ref 回调在 build 期
+// 调用 el.Focus()（早于能力注入），请求应入队，并在 App.Render 的首帧 Present
+// 之后补执行，使后端真正收到 Focus（Issue 1 回归）。
+//
+// 修复前：ref 期 caps.focus==nil，Focus 直接 return false 丢弃，focusCalls 恒为 0。
+// 修复后：入队 → 首帧绘制后 FlushPendingFocus → focusCalls=1, lastFocus=目标节点。
+func TestFocusOnMountFlushedAfterFirstFrame(t *testing.T) {
+	win := newCapableWindow()
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "canvas"},
+		{Code: scene.OpRef, Slot: 0},
+		{Code: scene.OpClose},
+	}, N: 1}
+	var canvasEl *scene.Element
+	refFocusReturn := true
+	if err := app.Render(func() any {
+		return scene.Render(tpl, func() any {
+			// 这是 build 期的 ref 回调——正是 issue 描述的时序陷阱现场。
+			return func(e *scene.Element) {
+				canvasEl = e
+				refFocusReturn = e.Focus() // 期望 false（入队不算落焦）
+			}
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if canvasEl == nil {
+		t.Fatal("ref 未收到 Element 句柄")
+	}
+	// 返回值契约：入队不算落焦，ref 期 Focus 仍返回 false。
+	if refFocusReturn {
+		t.Fatal("ref 期 Focus 应返回 false（入队不算落焦），否则返回值契约被破坏")
+	}
+	// 核心断言：首帧后焦点请求被补执行，后端确实收到一次 Focus。
+	if win.focusCalls != 1 {
+		t.Fatalf("挂载即聚焦应在首帧后补执行 1 次，实际 focusCalls=%d", win.focusCalls)
+	}
+	if win.lastFocus == scene.NoNode {
+		t.Fatal("后端未收到焦点节点 ID")
+	}
+}
+
+// TestFocusOnMountDedup 验证同一节点在 ref 期重复请求只落焦一次（去重）。
+func TestFocusOnMountDedup(t *testing.T) {
+	win := newCapableWindow()
+	app, err := appapi.OpenWith(appapi.DefaultConfig(), win)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	tpl := scene.Template{Ops: []scene.Op{
+		{Code: scene.OpElem, Arg: "input"},
+		{Code: scene.OpRef, Slot: 0},
+		{Code: scene.OpClose},
+	}, N: 1}
+	if err := app.Render(func() any {
+		return scene.Render(tpl, func() any {
+			return func(e *scene.Element) {
+				e.Focus()
+				e.Focus()
+				e.Focus() // 同节点 3 次 → 去重为 1
+			}
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if win.focusCalls != 1 {
+		t.Fatalf("同一节点重复 Focus 应去重为 1 次落焦，实际 %d", win.focusCalls)
 	}
 }

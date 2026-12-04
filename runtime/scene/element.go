@@ -1,5 +1,7 @@
 package scene
 
+import "log"
+
 // 本文件实现 ref 命令式逃生口的运行期侧：Element 句柄 + 宿主能力注入。
 //
 // 设计要点（Host 架构评审）：
@@ -98,14 +100,81 @@ func (e *Element) caps() hostCaps {
 	return c
 }
 
-// Focus 请求后端把键盘焦点移到该节点。未注入能力 / 已销毁时为 no-op，
-// 返回后端是否接受（headless 恒为 false）。
+// focusWarn 是「焦点请求无法落焦」时的可观测性出口。默认写 stderr；测试可替换
+// 捕获。按 sink 去重（changeSink.focusWarned），每个 sink 最多警告一次。
+var focusWarn = func(format string, args ...any) { log.Printf(format, args...) }
+
+// Focus 请求后端把键盘焦点移到该节点。返回「后端此刻是否接受」——入队不算落焦，
+// 故仍返回 false（保持既有返回值契约，TestRefElementCaps 不变即通过）。
+//
+// 关键：ref 回调在 build 期触发、早于宿主能力注入，此时 caps.focus 为 nil。
+// 若直接 return false 会静默丢弃「挂载即聚焦」请求（游戏画布/搜索框/输入框/
+// 命令面板都依赖它）。这里改为：能力未就绪时把请求挂到 sink 的 pendingFocus
+// 队列（与 rAF 同一套时序绕过思路），由 app 在首帧 Present 后 FlushPendingFocus
+// 统一补执行——那时后端 DOM 镜像与布局已就绪。
+// 已销毁 / 无 sink 时仍为 no-op。
 func (e *Element) Focus() bool {
+	if e == nil || e.dead || e.sink == nil {
+		return false
+	}
 	c := e.caps()
 	if c.focus == nil {
+		// 能力未就绪：入队等 app 注入 + 首帧绘制后补执行，不丢弃。
+		e.sink.addPendingFocus(e.id)
 		return false
 	}
 	return c.focus(e.id)
+}
+
+// FlushPendingFocus 补执行 ref 期（build 期）登记的焦点请求。由 app 在首帧
+// Present/Draw 之后调用——此时后端 DOM 镜像与布局已建立，focus 能真正落焦。
+// 放在 installElementCaps 末尾无效：那时镜像还是空的，Web 后端 Window.Focus
+// 查 w.nodes[id] 得 nil 会 no-op（第二层时序坑）。
+//
+// 能力仍未注入（headless / 后端未实现 Focuser）时无法落焦：保留队列供注入后
+// 重试，并按 sink 去重输出一次警告，消除静默失败。返回本次成功落焦的请求数。
+func (i *Instance) FlushPendingFocus() int {
+	if i == nil || i.changes == nil {
+		return 0
+	}
+	s := i.changes
+	s.mu.Lock()
+	focus := s.caps.focus
+	// 能力未就绪且有请求：保留队列供注入后重试（不提前消费/丢弃），
+	// 首次遇到时标记一次警告，避免静默失败与刷屏。
+	shouldWarn := false
+	if focus == nil && len(s.pendingFocus) > 0 && !s.focusWarned {
+		s.focusWarned = true
+		shouldWarn = true
+	}
+	var batch []NodeID
+	if focus != nil {
+		// 能力就绪：取走整批（保持登记顺序），交给下方逐个落焦。
+		batch = s.pendingFocus
+		s.pendingFocus = nil
+	}
+	pending := len(batch)
+	s.mu.Unlock()
+
+	if focus == nil {
+		// 未就绪：pending 为 0，但队列里可能还有请求——用 s 记住数量以决定是否警告。
+		if shouldWarn {
+			focusWarn("[gox] Element.Focus(): 后端未注入 focus 能力（headless 或未实现 Focuser），" +
+				"焦点请求暂无法落焦（已保留队列，待能力注入后重试）；" +
+				"参见 docs: focusing-on-mount。")
+		}
+		return 0
+	}
+	if pending == 0 {
+		return 0
+	}
+	ok := 0
+	for _, id := range batch {
+		if focus(id) {
+			ok++
+		}
+	}
+	return ok
 }
 
 // readMeasured 是该节点最近一次布局尺寸的**统一数据源**：
