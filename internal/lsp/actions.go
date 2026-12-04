@@ -94,7 +94,7 @@ func (s *Server) references(body []byte) (any, *RPCError) {
 			if _, err := os.Stat(abs); err != nil {
 				continue
 			}
-			out = append(out, Location{URI: "file://" + abs, Range: refRange(r.Line-1, r.Col-1, len(r.Name))})
+			out = append(out, Location{URI: pathToFileURI(abs), Range: refRange(r.Line-1, r.Col-1, len(r.Name))})
 			continue
 		}
 		gx, ok := res.SourceMap.GoToGx(r.Line, r.Col)

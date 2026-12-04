@@ -42,7 +42,7 @@ func (s *Server) typeDefinition(body []byte) (any, *RPCError) {
 		if _, err := os.Stat(abs); err != nil {
 			return nil, nil
 		}
-		return Location{URI: "file://" + abs, Range: refRange(dd.Line-1, dd.Col-1, len(dd.Name))}, nil
+		return Location{URI: pathToFileURI(abs), Range: refRange(dd.Line-1, dd.Col-1, len(dd.Name))}, nil
 	}
 	gx, ok := res.SourceMap.GoToGx(dd.Line, dd.Col)
 	if !ok {
@@ -79,7 +79,7 @@ func (s *Server) implementation(body []byte) (any, *RPCError) {
 			if _, err := os.Stat(abs); err != nil {
 				continue
 			}
-			out = append(out, Location{URI: "file://" + abs, Range: refRange(dd.Line-1, dd.Col-1, len(dd.Name))})
+			out = append(out, Location{URI: pathToFileURI(abs), Range: refRange(dd.Line-1, dd.Col-1, len(dd.Name))})
 			continue
 		}
 		gx, ok := res.SourceMap.GoToGx(dd.Line, dd.Col)

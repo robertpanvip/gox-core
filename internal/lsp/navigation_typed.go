@@ -85,7 +85,7 @@ func (s *Server) typedDefinition(gxSrc string, line, character int) (Location, b
 		return Location{}, false
 	}
 	return Location{
-		URI: "file://" + abs,
+		URI: pathToFileURI(abs),
 		Range: Range{
 			Start: Position{Line: d.Line - 1, Character: d.Col - 1},
 			End:   Position{Line: d.Line - 1, Character: d.Col - 1},
