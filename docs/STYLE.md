@@ -331,6 +331,15 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 > - `padding`/`margin` 的 1~4 值简写 + 逐边 + RN horizontal/vertical（级联顺序：
 >   简写 → horizontal/vertical → 逐边）；此前 `px()` 只认单值，多值串静默失效。
 > - `min`/`max-width`/`height`、`flex-wrap`、`align-content`、`row-gap`/`column-gap`。
+> - 文本继承三件套 `text-align`（left/center/right/start/end）、`white-space`
+>   （normal/nowrap/pre/pre-wrap，GPUI 仅 Normal/Nowrap 两值，pre 系列按不折行映射）、
+>   `letter-spacing`（数值/px）——都能沿祖先链继承、自身 props 覆盖，对齐 rust
+>   `paint.rs::TextInherit::derive`（此前 GPUI 文本节点只读 color/size/weight/line-height）。
+> - `cursor`（CSS 关键字 → 系统光标：pointer/hand→手型、text→I-beam、crosshair、
+>   grab/grabbing、ew/ns-resize、not-allowed 等），走 `style.mouse_cursor`（GPUI div
+>   据此自动插命中框，对齐 Skia `updateHoverCursor`）。
+> - `pointer-events:none`（节点自身不作为命中目标、仍绘制，后代照常命中——CSS
+>   命中语义，对齐 rust `paint.rs:2033`）：GPUI 侧跳过该节点的 `on_click` 挂载。
 > 真实像素验证（X11 窗口 XGetImage 回读，非 mock）：
 > - `gox-backend-gpui/go/native_window_e2e_test.go`：400×300 行容器红蓝两子块
 >   width=100、flex-grow=2:1，断言红≈233/蓝≈167、右侧无留白；负对照去掉属性
@@ -338,6 +347,12 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 > - `gox-backend-gpui/go/layout_props_e2e_test.go`（`-tags 'e2e layout'` 单独跑，
 >   规避 GPUI 进程级事件循环单例的二次开窗冲突）：`padding="0 20"` 红块左移≈20px、
 >   `margin="0 30"` 绿块左移≈30px。
+> - `gox-backend-gpui/go/text_attrs_e2e_test.go`（`-tags 'e2e textattr'` 单独跑）：
+>   三行短文本 `text-align=left/center/right` 字形起点依次右移；两行 "AB"
+>   `letter-spacing=40` 字形跨度明显宽于 `0`（修复前 GPUI 忽略这些属性，字形
+>   起点相同/跨度相同）。
+> 单测：`gpui_app.rs::tests` 覆盖 text_align/white_space/cursor 关键字映射、
+> TextInherit 继承覆盖链（含 letter-spacing 纯数值与 px 后缀）。
 
 ### 三端一致的文本语义细节
 
