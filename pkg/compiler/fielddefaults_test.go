@@ -273,3 +273,185 @@ func TestApplyDefaultsOverflow(t *testing.T) {
 		t.Errorf("错误应提示 64 上限, got: %v", err)
 	}
 }
+
+// stripWS 去掉所有空白，让具名字面量断言不受源码空格保留影响。
+func stripWS(s string) string { return strings.Join(strings.Fields(s), "") }
+
+// assertValidGo 确认产物是合法 Go（语法闸门在 CompileScene 内部已跑，此处显式断言）。
+func assertValidGo(t *testing.T, res *Result) {
+	t.Helper()
+	if res.InvalidGo {
+		t.Fatalf("产物应为合法 Go，但 InvalidGo=true:\n%s", res.GoSource)
+	}
+}
+
+// 源码手写的具名字面量 Type{...} 也要按调用点显式字段算 mask、包 genD。
+// detectObjectLits 只认裸 {...}（'{' 前需是表达式起始前缀），具名字面量的
+// '{' 前是类型名，故由 wrapNamedCompositeWithDefaults 单独补齐。
+func TestApplyDefaultsNamedCompositeLit(t *testing.T) {
+	res, err := CompileScene("adnamed.gx", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type Style struct {
+	a string = "A"
+	b string = "B"
+	c string = "C"
+	d string = "D"
+	e string = "E"
+	f string = "F"
+}
+func C(props Style) *scene.Instance { return nil }
+func main() {
+	_ = C(Style{a: "1"})
+	_ = C(Style{b: "X", d: "Y"})
+	_ = C(Style{})
+	_ = C({c: "Z"})
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertValidGo(t, res)
+	out := res.GoSource
+	compact := stripWS(out)
+	// 具名字面量：显式字段按声明顺序置位；空字面量 mask=0；
+	// 裸字面量仍走原逻辑，形态一致，不重复包裹。
+	for _, want := range []string{
+		"genDStyle(Style{a:\"1\"},1)",
+		"genDStyle(Style{b:\"X\",d:\"Y\"},10)", // bit1|bit3 = 2|8 = 10
+		"genDStyle(Style{},0)",
+		"genDStyle(Style{c:\"Z\"},4)",
+	} {
+		if !strings.Contains(compact, want) {
+			t.Errorf("应含调用点 %q, got:\n%s", want, out)
+		}
+	}
+	// 每个调用点只包一层 genD（不能出现嵌套）。
+	if strings.Contains(out, "genDStyle(genDStyle") {
+		t.Errorf("不应重复包裹 genD, got:\n%s", out)
+	}
+	// 函数只生成一次。
+	if n := strings.Count(out, "func genDStyle("); n != 1 {
+		t.Errorf("genDStyle 函数应只生成 1 次, got %d:\n%s", n, out)
+	}
+}
+
+// 非实参位置（如 _ = Style{...}）的具名字面量也应被包裹，覆盖 inferArgExpectType
+// 返回空的场景（ptrPrefix 为空，按值包裹）。
+func TestApplyDefaultsNamedCompositeInAssign(t *testing.T) {
+	res, err := CompileScene("adassign.gx", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type Style struct {
+	a string = "A"
+	b string = "B"
+	c string = "C"
+	d string = "D"
+	e string = "E"
+	f string = "F"
+}
+func C(props Style) *scene.Instance { return nil }
+func main() {
+	_ = Style{a: "1"}
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertValidGo(t, res)
+	out := res.GoSource
+	if !strings.Contains(stripWS(out), "genDStyle(Style{a:\"1\"},1)") {
+		t.Errorf("赋值位置具名字面量也应包 genD, got:\n%s", out)
+	}
+}
+
+// selector 形态 pkg.Type{...} 不应被误识别为具名字面量补 genD。
+// 直接对 pass 构造 token 流做单元测试：本地定义 Style（有 layout），
+// 源码里写 p.Style{...}（selector），断言其不被包裹。
+func TestApplyDefaultsNamedCompositeSkipsSelector(t *testing.T) {
+	src := `package main
+type Style struct {
+	a string = "A"
+	b string = "B"
+	c string = "C"
+	d string = "D"
+	e string = "E"
+	f string = "F"
+}
+func main() {
+	var p = Style{}
+	_ = p.Style{a: "1"}
+}
+`
+	defs := collectAndStripFieldDefaults(New(src).AllTokens())
+	toks := New(src).AllTokens()
+	out := wrapNamedCompositeWithDefaults(toks, nil, nil, defs)
+	emitted, _ := emit(out, "sel.gx")
+	compact := stripWS(emitted)
+	// 正向：本地 Style{} 处于 '=' 之后，不是 selector，应被包裹一次。
+	if !strings.Contains(compact, "genDStyle(Style{},0)") {
+		t.Errorf("本地 Style{} 应被包裹, got:\n%s", emitted)
+	}
+	// 反向：p.Style{...} 是 selector（'Style' 前是 '.'），不应被包裹。
+	if strings.Contains(compact, "p.genDStyle") {
+		t.Errorf("selector p.Style{...} 不应被包裹, got:\n%s", emitted)
+	}
+}
+
+// 指针期望类型 *T：具名字面量包成 &genDT(T{...}, mask)，取址放最外层。
+func TestApplyDefaultsNamedCompositePtr(t *testing.T) {
+	res, err := CompileScene("adptr.gx", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type Style struct {
+	a string = "A"
+	b string = "B"
+	c string = "C"
+	d string = "D"
+	e string = "E"
+	f string = "F"
+}
+func C(props *Style) *scene.Instance { return nil }
+func main() {
+	_ = C(Style{a: "1"})
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertValidGo(t, res)
+	out := res.GoSource
+	if !strings.Contains(stripWS(out), "C(&genDStyle(Style{a:\"1\"},1))") {
+		t.Errorf("指针期望类型应包成 &genDStyle(...), got:\n%s", out)
+	}
+}
+
+// sig 字段与具名字面量共存：sig 字段仍内联 Signal.New，普通默认字段按 mask 补全。
+func TestApplyDefaultsNamedCompositeWithSig(t *testing.T) {
+	res, err := CompileScene("adsig.gx", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type Style struct {
+	sig name string
+	a string = "A"
+	b string = "B"
+	c string = "C"
+	d string = "D"
+	e string = "E"
+	f string = "F"
+}
+func C(props Style) *scene.Instance { return nil }
+func main() {
+	_ = C(Style{name: "n", a: "1"})
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertValidGo(t, res)
+	out := res.GoSource
+	compact := stripWS(out)
+	// sig 字段 name 不占 mask 位（bit0=a），显式 a 置位 1；name 仍内联 Signal.New。
+	if !strings.Contains(compact, `name:Signal.New("n")`) {
+		t.Errorf("sig 字段应内联 Signal.New, got:\n%s", out)
+	}
+	if !strings.Contains(compact, "genDStyle(Style{name:Signal.New(\"n\"),a:\"1\"},1)") {
+		t.Errorf("具名字面量应按 mask 包 genD（sig 不占 mask 位）, got:\n%s", out)
+	}
+}

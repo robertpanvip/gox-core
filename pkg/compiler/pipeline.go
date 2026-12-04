@@ -204,6 +204,12 @@ func compileWithModeContracts(file, src, module string, imports map[string]Impor
 		if err != nil {
 			return nil, err
 		}
+		// 源码手写的具名字面量 Style{Border:9} 的 '{' 前是类型名，不满足
+		// detectObjectLits 的表达式起始前缀判定，故不会走上面的默认值补全与
+		// genD 包裹。这里单独补齐：按调用点显式赋值字段算 mask，包成
+		// genDStyle(Style{...}, mask)。放在 adaptPtrCompositeArgs 之前，
+		// 使指针期望类型 *T 能在 pass 内直接加 '&'（避免 genD 包裹后取址失配）。
+		toks = wrapNamedCompositeWithDefaults(toks, analysis, bindings, localFieldDefs)
 	}
 	// 显式类型名的指针 props：Card(CardProps{...}) 传 *CardProps 时补 '&'（P2-3）。
 	// 省略类型名的 Card({...}) 已由 transformObjectLits 的 ptrPrefix 覆盖。

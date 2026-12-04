@@ -28,6 +28,7 @@ package compiler
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -203,4 +204,138 @@ func injectApplyDefaultFuncs(toks []Token, defs fieldDefaultTable) ([]Token, err
 	merged = append(merged, generated...)
 	merged = append(merged, out[eof:]...)
 	return merged, nil
+}
+
+// wrapNamedCompositeWithDefaults 为源码手写的具名复合字面量 `Type{...}` 包裹
+// applyDefaults 调用：genDType(Type{...}, mask)。
+//
+// 背景：detectObjectLits 只把「裸对象字面量 `{...}`」纳入对象字面量变换
+// （要求 `{` 前是表达式起始前缀，如 `=`/`,`/`(`/return）。源码手写的具名复合
+// 字面量 `Style{Border: 9}` 的 `{` 前是类型名 `Style`，不满足前缀判定，因此
+// 绕过了 transformObjectLits 的普通字段默认值补全与 genD 包裹——结果是具名
+// 字面量的普通默认字段（有 default、非 sig）不会被应用。
+//
+// 本 pass 补齐这一形态：对「本文件定义且有 applyDefaultLayout（普通默认字段
+// 超过阈值）」的 struct，扫描其源码具名字面量，按调用点显式赋值的字段算 mask，
+// 包裹成 genDType(Type{...}, mask)。与裸字面量走同一套 layout/mask/funcName，
+// 保证语义一致。
+//
+// 边界：
+//   - 只处理源码 token（IsGen=false）：objectlit 补全裸字面量生成的 Type 是
+//     IsGen=true，天然跳过，避免重复包裹；包裹后把 Type token 标记为 IsGen，
+//     使本 pass 幂等（可在管线多处调用）。
+//   - 排除 selector（pkg.Type{}）、内建类型、非 struct 类型名。
+//   - mask 只统计普通默认字段（sig 字段由 buildApplyDefaultLayout 排除）。
+//   - 期望类型为 *T 时把 '&' 放 genD 包裹最外层（函数参数是值类型）。
+func wrapNamedCompositeWithDefaults(toks []Token, an *Analysis, b *Bindings, defs fieldDefaultTable) []Token {
+	structs := collectStructTypes(toks)
+	attachFieldDefaults(structs, defs)
+
+	// 只为「本文件定义且需要集中函数」的 struct 建立 layout；
+	// 与 injectApplyDefaultFuncs 完全同源（同 defs、同 struct 集合）。
+	lays := make(map[string]*applyDefaultLayout)
+	for name, info := range structs {
+		lay := buildApplyDefaultLayout(info)
+		if lay != nil && !lay.overflow {
+			lays[name] = lay
+		}
+	}
+	if len(lays) == 0 {
+		return toks
+	}
+
+	type namedRepl struct {
+		from, to int
+		toks     []Token
+	}
+	var reps []namedRepl
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if t.Kind != Ident || t.IsGen || isGoKeyword(t.Text) {
+			continue
+		}
+		lay, ok := lays[t.Text]
+		if !ok {
+			continue
+		}
+		// 排除 pkg.Type{} 的 selector 形态。
+		if p := prevSig(toks, i-1); p >= 0 && toks[p].Text == "." {
+			continue
+		}
+		// 类型名后必须紧跟 '{'。
+		open := nextSig(toks, i+1)
+		if open < 0 || toks[open].Text != "{" {
+			continue
+		}
+		close := matchDelimSkipSpace(toks, open, "{", "}")
+		if close <= open || close >= len(toks) {
+			continue
+		}
+		// 计算调用点显式赋值的普通默认字段 mask。
+		seen := map[string]bool{}
+		for _, seg := range splitTopLevelSegs(toks, open+1, close) {
+			colonIdx := -1
+			depth := 0
+			for k := seg[0]; k < seg[1]; k++ {
+				switch toks[k].Text {
+				case "(", "[", "{":
+					depth++
+				case ")", "]", "}":
+					if depth > 0 {
+						depth--
+					}
+				case ":":
+					if depth == 0 {
+						colonIdx = k
+					}
+				}
+			}
+			if colonIdx < 0 {
+				continue
+			}
+			ni := nextSigIn(toks, seg[0], colonIdx)
+			if ni < 0 || toks[ni].Kind != Ident {
+				continue
+			}
+			seen[toks[ni].Text] = true
+		}
+		mask := lay.assignedMask(seen)
+
+		// 期望 *T 时把 '&' 放最外层（genD 参数是值类型，返回后再取址）。
+		ptrPrefix := ""
+		if expect := inferArgExpectType(toks, open, an, b); strings.HasPrefix(expect, "*") {
+			if strings.TrimSpace(strings.TrimPrefix(expect, "*")) == t.Text {
+				ptrPrefix = "&"
+			}
+		}
+
+		p := t.Pos
+		wrapped := make([]Token, 0, close-i+6)
+		if ptrPrefix != "" {
+			wrapped = append(wrapped, tokOp("&", p))
+		}
+		wrapped = append(wrapped, tokIdent(lay.funcName(), p), tokOp("(", p))
+		// 复制原 `Type{...}` 区间；把类型名 token 标记为 IsGen 实现幂等。
+		for k := i; k <= close; k++ {
+			tk := toks[k]
+			if k == i {
+				tk.IsGen = true
+			}
+			wrapped = append(wrapped, tk)
+		}
+		wrapped = append(wrapped, tokOp(",", p))
+		wrapped = append(wrapped, tokNumber(strconv.FormatUint(mask, 10), p))
+		wrapped = append(wrapped, tokOp(")", p))
+		reps = append(reps, namedRepl{from: i, to: close + 1, toks: wrapped})
+		i = close // 跳过已处理区间
+	}
+	if len(reps) == 0 {
+		return toks
+	}
+	out := append([]Token(nil), toks...)
+	for k := len(reps) - 1; k >= 0; k-- {
+		r := reps[k]
+		out = append(out[:r.from], append(r.toks, out[r.to:]...)...)
+	}
+	return out
 }
