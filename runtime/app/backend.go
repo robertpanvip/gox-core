@@ -109,9 +109,18 @@ type BackendDescriptor interface {
 type Capabilities struct {
 	MultiWindow      bool // 单事件循环管理多窗口（P4 目标态）
 	Transparent      bool // 透明 framebuffer（配合无边框做悬浮面板）
-	MousePassthrough bool // 透明区鼠标穿透（XShape / 命中形状）
 	Incremental      bool // 增量帧提交（FramePresenter / delta 协议）
 	VSyncControl     bool // 可编程 vsync（帧时钟硬件同步）
+
+	// MousePassthrough 是「整窗或区域任一支持」的兼容位（旧消费者只读它）。
+	// 精确能力请用 WindowPassthrough / RegionPassthrough：
+	//   - WindowPassthrough：整窗级鼠标穿透（Linux/Windows/macOS 支持，Wayland 不支持）
+	//   - RegionPassthrough：透明区域级穿透（XShape，仅 Linux/X11 支持）
+	// 评审 P2：旧的单一布尔位无法表达「整窗支持、区域不支持」这类平台差异，
+	// 上层据此误判会让 Windows/macOS 应用误用区域级穿透 API。
+	MousePassthrough  bool // 兼容位：WindowPassthrough || RegionPassthrough
+	WindowPassthrough bool // 整窗级鼠标穿透
+	RegionPassthrough bool // 透明区域级鼠标穿透（XShape 命中形状）
 }
 
 // BackendCapabilities 能力接口：返回能力声明。
