@@ -211,7 +211,7 @@ func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string,
 	}
 	return <div gx-role="time-segment" gx-time-segment={fmt.sprintf("%d", seg)}
 		width={width} height={ControlHeight}
-		borderWidth={HairlineWidth} borderRadius={RadiusControl}
+		borderWidth={HairlineWidth} borderRadius={RadiusControl} corner-style={CornerStyleContinuous}
 		alignItems="center" justifyContent="center"
 		bg={ThemeInputBg} border={borderColor()} onClick={onClick}>
 		<span fontSize={FontBody} color={textColor()}>{text()}</span>
@@ -237,7 +237,7 @@ func timePickerMenu(openSeg Signal.Signal[int], onChange func() scene.Handler, e
 func timeOptionsMenu(seg timeSegment, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *scene.Instance {
 	values := segmentValues(seg, hour12)
 	return <div gx-role="timepicker-menu" gx-placement="bottom-start"
-		bg={ThemeMaterial} borderRadius={RadiusCard}
+		bg={ThemeMaterial} borderRadius={RadiusCard} corner-style={CornerStyleContinuous}
 		border={ThemeHairline} borderWidth={HairlineWidth}
 		boxShadow={ShadowFloat} padding="4" flexWrap="wrap"
 		width={menuWidth(width)}>
@@ -257,7 +257,7 @@ func timeOptionItem(seg timeSegment, n int, emit func(scene.EventContext, timeSe
 	onClick := func(ctx scene.EventContext) { emit(ctx, seg, n) }
 	return <div gx-role="time-option" width="40" padding="6"
 		alignItems="center" justifyContent="center"
-		borderRadius={RadiusSmall} color={ThemeText} fontSize={FontBody}
+		borderRadius={RadiusSmall} corner-style={CornerStyleContinuous} color={ThemeText} fontSize={FontBody}
 		onClick={onClick}>{fmt.sprintf("%02d", n)}</div>
 }
 

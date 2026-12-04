@@ -29,6 +29,7 @@ pub func Card(props CardProps) *scene.Instance {
      border={ThemeBorder}
      borderWidth="1"
      borderRadius={RadiusCard}
+     corner-style={CornerStyleContinuous}
      boxShadow={ShadowCard}
      padding={props.Padding}
      flexDirection="column"

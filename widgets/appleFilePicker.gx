@@ -504,7 +504,7 @@ func fpNavButton(icon string, enabled bool, onClick func(scene.EventContext)) *s
 		opacity = "0.35"
 	}
 	NavIcon := func(scene.Props) *scene.Instance { return iconNode(icon, 15, "text") }
-	return <div gx-role="fp-nav" width="28" height="28" borderRadius={RadiusSmall}
+	return <div gx-role="fp-nav" width="28" height="28" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 		bg={ThemeFill} opacity={opacity} alignItems="center" justifyContent="center"
 		onClick={onClick}>
 		<NavIcon/>
@@ -581,7 +581,7 @@ func fpTitleBar(st *AppleFilePickerState, title string, closeFn func(scene.Event
 		padding="12" bg={ThemePanel}>
 		{fpTrafficLights()}
 		<span fontSize={FontHeadline} weight="bold" color={textOf()} flexGrow="1">{title}</span>
-		<div gx-role="fp-close" width="28" height="28" borderRadius={RadiusSmall}
+		<div gx-role="fp-close" width="28" height="28" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 			bg={ThemeFill} alignItems="center" justifyContent="center" onClick={closeFn}>
 			<span fontSize={FontBody} color={subtleOf()}>×</span>
 		</div>
@@ -607,7 +607,7 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 		padding="12" bg={ThemeBg}>
 		{fpNavButton("chevron-left", st.CanBack(), onBack)}
 		{fpNavButton("chevron-right", st.CanForward(), onForward)}
-		<div gx-role="fp-path" flexGrow="1" height="28" borderRadius={RadiusSmall}
+		<div gx-role="fp-path" flexGrow="1" height="28" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 			bg={ThemeInputBg} padding="8" justifyContent="center">
 			<span fontSize={FontCallout} color={textOf()}>{pathText()}</span>
 		</div>
@@ -653,7 +653,7 @@ func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
 		return iconNode(f.Icon, 16, tone)
 	}
 	return <div gx-role="fp-fav" flexDirection="row" alignItems="center" gap="8"
-		height="30" padding="8" borderRadius={RadiusSmall} bg={bg()}
+		height="30" padding="8" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous} bg={bg()}
 		onClick={onClick}>
 		<FavIcon/>
 		<span fontSize={FontCallout} color={fg()}>{f.Label}</span>
@@ -771,10 +771,10 @@ func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)
 		borderTop={ThemeBorder} borderTopWidth={HairlineWidth}>
 		<span fontSize={FontCallout} color={hintOf()}>{hint()}</span>
 		<div flexDirection="row" gap="8">
-			<div gx-role="fp-cancel" height="28" padding="12" borderRadius={RadiusSmall}
+			<div gx-role="fp-cancel" height="28" padding="12" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 				bg={ThemeFill} color={ThemeText} fontSize={FontBody}
 				alignItems="center" justifyContent="center" onClick={cancel}>取消</div>
-			<div gx-role="fp-confirm" height="28" padding="12" borderRadius={RadiusSmall}
+			<div gx-role="fp-confirm" height="28" padding="12" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 				bg={ThemeAccent} color={ThemeOnAccent} fontSize={FontBody} weight="bold"
 				alignItems="center" justifyContent="center" onClick={confirm}>打开</div>
 		</div>

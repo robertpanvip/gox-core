@@ -130,7 +130,7 @@ func Table(props scene.Props) *scene.Instance {
 	// 让表头底与斑马纹都被圆角裁切，避免在四角溢出方角。不套阴影，
 	// 外层 group 已提供卡片层次。
 	return <div gx-role="table" flexDirection="column"
-		bg={ThemePanel} borderRadius={RadiusCard}
+		bg={ThemePanel} borderRadius={RadiusCard} corner-style={CornerStyleContinuous}
 		border={ThemeBorder2} borderWidth={HairlineWidth}
 		overflow="hidden" width?={width()}>
 		<div gx-role="table-head" flexDirection="row" alignItems="center"

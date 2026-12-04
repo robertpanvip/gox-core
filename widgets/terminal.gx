@@ -160,7 +160,7 @@ func Terminal(props TerminalProps) *scene.Instance {
 		return ""
 	}
 	return <div flexDirection="column" gap="0"
-		borderRadius={RadiusCard} overflow="hidden"
+		borderRadius={RadiusCard} corner-style={CornerStyleContinuous} overflow="hidden"
 		borderWidth={HairlineWidth} border="#3a3f4b"
 		boxShadow="0 1 4 rgba(0,0,0,0.25)">
 		<div flexDirection="row" gap="8" padding="6 10"

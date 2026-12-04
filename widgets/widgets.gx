@@ -205,7 +205,7 @@ func Button(props ButtonProps) *scene.Instance {
 	// macOS 控件高 28pt：固定 height + 对称 padding，紧凑对齐 HIG。
 	// width 空则不写（对齐原 if append）；icon + label 横向并排：
 	// 显式 row，否则默认 column 会把图标与文字竖排。
-	return <button padding="7" borderRadius={RadiusSmall}
+	return <button padding="7" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 		borderWidth={HairlineWidth} fontSize={FontBody} weight="bold"
 		flexDirection="row" gap="5" alignItems="center" justifyContent="center"
 		height={heightVal()} cursor="pointer" width?={props.Width}
@@ -310,7 +310,7 @@ func Input(props InputProps) *scene.Instance {
 	// value 写回根 Props，供 GUI 层计算插入/退格后的新文本。
 	// 组字态 span：IME 未上屏的临时串带下划线、强调色，紧跟已提交文本；
 	// 空串时不可见，只读 preeditText，不参与 value/onInput。
-	return <input gx-input-id={focusID} borderRadius={RadiusSmall}
+	return <input gx-input-id={focusID} borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 		borderWidth={HairlineWidth} padding="6" height={ControlHeight}
 		flexDirection="row" alignItems="center" width={w}
 		bg={inputBgOf()} border={border()} value={props.Value} onInput={onInputHandler}>

@@ -195,7 +195,7 @@ func Tag(props TagProps) *scene.Instance {
 		}
 		return ThemeOnAccent
 	}
-	return <span gx-role="tag" borderRadius="6" padding="4"
+	return <span gx-role="tag" borderRadius="6" corner-style={CornerStyleContinuous} padding="4"
 		fontSize="12" weight="bold" bg={bg()} color={color()}
 		border={toneColor(props.Tone)} borderWidth={HairlineWidth}>{props.Label}</span>
 }

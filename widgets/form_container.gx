@@ -111,7 +111,8 @@ func Form(props scene.Props) *scene.Instance {
 	// 错误摘要节点始终存在、dynChild 返回标量文本，effect 可刷新。
 	return <div gx-role="form" gx-widget="form" gx-form-id={uid}
 		flexDirection="column" gap={g} bg={ThemePanel}
-		borderRadius={RadiusCard} padding="16" width?={width()}>
+		borderRadius={RadiusCard} corner-style={CornerStyleContinuous}
+		padding="16" width?={width()}>
 		if title() != "" {
 			<div gx-role="form-title" fontSize={FontTitle3} weight="bold"
 				color={ThemeText}>{title()}</div>
@@ -122,6 +123,7 @@ func Form(props scene.Props) *scene.Instance {
 			<div gx-role="form-submit-wrap" flexDirection="row" justifyContent="center">
 				<button gx-role="form-submit" variant="primary" bg={ThemeAccent}
 					color={ThemeOnAccent} borderRadius={RadiusControl}
+					corner-style={CornerStyleContinuous}
 					height={ControlHeight} fontSize={FontBody} padding="10" width="100"
 					flexDirection="row" alignItems="center" justifyContent="center"
 					onClick={onSubmitClick}>{sl}</button>

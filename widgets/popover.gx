@@ -144,8 +144,9 @@ func Popover(props scene.Props) *scene.Instance {
 				<div gx-role="scrim" onClick={onScrimClick}/>
 			}
 			<div gx-role="popover" gx-anchor={uid} gx-placement={floatPlacement()}
-				gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusCard}
-				border={ThemeHairline} borderWidth={HairlineWidth}
+			gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusCard}
+			corner-style={CornerStyleContinuous}
+			border={ThemeHairline} borderWidth={HairlineWidth}
 				boxShadow={ShadowFloat} flexDirection="column" padding="6" width?={width()}>
 				<div><PopoverContent/></div>
 			</div>

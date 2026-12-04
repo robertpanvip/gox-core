@@ -89,7 +89,7 @@ func Tooltip(props scene.Props) *scene.Instance {
 		</div>
 		if isOpen() {
 			<div gx-role="tooltip" gx-anchor={uid} gx-placement={floatPlacement()}
-				gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusSmall}
+				gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 				border={ThemeHairline} borderWidth={HairlineWidth}
 				boxShadow={ShadowFloat} padding="6" flexDirection="column" width?={width()}>
 				<div><TooltipContent/></div>

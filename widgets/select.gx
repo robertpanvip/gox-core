@@ -98,7 +98,7 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 	SelectChevron := func(scene.Props) *scene.Instance { return iconNode("chevron-down", 14, "muted") }
 	return <div gx-role="select-trigger" width={width} bg={ThemeInputBg}
 		border={ThemeBorder} borderWidth={HairlineWidth}
-		borderRadius={RadiusControl} padding="6" height={ControlHeight}
+		borderRadius={RadiusControl} corner-style={CornerStyleContinuous} padding="6" height={ControlHeight}
 		flexDirection="row" alignItems="center" justifyContent="space-between"
 		gap="8" opacity={opacity} color={textColor()}>
 		<span fontSize={FontBody}>{labelOf()}</span>
@@ -142,7 +142,7 @@ func selectOptionItem(o Option, value func() string, onChange func() scene.Handl
 		return nil
 	}
 	return <div gx-role="select-option" flexDirection="row" alignItems="center"
-		justifyContent="space-between" gap="8" padding="6" borderRadius={RadiusSmall}
+		justifyContent="space-between" gap="8" padding="6" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 		transition="bg 140ms ease" onClick={onClick} bg={bg()} color={color()}>
 		<span fontSize={FontBody}>{optionLabel(o)}</span>
 		<SelectCheck/>

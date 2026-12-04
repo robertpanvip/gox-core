@@ -196,7 +196,7 @@ func Modal(props scene.Props) *scene.Instance {
 			}
 			<div gx-role="modal" width?={panelWidth()} flexGrow?={panelGrow()}
 				bg={ThemeMaterial}
-				borderRadius?={panelRadius()} border?={borderOf()}
+				borderRadius?={panelRadius()} corner-style={CornerStyleContinuous} border?={borderOf()}
 				borderWidth?={borderWidthOf()} boxShadow?={panelShadow()}
 				padding={Space6} flexDirection="column" gap={Space4}>
 				<div flexDirection="row" alignItems="center" justifyContent="space-between">

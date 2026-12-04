@@ -131,7 +131,7 @@ func tabItem(index int, o Option, value func() string, tone string, onChange sce
 		return ThemeMuted
 	}
 	return <div gx-role="tab" width?={tabWidth} height={ControlHeightSmall} padding="6"
-		borderRadius={RadiusSmall} fontSize={FontBody}
+		borderRadius={RadiusSmall} corner-style={CornerStyleContinuous} fontSize={FontBody}
 		alignItems="center" justifyContent="center"
 		transition="bg 160ms ease, color 160ms ease"
 		onClick={onClick} bg={bg()} color={color()}>{optionLabel(o)}</div>
@@ -197,7 +197,8 @@ func Segmented(props scene.Props) *scene.Instance {
 	}
 	return <div gx-role="segmented" flexDirection="row" gap="2" width?={width()}
 		border={ThemeBorder} borderWidth={HairlineWidth}
-		borderRadius={RadiusControl} padding="3" bg={ThemePanel}>
+		borderRadius={RadiusControl} corner-style={CornerStyleContinuous}
+		padding="3" bg={ThemePanel}>
 		<For each={items()} key={(v tabItemInput) => v.option.Value}>
 			{(v tabItemInput) => tabItem(v().index, v().option, value, tone(), onChange(), "")}
 		</For>

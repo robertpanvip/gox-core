@@ -28,6 +28,7 @@ func Alert(props AlertProps) *scene.Instance {
 	// OpComp 插槽，语义对齐原 opComp（AlertIcon）。
 	AlertIcon := func(scene.Props) *scene.Instance { return iconNode(iconName, 16, toneName) }
 	return <div gx-role="alert" bg={ThemePanel} borderRadius={RadiusCard}
+		corner-style={CornerStyleContinuous}
 		padding="12" flexDirection="column" gap="6" width?={props.Width}>
 		<div flexDirection="row" alignItems="center" gap="8">
 			<AlertIcon/>
