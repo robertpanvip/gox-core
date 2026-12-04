@@ -13,18 +13,49 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
+// completeDummy 与 typecheck.completeDummy 保持一致：补全占位符。
+// 直接写这里是为了在不导出内部常量的前提下在 lsp 层构造可转译的完整表达式。
+const completeDummy = "GxCompleteX_"
+
+// gxIdentChar 判定标识符字节（含 UTF-8 多字节首字节，兼容中文标识符场景）。
+func gxIdentChar(b byte) bool {
+	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80
+}
+
 // typedCompletion 在点号上下文返回成员候选（LSP 坐标 0 基）。
+//
+// 支持两种真实编辑场景：
+//  1. 光标紧贴点号（`fmt.|`）——此时成员表达式不完整，转译 InvalidGo，
+//     在点号后插入占位符使语法完整后重转译；
+//  2. 点号后已敲前缀（`fmt.P|`）——光标前一字符不是点号，回退越过前缀定位点号。
 func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem, bool) {
 	if col <= 0 {
 		return nil, false
 	}
 	ls := strings.Split(gxSrc, "\n")
-	if line < 0 || line >= len(ls) || col > len(ls[line]) || ls[line][col-1] != '.' {
+	if line < 0 || line >= len(ls) || col > len(ls[line]) {
 		return nil, false
 	}
-	res, err := compiler.Compile("input.gx", gxSrc)
-	if err != nil || res == nil || res.GoSource == "" || res.InvalidGo || res.SourceMap == nil {
+	ln := ls[line]
+	// 从光标左一字符定位点号：跳过已敲的标识符前缀，剩下的必须是点号。
+	j := col - 1
+	for j >= 0 && gxIdentChar(ln[j]) {
+		j--
+	}
+	if j < 0 || ln[j] != '.' || j == 0 {
 		return nil, false
+	}
+	dot := j // 点号在行内的 0 基下标
+
+	res, err := compiler.Compile("input.gx", gxSrc)
+	if err != nil || res == nil || res.InvalidGo || res.SourceMap == nil {
+		fixed := make([]string, len(ls))
+		copy(fixed, ls)
+		fixed[line] = ln[:dot+1] + completeDummy + ln[dot+1:]
+		res, err = compiler.Compile("input.gx", strings.Join(fixed, "\n"))
+		if err != nil || res == nil || res.InvalidGo || res.SourceMap == nil {
+			return nil, false
+		}
 	}
 	if s.timp == nil {
 		gr := runtime.GOROOT()
@@ -33,7 +64,8 @@ func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem,
 		}
 		s.timp = typecheck.NewImporter(typecheck.DiskLookup(filepath.Join(gr, "src"), runtime.GOOS, runtime.GOARCH))
 	}
-	gp, ok := res.SourceMap.GxToGo(line+1, col)
+	// 映射点号本身（点号是 gx 与 go 共享字符，映射最稳），光标取其右一位。
+	gp, ok := res.SourceMap.GxToGo(line+1, dot+1)
 	if !ok {
 		return nil, false
 	}
