@@ -98,3 +98,33 @@ func h() error { x := 1; x?; return nil }
 			d.Range.Start.Line, d.Range.Start.Character, d.Message)
 	}
 }
+
+func TestUnterminatedLiteralSuppressesCascade(t *testing.T) {
+	// 词法级未闭合（反引号 raw string 没写完）：转译产物必是残缺 Go，
+	// go parser/types 的级联错误（parse: expected ')' / is not used /
+	// raw string not terminated ...）全是首因的衍生噪声。此时只应发布
+	// 精确的 GX 词法诊断（unterminated-string），不再叠加 go 侧噪音。
+	src := "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(`hello\n}\n"
+	checker := buildcheck.New(8)
+	diags, _, _ := compileAndCheck(src, checker)
+	if len(diags) == 0 {
+		t.Fatal("未闭合字面量应产出 unterminated-string 诊断")
+	}
+	for _, d := range diags {
+		if d.Code == nil || (*d.Code != "unterminated-string" && *d.Code != "unterminated-comment") {
+			t.Fatalf("只应发布词法诊断，混入了: %s", d.Message)
+		}
+	}
+}
+
+func TestUnterminatedLiteralRecovered(t *testing.T) {
+	// 字面量闭合后级联错误消失、诊断清空。
+	src := "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(`hello`)\n}\n"
+	checker := buildcheck.New(8)
+	diags, _, _ := compileAndCheck(src, checker)
+	for _, d := range diags {
+		if d.Code != nil && (*d.Code == "unterminated-string" || *d.Code == "unterminated-comment") {
+			t.Fatalf("闭合后不应再有 unterminated 诊断: %s", d.Message)
+		}
+	}
+}
