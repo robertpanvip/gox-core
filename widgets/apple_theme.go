@@ -120,6 +120,21 @@ const (
 	LightHairline      = "#0000000d" // 5% 黑（对齐参照图近乎无界的浅色分隔）
 )
 
+// ---- Liquid Glass 受光边缘（HIG materials：浮层玻璃，不是均匀描边）----
+// 关键点：glass 只用于功能性浮层（工具栏/导航栏/tab bar/弹出层），绝不用于内容层。
+// 受光边缘是「上下亮、两侧近不可见」的 1px rim + 内侧 sheen，均匀白边会读成
+// 「磨砂面板」而非 Liquid Glass。内容层若需玻璃观感，用不透明 tinted 面（surface-lit），
+// 不加 backdrop-filter——既合规又便宜。以下为 #rrggbbaa 近似，暗色 fill 主要是 backdrop。
+const (
+	GlassEdgeTop    = "#ffffff5c" // 上缘亮边（36% 白）
+	GlassEdgeBottom = "#ffffff5c" // 下缘亮边（36% 白，与顶部对称）
+	GlassEdgeSide   = "#ffffff14" // 两侧缘（8% 白，近不可见）
+	GlassSheen      = "#ffffff0a" // 内侧微弱反光（4% 白）
+	GlassDarkLine   = "#0000004d" // 暗色玻璃外侧 hairline（30% 黑）
+	SurfaceLitTint  = "#ffffff14" // 内容层受光面 tint（8% 白，叠在不透明底上）
+	SurfaceLitTintL = "#0000000a" // 浅色主题下的受光面 tint（4% 黑）
+)
+
 // ---- 连续圆角标度（Apple HIG radius scale）----
 const (
 	RadiusXSmall  = "4"  // 小徽章/勾框
@@ -130,6 +145,14 @@ const (
 	RadiusModal   = "16" // 模态/浮层
 	RadiusPill    = "999"
 )
+
+// CornerStyleContinuous 开启 Apple 连续圆角（squircle）。作为 prop 值传给元素：
+//
+//	<span corner-style={CornerStyleContinuous} border-radius="12" ...>
+//
+// 三端后端各自实现：Skia cubic bezier 近似、Rust superellipse SDF(1.38)、
+// Web CSS corner-shape: superellipse(1.38)（渐进增强）。缺省为 quarter circle。
+const CornerStyleContinuous = "continuous"
 
 // ---- hairline 描边宽度（Apple HIG）----
 // Apple 的 separator / hairline 本质是 0.5pt：@2x Retina 屏恰好落到 1 物理像素，
@@ -179,6 +202,48 @@ const (
 	Space6 = "24"
 	Space8 = "32"
 )
+
+// ---- 动效令牌（Apple HIG motion：spring / interruptible / Reduce Motion）----
+// Apple 用 spring（duration + bounce）而非固定 cubic-bezier；duration 是感知节奏，
+// bounce 0=无过冲，>0 过冲，<0 压平。HIG 没有统一时长——这里给出的是工程近似，
+// 供 CSS/Skia/Rust 三端复用同一套字符串令牌；Reduce Motion 下用静态替代（transform=none）。
+// 单位：duration 为秒（"0.2"），spring 参数为无量纲字符串，CSS easing 用 cubic-bezier。
+const (
+	DurationQuick = "0.15" // 按下/切换/微小状态反馈（尽量短）
+	DurationBase  = "0.3"  // 常规过渡（浮层出现、面板切换）
+	DurationSlow  = "0.5"  // 大范围/页面级转场
+	// spring 预设（duration + bounce；bounce=0 平滑无过冲）。
+	SpringSmoothDuration = "0.4"
+	SpringSmoothBounce   = "0"
+	SpringSnappyDuration = "0.3"
+	SpringSnappyBounce   = "0.15"
+	SpringBouncyDuration = "0.5"
+	SpringBouncyBounce   = "0.3"
+	// CSS easing 线性近似（供 web 后端；reduce-motion 下替换为 instant）。
+	EaseSpringSmooth = "cubic-bezier(0.2, 0, 0, 1)"
+	EaseSpringSnappy = "cubic-bezier(0.34, 1.2, 0.64, 1)"
+	EaseSpringBouncy = "cubic-bezier(0.34, 1.56, 0.64, 1)"
+	EaseReduceMotion = "instant" // Reduce Motion：无位移/无缩放，用即时切换替代
+)
+
+// appleMotionTokens 供 Theme.Motion 使用（key 为 normalize 后的令牌名）。
+// 动效不随明暗变化，明暗主题共享这一份 map。
+var appleMotionTokens = map[string]string{
+	"durationquick": DurationQuick, "durationbase": DurationBase, "durationslow": DurationSlow,
+	"springsmoothduration": SpringSmoothDuration, "springsmoothbounce": SpringSmoothBounce,
+	"springsnappyduration": SpringSnappyDuration, "springsnappybounce": SpringSnappyBounce,
+	"springbouncyduration": SpringBouncyDuration, "springbouncybounce": SpringBouncyBounce,
+	"easespringsmooth": EaseSpringSmooth, "easespringsnappy": EaseSpringSnappy,
+	"easespringbouncy": EaseSpringBouncy, "easereducemotion": EaseReduceMotion,
+}
+
+// appleGlassTokens 供 Theme.Glass 使用（key 为 normalize 后的令牌名）。
+// 受光边缘不随明暗变化；surface-lit-tint 由组件按主题明暗选用对应项。
+var appleGlassTokens = map[string]string{
+	"glassedgetop": GlassEdgeTop, "glassedgebottom": GlassEdgeBottom, "glassedgeside": GlassEdgeSide,
+	"glasssheen": GlassSheen, "glassdarkline": GlassDarkLine,
+	"surfacelittint": SurfaceLitTint, "surfacelittintl": SurfaceLitTintL,
+}
 
 // appleTones 把语义 tone 名映射到暗色系统色。toneColor 会优先查这张表。
 // 保留旧名（primary/cyan/...）以兼容现有业务调用。

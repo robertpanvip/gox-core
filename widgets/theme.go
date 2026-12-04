@@ -68,6 +68,15 @@ type Theme struct {
 	// 高对比主题或 ≤17pt 彩色文字用 UseToken("<name>-ic") 读取；一般文字用 label 色。
 	IC map[string]string
 
+	// Motion 动效令牌：duration-quick/base/slow、spring-*-duration/bounce、
+	// ease-spring-* 与 ease-reduce-motion。动效不随明暗变化，两主题共享一份。
+	// 用 UseToken("duration-quick") / "ease-spring-smooth" 读取。
+	Motion map[string]string
+
+	// Glass Liquid Glass 材质令牌：glass-edge-*（受光边缘）、glass-sheen、
+	// glass-dark-line、surface-lit-tint(_l)。用 UseToken("glass-edge-top") 读取。
+	Glass map[string]string
+
 	// 圆角标度
 	RadiusXSmall  string
 	RadiusSmall   string
@@ -143,6 +152,8 @@ var DarkTheme = Theme{
 		"info": DarkCyanIC, "purple": DarkPurpleIC, "pink": DarkPinkIC, "teal": DarkTealIC,
 		"indigo": DarkIndigoIC, "yellow": DarkYellowIC, "mint": DarkMintIC, "cyan": DarkCyanIC,
 	},
+	Motion:       appleMotionTokens,
+	Glass:        appleGlassTokens,
 	RadiusXSmall: RadiusXSmall, RadiusSmall: RadiusSmall, RadiusControl: RadiusControl,
 	RadiusCard: RadiusCard, RadiusPanel: RadiusPanel, RadiusModal: RadiusModal, RadiusPill: RadiusPill,
 	ControlHeight: ControlHeight, ControlHeightSmall: ControlHeightSmall,
@@ -180,6 +191,8 @@ var LightTheme = Theme{
 		"info": LightCyanIC, "purple": LightPurpleIC, "pink": LightPinkIC, "teal": LightTealIC,
 		"indigo": LightIndigoIC, "yellow": LightYellowIC, "mint": LightMintIC, "cyan": LightCyanIC,
 	},
+	Motion:       appleMotionTokens,
+	Glass:        appleGlassTokens,
 	RadiusXSmall: RadiusXSmall, RadiusSmall: RadiusSmall, RadiusControl: RadiusControl,
 	RadiusCard: RadiusCard, RadiusPanel: RadiusPanel, RadiusModal: RadiusModal, RadiusPill: RadiusPill,
 	ControlHeight: ControlHeight, ControlHeightSmall: ControlHeightSmall,
@@ -298,7 +311,20 @@ func UseToken(name string) func() string {
 
 // themeToken 从主题中按名取令牌；未知名回退空串（调用方可自行兜底）。
 func themeToken(t Theme, name string) string {
-	switch normalizeToken(name) {
+	// 动效令牌走 Motion map（key 已 normalize）：duration-*/spring-*/ease-*。
+	// 前置查询避免为每个 motion key 列举 case，也不影响下方颜色/尺寸令牌。
+	n := normalizeToken(name)
+	if t.Motion != nil {
+		if v, ok := t.Motion[n]; ok {
+			return v
+		}
+	}
+	if t.Glass != nil {
+		if v, ok := t.Glass[n]; ok {
+			return v
+		}
+	}
+	switch n {
 	case "name":
 		return t.Name
 	case "bg", "window":

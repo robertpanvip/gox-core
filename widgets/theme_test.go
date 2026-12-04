@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	"fmt"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -269,5 +270,55 @@ func TestIncreasedContrastTokens(t *testing.T) {
 	custom := Theme{Accent: "#123456", Success: "#654321"}
 	if got := themeToken(custom, "accent-ic"); got != "#123456" {
 		t.Errorf("无 IC 主题的 accent-ic 应回退常规色，got %q", got)
+	}
+}
+
+// TestMotionTokens 验证动效令牌可通过 UseToken/themeToken 读取，
+// 并覆盖 spring 预设与 Reduce Motion 静态替代。
+func TestMotionTokens(t *testing.T) {
+	cases := map[string]string{
+		"duration-quick":         DurationQuick,
+		"duration-base":          DurationBase,
+		"spring-smooth-duration": SpringSmoothDuration,
+		"ease-spring-smooth":     EaseSpringSmooth,
+		"ease-reduce-motion":     EaseReduceMotion,
+	}
+	for name, want := range cases {
+		if got := themeToken(DarkTheme, name); got != want {
+			t.Errorf("themeToken(%q) = %q, want %q", name, got, want)
+		}
+		if got := themeToken(LightTheme, name); got != want {
+			t.Errorf("light themeToken(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if EaseReduceMotion != "instant" {
+		t.Errorf("Reduce Motion 应为 instant 静态替代，got %q", EaseReduceMotion)
+	}
+}
+
+// TestGlassLitEdgeTokens 验证 Liquid Glass 受光边缘令牌齐全，且内容层
+// surface-lit 使用不透明 tint（不依赖 backdrop-filter）。
+func TestGlassLitEdgeTokens(t *testing.T) {
+	for _, name := range []string{
+		"glass-edge-top", "glass-edge-bottom", "glass-edge-side",
+		"glass-sheen", "glass-dark-line", "surface-lit-tint",
+	} {
+		if got := themeToken(DarkTheme, name); got == "" {
+			t.Errorf("%s 缺失", name)
+		}
+	}
+	// 受光边缘：上下亮缘应明显强于两侧（alpha 更高）。
+	parseAlpha := func(s string) int {
+		if len(s) != 9 || s[0] != '#' {
+			return -1
+		}
+		var v int
+		if _, err := fmt.Sscanf(s[7:9], "%02x", &v); err != nil {
+			return -1
+		}
+		return v
+	}
+	if parseAlpha(GlassEdgeTop) <= parseAlpha(GlassEdgeSide) {
+		t.Error("受光边缘上缘 alpha 应高于两侧")
 	}
 }

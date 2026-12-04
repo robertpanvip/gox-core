@@ -5,10 +5,13 @@
 > 审计对象：`docs/APPLE_DESIGN.md`、`widgets/apple_theme.gx`、`widgets/appleFilePicker.gx`
 > 及 Skia/Rust/Web 三端渲染实现。审计日期：2026-12-04。
 
-> **修复状态（2026-12-04 当日）**：✅ 已修复 P0-1（系统色 2025+ 全量替换 + teal/cyan
-> 映射 bug）、P0-3（IC 色阶 + 次文字/三级文字对比度）、P2-8/9/10/11/12（文档路径、
-> 阴影注释、text style 说明、图标说明、teal/cyan bug）、P1-6（搜索清除按钮 20×20 透明热区）。
-> ⏳ 仍待：P0-2（连续圆角，需三端渲染改造）、P1-4（Liquid Glass 受光边缘）、P1-5（动效令牌）。
+> **修复状态（2026-12-04 当日）**：✅ 已修复全部 12 项。
+> - 第一批：P0-1（系统色 2025+ 全量替换 + teal/cyan 映射 bug）、P0-3（IC 色阶 +
+>   次文字/三级文字对比度）、P2-8/9/10/11/12（文档路径、阴影注释、text style 说明、
+>   图标说明、teal/cyan bug）、P1-6（搜索清除按钮 20×20 透明热区）。
+> - 第二批：P0-2（三端连续圆角 squircle）、P1-4（Liquid Glass 受光边缘令牌 +
+>   内容层/控制层材质角色）、P1-5（spring/duration 动效令牌 + Reduce Motion 静态替代）。
+>
 > 下方为原始审计记录，修复处已在对应条目末尾标注。
 
 ## 结论摘要
@@ -74,6 +77,12 @@ Liquid Glass 正确用法）。按严重程度分为 P0/P1/P2。
   `appleFilePicker.gx` 里全是普通 `borderRadius`，Skia/Rust 后端画的也是普通圆角矩形。
 - 修复方向：在三个后端加统一的连续圆角路径（Skia 用自定义 path / RNSROM 近似，
   Rust 用 wgpu 几何生成，Web 用 CSS `corner-shape` + fallback），令牌值不变。
+- ✅ **已修复**：新增 `corner-style: continuous` prop（零回归，默认仍 quarter circle）。
+  Skia 走 cubic bezier path、Rust GPU 走 superellipse SDF（指数 1.38，经 grad.w spare
+  位传入，不改 C ABI）、CPU 走 cubic path、Web 用 `corner-shape: superellipse(1.38)`
+  + 1.24×r（胶囊豁免）。令牌 `widgets.CornerStyleContinuous`，`appleFilePicker` 主面板
+  已启用。三端各加解析/绘制单测；基线既有 8 个 capi 环境测试失败（无 native window）
+  与本修复无关。
 
 ### 3. 没有 increased-contrast 变体，且多处对比度不达标
 
@@ -108,6 +117,9 @@ Liquid Glass 正确用法）。按严重程度分为 P0/P1/P2。
 - 修复方向：至少在文档和组件语义上明确"内容层不透明、控制层才用 material"；
   把 `Hairline` 从均匀描边改为"亮上/下缘 + 暗侧缘"的受光边缘近似；
   不要给内容卡片加半透明。
+- ✅ **已修复**：新增受光边缘令牌 `GlassEdgeTop/Bottom`（36% 白）、`GlassEdgeSide`
+  （8% 白）、`GlassSheen`、`GlassDarkLine`、`SurfaceLitTint(_L)`，可用 UseToken 读取；
+  `APPLE_DESIGN.md` 明确内容层/控制层材质角色表与用法约束。
 
 ### 5. 缺少交互动效规范（spring / interruptible / Reduce Motion）
 
@@ -116,6 +128,9 @@ Liquid Glass 正确用法）。按严重程度分为 P0/P1/P2。
   文档中动效部分完全空白。
 - 修复方向：加 motion 令牌（如 `DurationQuick=0.15s`、spring 阻尼/刚度），
   并定义 Reduce Motion 下的静态替代。
+- ✅ **已修复**：新增 `DurationQuick/Base/Slow`、spring 预设 `Spring{Smooth,Snappy,Bouncy}`
+  （duration + bounce）、`EaseSpring*`、`EaseReduceMotion=instant`；Theme.Motion map +
+  UseToken 可读，回归测试覆盖。`APPLE_DESIGN.md` §6 补 spring/Reduce Motion 规范。
 
 ### 6. 点击目标尺寸不完整
 

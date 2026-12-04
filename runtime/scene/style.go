@@ -64,8 +64,11 @@ type Style struct {
 	PaddingHorizontal StyleValue `gx:"padding-horizontal"`
 	PaddingVertical   StyleValue `gx:"padding-vertical"`
 	BorderRadius      StyleValue `gx:"border-radius"`
-	Border            StyleValue `gx:"border"`
-	BorderWidth       StyleValue `gx:"border-width"`
+	// CornerStyle 连续圆角开关（"continuous" = Apple 连续圆角 / squircle）。
+	// 缺省/其它值保持 quarter circle。三端后端各自解析（Skia cubic / Rust SDF / Web corner-shape）。
+	CornerStyle StyleValue `gx:"corner-style"`
+	Border      StyleValue `gx:"border"`
+	BorderWidth StyleValue `gx:"border-width"`
 	// 统一边框颜色：作为四条边的默认色，被各边 border-*-color 覆盖。
 	// RN 经典写法 borderBottomWidth + borderColor 依赖此字段（三端后端均已支持）。
 	BorderColor StyleValue `gx:"border-color"`

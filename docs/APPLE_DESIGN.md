@@ -41,11 +41,23 @@
 
 HIG 2025+ 的核心约束：**玻璃/材质只用于功能性浮层**（工具栏、导航栏、tab bar、popover、sheet），**内容层保持不透明**（卡片、列表行、背景）。玻璃有"受光边缘"（上下亮边、两侧暗），不是均匀描边；需要玻璃观感的内容卡片应是不透明的受光面，而非模糊玻璃。本框架没有 `backdrop-filter`，材质用半透明底色 + hairline 描边 + 柔和阴影近似，`AppleMaterialThin/Reg/Thick` 只应绑定到控制层/浮层角色，内容层用 `Panel`/`GroupedBg` 等不透明令牌。
 
+受光边缘令牌（可用 `UseToken("glass-edge-top")` 等读取）：
+
+| 令牌 | 值 | 用途 |
+|---|---|---|
+| `GlassEdgeTop` / `GlassEdgeBottom` | `#ffffff5c`（36% 白） | 顶部/底部亮缘，构成受光边缘 |
+| `GlassEdgeSide` | `#ffffff14`（8% 白） | 两侧缘，近乎不可见（**不是均匀白边**） |
+| `GlassSheen` | `#ffffff0a`（4% 白） | 玻璃内侧微弱反光 |
+| `GlassDarkLine` | `#0000004d`（30% 黑） | 暗色玻璃外侧 hairline |
+| `SurfaceLitTint` / `SurfaceLitTintL` | `#ffffff14` / `#0000000a` | 内容层不透明受光面 tint（叠在不透明底上，**无 backdrop-filter**） |
+
+用法：控制层浮层用 `AppleMaterial*` + 上/下亮缘 + 两侧暗缘；内容层需要"玻璃观感"时用不透明 `Panel` 底 + `SurfaceLitTint` + 受光边缘，**不要**给内容卡片加半透明模糊。Reduce Transparency / Increased Contrast 下应去掉模糊和亮缘、只保留形状。
+
 ### 排版与布局
 
 - 字号：largeTitle 26 / title1 22 / title2 17 / title3 15 / headline 13 bold / body 13 / callout 12 / subheadline 11 / footnote 10。默认 13pt、最小 10pt，符合 macOS HIG。
 - 这些是**裸字号常量**，尚未封装成 Apple text style（size/weight/leading/tracking 成套结构）；headline 的 bold 目前靠调用方另传 `weight`。组件若要精确对齐 HIG 的 text style 表，需自行组合字号+字重+行高。
-- 圆角：xsmall 4 / small 6 / control 6 / card 12 / panel 14 / modal 16 / pill 999。当前三端画的是**四分之一圆角**；Apple 当前规范用连续圆角（squircle，曲率系数约 1.53×r），这是已知差距，见 `docs/APPLE_DESIGN_GAP.md` P0-2。嵌套元素理想应是内圆角 = 外圆角 − inset（concentric）。
+- 圆角：xsmall 4 / small 6 / control 6 / card 12 / panel 14 / modal 16 / pill 999。默认画**四分之一圆角**；给元素加 `corner-style="continuous"` 即切换为 **Apple 连续圆角（squircle）**——三端统一实现：Skia 用 cubic bezier 近似、Rust GPU 用 superellipse SDF（指数 1.38）、Web 用 CSS `corner-shape: superellipse(1.38)` + 1.24×r（渐进增强，胶囊自动豁免）。`appleFilePicker` 主面板已启用。令牌常量 `widgets.CornerStyleContinuous`。嵌套元素理想是内圆角 = 外圆角 − inset（concentric），仍由调用方保证。
 - 控件高度：small 24 / regular 28 / large 32；列表行高 28。
 - 间距：4 / 8 / 12 / 16 / 20 / 24 / 32，遵循 8pt 网格。
 - 阴影：card / float / modal 为低 alpha、大扩散的多层近似，浅色主题自动减弱。
@@ -120,10 +132,11 @@ xvfb-run -a --server-args="-screen 0 1100x3800x24" bash -c \
 
 Apple 平台原生用 **SF Symbols**（单一图标族、与相邻文字字重匹配、不用 emoji 当图标）。本框架是跨平台 UI 语言，无法使用 Apple 专有字体资源，`widgets/iconSet.gx` 改用**统一线性 SVG 图标族**（`iconNode(name, size, tone)` 按语义色渲染）。这里不追求 SF Symbols 的字形一致，但保留其设计原则：单一族、语义 tone、随文字字重匹配。业务侧若接入自有图标，建议同样保持一族线性风格，避免与系统控件观感冲突。
 
-## 6. 无障碍与动效（已知差距）
+## 6. 无障碍与动效
 
-当前设计系统已修对比度（见 §1 的 IC 色阶），但以下仍是已知差距，详见 `docs/APPLE_DESIGN_GAP.md`：
+当前设计系统已修对比度（见 §1 的 IC 色阶）与动效令牌，详见 `docs/APPLE_DESIGN_GAP.md`：
 
-- **动效**：尚无 spring/duration 令牌，也未实现 Reduce Motion 下的静态替代。
-- **点击热区**：macOS 最小 20×20pt（默认 28×28）；个别装饰性小元素无 onClick 不受约束，但可点击的小图标应扩展透明热区。
-- **连续圆角 / concentric 嵌套**：见 §排版与布局的说明。
+- **动效令牌**：`DurationQuick/Base/Slow`（0.15/0.3/0.5s）、spring 预设 `Spring{Smooth,Snappy,Bouncy}{Duration,Bounce}`（duration + bounce，符合 Apple 2023 的 spring 术语）、CSS easing `EaseSpring*`，均可用 `UseToken("duration-quick")` / `UseToken("ease-spring-smooth")` 读取。Apple 用 spring 而非固定 cubic-bezier，HIG 无统一时长——这些是工程近似；频繁操作用 quick，浮层/大位移用 base/slow，bounce 从 0 起按动量添加。
+- **Reduce Motion**：`EaseReduceMotion = "instant"`——用即时切换/交叉淡入替代位移、缩放、弹跳，不只看"是否禁用动画"。用户开启 Reduce Motion 时读该令牌替换动效，不播放自动动画。
+- **点击热区**：macOS 最小 20×20pt（默认 28×28）；装饰性小元素无 onClick 不受约束，可点击的小图标应扩展透明热区（搜索清除按钮已补）。
+- **连续圆角 / concentric 嵌套**：见 §排版与布局的 `corner-style` 说明。

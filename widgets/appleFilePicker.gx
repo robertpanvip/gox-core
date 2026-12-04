@@ -905,7 +905,8 @@ func AppleFilePicker(props scene.Props) *scene.Instance {
 			}
 			<div gx-role="modal" width?={panelWidth()} height?={panelHeight()}
 				flexGrow?={panelGrow()} bg={ThemeBg}
-				borderRadius?={panelRadius()} border?={panelBorder()}
+				borderRadius?={panelRadius()} corner-style={CornerStyleContinuous}
+				border?={panelBorder()}
 				borderWidth?={panelBorderWidth()} boxShadow?={panelShadow()}
 				overflow="hidden" flexDirection="column">
 				{fpTitleBar(st, t, cancel)}
