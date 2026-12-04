@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
@@ -85,11 +86,19 @@ func compileAndCheck(gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *
 	// 第一路：go build 诊断（Go 坐标 → sourcemap 回投）。
 	// 必须带超时：checker.Check 可能卡在模块解析/网络/文件锁，LSP 主循环是同步执行的，
 	// 无超时会让 hover/completion 全部无响应。超时后仍继续跑 GX 语义诊断（第二路）。
+	// 60s：demo/新项目首次分析要下载模块并编译全部依赖，10s 极易误伤（结果被当成
+	// "context deadline exceeded" 诊断贴到 0:0，用户一头雾水）。
 	var diags []Diagnostic
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	goDiags, err := checker.Check(ctx, res.GoSource)
-	if err == nil {
+	if err != nil {
+		// 超时/取消不算编译错误：go build 诊断暂缺而已，GX 语义诊断照常发布。
+		// 把原始的 "context deadline exceeded" 当错误诊断贴到文档 0:0 是误导。
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			err = nil
+		}
+	} else {
 		diags = append(diags, toDiagnostics(res.SourceMap, goDiags)...)
 	}
 	// 第二路：GX 语义层诊断（AST 规则 + token 层分析，已是 GX 坐标）
