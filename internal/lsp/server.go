@@ -140,8 +140,8 @@ func (s *Server) dispatch(req *RequestMessage, body []byte) (any, *RPCError) {
 				DiagnosticProvider:         &DiagnosticOptions{},
 				WorkspaceSymbolProvider:    true,
 				Workspace: &WorkspaceOptions{FileOperations: &FileOperationOptions{
-					WillRenameFiles: &FileOperationRegistrationOptions{Filters: []DocumentFilter{{Pattern: "**/*.gx"}}},
-					DidRenameFiles:  &FileOperationRegistrationOptions{Filters: []DocumentFilter{{Pattern: "**/*.gx"}}},
+					WillRenameFiles: &FileOperationRegistrationOptions{Filters: []FileOperationFilter{{Pattern: FileOperationPattern{Glob: "**/*.gx"}}}},
+					DidRenameFiles:  &FileOperationRegistrationOptions{Filters: []FileOperationFilter{{Pattern: FileOperationPattern{Glob: "**/*.gx"}}}},
 				}},
 			},
 			ServerInfo: ServerInfo{Name: "gox-lsp", Version: "0.1.0"},

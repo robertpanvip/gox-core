@@ -311,8 +311,20 @@ type FileOperationOptions struct {
 }
 
 // FileOperationRegistrationOptions 过滤器声明。
+// 注意：按 LSP 3.17 规范，Filter.Pattern 是 FileOperationPattern 对象（glob 为字符串），
+// 不是裸字符串——lsp4j（JetBrains 内置 LSP）按规范严格解析，裸字符串会导致
+// initialize 响应解析失败、客户端 100s 超时。
+type FileOperationPattern struct {
+	Glob string `json:"glob"`
+}
+
+type FileOperationFilter struct {
+	Scheme  string               `json:"scheme,omitempty"`
+	Pattern FileOperationPattern `json:"pattern"`
+}
+
 type FileOperationRegistrationOptions struct {
-	Filters []DocumentFilter `json:"filters,omitempty"`
+	Filters []FileOperationFilter `json:"filters,omitempty"`
 }
 
 // DocumentFilter v1 仅 glob。
