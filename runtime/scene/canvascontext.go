@@ -207,13 +207,17 @@ func (c *CanvasContext) StrokeRect(x, y, w, h float32) {
 	c.flush()
 }
 
-// ClearRect 清空矩形区域。
-// v1 路径（后端未接位图前）：语义为整幅清空（协议无局部擦除原语）。
-// v2 路径：真正只擦 (x,y,w,h) 区域——这才是 Web 语义。
+// ClearRect 局部擦除矩形区域 (x,y,w,h)。
+//
+// v1 路径：追加一条 OpClear 指令，而不是清空整个 ops 列表。v1 是「全量重放」
+// 模型——后端每帧先清屏再按序重放，OpClear 重放到此处时擦掉该矩形，后续指令
+// 继续在其上绘制。这与 Web canvas 的 clearRect 立即模式语义一致。
+// v2 路径：追加 CmdClearRect，由增量位图后端做真正的局部擦除。
+// 过去 v1 用 c.ops=nil 整幅清空，桌面/Web 端改背景/增量擦除会全屏闪烁，现已修复。
 // GX: ctx.clearRect(x, y, w, h)
 func (c *CanvasContext) ClearRect(x, y, w, h float32) {
 	c.mu.Lock()
-	c.ops = nil
+	c.ops = append(c.ops, canvas.Op{Kind: canvas.OpClear, X: x, Y: y, W: w, H: h})
 	c.cmds = append(c.cmds, canvas.NormalizeCmd(canvas.BitmapCmd{
 		Op: canvas.CmdClearRect, M: c.m, Alpha: c.alpha, Composite: c.composite,
 		X: x, Y: y, W: w, H: h,

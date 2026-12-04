@@ -1320,12 +1320,25 @@ func (n *Node) Dispatch(name string, ctx EventContext) bool {
 	return dispatchLocal(n, name, ctx)
 }
 
+// handlerWarn 在事件 handler 签名不被识别时告警，供测试替换捕获。
+// 与 element.go 的 focusWarn 同一惯例：默认写 log，可替换以静默/断言。
+var handlerWarn = func(msg string) { fmt.Println(msg) }
+
+// handlerWarned 按 handler 的具体类型去重，避免每次派发刷同一条告警。
+var handlerWarned sync.Map
+
 // dispatchLocal 是单节点派发的内部实现，供 Dispatch 与冒泡/捕获共用。
 // 冒泡/捕获时在调用前会更新 ctx.Synthetic.CurrentTarget。
 //
-// handler 是用户传入的函数原值（编译器不再套包装），这里按签名分派：
-// 无参 func() 直接调用，带 ctx 的 func(EventContext) 传入事件上下文。
-// 用 type switch 而非反射，零额外分配；这是事件热路径。
+// handler 是用户传入的函数原值（编译器不再套包装），这里按签名分派。
+// 快路径（零分配）：无参 func() 直接调用，带 ctx 的 func(EventContext)
+// 传入事件上下文——这是编译产物与绝大多数业务的标准签名，仍是事件热路径。
+//
+// 兜底路径：写错签名（如 func(ev scene.SyntheticEvent)）过去会静默失效、
+// 只能靠"事件没反应"反查。这里用反射识别两种常见误写并尽量正确调用：
+//   - func(SyntheticEvent) / func(*SyntheticEvent)：补合成事件后传值/传指针；
+//   - func() 的具名别名等 NumIn==0 的可调用值。
+// 其余签名返回 false 并按类型去重告警一次，不再完全静默。
 func dispatchLocal(n *Node, name string, ctx EventContext) bool {
 	if n == nil {
 		return false
@@ -1340,8 +1353,43 @@ func dispatchLocal(n *Node, name string, ctx EventContext) bool {
 		fn(ctx)
 		return true
 	default:
-		return false
+		return dispatchReflect(n, name, ctx)
 	}
+}
+
+// dispatchReflect 是 dispatchLocal 的签名兜底：反射识别常见误写签名并调用，
+// 无法识别时去重告警并返回 false。仅在快路径未命中时执行，不在热路径上。
+func dispatchReflect(n *Node, name string, ctx EventContext) bool {
+	h := n.Handler(name)
+	v := reflect.ValueOf(h)
+	if !v.IsValid() || v.Kind() != reflect.Func || v.IsNil() {
+		return false // 非函数值（字符串/bool 等）按后端自行解释，不告警
+	}
+	t := v.Type()
+	switch t.NumIn() {
+	case 0:
+		if t.NumOut() == 0 {
+			v.Call(nil)
+			return true
+		}
+	case 1:
+		arg := t.In(0)
+		if arg == reflect.TypeOf(SyntheticEvent{}) {
+			ensureSynthetic(&ctx, name, n)
+			v.Call([]reflect.Value{reflect.ValueOf(*ctx.Synthetic)})
+			return true
+		}
+		if arg == reflect.TypeOf((*SyntheticEvent)(nil)) {
+			ensureSynthetic(&ctx, name, n)
+			v.Call([]reflect.Value{reflect.ValueOf(ctx.Synthetic)})
+			return true
+		}
+	}
+	// 去重告警：同一签名只报一次，带事件名与修法提示。
+	if _, loaded := handlerWarned.LoadOrStore(t.String(), struct{}{}); !loaded {
+		handlerWarn("事件 " + name + " 的 handler 签名 " + t.String() + " 不受支持，已忽略；请用 func() 或 func(scene.EventContext)")
+	}
+	return false
 }
 
 // String 用 TextBackend 把常驻场景树渲染成文本，便于 fmt.Println 直接查看。

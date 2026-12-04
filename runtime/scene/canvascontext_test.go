@@ -73,9 +73,14 @@ func TestCanvasContextPathAndClear(t *testing.T) {
 		t.Fatalf("path 描边样式不符: %+v", ops[0])
 	}
 
-	ctx.ClearRect(0, 0, 100, 100)
-	if got := canvas.Decode(el.node.Props[canvas.PropKey].(string)); len(got) != 0 {
-		t.Fatalf("clearRect 应清空指令，got %d", len(got))
+	// BUG-2：v1 是重放模型，clearRect 应追加一条局部擦除指令而非整幅清空。
+	ctx.ClearRect(2, 3, 4, 5)
+	got := canvas.Decode(el.node.Props[canvas.PropKey].(string))
+	if len(got) != 2 {
+		t.Fatalf("clearRect 后应保留 path + clear 两条指令，got %d: %+v", len(got), got)
+	}
+	if got[1].Kind != canvas.OpClear || got[1].X != 2 || got[1].Y != 3 || got[1].W != 4 || got[1].H != 5 {
+		t.Fatalf("clear 指令参数不符: %+v", got[1])
 	}
 }
 
@@ -345,7 +350,7 @@ func TestCanvasContextClearRectIsLocalInV2(t *testing.T) {
 
 	ctx.SetFillStyle("#f00")
 	ctx.FillRect(0, 0, 10, 10)
-	ctx.ClearRect(2, 3, 4, 5) // 局部擦除，不应清空 v1 ops（v1 仍整幅清空以兼容后端）
+	ctx.ClearRect(2, 3, 4, 5) // 局部擦除：v1 追加 OpClear、v2 追加 CmdClearRect，均保留此前绘制
 
 	// v2：clearRect 作为独立命令追加，带坐标
 	cmds := canvas.DecodeBitmap(el.node.Props[canvas.BitmapPropKey].(string))

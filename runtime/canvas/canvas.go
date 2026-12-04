@@ -12,6 +12,13 @@
 //   - circle : cx,cy,r, fill, stroke, stroke-width
 //   - line   : x1,y1,x2,y2, stroke, stroke-width
 //   - path   : d (SVG path 子集: M/L/H/V/C/Q/Z), fill, stroke, stroke-width
+//   - clear  : x,y,w,h —— 局部擦除（Web 语义的 clearRect）
+//
+// v1 是「全量列表重放」模型：后端每帧先清空画布再按顺序重放所有指令。
+// clear 指令因此是「重放到此处时擦掉该矩形」——它擦的是本帧前面已重放的
+// 内容，后续指令继续在其上绘制。这与 Web canvas 的立即模式语义、以及 v2
+// 增量命令流的 CmdClearRect 完全对齐，解决了过去 ClearRect 只能 c.ops=nil
+// 整幅清空、导致桌面/Web 局部擦除失效的问题。
 //
 // 所有坐标单位是 px，相对 canvas 节点布局盒左上角。颜色与 CSS 颜色同语义
 // （#rgb/#rrggbb/#rrggbbaa/rgb()/rgba()/命名色），与 imgutil/STYLE 一致。
@@ -27,6 +34,7 @@ const (
 	OpCircle OpKind = "circle"
 	OpLine   OpKind = "line"
 	OpPath   OpKind = "path"
+	OpClear  OpKind = "clear" // 局部擦除矩形（x,y,w,h），v1 重放时清本帧已画内容
 )
 
 // Op 是一条绘制指令。字段全部可选，按 Kind 使用相关字段；零值表示不设置。

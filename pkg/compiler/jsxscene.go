@@ -446,6 +446,91 @@ func isEventAttrName(name string) bool {
 	return c >= 'A' && c <= 'Z'
 }
 
+// eventHandlerBadParam 对**内联**事件 handler（func 字面量 / 箭头）做保守的签名
+// 检查：只要能确定参数类型不是 EventContext 且不是无参，就返回该类型名，供
+// 编译期产出 event-handler-signature 诊断。
+//
+// 刻意保守，宁可漏报不误报：
+//   - 具名函数（onClick={handle}）无法静态判断签名，返回空——运行时反射兜底覆盖；
+//   - scene.Handler(...) 显式写法原样透传，交给 Go 类型系统校验；
+//   - 参数只有名字没有类型（如箭头 (e) =>）会被 arrowToFuncLit 补 EventContext，
+//     属合法，返回空；
+//   - 只检查第一个参数的类型：事件 handler 至多一个参数，多参数场景极少且
+//     首参错误已足够提示。
+func eventHandlerBadParam(expr string) string {
+	s := strings.TrimSpace(expr)
+	if s == "" {
+		return ""
+	}
+	// 显式的 scene.Handler(...) 包装：信任 Go 类型系统。
+	if strings.HasPrefix(s, "scene.Handler(") {
+		return ""
+	}
+	// 收集参数段文本：func(...) 与箭头 PARAMS => 两种形态。
+	var params string
+	if strings.HasPrefix(s, "func") {
+		open := strings.Index(s, "(")
+		if open < 0 {
+			return ""
+		}
+		// func 与 ( 之间只能是空白（避免把 funcFoo(...) 当函数字面量）。
+		if strings.TrimSpace(s[len("func"):open]) != "" {
+			return ""
+		}
+		close := matchParenText(s, open)
+		if close < 0 {
+			return ""
+		}
+		params = s[open+1 : close]
+	} else if arrow := topLevelArrow(s); arrow >= 0 {
+		p := strings.TrimSpace(s[:arrow])
+		p = strings.TrimPrefix(p, "(")
+		p = strings.TrimSuffix(p, ")")
+		params = strings.TrimSpace(p)
+	} else {
+		return "" // 具名函数等静态无法判断的形态
+	}
+	params = strings.TrimSpace(params)
+	if params == "" {
+		return "" // 无参合法
+	}
+	// 取第一个参数段（顶层逗号前）：形如 "ev scene.SyntheticEvent" / "n int" / "ctx scene.EventContext"。
+	first := params
+	if comma := strings.Index(params, ","); comma >= 0 {
+		first = params[:comma]
+	}
+	fields := strings.Fields(strings.TrimSpace(first))
+	if len(fields) < 2 {
+		return "" // 只有名字（如 (e) 或 func(e)），由后续补全或 Go 校验
+	}
+	// 最后一个字段是类型（如 scene.SyntheticEvent / int / scene.EventContext）。
+	typ := fields[len(fields)-1]
+	if typ == "scene.EventContext" || typ == "EventContext" {
+		return ""
+	}
+	return typ
+}
+
+// matchParenText 返回与 s[open] 的 '(' 配对的 ')' 下标，嵌套括号跳过；未配对返回 -1。
+func matchParenText(s string, open int) int {
+	if open < 0 || open >= len(s) || s[open] != '(' {
+		return -1
+	}
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // normalizeEventHandlerExpr 只做一件事：把事件属性上的箭头语法 `=>`
 // 展开成 Go 的 func 字面量（JSX 属性路径不跑 transformLambdas，=> 会残留）。
 // 其余形态——具名函数 inc、func 字面量 func(ctx EventContext){...}、完整签名、
@@ -588,6 +673,13 @@ func walkScene(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotCounter *
 		// 后端自定义事件（如 onFoo）同样原样进 Node.Handlers。静态字符串/bool 的
 		// on* 也放行（编译为常量 getter，后端按需解释）。
 		if isEventAttrName(a.name) {
+			// BUG-3：内联 handler 的参数类型明显写错时（如 func(ev scene.SyntheticEvent)），
+			// 编译期就报带坐标的诊断，避免"编译通过但运行时静默失效"。
+			// 具名函数等静态无法判断的形态不报，交运行时反射兜底。
+			if bad := eventHandlerBadParam(a.value); bad != "" {
+				ctx.report("event-handler-signature", a.pos,
+					"事件 "+a.name+" 的参数类型 "+bad+" 不受支持；请用 func() 或 func(ctx scene.EventContext)")
+			}
 			// 事件表达式统一经 eventGetter 规范化成推荐签名 Handler，
 			// 具名函数 / func 字面量 / 箭头（含赋值 body）都能编译并触发。
 			s := *slotCounter
