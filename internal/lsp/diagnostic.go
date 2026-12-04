@@ -71,30 +71,73 @@ func hasUnterminatedLiteral(res *compiler.Result) bool {
 	return false
 }
 
+// compileAndCheckFast 只做转译 + GX 语义/词法检查，不启动 go build。
+// 用于 didChange 的同步快路径：用户敲键后立刻看到诊断，昂贵的构建兜底异步补。
+func compileAndCheckFast(gxSrc string) ([]Diagnostic, *compiler.Result, error) {
+	res, err := compiler.Compile("input.gx", gxSrc)
+	if err != nil {
+		return compileErrorDiagnostics(err), nil, err
+	}
+	if hasUnterminatedLiteral(res) {
+		return lexicalDiagnostics(res), res, nil
+	}
+	var diags []Diagnostic
+	if res.Analysis != nil {
+		c := check.New(res.SourceMap, res.Analysis)
+		gxDiags, _ := c.CheckAll(res.GoSource)
+		diags = append(diags, toGxDiagnostics(gxDiags)...)
+	}
+	return diags, res, nil
+}
+
+func compileErrorDiagnostics(err error) []Diagnostic {
+	line, col, ok := compiler.ParseErrorPos(err)
+	l, c := 0, 0
+	if ok {
+		l, c = line-1, col-1
+		if l < 0 {
+			l = 0
+		}
+		if c < 0 {
+			c = 0
+		}
+	}
+	p := Position{Line: l, Character: c}
+	code := "compile"
+	return []Diagnostic{{
+		Range: Range{Start: p, End: p}, Severity: 1, Source: "gox",
+		Code: &code, Message: err.Error(),
+	}}
+}
+
+func lexicalDiagnostics(res *compiler.Result) []Diagnostic {
+	var diags []Diagnostic
+	if res == nil || res.Analysis == nil {
+		return diags
+	}
+	for _, d := range res.Analysis.Diagnostics() {
+		if d.Code != "unterminated-string" && d.Code != "unterminated-comment" {
+			continue
+		}
+		diags = append(diags, toGxDiagnostics([]check.Diagnostic{{
+			Line: d.Pos.Line, Col: d.Pos.Col, Code: d.Code, Message: d.Message,
+		}})...)
+	}
+	return diags
+}
+
 // compileAndCheck 转译 gx 源码，跑 buildcheck（go build 兜底）与 GX 语义层检查，
 // 两路诊断合并后返回（均为 GX 坐标，0 基）与产物。
 func compileAndCheck(gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *compiler.Result, error) {
+	return compileAndCheckCtx(context.Background(), gxSrc, checker)
+}
+
+// compileAndCheckCtx 是 compileAndCheck 的可取消版本，供后台诊断 worker 使用。
+func compileAndCheckCtx(parent context.Context, gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *compiler.Result, error) {
 	res, err := compiler.Compile("input.gx", gxSrc)
 	if err != nil {
-		// 编译期错误（? 误用 / 三元 / sig API 等）自带「行:列:」前缀（1 基），
-		// 解析出来填 Range，避免诊断统一落在 0,0；解析失败回退 0,0 保持旧行为。
-		line, col, ok := compiler.ParseErrorPos(err)
-		l, c := 0, 0
-		if ok {
-			l, c = line-1, col-1 // GX 1 基 → LSP 0 基
-			if l < 0 {
-				l = 0
-			}
-			if c < 0 {
-				c = 0
-			}
-		}
-		p := Position{Line: l, Character: c}
-		code := "compile"
-		return []Diagnostic{{
-			Range: Range{Start: p, End: p}, Severity: 1, Source: "gox",
-			Code: &code, Message: err.Error(),
-		}}, nil, err
+		// 编译期错误自带「行:列:」前缀（1 基），解析失败回退 0,0。
+		return compileErrorDiagnostics(err), nil, err
 	}
 	// 词法级未闭合（反引号/引号/块注释没写完）时转译产物必是残缺 Go：
 	// go parser/types 会产出整屏级联噪声（一个未闭合反引号能炸出 parse:
@@ -102,18 +145,7 @@ func compileAndCheck(gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *
 	// 且全部是首因的衍生错误。此时只发布精确的 GX 词法诊断，等用户写完
 	// 字面量后其余诊断自然恢复。
 	if hasUnterminatedLiteral(res) {
-		var diags []Diagnostic
-		if res.Analysis != nil {
-			for _, d := range res.Analysis.Diagnostics() {
-				if d.Code != "unterminated-string" && d.Code != "unterminated-comment" {
-					continue
-				}
-				diags = append(diags, toGxDiagnostics([]check.Diagnostic{{
-					Line: d.Pos.Line, Col: d.Pos.Col, Code: d.Code, Message: d.Message,
-				}})...)
-			}
-		}
-		return diags, res, nil
+		return lexicalDiagnostics(res), res, nil
 	}
 	// 第一路：go build 诊断（Go 坐标 → sourcemap 回投）。
 	// 必须带超时：checker.Check 可能卡在模块解析/网络/文件锁，LSP 主循环是同步执行的，
@@ -121,7 +153,7 @@ func compileAndCheck(gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *
 	// 60s：demo/新项目首次分析要下载模块并编译全部依赖，10s 极易误伤（结果被当成
 	// "context deadline exceeded" 诊断贴到 0:0，用户一头雾水）。
 	var diags []Diagnostic
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
 	goDiags, err := checker.Check(ctx, res.GoSource)
 	if err != nil {

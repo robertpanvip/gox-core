@@ -238,3 +238,17 @@ func TestCheckFilesMultiPackageDiagnosticFile(t *testing.T) {
 		t.Errorf("诊断 File 应指向 util/math.go:4，得到: %v", diags)
 	}
 }
+
+func TestMergedEnvOverridesBase(t *testing.T) {
+	t.Setenv("GOTOOLCHAIN", "auto")
+	env := mergedEnv([]string{"GOTOOLCHAIN=go1.27.4"})
+	var found []string
+	for _, e := range env {
+		if len(e) >= len("GOTOOLCHAIN=") && e[:len("GOTOOLCHAIN=")] == "GOTOOLCHAIN=" {
+			found = append(found, e)
+		}
+	}
+	if len(found) != 1 || found[0] != "GOTOOLCHAIN=go1.27.4" {
+		t.Fatalf("extraEnv 应覆盖 base 中同名变量，实际 %v", found)
+	}
+}

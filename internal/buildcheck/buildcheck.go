@@ -238,6 +238,33 @@ func (c *Checker) CheckFiles(ctx context.Context, files []SourceFile) ([]Diagnos
 	return append([]Diagnostic{}, diags...), nil
 }
 
+// mergedEnv 返回 base 环境加上 extra 的副本；extra 中的同名变量覆盖 base，
+// 避免 exec 收到重复键（Windows 上可能出现首个值胜出）。
+func mergedEnv(extra []string) []string {
+	if len(extra) == 0 {
+		return os.Environ()
+	}
+	keys := make(map[string]bool, len(extra))
+	for _, e := range extra {
+		if i := strings.IndexByte(e, '='); i > 0 {
+			keys[strings.ToLower(e[:i])] = true
+		}
+	}
+	base := os.Environ()
+	env := make([]string, 0, len(base)+len(extra))
+	for _, e := range base {
+		key := e
+		if i := strings.IndexByte(e, '='); i > 0 {
+			key = e[:i]
+		}
+		if keys[strings.ToLower(key)] {
+			continue
+		}
+		env = append(env, e)
+	}
+	return append(env, extra...)
+}
+
 var diagRe = regexp.MustCompile(`^(.*?):(\d+):(\d+):\s*(.+)$`)
 
 func (c *Checker) buildFiles(ctx context.Context, files []SourceFile, cfg buildConfig) ([]Diagnostic, error) {
@@ -286,7 +313,10 @@ func (c *Checker) buildFiles(ctx context.Context, files []SourceFile, cfg buildC
 
 	cmd := exec.CommandContext(ctx, cfg.toolchain, "build", "./...")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), cfg.extraEnv...)
+	// extraEnv 必须“覆盖”而不是“追加”：Windows 下同键环境变量保留首个值时，
+	// os.Environ() 里已有的 GOTOOLCHAIN=auto 会在后面追加 go1.27.4 时胜出，
+	// 导致每次检查都走一次 toolchain 探测（实测 3s vs 0.2s）。
+	cmd.Env = mergedEnv(cfg.extraEnv)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

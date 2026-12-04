@@ -42,7 +42,7 @@ func (s *Server) didRenameFiles(body []byte, w *bufio.Writer) {
 		delete(s.docs, f.OldURI)
 		d.SymbolsDirty = true
 		s.docs[f.NewURI] = d
-		_ = writeMessage(w, NotificationMessage{
+		_ = s.writeMessage(w, NotificationMessage{
 			JSONRPC: "2.0", Method: "textDocument/publishDiagnostics",
 			Params: mustJSON(PublishDiagnosticsParams{URI: f.OldURI, Diagnostics: []Diagnostic{}}),
 		})

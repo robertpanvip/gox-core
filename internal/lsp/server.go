@@ -2,11 +2,14 @@ package lsp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
@@ -21,6 +24,27 @@ type Server struct {
 	checker *buildcheck.Checker
 	// timp 类型感知补全会话（点号上下文惰性创建，std 依赖图只建一次）
 	timp *typecheck.Importer
+
+	// writeMu 串行化所有 JSON-RPC 写入：主循环写响应，诊断 worker 写通知。
+	writeMu sync.Mutex
+
+	// 诊断延迟优化：didChange 先同步发布廉价的 GX 语义诊断，
+	// 昂贵的 go build 兜底交给后台 worker，合并连击并可取消过期检查。
+	diagMu        sync.Mutex
+	diagWake      chan struct{}
+	diagStop      chan struct{}
+	diagStopOne   sync.Once
+	diagJobs      map[string]diagJob
+	diagSeq       uint64
+	diagCancel    map[string]context.CancelFunc
+	diagCancelSeq map[string]uint64
+	diagStarted   bool
+}
+
+type diagJob struct {
+	uri  string
+	text string
+	seq  uint64
 }
 
 type document struct {
@@ -37,10 +61,15 @@ func NewServer(in io.Reader, out io.Writer, checker *buildcheck.Checker) *Server
 		checker.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")
 	}
 	return &Server{
-		in:      in,
-		out:     out,
-		docs:    map[string]*document{},
-		checker: checker,
+		in:            in,
+		out:           out,
+		docs:          map[string]*document{},
+		checker:       checker,
+		diagWake:      make(chan struct{}, 1),
+		diagStop:      make(chan struct{}),
+		diagJobs:      map[string]diagJob{},
+		diagCancel:    map[string]context.CancelFunc{},
+		diagCancelSeq: map[string]uint64{},
 	}
 }
 
@@ -52,6 +81,14 @@ func (s *Server) Run() error {
 	r := bufio.NewReader(s.in)
 	w := bufio.NewWriter(s.out)
 	defer w.Flush()
+
+	// 后台诊断 worker 只在真正的主循环里启动；直接调用 handleNotification 的单测
+	// 仍走同步快路径，不需要 goroutine。
+	s.diagMu.Lock()
+	s.diagStarted = true
+	s.diagMu.Unlock()
+	go s.diagnosticsLoop(w)
+	defer s.stopDiagnostics()
 
 	for {
 		req, body, err := readMessage(r)
@@ -84,7 +121,7 @@ func (s *Server) Run() error {
 		} else {
 			resp.Result = result
 		}
-		if err := writeMessage(w, resp); err != nil {
+		if err := s.writeMessage(w, resp); err != nil {
 			return err
 		}
 		w.Flush()
@@ -202,7 +239,9 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 		if json.Unmarshal(body, &p) == nil {
 			uri := p.TextDocument.URI
 			s.docs[uri] = &document{Text: p.TextDocument.Text, SymbolsDirty: true}
-			s.publishDiagnostics(uri, w)
+			// 立刻给出 GX 语义/词法诊断；go build 兜底异步补发。
+			s.publishFastDiagnostics(uri, w)
+			s.scheduleDeepDiagnostics(uri, p.TextDocument.Text)
 		}
 	case "textDocument/didChange":
 		var p DidChangeParams
@@ -210,7 +249,8 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 			if d := s.docs[p.TextDocument.URI]; d != nil && len(p.ContentChanges) > 0 {
 				d.Text = p.ContentChanges[len(p.ContentChanges)-1].Text
 				d.SymbolsDirty = true
-				s.publishDiagnostics(p.TextDocument.URI, w)
+				s.publishFastDiagnostics(p.TextDocument.URI, w)
+				s.scheduleDeepDiagnostics(p.TextDocument.URI, d.Text)
 			}
 		}
 	case "workspace/didRenameFiles":
@@ -219,8 +259,9 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 		var p DidCloseParams
 		if json.Unmarshal(body, &p) == nil {
 			delete(s.docs, p.TextDocument.URI)
+			s.cancelDeepDiagnostics(p.TextDocument.URI)
 			// 清空诊断
-			if err := writeMessage(w, NotificationMessage{
+			if err := s.writeMessage(w, NotificationMessage{
 				JSONRPC: "2.0", Method: "textDocument/publishDiagnostics",
 				Params: mustJSON(PublishDiagnosticsParams{URI: p.TextDocument.URI, Diagnostics: []Diagnostic{}}),
 			}); err != nil {
@@ -236,24 +277,153 @@ func (s *Server) publishDiagnostics(uri string, w *bufio.Writer) {
 		return
 	}
 	diags, _, err := compileAndCheck(d.Text, s.checker)
+	s.publishDiagnosticsSnapshot(uri, d.Text, diags, err, w)
+}
+
+// publishFastDiagnostics 只跑 compiler.Compile + GX 语义层检查，不启动 go build。
+// 这部分在编辑器每次 didChange 时同步执行，保证波浪线不被几秒的构建拖住。
+func (s *Server) publishFastDiagnostics(uri string, w *bufio.Writer) {
+	d := s.docs[uri]
+	if d == nil {
+		return
+	}
+	diags, _, err := compileAndCheckFast(d.Text)
+	s.publishDiagnosticsSnapshot(uri, d.Text, diags, err, w)
+}
+
+// publishDiagnosticsSnapshot 用传入的源码快照做字节列→UTF-16 转换。
+// 后台检查用的是快照，不能读当前文档（用户可能已经又敲了几个字）。
+func (s *Server) publishDiagnosticsSnapshot(uri, text string, diags []Diagnostic, err error, w *bufio.Writer) {
 	if err != nil && len(diags) == 0 {
 		diags = []Diagnostic{{
 			Range: Range{Start: Position{}, End: Position{}}, Severity: 1, Source: "gox", Message: err.Error(),
 		}}
 	}
-	// 诊断字符列是编译器内部的字节列，发布给 LSP 客户端前转成 UTF-16。
 	if len(diags) > 0 {
-		lines := strings.Split(d.Text, "\n")
+		lines := strings.Split(text, "\n")
 		for i := range diags {
 			diags[i].Range.Start.Character = compiler.ByteColToUtf16Col(lineAt(lines, diags[i].Range.Start.Line), diags[i].Range.Start.Character)
 			diags[i].Range.End.Character = compiler.ByteColToUtf16Col(lineAt(lines, diags[i].Range.End.Line), diags[i].Range.End.Character)
 		}
 	}
-	notif := NotificationMessage{
+	_ = s.writeMessage(w, NotificationMessage{
 		JSONRPC: "2.0", Method: "textDocument/publishDiagnostics",
 		Params: mustJSON(PublishDiagnosticsParams{URI: uri, Diagnostics: diags}),
+	})
+}
+
+// writeMessage 串行化 JSON-RPC 写入并立即 flush：主循环和诊断 worker 共用同一个 writer。
+func (s *Server) writeMessage(w *bufio.Writer, v any) error {
+	if w == nil {
+		return nil
 	}
-	_ = writeMessage(w, notif)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := writeMessage(w, v); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
+// scheduleDeepDiagnostics 记录最新文本并唤醒 worker；连续敲键只保留最后一份。
+func (s *Server) scheduleDeepDiagnostics(uri, text string) {
+	s.diagMu.Lock()
+	s.diagSeq++
+	seq := s.diagSeq
+	if cancel := s.diagCancel[uri]; cancel != nil {
+		cancel() // 上一次 go build 已经过期，别让它回头覆盖新结果
+		delete(s.diagCancel, uri)
+		delete(s.diagCancelSeq, uri)
+	}
+	s.diagJobs[uri] = diagJob{uri: uri, text: text, seq: seq}
+	started := s.diagStarted
+	s.diagMu.Unlock()
+	if started {
+		select {
+		case s.diagWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *Server) cancelDeepDiagnostics(uri string) {
+	s.diagMu.Lock()
+	defer s.diagMu.Unlock()
+	if cancel := s.diagCancel[uri]; cancel != nil {
+		cancel()
+		delete(s.diagCancel, uri)
+		delete(s.diagCancelSeq, uri)
+	}
+	delete(s.diagJobs, uri)
+}
+
+func (s *Server) stopDiagnostics() {
+	s.diagStopOne.Do(func() {
+		close(s.diagStop)
+		s.diagMu.Lock()
+		for uri, cancel := range s.diagCancel {
+			cancel()
+			delete(s.diagCancel, uri)
+			delete(s.diagCancelSeq, uri)
+		}
+		s.diagJobs = map[string]diagJob{}
+		s.diagMu.Unlock()
+	})
+}
+
+const diagnosticDebounce = 120 * time.Millisecond
+
+// diagnosticsLoop 合并连击后跑昂贵的 go build 检查，并把结果作为第二次
+// publishDiagnostics 发回。发布前校验 seq，过期结果直接丢弃。
+func (s *Server) diagnosticsLoop(w *bufio.Writer) {
+	for {
+		select {
+		case <-s.diagStop:
+			return
+		case <-s.diagWake:
+			// 连击期间 wake 已缓冲，等一小会儿让最新文本落到 diagJobs。
+			timer := time.NewTimer(diagnosticDebounce)
+			select {
+			case <-s.diagStop:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			s.diagMu.Lock()
+			jobs := make([]diagJob, 0, len(s.diagJobs))
+			for uri, job := range s.diagJobs {
+				jobs = append(jobs, job)
+				delete(s.diagJobs, uri)
+			}
+			s.diagMu.Unlock()
+
+			for _, job := range jobs {
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				s.diagMu.Lock()
+				s.diagCancel[job.uri] = cancel
+				s.diagCancelSeq[job.uri] = job.seq
+				s.diagMu.Unlock()
+
+				diags, _, err := compileAndCheckCtx(ctx, job.text, s.checker)
+				cancel()
+
+				s.diagMu.Lock()
+				if s.diagCancelSeq[job.uri] == job.seq {
+					delete(s.diagCancel, job.uri)
+					delete(s.diagCancelSeq, job.uri)
+				}
+				stale := err == context.Canceled
+				if newer, ok := s.diagJobs[job.uri]; ok && newer.seq > job.seq {
+					stale = true
+				}
+				s.diagMu.Unlock()
+				if stale {
+					continue
+				}
+				s.publishDiagnosticsSnapshot(job.uri, job.text, diags, nil, w)
+			}
+		}
+	}
 }
 
 func (s *Server) docForURI(uri string) (*document, bool) {

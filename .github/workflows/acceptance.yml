@@ -26,4 +26,4 @@ jobs:
       # pkg/compiler 的 golden 快照当前有 3 项历史失败（TestFormatRealPlaygroundFiles /
       # TestGoldenExamples / TestGoldenSceneJSX），与编辑器 LSP 无关；此处只跑编辑器链路。
       - name: 运行验收套件
-        run: go test ./internal/lsp/... ./internal/typecheck/... -count=1
+        run: go test ./internal/lsp/... ./internal/typecheck/... ./internal/buildcheck/... -count=1

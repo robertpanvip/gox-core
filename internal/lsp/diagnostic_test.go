@@ -128,3 +128,16 @@ func TestUnterminatedLiteralRecovered(t *testing.T) {
 		}
 	}
 }
+
+// TestFastDiagnosticsDoNotRequireGoBuild 固化 didChange 的同步快路径：
+// GX 词法/语义诊断必须在不启动 go build（也不传 checker）的情况下产出。
+func TestFastDiagnosticsDoNotRequireGoBuild(t *testing.T) {
+	src := "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(`hello\n}\n"
+	diags, _, err := compileAndCheckFast(src)
+	if err != nil {
+		t.Fatalf("快路径不应把未闭合字面量当编译失败: %v", err)
+	}
+	if len(diags) != 1 || diags[0].Code == nil || *diags[0].Code != "unterminated-string" {
+		t.Fatalf("快路径应只给 unterminated-string，实际 %v", diags)
+	}
+}
