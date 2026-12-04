@@ -93,3 +93,61 @@ func TestCompletionWhileTypingPrefix(t *testing.T) {
 		t.Fatalf("fmt.P 应含 Println, got %d items", len(items))
 	}
 }
+
+// TestCompletionLowercasePrefix GX 小写写法必须可补全：规范「书写约定」
+// 允许小写外部符号（upperFirst 还原），IDE 又按 label 大小写敏感过滤，
+// 因此 fmt.p 必须能看到小写 println，否则小写前缀永远得不到提示。
+func TestCompletionLowercasePrefix(t *testing.T) {
+	items := typedCompletionScenario(t, "\tfmt.p", 6)
+	if !hasLabel(items, "println") {
+		var labels []string
+		for _, it := range items {
+			labels = append(labels, it.Label)
+		}
+		t.Fatalf("fmt.p 应含小写 println, got %d items: %v", len(items), labels)
+	}
+	for _, it := range items {
+		if it.Label == "println" {
+			if it.FilterText != "println" || it.InsertText != "println" {
+				t.Fatalf("println 的 filterText/insertText 应为小写，实际 %q/%q", it.FilterText, it.InsertText)
+			}
+			if it.Data != "fmt.Println" {
+				t.Fatalf("小写别名 Data 应指向 Go 真实符号 fmt.Println，实际 %q", it.Data)
+			}
+			return
+		}
+	}
+}
+
+// TestCompletionLowercaseGxStyle 大写拼写别名必须保留，且 GX 小写写法排在其前。
+func TestCompletionLowercaseGxStyle(t *testing.T) {
+	items := typedCompletionScenario(t, "\tfmt.", 5)
+	if !hasLabel(items, "Println") || !hasLabel(items, "println") {
+		t.Fatalf("fmt. 应同时含 Println 与 println, got %d items", len(items))
+	}
+	for i, it := range items {
+		if it.Label == "println" {
+			if it.SortText == "" || it.SortText[0] != '0' {
+				t.Fatalf("小写 GX 写法应排在前面（sortText 以 0 开头），实际 %q", it.SortText)
+			}
+			return
+		}
+		if it.Label == "Println" {
+			t.Fatalf("大写别名排在小写 GX 写法之前: index=%d", i)
+		}
+	}
+}
+
+// TestMemberSpelling 全大写缩写按规范保持原样，普通导出名首字母小写。
+func TestMemberSpelling(t *testing.T) {
+	cases := map[string]string{
+		"Println": "println", "Sprintf": "sprintf", "URL": "URL",
+		"StatusOK": "statusOK", "NewRequest": "newRequest", "Map": "map",
+		"HTTP": "HTTP", "": "",
+	}
+	for in, want := range cases {
+		if got := memberSpelling(in); got != want {
+			t.Errorf("memberSpelling(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

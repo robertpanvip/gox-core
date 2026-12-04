@@ -77,15 +77,65 @@ func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem,
 	if len(cands) == 0 {
 		return nil, false
 	}
-	items := make([]CompletionItem, 0, len(cands))
+	items := make([]CompletionItem, 0, len(cands)*2)
 	for _, c := range cands {
-		it := CompletionItem{Label: c.Name, Kind: completionKind(c.Kind), Detail: c.Signature}
-		if c.Pkg != "" {
-			it.Data = c.Pkg + "." + c.Name
-		}
-		items = append(items, it)
+		items = append(items, memberItems(c.Name, c.Signature, c.Kind, c.Pkg)...)
 	}
 	return items, true
+}
+
+// memberSpelling 把 Go 导出名转成 GX 推荐的小写写法（规范「书写约定」：
+// 小写形式由编译器 upperFirst 机械还原）。全大写缩写（URL / HTTP 等）按
+// 规范直接写大写，保持原样。
+func memberSpelling(name string) string {
+	if name == "" {
+		return name
+	}
+	r := []rune(name)
+	if r[0] < 'A' || r[0] > 'Z' {
+		return name
+	}
+	allUpper := true
+	for _, ch := range r[1:] {
+		if ch < 'A' || ch > 'Z' {
+			allUpper = false
+			break
+		}
+	}
+	if allUpper {
+		return name
+	}
+	r[0] += 'a' - 'A'
+	return string(r)
+}
+
+// memberItems 为一条成员候选生成两类补全项：
+//   - GX 小写写法（println / newRequest / map），作为首选，filterText 与
+//     insertText 都是小写。IDE 按 label 前缀做大小写敏感过滤，所以小写前缀
+//     `fmt.p` 必须有一个小写 label 才能命中；
+//   - Go 真实拼写（Println / NewRequest / Map），供仍按 Go 习惯书写的代码。
+//
+// 两者的 Data 都指向原始 Go 符号，hover 文档解析不受影响。
+func memberItems(name, signature, kind, pkg string) []CompletionItem {
+	k := completionKind(kind)
+	data := ""
+	if pkg != "" {
+		data = pkg + "." + name
+	}
+	gx := memberSpelling(name)
+	if gx == name {
+		return []CompletionItem{{Label: name, Kind: k, Detail: signature, Data: data}}
+	}
+	return []CompletionItem{
+		{
+			Label: gx, Kind: k, Detail: signature, Data: data,
+			FilterText: gx, InsertText: gx, SortText: "0" + gx,
+		},
+		{
+			Label: name, Kind: k, Detail: signature, Data: data,
+			FilterText: name, InsertText: name, SortText: "1" + name,
+		},
+	}
 }
 
 // listMethods 是规范 §5 承诺的不可变链式方法（Go 侧首字母大写）。
@@ -134,9 +184,12 @@ func sliceChainCompletion(gxSrc string, line, col int) ([]CompletionItem, bool) 
 	if !isSlice {
 		return nil, false
 	}
-	items := make([]CompletionItem, 0, len(listMethods))
+	items := make([]CompletionItem, 0, len(listMethods)*2)
 	for _, name := range listMethods {
-		items = append(items, CompletionItem{Label: name, Kind: 2, Detail: "list method"})
+		// 规范 §5 写法是小写链式方法（nums.map / .filter），同时保留大写别名。
+		for _, it := range memberItems(name, "list method", "method", "") {
+			items = append(items, it)
+		}
 	}
 	return items, true
 }

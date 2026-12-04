@@ -163,6 +163,11 @@ type CompletionItem struct {
 	Detail        string `json:"detail,omitempty"`
 	Documentation string `json:"documentation,omitempty"`
 	Data          string `json:"data,omitempty"` // "pkg.Name"，resolve 依据
+	// FilterText / SortText / InsertText 让 IDE 用 GX 小写写法筛选与插入，
+	// 同时保留 Go 真实拼写别名（见 completion_typed.go 的 gxMemberItems）。
+	FilterText string `json:"filterText,omitempty"`
+	SortText   string `json:"sortText,omitempty"`
+	InsertText string `json:"insertText,omitempty"`
 }
 
 type DocumentSymbol struct {
