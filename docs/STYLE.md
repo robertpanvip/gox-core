@@ -323,13 +323,21 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 | 伪状态 hover/focus/active/disabled + ::selection | ✅ | ✅ | ✅ |
 
 > **GPUI 桌面后端**（`gox-backend-gpui`，独立于上表三端）：场景节点 → GPUI `Style`
-> 映射覆盖 width/height/padding/gap/border/radius/shadow/overflow/flex-direction/
-> align-items/justify-content/z-index 等；`flex-grow`/`flex-shrink`/`flex-basis` 与
-> `flex:` 简写按 CSS/RN 语义解析（grow/shrink clamp≥0、`flex:1` 置 basis=0 以等分），
-> 此前遗漏 flex 因子导致 flex-grow 被静默忽略（曾被迫用显式 height 绕过），现已修复。
-> 真实像素验证：`gox-backend-gpui/go/native_window_e2e_test.go`（X11 窗口 XGetImage
-> 回读，同一 app 会话内重渲染 flex-grow 场景，断言 2:1 子块宽度 ≈167:133，
-> 负对照去掉属性后红块退回 100px）。
+> 映射覆盖 width/height/padding/gap/border/radius/shadow/overflow/position+inset/
+> opacity/z-index、flex-direction/align-items/justify-content 等，并对齐以下 CSS/RN
+> 语义（此前遗漏导致静默失效，现已补齐）：
+> - `flex-grow`/`flex-shrink`/`flex-basis` 与 `flex:` 简写（grow/shrink clamp≥0、
+>   `flex:1` 置 basis=0 以等分）；此前遗漏 flex 因子，曾被迫用显式 height 绕过。
+> - `padding`/`margin` 的 1~4 值简写 + 逐边 + RN horizontal/vertical（级联顺序：
+>   简写 → horizontal/vertical → 逐边）；此前 `px()` 只认单值，多值串静默失效。
+> - `min`/`max-width`/`height`、`flex-wrap`、`align-content`、`row-gap`/`column-gap`。
+> 真实像素验证（X11 窗口 XGetImage 回读，非 mock）：
+> - `gox-backend-gpui/go/native_window_e2e_test.go`：400×300 行容器红蓝两子块
+>   width=100、flex-grow=2:1，断言红≈233/蓝≈167、右侧无留白；负对照去掉属性
+>   红块退回 100px。
+> - `gox-backend-gpui/go/layout_props_e2e_test.go`（`-tags 'e2e layout'` 单独跑，
+>   规避 GPUI 进程级事件循环单例的二次开窗冲突）：`padding="0 20"` 红块左移≈20px、
+>   `margin="0 30"` 绿块左移≈30px。
 
 ### 三端一致的文本语义细节
 
