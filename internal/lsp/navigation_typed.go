@@ -107,11 +107,17 @@ func (s *Server) typedHover(gxSrc string, line, character int) (Hover, bool) {
 	if !ok || sig == "" {
 		return Hover{}, false
 	}
+	// 取完整标识符（左右都扩到边界）。旧实现只向左回退、右边界截在光标处，
+	// 光标落在名字中间时会显示半截符号（如 fmt.Println 显示成 **Prin**）。
 	start := off
 	for start > 0 && navIdentByte(goSrc[start-1]) {
 		start--
 	}
-	value := "**" + goSrc[start:off+1] + "** — `" + sig + "`"
+	end := off + 1
+	for end < len(goSrc) && navIdentByte(goSrc[end]) {
+		end++
+	}
+	value := "**" + goSrc[start:end] + "** — `" + sig + "`"
 	if where != "" {
 		value += "\n\n_" + where + "_"
 	}

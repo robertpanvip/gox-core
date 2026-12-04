@@ -350,7 +350,10 @@ func compCallTyped(n *jsxNode, ctx *jsxSceneCtx) []Token {
 			case attrString:
 				out = append(out, tokString(normalizeStringLit(a.value), a.pos))
 			case attrExpr:
-				out = append(out, lexExprScene(a.value, a.pos, ctx)...)
+				// 规范 §3：JSX 属性里的箭头 `=>` 一律展开为 Go func 字面量。
+				// 组件 props 路径原先漏做这一步，导致 <Button onClick={() => {}}/>
+				// 产出非法的 `OnClick: () => {}`（InvalidGo，IDE 里表现为整段报错）。
+				out = append(out, lexExprScene(normalizeEventHandlerExpr(a.value), a.pos, ctx)...)
 			}
 		}
 		out = append(out, tokOp(",", p))
@@ -394,7 +397,8 @@ func compCallProps(n *jsxNode, ctx *jsxSceneCtx) []Token {
 		case attrString:
 			out = append(out, tokString(normalizeStringLit(a.value), a.pos))
 		case attrExpr:
-			out = append(out, getterCallTokens(a.value, a.pos, ctx)...)
+			// 同上：scene.Props 路径的箭头也要展开，否则 getter 里残留 `=>`。
+			out = append(out, getterCallTokens(normalizeEventHandlerExpr(a.value), a.pos, ctx)...)
 		}
 		out = append(out, tokOp(",", p))
 	}

@@ -88,6 +88,59 @@ func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem,
 	return items, true
 }
 
+// listMethods 是规范 §5 承诺的不可变链式方法（Go 侧首字母大写）。
+// gox 的 runtime/list 不在 GOROOT，类型 importer 加载不到它；这里在
+// 「切片变量 + 点号」上下文按声明形态给出候选，与类型感知补全互补。
+var listMethods = []string{
+	"Map", "Filter", "Reduce", "ReduceRight", "ForEach",
+	"Find", "FindLast", "FindIndex", "FindLastIndex",
+	"Some", "Every", "Includes", "IndexOf", "LastIndexOf",
+	"Slice", "At", "Concat", "Join", "FlatMap",
+	"ToSorted", "ToReversed", "With", "Len",
+}
+
+// sliceChainCompletion 在 typedCompletion 无法解析 receiver 类型时兜底：
+// 点号左侧是本文件用 `x := []T{...}` / `var x []T` 声明的切片，则给出
+// 集合链式方法候选。其他点号上下文返回 false，交回符号表路径。
+func sliceChainCompletion(gxSrc string, line, col int) ([]CompletionItem, bool) {
+	ls := strings.Split(gxSrc, "\n")
+	if line < 0 || line >= len(ls) || col <= 0 || col > len(ls[line]) {
+		return nil, false
+	}
+	ln := ls[line]
+	j := col - 1
+	for j >= 0 && gxIdentChar(ln[j]) {
+		j--
+	}
+	if j < 0 || ln[j] != '.' || j == 0 {
+		return nil, false
+	}
+	end := j // 点号下标；左侧标识符在 [start, end)
+	start := j - 1
+	if start < 0 || !gxIdentChar(ln[start]) {
+		return nil, false
+	}
+	for start >= 0 && gxIdentChar(ln[start]) {
+		start--
+	}
+	recv := ln[start+1 : end]
+	isSlice := false
+	for _, decl := range []string{recv + " := []", "var " + recv + " []"} {
+		if strings.Contains(gxSrc, decl) {
+			isSlice = true
+			break
+		}
+	}
+	if !isSlice {
+		return nil, false
+	}
+	items := make([]CompletionItem, 0, len(listMethods))
+	for _, name := range listMethods {
+		items = append(items, CompletionItem{Label: name, Kind: 2, Detail: "list method"})
+	}
+	return items, true
+}
+
 // completionKind 内部 Kind → LSP CompletionItemKind。
 func completionKind(k string) int {
 	switch k {

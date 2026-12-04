@@ -231,16 +231,22 @@ func wrapNamedCompositeWithDefaults(toks []Token, an *Analysis, b *Bindings, def
 	structs := collectStructTypes(toks)
 	attachFieldDefaults(structs, defs)
 
-	// 只为「本文件定义且需要集中函数」的 struct 建立 layout；
-	// 与 injectApplyDefaultFuncs 完全同源（同 defs、同 struct 集合）。
+	// 所有带默认值的 struct 都要在此补齐具名字面量的缺失字段：
+	// - sig 默认值与 ≤5 个普通默认值：在调用点内联（规范 §11.1/§11.2）；
+	// - >5 个普通默认值：由 genD 函数集中应用（lay != nil）。
+	// 原先只为后者建 layout，导致 `B{}` 这类具名字面量把前者整段漏掉。
+	completable := make(map[string]*structInfo)
 	lays := make(map[string]*applyDefaultLayout)
 	for name, info := range structs {
+		if len(info.defaults) > 0 {
+			completable[name] = info
+		}
 		lay := buildApplyDefaultLayout(info)
 		if lay != nil && !lay.overflow {
 			lays[name] = lay
 		}
 	}
-	if len(lays) == 0 {
+	if len(completable) == 0 {
 		return toks
 	}
 
@@ -254,10 +260,11 @@ func wrapNamedCompositeWithDefaults(toks []Token, an *Analysis, b *Bindings, def
 		if t.Kind != Ident || t.IsGen || isGoKeyword(t.Text) {
 			continue
 		}
-		lay, ok := lays[t.Text]
+		info, ok := completable[t.Text]
 		if !ok {
 			continue
 		}
+		lay := lays[t.Text] // 可能为 nil（只有 sig / ≤5 普通默认值）
 		// 排除 pkg.Type{} 的 selector 形态。
 		if p := prevSig(toks, i-1); p >= 0 && toks[p].Text == "." {
 			continue
@@ -299,8 +306,6 @@ func wrapNamedCompositeWithDefaults(toks []Token, an *Analysis, b *Bindings, def
 			}
 			seen[toks[ni].Text] = true
 		}
-		mask := lay.assignedMask(seen)
-
 		// 期望 *T 时把 '&' 放最外层（genD 参数是值类型，返回后再取址）。
 		ptrPrefix := ""
 		if expect := inferArgExpectType(toks, open, an, b); strings.HasPrefix(expect, "*") {
@@ -310,22 +315,45 @@ func wrapNamedCompositeWithDefaults(toks []Token, an *Analysis, b *Bindings, def
 		}
 
 		p := t.Pos
-		wrapped := make([]Token, 0, close-i+6)
+		// 复制原 `Type{...}`，把类型名标记为 IsGen 保证本 pass 幂等。
+		body := make([]Token, 0, close-i+8)
+		typeTok := toks[i]
+		typeTok.IsGen = true
+		body = append(body, typeTok)
+		body = append(body, toks[open:close]...) // '{' 与原有字段
+		// 内联缺失的默认值字段（与裸对象字面量 transformObjectLits 同语义）。
+		// 普通默认字段若有 genD 集中应用则跳过，避免两处重复补。
+		for _, fname := range info.order {
+			if seen[fname] {
+				continue
+			}
+			fd, hasDefault := info.defaults[fname]
+			if !hasDefault {
+				continue
+			}
+			if !fd.isSig && lay != nil {
+				continue // 交给 genD 函数按 mask 补
+			}
+			body = append(body, tokIdent(fname, p), tokOp(":", p))
+			body = append(body, fd.valueTokens(p)...)
+			body = append(body, tokOp(",", p))
+		}
+		body = append(body, toks[close]) // '}'
+
+		wrapped := make([]Token, 0, len(body)+6)
 		if ptrPrefix != "" {
 			wrapped = append(wrapped, tokOp("&", p))
 		}
-		wrapped = append(wrapped, tokIdent(lay.funcName(), p), tokOp("(", p))
-		// 复制原 `Type{...}` 区间；把类型名 token 标记为 IsGen 实现幂等。
-		for k := i; k <= close; k++ {
-			tk := toks[k]
-			if k == i {
-				tk.IsGen = true
-			}
-			wrapped = append(wrapped, tk)
+		if lay != nil {
+			mask := lay.assignedMask(seen)
+			wrapped = append(wrapped, tokIdent(lay.funcName(), p), tokOp("(", p))
+			wrapped = append(wrapped, body...)
+			wrapped = append(wrapped, tokOp(",", p))
+			wrapped = append(wrapped, tokNumber(strconv.FormatUint(mask, 10), p))
+			wrapped = append(wrapped, tokOp(")", p))
+		} else {
+			wrapped = append(wrapped, body...)
 		}
-		wrapped = append(wrapped, tokOp(",", p))
-		wrapped = append(wrapped, tokNumber(strconv.FormatUint(mask, 10), p))
-		wrapped = append(wrapped, tokOp(")", p))
 		reps = append(reps, namedRepl{from: i, to: close + 1, toks: wrapped})
 		i = close // 跳过已处理区间
 	}

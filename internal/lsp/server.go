@@ -339,6 +339,11 @@ func (s *Server) completion(body []byte) (any, *RPCError) {
 	if items, ok := s.typedCompletion(d.Text, p.Position.Line, p.Position.Character); ok {
 		return CompletionList{IsIncomplete: false, Items: items}, nil
 	}
+	// 集合链式：runtime/list 不在 GOROOT，类型 importer 查不到；
+	// 对 `xs := []T{...}` + `xs.` 按规范 §5 给出方法候选。
+	if items, ok := sliceChainCompletion(d.Text, p.Position.Line, p.Position.Character); ok {
+		return CompletionList{IsIncomplete: false, Items: items}, nil
+	}
 	sm := s.symbolMap(d)
 
 	// T4.2：JSX 组件补全——光标处于 `<` 之后（未闭合）时，只列出组件候选
@@ -364,6 +369,17 @@ func (s *Server) completion(body []byte) (any, *RPCError) {
 		}
 		seen[sym.Name] = true
 		items = append(items, CompletionItem{Label: sym.Name, Kind: sym.Kind, Detail: sym.Detail})
+	}
+	// enum 的展开别名（ColorRed / colorGreen / ParseColor）只登记在 byName，
+	// 不在 Symbols 列表里——规范 §2 承诺三种拼写都能命中同一符号，
+	// 补全候选也必须露出这些生成名，否则用户敲 `Colo` 看不到任何常量。
+	for name, syms := range sm.byName {
+		if seen[name] || len(syms) == 0 {
+			continue
+		}
+		seen[name] = true
+		sym := syms[0]
+		items = append(items, CompletionItem{Label: name, Kind: sym.Kind, Detail: sym.Detail})
 	}
 	// Go/gx 关键字与常用内置
 	for _, kw := range []string{"func", "pub", "type", "enum", "var", "const", "import", "return", "map", "filter", "reduce"} {
