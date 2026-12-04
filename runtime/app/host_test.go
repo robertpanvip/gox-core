@@ -387,6 +387,63 @@ func TestBackendInitFailureBlocksWindow(t *testing.T) {
 	}
 }
 
+// 评审 P2：Host 关闭后重建，同一 backend 实例应能重新 Init + Shutdown（闭环）。
+func TestHostRestartBackendReinit(t *testing.T) {
+	b := &lifecycleBackend{}
+	// 第一个 Host：开窗 → 关闭 → Shutdown。
+	h1 := Use(b)
+	if _, err := h1.Render(func() any { return stubText("A") }, WindowConfig{Title: "A"}); err != nil {
+		t.Fatalf("h1 render: %v", err)
+	}
+	if err := h1.Close(); err != nil {
+		t.Fatalf("h1 close: %v", err)
+	}
+	if b.inits != 1 || b.shutdowns != 1 {
+		t.Fatalf("第一个 Host 后: inits=%d shutdowns=%d", b.inits, b.shutdowns)
+	}
+	// 重建第二个 Host：同一 backend 应重新走 Init。
+	h2 := Use(b)
+	if _, err := h2.Render(func() any { return stubText("B") }, WindowConfig{Title: "B"}); err != nil {
+		t.Fatalf("h2 render: %v", err)
+	}
+	if b.inits != 2 {
+		t.Fatalf("Host 重建应重新 Init, inits=%d", b.inits)
+	}
+	if err := h2.Close(); err != nil {
+		t.Fatalf("h2 close: %v", err)
+	}
+	if b.shutdowns != 2 {
+		t.Fatalf("Host 重建应重新 Shutdown, shutdowns=%d", b.shutdowns)
+	}
+}
+
+// 评审 P2：多窗口逐个关闭 → Run 结束 → Backend Shutdown 恰好一次。
+// 验证 Shutdown 是 Host 级幂等收尾，不随窗口数量重复触发。
+func TestHostRunMultiWindowShutdownOnce(t *testing.T) {
+	b := &lifecycleBackend{}
+	h := NewHost(WithIdleWait(time.Millisecond))
+	w1 := &stubWindow{closeAfter: 2}
+	w2 := &stubWindow{closeAfter: 4}
+	if _, err := h.openEntry(WindowConfig{Title: "one"}, b, w1); err != nil {
+		t.Fatalf("open one: %v", err)
+	}
+	if _, err := h.openEntry(WindowConfig{Title: "two"}, b, w2); err != nil {
+		t.Fatalf("open two: %v", err)
+	}
+	if b.inits != 1 {
+		t.Fatalf("两窗共享后端应只 Init 一次, got %d", b.inits)
+	}
+	if err := h.Run(); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !w1.closed || !w2.closed {
+		t.Fatal("全部窗口应关闭")
+	}
+	if b.shutdowns != 1 {
+		t.Fatalf("多窗口 Run 结束应 Shutdown 恰好一次, got %d", b.shutdowns)
+	}
+}
+
 // 评审 P1：InitBackend 失败后必须允许重试。旧实现先置 inited[b]=true 再调
 // InitBackend，失败后 inited 残留导致后续开窗跳过 Init，后端永久不可用。
 func TestBackendInitFailureIsRetryable(t *testing.T) {
