@@ -122,10 +122,10 @@ func main() {
 
 - `app.use(backend)` 收一个 `app.Backend` 接口值（`Name()` + `NewWindow()`），返回 `*app.Handle`；core 只定义接口、不 import 任何具体后端，依赖方向单向。
 - `handle.render(build, cfg)` 收「建树函数」`func() any` 而非已建好的树，在根 Owner 下建树并自动接线响应式——`sig` 变化即精确更新场景树，无需手动 `BindReactive`。
-- `cfg` 写**裸对象字面量**：编译器按 `render` 的参数期望类型（从外部包 `Handle.Render` 的方法签名读取）补全为 `app.WindowConfig{...}`，字段名小写自动转大写（`title`→`Title`）。包级函数实参（如 `app.open({...})`）与方法实参都支持；期望类型解析不出时回退匿名 struct（宽松，不报错）。
+- `cfg` 写**裸对象字面量**：编译器按 `render` 的参数期望类型（从外部包 `Handle.Render` 的方法签名读取）补全为 `app.WindowConfig{...}`，字段名小写自动转大写（`title`→`Title`）。方法实参（如 `handle.render(() => <App/>, {...})`）支持；期望类型解析不出时回退匿名 struct（宽松，不报错）。
 - `handle.run()` 启动宿主主循环；`handle.close()` 级联关闭窗口与后端。
 - 大小写：函数/方法名写小写（`use`、`render`、`run`）由编译器按 import 来源还原真实大小写；构造函数写大写（`web.NewBackend()`、`app.HeadlessBackend()`）原样保留。
-- core 内置 `app.HeadlessBackend()` 实现同一 `Backend` 接口，把场景树用 TextBackend 绘到 stdout，供无外部后端依赖的示例与测试使用。旧入口 `app.open(cfg)`（内置 headless 的便捷封装）仍可用，但新代码统一用 `use`。
+- core 内置 `app.HeadlessBackend()` 实现同一 `Backend` 接口，把场景树用 TextBackend 绘到 stdout，供无外部后端依赖的示例与测试使用。旧入口 `app.open(cfg)` / `app.openWith(cfg, win)`（内置 headless 便捷封装）仅为向后兼容保留，**不推荐在新代码中使用**，应用统一走 `use`。
 
 #### 条件分支：块语法与属性指令
 

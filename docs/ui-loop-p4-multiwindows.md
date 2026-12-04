@@ -14,7 +14,7 @@
 - 一个进程内同时打开 N 个窗口，各自独立场景树 / 事件 / 生命周期。
 - N 个窗口共享**一个** UI Loop、一个响应式执行上下文、一个主事件循环。
 - 任一窗口的用户回调 panic / 绘制失败，只**熔断该窗口**，其余窗口继续正常响应。
-- 单窗口 API（`app.Open` / `OpenWith` / `App.Run`）行为不变，向后兼容。
+- 单窗口 API（`app.Open` / `OpenWith` / `App.Run`）行为不变、向后兼容，但**不推荐使用**；新代码统一用 `app.use(backend)` 入口。
 
 ### 非目标（本阶段明确不做）
 - 用户自己 `go func(){ panic() }()` 的跨 goroutine panic —— Go 运行时行为，框架无法 recover。
@@ -176,7 +176,7 @@ FramePresenter 后端在 Present 里收增量、无变化帧由后端短路，�
 func (a *App) SetFaultHandler(fn func(err any, src FaultSource)) // 内部使用，Host 注入
 ```
 
-单窗口入口 `app.Open` / `OpenBackend` 保持不变——它们仍返回裸 `*App`，`App.Run()` 仍可独立跑。Host 是**叠加层**，不改旧语义。
+单窗口旧入口 `app.Open` / `OpenBackend` 保持不变（仍返回裸 `*App`，`App.Run()` 仍可独立跑），仅为兼容保留、**不推荐使用**；推荐入口是 `app.use(backend)` + `Handle.Render/Run`。Host 是**叠加层**，不改旧语义。
 
 ---
 
@@ -290,4 +290,4 @@ Web 复用浏览器事件循环，`loop.Queue` 只作队列（P3 决议不切 Lo
 - **改动面**：P1 要动所有示例里的 `glwindow.go`（playground / skia-style-demo / gallery 等）， 改动较大但模式统一。可先只在 playground 做样板，其余跟进。
 - **Loop 任务归因**：需要在 `App.bindUITaskPoster` 里包 guard（最小侵入），不改 `loop.Queue` 核心；Loop 的 `OnTaskPanic` 保留为未归因兜底。
 - **`glfw.Terminate` 时机**：这是最易出错点——必须确保 Host 是唯一调用方，且幂等；`glWindow.Close()` 里那行要删。
-- **单窗口兼容**：`app.Open` 不经过 Host，其 `App.Run()` 仍用老路径；需保证老的"全局 OnTaskPanic 兜底"仍在，panic 不会被新 guard 吞掉后无人知晓。
+- **单窗口兼容**（仅针对遗留 `app.Open`，新代码请用 `app.use`）：`app.Open` 不经过 Host，其 `App.Run()` 仍用老路径；需保证老的"全局 OnTaskPanic 兜底"仍在，panic 不会被新 guard 吞掉后无人知晓。

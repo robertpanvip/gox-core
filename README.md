@@ -68,7 +68,7 @@ gox run main.gx
 | **Signal 响应式** | `sig n = 0` / `Signal.effect(() => ...)` | `Signal.New(0)` + 函数式读写 + 依赖追踪自动重跑 |
 | **条件分支** | `if cond { <A/> } else { <B/> }`（JSX 内）或属性指令 `<A if={cond}/><B else/>` | `scene.OpBranch` + `BranchGetter`，切换时销毁旧 Owner、只重建该区域；`if`/`else-if`/`else` 是编译期指令，不当 Props 传递 |
 | **Keyed 列表** | `<For each={xs} key={...}>{(x) => <Item/>}</For>` | `scene.OpFor` + `ForGetterOfSignal[T]`，元素类型从 `each` 自动推断（可显式注解），按 key 复用节点、每元素独立 Owner；item sig 使同 key 值变化只更新叶子、不重建 |
-| **应用入口** | `app.use(backend)` + `handle.render(() => <App/>, cfg)` + `handle.run()` | `app.Use(backend)` 返回 `*Handle`；render 收建树函数（SolidJS 风格）并在内部建根 Owner + sig 自动重绘（源码小写，编译器还原大写）。旧入口 `app.open(cfg)` 仍兼容 |
+| **应用入口** | `app.use(backend)` + `handle.render(() => <App/>, cfg)` + `handle.run()` | `app.Use(backend)` 返回 `*Handle`；render 收建树函数（SolidJS 风格）并在内部建根 Owner + sig 自动重绘（源码小写，编译器还原大写）。**唯一推荐入口**；旧入口 `app.open(cfg)` 仅作向后兼容，不推荐使用 |
 
 > 响应式 UI 的 Owner / Cleanup / 条件分支 / Keyed For / 结构变化重绘等机制，详见
 > [响应式 UI 路线图落地说明](docs/reactive-ui-roadmap.md)。
@@ -301,7 +301,7 @@ handle.run()
 | `Handle.Run()` / `Handle.Close()` | 进入事件循环 / 关闭（幂等，级联清理所有订阅与 Owner） |
 | `app.RenderText(view)` | 不建窗口，直接把场景树绘制成字符串（测试用） |
 
-> 旧入口 `app.open(cfg)`（内置 headless 的便捷封装，`app.Open(cfg)` + `App.Render(build)` + `App.Run()/Close()`）仍可用，但新代码统一用 `app.use`。
+> **入口约定**：应用统一用 `app.use(backend)` 装配（返回 `*Handle`，再 `handle.render(...)` / `handle.run()`）。旧入口 `app.open(cfg)` / `app.openWith(cfg, win)`（内置 headless 便捷封装）仅为向后兼容保留，**不推荐在新代码中使用**。
 
 **sig 自动重绘（已封装进 render）**：`handle.render` 内部建一个聚合 effect——`Instance.Update()` 递归读所有 getter 登记依赖并裁剪写入，随后 `Draw()` 一帧；条件分支 / keyed 列表的结构变化另有独立 effect 接线，重建子树后同样自动画一帧。一次 sig 写入 = **一帧**，不会出现「部分插槽已更新」的中间态画面（这是应用入口该有的批处理语义，区别于底层 `Instance.BindReactive` 的逐插槽精确模式）。源码**无需手写 `BindReactive`**。
 

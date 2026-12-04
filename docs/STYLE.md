@@ -192,7 +192,7 @@ Context/Provider 是 Go API（`widgets` 包），在 `.gx` 源码里平铺直用
 两个 GX 约定（踩坑点）：
 
 - **顶层声明用 `var` 不用 `let`**：`var scoreCtx = widgets.NewContext[int](0)`；`let` 只在函数内。泛型调用 `NewContext[int]` 编译器原样保留。
-- **Props 用带引号 key + 带类型变量再传**：`p := scene.Props{"value": ..., "children": ...}; ctx.provider(p)`。裸 key（`value:`）会被 `transformCompositeFields` 当成结构体字段名还原成大写；对象字面量直接作为方法调用参数时编译器无法推断目标类型（函数形式 `app.open({...})` 可以，方法形态不行）。包级函数形式的 `ThemeProvider` 可直接写 `<widgets.ThemeProvider value={...}>...</widgets.ThemeProvider>`。
+- **Props 用带引号 key + 带类型变量再传**：`p := scene.Props{"value": ..., "children": ...}; ctx.provider(p)`。裸 key（`value:`）会被 `transformCompositeFields` 当成结构体字段名还原成大写；对象字面量直接作为方法调用参数时编译器无法推断目标类型（如应用入口 `handle.render(() => <App/>, {...})` 的配置对象，签名从外部 Go AST 读取，方法形态可行）。包级函数形式的 `ThemeProvider` 可直接写 `<widgets.ThemeProvider value={...}>...</widgets.ThemeProvider>`。
 - 动态插槽里写 `score()`（带括号）才读取并登记依赖；写 `score`（函数值）是快照，不会随 context/sig 更新。
 
 ### 10.2 跨文件共享 Context

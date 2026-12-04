@@ -84,8 +84,9 @@ app.MustRegister("rust", func(cfg app.WindowConfig) (app.Window, error) {
 app, err := app.OpenBackend(app.Config{Backend: "rust", ...})
 ```
 
-`Open` / `OpenWith` 旧签名保持不变：`Open` 仍默认 Headless，`OpenWith` 仍支持直接
-注入实例。新增的 `Register` / `OpenBackend` 是增量 API，老代码零改动。
+应用入口统一用 `app.Use(backend)`（返回 `*Handle`，再 `Render(build, cfg)` / `Run()`）。
+旧入口 `Open` / `OpenWith`（`Open` 默认 Headless、`OpenWith` 支持直接注入实例）以及注册表
+`Register` / `OpenBackend` 仅为向后兼容保留，签名不变、老代码零改动，但**不推荐使用**。
 
 ## 5. 未来拆分为独立仓库
 

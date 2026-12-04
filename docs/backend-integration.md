@@ -27,8 +27,8 @@
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ 业务项目（.gx → Go）                                         │
-│   app.openWith(cfg, backend.newWindow(...))                │
-│   app.render(() => <App/>)                                   │
+│   handle := app.use(backend.newBackend())                   │
+│   handle.render(() => <App/>, cfg)                           │
 └──────────────┬──────────────────────────┬────────────────────┘
                │ import                   │ import
                ▼                          ▼
@@ -71,7 +71,7 @@ host 内置的 `HeadlessWindow` + `TextBackend` 只是参考实现/占位实现�
 **③ Node 与 App 的所有权——生命周期。**
 
 - Node 由 Host 创建/销毁：clone 骨架时分配整数 ID，节点移出树（`RemoveChild`）后其 ID 不再复用；后端按 ID 维护的缓存应在收到 `RemoveChild` 时主动释放。
-- `App` 生命周期独立于原生窗口：`app.Open` 建外壳 → `Render` 在根 Owner 下建树 → `Run` 进事件循环 → `Close` 级联销毁 Owner/Cleanup、关闭派发器与窗口。
+- 应用生命周期（推荐走 `app.use` 入口）：`handle := app.use(backend)` → `handle.render(build, cfg)` 在根 Owner 下建树并画首帧 → `handle.run()` 进事件循环 → `handle.close()` 级联销毁 Owner/Cleanup、关闭派发器与窗口。底层 `App.Open`/`Render`/`Run`/`Close` 是同一链路的方法，业务侧无需直接调用。
 - `Close` 用 `sync.Once` + 原子关闭标记实现幂等且并发安全：并发的 `Run`/`Draw`/`Update` 能立即观察到关闭状态并 no-op。`Render` 失败会统一清理本次创建的 Owner，不残留响应式资源。
 
 **④ 事件边界（重申）**：后端负责原生事件采集、命中测试、坐标转换、焦点/Hover 状态；Host 只提供事件对象、冒泡/捕获、停止传播等通用机制。Host 不承担命中/布局/焦点管理。
@@ -92,7 +92,7 @@ type Window interface {
 }
 ```
 
-`WindowConfig` 字段：`Title / Width / Height / X / Y / Resizable / Fullscreen / Backend`。零值尺寸由 `normalize()` 补默认值（800×600）；`Backend` 是后端提示串（`"headless"` / `"skia"` / `"wgpu"` …），`Open` 忽略它，`OpenWith` 由调用方按此挑选实现。
+`WindowConfig` 字段：`Title / Width / Height / X / Y / Resizable / Fullscreen / Backend`。零值尺寸由 `normalize()` 补默认值（800×600）；`Backend` 是后端提示串（`"headless"` / `"skia"` / `"wgpu"` …）。应用入口统一走 `app.use(backend)` 直接注入后端实例，不再依赖此提示串分发（旧入口 `Open`/`OpenWith` 仅为兼容保留，不推荐使用）。
 
 ### 2.2 场景树节点 `scene.Node`
 
@@ -637,13 +637,24 @@ import (
 
 type skiaWindow struct{ /* 平台句柄 */ }
 
-func NewWindow() app.Window { return &skiaWindow{} }
-
 func (w *skiaWindow) Open(cfg app.WindowConfig) error { /* 创建窗口 */; return nil }
 func (w *skiaWindow) Draw(root *scene.Node) error     { /* 布局+绘制 */; return nil }
 func (w *skiaWindow) Run() error                        { /* 事件循环+命中+派发 */; return nil }
 func (w *skiaWindow) Close() error                      { return nil }
 func (w *skiaWindow) Config() app.WindowConfig        { return app.WindowConfig{} }
+func (w *skiaWindow) Poll() error                      { return nil }
+func (w *skiaWindow) ShouldClose() bool                { return false }
+
+// Backend 实现 app.Backend：use 入口通过 NewWindow 拿到窗口实例。
+type skiaBackend struct{}
+
+func (skiaBackend) Name() string { return "skia" }
+func (skiaBackend) NewWindow(cfg app.WindowConfig) (app.Window, error) {
+    return &skiaWindow{}, nil
+}
+
+// NewBackend 是业务侧注入 use 的构造函数。
+func NewBackend() app.Backend { return skiaBackend{} }
 ```
 
 ### 3.3 GX 侧接入（不改 host）
@@ -654,27 +665,26 @@ func (w *skiaWindow) Config() app.WindowConfig        { return app.WindowConfig{
 import app "github.com/robertpanvip/gox-core/runtime/app"
 import desktop "github.com/yourorg/gox-desktop"
 
-app, err := app.openWith({ title: "Demo", width: 800 }, desktop.newWindow())
+handle := app.use(desktop.newBackend())
+app, err := handle.render(() => <div id="app">...</div>, { title: "Demo", width: 800 })
 if err != nil { panic(err) }
-defer app.close()
-app.render(() => <div id="app">...</div>)
-app.run()
+defer handle.close()
+handle.run()
 ```
 
-`openWith` 的签名从外部 Go AST 读取（非特判），第二参数类型为 `app.Window`，后端返回的实例满足该接口即可。
+`use` 收一个 `app.Backend` 接口值（后端实现 `Name()` + `NewWindow()`），`handle.render` 的第一个参数是建树函数、第二个参数是 `app.WindowConfig` 裸对象字面量（签名从外部 Go AST 读取，非特判，字段名小写自动还原）。旧入口 `openWith(cfg, win)` 仅为兼容保留，不推荐使用。
 
 ### 3.4 胶水层：把接入面收窄到一处
 
-建议在后端项目里再包一个入口，业务侧只 import 它，避免到处写 `openWith`：
+建议在后端项目里再包一个入口，业务侧只 import 它，避免到处写 `use`：
 
 ```go
 // 后端项目 desktop 包
 func Run(cfg app.WindowConfig, build func() any) error {
-    app, err := app.OpenWith(cfg, NewWindow())
-    if err != nil { return err }
-    defer app.Close()
-    if err := app.Render(build); err != nil { return err }
-    return app.Run()
+    h := app.Use(NewBackend())
+    if _, err := h.Render(build, cfg); err != nil { return err }
+    defer h.Close()
+    return h.Run()
 }
 ```
 

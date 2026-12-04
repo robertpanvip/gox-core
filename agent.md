@@ -31,7 +31,7 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 | `scene.get[T](props, "x")` | `scene.Get[T](...)` | runtime 符号：小写书写，还原 |
 | `props scene.Props` / `*scene.Instance` | 原样 | **类型名按真实拼写大写开头**，编译器原样保留；不要写成小写 `scene.props`（那是值/字段，不是类型） |
 | `view.bindReactive(Signal.effect)` | `view.BindReactive(signal.Effect)` | 底层 scene 实例方法：小写书写；Signal API 用大写 `Signal.` 前缀 |
-| `app.open({ ... })` + `app.render(() => <App/>)` | `app.Open(app.WindowConfig{...})` + `app.Render(func() any {...})` | **open 只收配置**（裸对象字面量，从签名推断类型）返回 App；**render 收建树函数**（SolidJS 风格），内部建根 Owner + 接线，无需手写 bindReactive |
+| `app.use(backend)` + `handle.render(() => <App/>, cfg)` + `handle.run()` | `app.Use(backend)` 返回 `*app.Handle` + `Handle.Render(func() any {...}, app.WindowConfig{...})` + `Handle.Run()` | **唯一推荐入口**：use 收后端接口值，render 收建树函数（SolidJS 风格）+ 配置裸对象字面量，内部建根 Owner + 接线；旧入口 `app.open` / `app.openWith` 仅为兼容保留，不推荐使用 |
 | `Signal.createRoot(...)` / `Signal.onCleanup(...)` | `signal.CreateRoot` / `signal.OnCleanup` | **Signal API 一律大写 `Signal.` 前缀** |
 | `Signal.computed(() => expr)` | `signal.Computed(func() T { return expr })` | **computed/回调首选箭头函数**（SolidJS 风格）；body 是单点 sig getter 时也能推断返回类型 |
 | `pub func Stat(...)` | `func Stat(...)` | **组件名 `pub func` 大写开头** |
@@ -65,7 +65,8 @@ handle := app.use(app.HeadlessBackend())  // core 内置无头后端同理
 ### 反面教材（本项目真实犯过的错，禁止重演）
 
 ```gx
-// ❌ 错：Signal API 用小写前缀（与 sig 关键字混淆）/ 组件小写 / 配置写全类型名 / open 传 JSX / render 收已建好的树
+// ❌ 错：Signal API 用小写前缀（与 sig 关键字混淆）/ 组件小写 / 配置写全类型名 /
+//      用 open/openWith 旧入口 / render 收已建好的树
 signal.createRoot(func(o *signal.owner) { signal.onCleanup(...) })
 view.bindReactive(signal.effect)
 pub func stat(props scene.Props) *scene.Instance { ... }
@@ -74,12 +75,13 @@ app.bindReactive(signal.effect)
 app.render(view)
 
 // ✅ 对：Signal API 大写 Signal. 前缀；pub 组件大写；配置用裸对象字面量；
-//      open 只收配置、render 收建树函数（圆括号箭头）且自带响应式与生命周期
+//      统一用 use 入口，render 收建树函数（圆括号箭头）+ 配置，自带响应式与生命周期
 Signal.createRoot((o *Signal.owner) => { Signal.onCleanup(() => { ... }) })
 view.bindReactive(Signal.effect)
 pub func Stat(props scene.Props) *scene.Instance { ... }
-app, _ := app.open({ title: "Gox", width: 800 })
-app.render(() => <div><Stat/></div>)
+handle := app.use(app.HeadlessBackend())
+app, _ := handle.render(() => <div><Stat/></div>, { title: "Gox", width: 800 })
+handle.run()
 ```
 
 ## 2. 必须优先使用 GX 自身的语法糖
@@ -95,7 +97,7 @@ app.render(() => <div><Stat/></div>)
 | 模板字符串 | `` `hi ${name}` `` | 编译为字符串拼接 |
 | 参数默认值 | `func f(x int = 5)` | TS 语义，补尾部缺失参数 |
 | Lambda | `x => x+1` | 单表达式 body；类型可推断 |
-| 对象字面量 | `{ title: "Gox", n: 1 }` | 无期望类型→匿名 struct；有期望类型→补全具名类型并校验字段。作为外部包函数实参时（如 `app.open({ title: ... })`，字段也小写），编译器用 `go list` + `go/parser` 读该包真实 Go 源码 AST 取参数类型并还原字段真实拼写（通用机制，非特判；失败则回退匿名 struct） |
+| 对象字面量 | `{ title: "Gox", n: 1 }` | 无期望类型→匿名 struct；有期望类型→补全具名类型并校验字段。作为外部包函数/方法实参时（如 `handle.render(() => <App/>, { title: ... })`，字段也小写），编译器用 `go list` + `go/parser` 读该包真实 Go 源码 AST 取参数类型并还原字段真实拼写（通用机制，非特判；失败则回退匿名 struct） |
 | 对象解构 | `{ title, n } := cfg` | 纯标识符列表，逐字段生成赋值 |
 | is 守卫 | `if (v is int) { ... }` | 块内窄化为具体类型 |
 | 联合类型 | `v int \| string \| bool` | 擦除为 any + 入口守卫 |
@@ -133,12 +135,13 @@ view := <ul>
     </For>
 </ul>
 
-// 阶段4：应用入口 open（只收配置）+ render（收建树函数，内部建根 Owner + 接线）
-// 配置用裸对象字面量，编译器从 app.open 签名推断为 app.WindowConfig
-app, err := app.open({ title: "Gox", width: 800 })
+// 阶段4：应用入口 use（收后端）+ render（收建树函数 + 配置，内部建根 Owner + 接线）+ run
+// 配置用裸对象字面量，编译器从 handle.render 签名推断为 app.WindowConfig
+handle := app.use(app.HeadlessBackend())
+app, err := handle.render(() => <div>{...}</div>, { title: "Gox", width: 800 })
 if err != nil { panic(err) }
-defer app.close()
-app.render(() => <div>{...}</div>)     // 在根 Owner 下建树 + 响应式接线
+defer handle.close()
+handle.run()
 Signal.batch(() => { count(5); visible(false) })
 ```
 
@@ -159,15 +162,16 @@ pub func Counter(props scene.Props) *scene.Instance {
     return <div>{count} / {doubled}</div>
 }
 func main() {
-    app, _ := app.open({ title: "Solid", width: 2, height: 2 })
-    app.render(() => <div><Counter/></div>)   // 根 Owner 在此建立
-    app.close()                                // 级联执行 Counter 的 onCleanup
+    handle := app.use(app.HeadlessBackend())
+    handle.render(() => <div><Counter/></div>, { title: "Solid", width: 2, height: 2 })   // 根 Owner 在此建立
+    handle.run()                               // 进入事件循环
+    handle.close()                             // 级联执行 Counter 的 onCleanup
 }
 ```
 
 约束：组件名大写开头（`pub func Counter` + `<Counter/>`）；**sig 读一律裸写**（`count * 2`、`if count >= 3`、`{count}`），编译器自动补 `()` 并建立依赖，不要手写 `count()`；`onCleanup/onMount` 必须写在组件函数体内（建树时注册到 Owner），不要在 effect 回调外提前调用。
 
-约束：分支 selector 必须读 sig 才有响应式；`<For>` 必须提供 `key`；组件内 sig 要经 Props getter 传到叶子插槽才能在写入时更新；app 场景的响应式接线（叶子聚合 effect + 分支/列表结构重绘）全部封装在 `app.render` 内部，源码无需手写 bindReactive；外部包函数的配置参数（如 `app.open({ ... })`）可直接写裸对象字面量——编译器从该包真实 Go 源码 AST 读取期望参数类型并补全（通用机制，见 `pkg/compiler/gosig.go`）。
+约束：分支 selector 必须读 sig 才有响应式；`<For>` 必须提供 `key`；组件内 sig 要经 Props getter 传到叶子插槽才能在写入时更新；app 场景的响应式接线（叶子聚合 effect + 分支/列表结构重绘）全部封装在 `handle.render` 内部，源码无需手写 bindReactive；外部包方法的配置参数（如 `handle.render(() => <App/>, { ... })`）可直接写裸对象字面量——编译器从该包真实 Go 源码 AST 读取期望参数类型并补全（通用机制，见 `pkg/compiler/gosig.go`）。
 
 ## 4. 环境与命令
 
