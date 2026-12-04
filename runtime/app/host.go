@@ -343,6 +343,11 @@ func (h *Host) Windows() []*App {
 // 全部窗口关闭（或 Host.Close）后返回 nil；本路径没有自驱窗口，不存在并行
 // Run 的错误汇总语义。
 func (h *Host) Run() error {
+	// 统一终止路径（评审 P1）：最后一个窗口正常关闭导致 Run 返回时，也必须走
+	// Close 的收尾——否则 shutdownBackends() 只在显式 Close() 里被调用，正常
+	// 点关闭按钮退出的进程会漏掉 ShutdownBackend()（快捷键/托盘等资源不释放）。
+	// Close 幂等（closed 早退 + inited=nil），显式 Close 与此处 defer 不会重复 Shutdown。
+	defer func() { _ = h.Close() }()
 	for {
 		h.mu.Lock()
 		wins := append([]*hostWindow(nil), h.windows...)
@@ -398,18 +403,23 @@ func (h *Host) initBackend(b Backend) error {
 		return nil
 	}
 	h.mu.Lock()
-	need := !h.inited[b]
-	if need {
-		if h.inited == nil {
-			h.inited = map[Backend]bool{}
-		}
-		h.inited[b] = true
-	}
-	h.mu.Unlock()
-	if !need {
+	if h.inited[b] {
+		h.mu.Unlock()
 		return nil
 	}
-	return ini.InitBackend()
+	h.mu.Unlock()
+	// 评审 P1：先执行 Init，成功后才登记。旧实现在调用前就置 inited[b]=true，
+	// 一旦 InitBackend 失败，后续开窗会因 need=false 跳过重试，后端永久不可用。
+	if err := ini.InitBackend(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	if h.inited == nil {
+		h.inited = map[Backend]bool{}
+	}
+	h.inited[b] = true
+	h.mu.Unlock()
+	return nil
 }
 
 // shutdownBackends 对已 Init 的后端逐个 Shutdown（幂等，错误收集为日志级忽略）。

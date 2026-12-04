@@ -387,6 +387,62 @@ func TestBackendInitFailureBlocksWindow(t *testing.T) {
 	}
 }
 
+// 评审 P1：InitBackend 失败后必须允许重试。旧实现先置 inited[b]=true 再调
+// InitBackend，失败后 inited 残留导致后续开窗跳过 Init，后端永久不可用。
+func TestBackendInitFailureIsRetryable(t *testing.T) {
+	b := &lifecycleBackend{failed: errors.New("init boom")}
+	h := Use(b)
+	if _, err := h.Render(func() any { return stubText("x") }, WindowConfig{Title: "x"}); err == nil {
+		t.Fatal("首次 Init 失败的 Render 应报错")
+	}
+	if b.inits != 1 {
+		t.Fatalf("首次应 Init 一次, got %d", b.inits)
+	}
+	// 模拟后端恢复：清除失败后再次开窗应重新 Init 并成功。
+	b.failed = nil
+	if _, err := h.Render(func() any { return stubText("y") }, WindowConfig{Title: "y"}); err != nil {
+		t.Fatalf("Init 恢复后重开窗口应成功: %v", err)
+	}
+	if b.inits != 2 {
+		t.Fatalf("失败重试应触发第二次 Init, got %d", b.inits)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if b.shutdowns != 1 {
+		t.Fatalf("最终应 Shutdown 一次, got %d", b.shutdowns)
+	}
+}
+
+// 评审 P1：Host.Run 正常退出（最后一个窗口自行请求关闭）时也必须执行
+// ShutdownBackend，否则点关闭按钮退出会漏掉快捷键/托盘等资源清理。
+func TestHostRunNormalExitShutsDownBackends(t *testing.T) {
+	b := &lifecycleBackend{}
+	h := NewHost(WithIdleWait(time.Millisecond))
+	// 直接注入 backend 与可控关闭时机的窗口：openEntry 会 initBackend(b)，
+	// 窗口第一次 Poll 后 ShouldClose=true，主循环 CloseWindow 后 len=0 退出 Run。
+	w := &stubWindow{closeAfter: 1}
+	if _, err := h.openEntry(WindowConfig{Title: "A"}, b, w); err != nil {
+		t.Fatalf("openEntry: %v", err)
+	}
+	if b.inits != 1 {
+		t.Fatalf("开窗应 Init 一次, got %d", b.inits)
+	}
+	if err := h.Run(); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if b.shutdowns != 1 {
+		t.Fatalf("Run 正常退出应 ShutdownBackend 一次, got %d", b.shutdowns)
+	}
+	// 退出后再显式 Close 必须幂等，不重复 Shutdown。
+	if err := h.Close(); err != nil {
+		t.Fatalf("Close after Run: %v", err)
+	}
+	if b.shutdowns != 1 {
+		t.Fatalf("Close 应幂等，不重复 Shutdown, got %d", b.shutdowns)
+	}
+}
+
 // Host.WindowOf 返回窗口实例（装配层调后端专属扩展的通道）；未知 App 返回 nil。
 func TestHostWindowOf(t *testing.T) {
 	w := &stubWindow{}
