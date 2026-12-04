@@ -357,6 +357,7 @@ host（struct/JSX）是三端样式白名单的**上界**，但三端对同一�
 ### 三端一致的文本语义细节
 
 - **white-space**：默认（未声明/pre/pre-wrap）**逐字节渲染**（编辑器代码行缩进依赖原样空格）；显式 `normal`/`nowrap` 才折叠空白（连续空白 → 单空格、去首尾）。测量与绘制同口径（Go `collapseWhitespace` + `buildYogaTree` measure / Rust `collapse_whitespace` + `TextMeasure`）。
+- **折行宽度口径（Rust 后端，Issue 2）**：measure 按 Taffy 传入的 `avail.width` 折行，绘制端**必须复用同一结果**而非拿文本自身盒宽重折——两端差 0.88px 即出现「测量 1 行 / 绘制 2 行」，第二行溢出分配高度被裁剪、整段文字静默消失，且加宽父容器无效。根治：`measure_text` 把折行结果缓存进 `TextMeasure.wrapped`（Taffy node context），绘制端经 `wrap::resolve_wrap_lines` 优先复用，缓存缺失才按盒宽兜底；layout 签名含文本/可用宽，缓存命中时 context 新鲜。`counter_title_stays_single_line_and_visible` 等真实布局链测试覆盖变体 F/G，`resolve_wrap_prefers_measured_cache` 为负对照。
 - **line-height**：无单位数值（<4）按字号倍数、带 px 的数值按绝对像素；沿继承链传递。Skia 的 measure 高度与绘制基线共用 `textStyle.lineH()`；Rust 的 `TextMeasure.line_height` 与 glyphon `Metrics.line_height` 同源。
 - **text-align**：盒宽大于内容宽时 center/right 生效（Skia `alignOffset` + 落笔平移；Rust `align_offset` + TextDraw.x 偏移）。
 - **z-index**：只重排绘制/命中顺序，不影响布局；负值垫底、正值置顶、同值保持文档序（稳定排序）。
