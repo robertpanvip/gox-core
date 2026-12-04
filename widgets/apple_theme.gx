@@ -1,5 +1,7 @@
 package widgets
 
+import "strconv"
+
 // Apple macOS 设计系统（对齐 Apple Human Interface Guidelines）。
 //
 // 所有取值来自 Apple HIG 的 system colors / typography / layout 规范：
@@ -146,6 +148,25 @@ const (
 	RadiusPill    = "999"
 )
 
+// Concentric inset 标度（嵌套元素到父容器边缘的距离）。配合 ConcentricRadius 使用：
+// 内层圆角 = 父圆角 − inset，令内外同心（避免 pinched/flared 角）。
+const (
+	ConcentricInsetXS = "2" // 紧凑：紧贴父容器边框（如行内徽章）
+	ConcentricInsetS  = "4" // 标准：控件与父表面间的小间距
+	ConcentricInsetM  = "8" // 宽松：面板内分组/卡片的标准 padding
+)
+
+// 预计算的 concentric 派生半径（父圆角 − inset），供组件库嵌套时直接取用。
+// 数值由 ConcentricRadius 推导，改动父圆角标度时应同步复核。
+const (
+	// 模态面板(r16)内、inset 8 的嵌套表面 → 8（如 file picker sidebar 收藏项）
+	RadiusNestedInModalM = "8"
+	// 面板(r14)内、inset 4 的嵌套卡片 → 10
+	RadiusNestedInPanelS = "10"
+	// 卡片(r12)内、inset 4 的嵌套表面 → 8
+	RadiusNestedInCardS = "8"
+)
+
 // CornerStyleContinuous 开启 Apple 连续圆角（squircle）。作为 prop 值传给元素：
 //
 //	<span corner-style={CornerStyleContinuous} border-radius="12" ...>
@@ -262,6 +283,23 @@ var appleTones = map[string]string{
 	"danger":  AppleRed,
 	"red":     AppleRed,
 	"info":    AppleBlue,
+}
+
+// ConcentricRadius 按 Apple concentric 规则推导嵌套元素圆角：r_inner = r_outer − inset。
+// parent/inset 为十进制像素字符串（如 "16"/"4"）。结果不小于 RadiusXSmall（4），
+// 防止 inset 过大时内角变方（pinched corner）。解析失败时原样返回 parent（安全降级）。
+// 用途：嵌套在圆角容器内的元素（面板里的按钮、卡片里的图片）按此推导，保持同心曲率。
+func ConcentricRadius(parent, inset string) string {
+	p, errP := strconv.atoi(parent)
+	i, errI := strconv.atoi(inset)
+	if errP != nil || errI != nil {
+		return parent
+	}
+	r := p - i
+	if r < 4 {
+		r = 4
+	}
+	return strconv.itoa(r)
 }
 
 // appleToneColor 解析 tone：先 Apple 系统色，再旧 tones，缺省主强调色。

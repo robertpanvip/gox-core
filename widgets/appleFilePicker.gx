@@ -652,8 +652,10 @@ func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
 		}
 		return iconNode(f.Icon, 16, tone)
 	}
+	// concentric：收藏项是面板内 sidebar(padding 8) 的嵌套表面，圆角按 r_parent − inset 推导，
+	// 与外层面板同心，避免 pinched 角；比旧值 RadiusSmall(6) 更圆，符合 HIG。
 	return <div gx-role="fp-fav" flexDirection="row" alignItems="center" gap="8"
-		height="30" padding="8" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous} bg={bg()}
+		height="30" padding="8" borderRadius={ConcentricRadius(RadiusModal, ConcentricInsetM)} corner-style={CornerStyleContinuous} bg={bg()}
 		onClick={onClick}>
 		<FavIcon/>
 		<span fontSize={FontCallout} color={fg()}>{f.Label}</span>

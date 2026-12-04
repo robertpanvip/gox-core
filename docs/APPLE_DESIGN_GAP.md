@@ -11,6 +11,8 @@
 >   图标说明、teal/cyan bug）、P1-6（搜索清除按钮 20×20 透明热区）。
 > - 第二批：P0-2（三端连续圆角 squircle）、P1-4（Liquid Glass 受光边缘令牌 +
 >   内容层/控制层材质角色）、P1-5（spring/duration 动效令牌 + Reduce Motion 静态替代）。
+> - 第三批：P1-7（concentric 嵌套圆角——`ConcentricRadius` 帮助函数 + inset 标度 +
+>   预计算派生令牌，file picker 收藏项已示范应用）。
 >
 > 下方为原始审计记录，修复处已在对应条目末尾标注。
 
@@ -143,9 +145,22 @@ Liquid Glass 正确用法）。按严重程度分为 P0/P1/P2。
 ### 7. 嵌套圆角未遵守 concentric（内圆角 = 外圆角 − inset）
 
 - 官方：嵌套在圆角容器里的元素，半径 = 父半径 − inset，否则出现"pinched/flared"角。
-- 我们：`RadiusCard=12`、`RadiusPanel=14`、`RadiusModal=16` 是独立常量，
-  `appleFilePicker.gx` 的面板与内部输入框/按钮没有按 concentric 关系推导。
-- 修复方向：新增 `ConcentricRadius(parent, inset)` 帮助函数，组件库嵌套时优先用它。
+  比 concentric 更圆可以容忍，比它更方（pinch）绝不可以（shape.md §3）。
+- 原状：`RadiusCard=12`、`RadiusPanel=14`、`RadiusModal=16` 是独立常量，
+  `appleFilePicker.gx` 的面板与内部表面没有按 concentric 关系推导。
+- ✅ **已修复**：
+  - 新增 `widgets.ConcentricRadius(parent, inset) string`，实现 `r = parent − inset`，
+    带 floor（RadiusXSmall=4，防 pinch）与解析失败安全降级（原样返回 parent）。
+  - 新增 inset 标度 `ConcentricInsetXS/S/M`（2/4/8）与预计算派生令牌
+    `RadiusNestedInModalM/PanelS/CardS`（8/10/8）。
+  - `appleFilePicker.gx` 的 `fp-fav` 收藏项（面板内 sidebar 的嵌套表面，inset 8）
+    改用 `ConcentricRadius(RadiusModal, ConcentricInsetM)` = 8，与面板同心，
+    比旧值 RadiusSmall(6) 更圆。三端无需改动：后端只收数值 radius + corner-style。
+  - 单测：11 组纯函数边界 + 令牌一致性 + 实际渲染断言（apple_theme_test.go）。
+
+> 说明：concentric 用于"嵌套在圆角容器内的表面"；独立控件（图标按钮、文字按钮、
+> 路径栏）按 macOS 规范仍用圆角矩形/capsule，不强行套用。库内多数分区为无圆角的
+> inset grouped 设计（靠父容器 overflow 裁切），无 concentric 需求。
 
 ---
 
