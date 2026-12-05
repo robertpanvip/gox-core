@@ -156,3 +156,48 @@ func TestSegmentValues(t *testing.T) {
 		t.Errorf("分钟段应有 60 个值, got %d", len(got))
 	}
 }
+
+// TestTimePickerOutsideClickClosesMenu 回归：TimePicker 的段菜单弹出后，
+// 必须挂一层带 onClick 的全屏 scrim，点击外部（scrim）应关闭菜单。
+// 旧实现菜单用 gx-role=popover 但无 scrim，点外部不关——与 Select/Popover
+// 的「点外部关闭」契约不一致，用户反馈「下拉框弹出后点其他地方没消失」。
+func TestTimePickerOutsideClickClosesMenu(t *testing.T) {
+	val := signal.New("09:30")
+	tp := TimePicker(scene.Props{
+		"value":    func() any { return val() },
+		"onChange": BindValue(func(string) {}),
+	})
+	tp.BindReactive(signal.Effect)
+	root := tp.Root()
+
+	segs := findAllByRole(root, "time-segment")
+	if len(segs) == 0 {
+		t.Fatal("无时段触发器")
+	}
+	// 点小时段 → 弹出菜单
+	segs[0].Dispatch("onClick", scene.EventContext{})
+	tp.BindReactive(signal.Effect)
+	root = tp.Root()
+
+	if findByGxRole(root, "popover") == nil {
+		t.Fatal("点时段后应弹出菜单浮层")
+	}
+	scrim := findByGxRole(root, "scrim")
+	if scrim == nil {
+		t.Fatal("菜单打开时必须有全屏 scrim 遮罩（承接点外部关闭）")
+	}
+	if scrim.Handler("onClick") == nil {
+		t.Fatal("scrim 必须绑定 onClick 以关闭菜单")
+	}
+
+	// 点 scrim（外部）→ 菜单关闭
+	scrim.Dispatch("onClick", scene.EventContext{})
+	tp.BindReactive(signal.Effect)
+	root = tp.Root()
+	if findByGxRole(root, "popover") != nil {
+		t.Error("点击 scrim 后菜单应关闭")
+	}
+	if findByGxRole(root, "scrim") != nil {
+		t.Error("菜单关闭后 scrim 应卸载")
+	}
+}

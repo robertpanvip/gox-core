@@ -213,17 +213,39 @@ func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string,
 }
 
 // timePickerMenu 根据 openSeg 生成选项浮层。selector = openSeg（0 关闭）。
+//
+// 每个打开的分支都包一层全屏 scrim（gx-role=scrim, onClick→关闭），与 Select/Popover
+// 的「点外部关闭」契约一致。旧实现只挂 gx-role=popover 菜单而无 scrim，点菜单外
+// 任何地方都不关闭（用户反馈「下拉框弹出后点其他地方没消失」）。scrim 与菜单同挂
+// 在 #frag 下：scrim 承接全画布点击，菜单项因面积小、浮层优先级高而优先命中，
+// 选中仍走 emit 回传（与 SelectOption 同构）。
 func timePickerMenu(openSeg Signal.Signal[int], uid string, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *scene.Branch {
+	closeOnScrim := func(scene.EventContext) { openSeg(0) }
+	// menuWithScrim 把选项菜单 + 全屏 scrim 包进一个 #frag 分支。
+	menuWithScrim := func(menu *scene.Instance) *scene.Instance {
+		return scene.Render(scene.Template{Ops: []scene.Op{
+			scene.Op{Code: scene.OpElem, Arg: "#frag"},
+			scene.Op{Code: scene.OpElem, Arg: "div"},
+			scene.Op{Code: scene.OpAttr, Arg: "scrim", Key: "gx-role"},
+			scene.Op{Code: scene.OpEvent, Key: "onClick", Slot: 0},
+			scene.Op{Code: scene.OpClose},
+			scene.Op{Code: scene.OpDynChild, Slot: 1},
+			scene.Op{Code: scene.OpClose},
+		}, N: 2},
+			func() any { return closeOnScrim },
+			func() any { return menu },
+		)
+	}
 	return scene.NewBranch(
 		func() int { return openSeg() },
 		// [0] 关闭
 		func() *scene.Instance { return nil },
 		// [1] 时
-		func() *scene.Instance { return timeOptionsMenu(segHour, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segHour)) },
+		func() *scene.Instance { return menuWithScrim(timeOptionsMenu(segHour, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segHour))) },
 		// [2] 分
-		func() *scene.Instance { return timeOptionsMenu(segMinute, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segMinute)) },
+		func() *scene.Instance { return menuWithScrim(timeOptionsMenu(segMinute, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segMinute))) },
 		// [3] 秒
-		func() *scene.Instance { return timeOptionsMenu(segSecond, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segSecond)) },
+		func() *scene.Instance { return menuWithScrim(timeOptionsMenu(segSecond, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segSecond))) },
 	)
 }
 
