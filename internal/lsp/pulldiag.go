@@ -21,5 +21,11 @@ func (s *Server) pullDiagnostic(body []byte) (any, *RPCError) {
 			Range: Range{Start: Position{}, End: Position{}}, Severity: 1, Source: "gox", Message: err.Error(),
 		}}
 	}
+	// nil slice 会序列化成 "items": null，JetBrains 2026 的
+	// LspPullDiagnosticsCache 对 null 断言崩溃（getItems must not be null），
+	// 该文档的 pull 诊断协程从此死亡，Problems 面板冻结在旧状态。
+	if diags == nil {
+		diags = []Diagnostic{}
+	}
 	return DiagnosticReport{Kind: "full", Items: diags}, nil
 }
