@@ -147,6 +147,10 @@ type App struct {
 	// ref Element 句柄的异步布局读取：事件回调登记，帧后统一回填（见 capabilities.go）。
 	pendingMu       sync.Mutex
 	pendingMeasures []measureReq
+
+	// downloadMgr 是 App 统一持有的下载管理器（见 download.go）。纯 Go 引擎 +
+	// 各后端可选落盘 sink，三端共用；建树时自动发现 downloader 节点并接线。
+	downloadMgr *DownloadManager
 }
 
 // Open 按配置创建默认 Headless 窗口，返回应用句柄。不接收 JSX——JSX 交给 Render。
@@ -178,6 +182,9 @@ func OpenWith(cfg WindowConfig, win Window) (*App, error) {
 	}
 	app := &App{win: win, cfg: cfg, commit: newCommitGate(), runtime: signal.NewRuntime()}
 	app.setDispatcher(&InlineDispatcher{})
+	// 下载管理器：事件经 a.downloadDispatch 回投 UI 线程后派发到节点 handler。
+	// 落盘 sink 由 installElementCaps 按 win 的 DownloadSinkProvider 能力注入。
+	app.downloadMgr = NewDownloadManager(app.downloadDispatch)
 	return app, nil
 }
 
@@ -270,6 +277,17 @@ func (a *App) Dispatch(fn func()) error {
 
 // Runtime 返回本 App 专属的 UI 任务运行时（诊断/高级用法）。
 func (a *App) Runtime() *signal.Runtime { return a.runtime }
+
+// DownloadManager 返回 App 统一持有的下载管理器，供宿主做进阶配置
+// （如 Configure 自定义 Header、命令式 Start/Pause、移除任务）。
+// 普通用法无需接触它——建树时 downloader 节点已自动接线，ref 的
+// el.getDownload() 直接可用。Render 前后均可调用。
+func (a *App) DownloadManager() *DownloadManager {
+	if a == nil {
+		return nil
+	}
+	return a.downloadMgr
+}
 
 // drawNow 是派发器最终执行的绘制动作：真正调用窗口 Draw 并记录错误（T2.2）。
 // 它是 drawNowErr 的无返回值适配（作为 FrameDispatcher 的 sink）。
@@ -459,6 +477,9 @@ func (a *App) Render(build func() any) (err error) {
 			// ref Element 句柄的宿主能力（Focuser/Measurer）注入共享 sink。
 			// 必须在首帧 Draw 前接好回填钩子：首帧布局就绪后如有 pending 读取可回填。
 			a.installElementCaps(inst)
+			// 自动发现 downloader 节点：登记 Props 参数并按 start 意图启动。
+			// 必须在 installElementCaps 之后（sink provider 已注入）、首帧 Draw 前。
+			a.configureDownloads(inst)
 			a.drawNow() // 首帧：同步绘制，此时组件的建树期副作用已登记
 			// 响应式接线也放在同一 Owner 内：各 effect 随 Owner 一起销毁。
 			a.bindReactive()
@@ -685,6 +706,11 @@ func (a *App) Close() error {
 		// signal 写入触发已关闭窗口的重绘。内部已隔离 owner/inst 两段，这里整体
 		// 再捕获一层，保证 panic 不跳过阶段 3/4。
 		caught = append(caught, runFuncSafely(a.teardownTree)...)
+		// 阶段 2.5：取消所有在途下载任务。此时 runtime 已关闭（阶段 1），任务
+		// 的终态事件经 a.Dispatch 回投会被拒绝并安全跳过，不会触碰已销毁的树。
+		if a.downloadMgr != nil {
+			caught = append(caught, runFuncSafely(a.downloadMgr.Close)...)
+		}
 		// 阶段 3：关闭派发器与帧调度器。
 		caught = append(caught, runFuncSafely(func() {
 			if a.dispatcher != nil {

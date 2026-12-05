@@ -35,6 +35,9 @@ type hostCaps struct {
 	// videoState 读 video 节点的实时播放状态（currentTime/duration/paused/…）。
 	// ok=false 表示后端放弃该节点，Element 回退到从节点 Props 还原控制意图。
 	videoState func(NodeID) (VideoState, bool)
+	// audioState 读 audio 节点的实时播放状态（currentTime/duration/volume/…）。
+	// ok=false 表示后端放弃该节点，AudioHandle.State 回退到从节点 Props 还原意图。
+	audioState func(NodeID) (AudioState, bool)
 	// downloadState 读 downloader 节点的实时下载状态（loaded/total/speed/…）。
 	// ok=false 表示后端放弃该节点，DownloadHandle.State 回退零值。
 	downloadState func(NodeID) (DownloadState, bool)
@@ -65,6 +68,17 @@ func (i *Instance) SetVideoStateCap(fn func(NodeID) (VideoState, bool)) {
 	}
 	i.changes.mu.Lock()
 	i.changes.caps.videoState = fn
+	i.changes.mu.Unlock()
+}
+
+// SetAudioStateCap 单独注入 audio 实时状态读取能力，避免改动 SetElementCaps 签名。
+// fn 返回 ok=false 表示放弃该节点，AudioHandle.State 回退 Props。传 nil 清空。
+func (i *Instance) SetAudioStateCap(fn func(NodeID) (AudioState, bool)) {
+	if i == nil || i.changes == nil {
+		return
+	}
+	i.changes.mu.Lock()
+	i.changes.caps.audioState = fn
 	i.changes.mu.Unlock()
 }
 
@@ -112,6 +126,7 @@ type Element struct {
 	owner *Instance      // 记录变更所用的实例（按节点发 ChangeSetAttr）
 	ctx      *CanvasContext  // getContext 的缓存句柄，同一节点多次调用返回同一上下文
 	video    *VideoHandle    // getVideo 的缓存句柄，同一节点多次调用返回同一句柄
+	audio    *AudioHandle    // getAudio 的缓存句柄，同一节点多次调用返回同一句柄
 	download *DownloadHandle // getDownload 的缓存句柄，同一节点多次调用返回同一句柄
 	// dead 在 ref 收到 nil（Dispose）后置位，之后所有方法变 no-op。
 	dead bool

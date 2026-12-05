@@ -54,6 +54,16 @@ type VideoStater interface {
 	VideoState(id scene.NodeID) (scene.VideoState, bool)
 }
 
+// AudioStater 是可选的 audio 实时状态读取能力。后端实现后，ref 句柄的
+// el.getAudio().currentTime()/duration()/paused() 等能读到播放器的实时值；
+// 未实现时 AudioHandle 从节点 Props 还原控制意图（paused/muted/loop/volume），
+// 实时值（currentTime/duration/ended）返回零值——安全降级。
+//
+// ok=false 表示后端放弃该节点（无播放器 / 节点非 audio），Element 回退 Props。
+type AudioStater interface {
+	AudioState(id scene.NodeID) (scene.AudioState, bool)
+}
+
 // DownloadStater 是可选的下载状态读取能力。后端实现后，ref 句柄的
 // el.getDownload().state()/loaded()/percent() 等能读到下载引擎的实时值。
 // 未实现时 DownloadHandle 从节点 Props 还原状态意图、实时值零值——安全降级。
@@ -127,18 +137,52 @@ func (a *App) installElementCaps(inst *scene.Instance) {
 		})
 	}
 
-	// download 状态+控制能力（可选）：注入后 el.getDownload() 读实时状态、
-	// 命令式控制真正落到下载引擎。未实现的后端（含 headless/Web）零改动降级。
-	var ds func(scene.NodeID) (scene.DownloadState, bool)
-	var dc func(scene.NodeID, string) bool
-	if st, ok := a.win.(DownloadStater); ok {
-		ds = func(id scene.NodeID) (scene.DownloadState, bool) { return st.DownloadState(id) }
+	// audio 实时状态能力（可选）：注入后 el.getAudio() 的读方法拿到后端权威值。
+	// 未实现的后端零改动走 Props 回退——与 video 同构。
+	if aus, ok := a.win.(AudioStater); ok {
+		inst.SetAudioStateCap(func(id scene.NodeID) (scene.AudioState, bool) {
+			return aus.AudioState(id)
+		})
 	}
-	if ctl, ok := a.win.(DownloadController); ok {
-		dc = func(id scene.NodeID, action string) bool { return ctl.DownloadControl(id, action) }
-	}
-	if ds != nil || dc != nil {
+
+	// download 状态+控制能力：App 统一持有 DownloadManager（纯 Go 引擎，落盘由
+	// 后端可选复写），故以 manager 为权威来源注入——三端零改动即可让
+	// el.getDownload().start()/state() 真正生效。
+	//
+	// 后端若自行实现了 DownloadStater/DownloadController（自定义下载引擎的
+	// 高级场景），则优先用后端实现，App manager 退居其位；但落盘 sink 仍按
+	// DownloadSinkProvider 能力注入给 App manager 供声明式启动路径使用。
+	if a.downloadMgr != nil {
+		// 落盘能力：后端可选实现（Web=StreamSaver，桌面=默认 fileSink）。
+		if sp, ok := a.win.(DownloadSinkProvider); ok {
+			a.downloadMgr.SetSinkProvider(sp)
+		}
+		ds := func(id scene.NodeID) (scene.DownloadState, bool) {
+			return a.downloadMgr.DownloadState(id)
+		}
+		dc := func(id scene.NodeID, action string) bool {
+			return a.downloadMgr.DownloadControl(id, action)
+		}
+		if st, ok := a.win.(DownloadStater); ok {
+			ds = func(id scene.NodeID) (scene.DownloadState, bool) { return st.DownloadState(id) }
+		}
+		if ctl, ok := a.win.(DownloadController); ok {
+			dc = func(id scene.NodeID, action string) bool { return ctl.DownloadControl(id, action) }
+		}
 		inst.SetDownloadStateCap(ds, dc)
+	} else {
+		// 兜底（如手工构造的 App）：仍尊重后端可选能力。
+		var ds func(scene.NodeID) (scene.DownloadState, bool)
+		var dc func(scene.NodeID, string) bool
+		if st, ok := a.win.(DownloadStater); ok {
+			ds = func(id scene.NodeID) (scene.DownloadState, bool) { return st.DownloadState(id) }
+		}
+		if ctl, ok := a.win.(DownloadController); ok {
+			dc = func(id scene.NodeID, action string) bool { return ctl.DownloadControl(id, action) }
+		}
+		if ds != nil || dc != nil {
+			inst.SetDownloadStateCap(ds, dc)
+		}
 	}
 
 	// 异步回填钩子：Element.Measure 同步拿不到布局时把请求挂到这里。
