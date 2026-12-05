@@ -50,6 +50,16 @@ type Checker struct {
 	// 变化时重跑一次 go list（~250ms），由 LRU 缓存的 key 空间独立。
 	exports map[string]map[string]string
 
+	// 进程内解析缓存：持久 FileSet + 按文件名的 AST 缓存（内容哈希校验）。
+	// 未改动文件跨轮复用解析结果——只改一个文件时，其他文件连 parse 都不做。
+	fset        *token.FileSet
+	astMu       sync.Mutex
+	astCache    map[string]*astCacheEntry
+	fsetBytes   int // 累计解析字节；超阈值后下一轮检查整体重置（防长会话膨胀）
+	fsetTooBig  bool
+	parseHits   int
+	parseMisses int
+
 	// toolchain 用于 go 命令（默认 "go"；测试可注入）。
 	toolchain string
 	extraEnv  []string
@@ -357,53 +367,120 @@ func goModContent(cfg buildConfig) string {
 	return gomod.String()
 }
 
-// fastCheck 单文件进程内类型检查（零 go build 子进程，稳态 ~3ms）。
+// fastCheck 多文件进程内类型检查（零 go build 子进程）。
 //
-// go build 子进程每次调用有 ~270ms 固定开销（进程启动 + 包图加载），而
-// parser + go/types 读 GOCACHE 里的 gc 导出数据只要 ~3ms。直接 import 的
-// 包若解析不到导出数据（模块无法定位，如 demo 模式缺 replace），返回
-// ok=false 回退 go build 路径——那里的 go build 会给出模块解析类诊断。
-// 多文件项目模式同样回退（跨包类型检查需要按依赖序逐包检查，暂不做）。
+// 分层增量策略（用户诉求：只改一个文件时不重编其他文件）：
+//  1. 解析层：持久 FileSet + AST 缓存（文件名 + 内容哈希）——未改动文件
+//     直接复用上轮解析结果，连 parse 都不做（parseCached）。
+//  2. 类型层：按目录分组为包，拓扑序逐包 go/types 检查。本地依赖用本轮
+//     已检查的 types.Package，外部依赖读 GOCACHE 的 gc 导出数据。每包
+//     ~2ms，全项目毫秒级——没有"编译产物"概念，天然无重编。
+//  3. 子进程层：只有外部 import 集合变化时才跑一次 go list -export
+//     （exportData 按集合缓存）；只改代码不改 import 时整轮零子进程。
+//
+// 回退策略（ok=false → go build 路径）：同目录包名冲突、import 环、
+// 外部 import 无法解析（如 demo 模式缺 replace）、其他内部错误——
+// 保持 go build 既有诊断行为。单文件是本路径的特例。
 func (c *Checker) fastCheck(ctx context.Context, files []SourceFile, cfg buildConfig) (diags []Diagnostic, ok bool) {
-	if len(files) != 1 {
+	if len(files) == 0 {
 		return nil, false
 	}
-	name := files[0].Name
-	src := files[0].Source
 
-	fset := token.NewFileSet()
-	af, err := parser.ParseFile(fset, name, src, parser.AllErrors)
-	if err != nil {
-		// 语法错误本身就是高质量诊断（位置精确），直接产出。
-		if list, isList := err.(scanner.ErrorList); isList && len(list) > 0 {
-			for _, e := range list {
+	// 1. 解析：按目录分组为包；AST 缓存让未改动文件零解析成本。
+	type fastPkg struct {
+		importPath string
+		name       string // package 子句名
+		afs        []*ast.File
+		names      []string // 对应源文件名（诊断 File 字段）
+		imports    []string // 本包顶层 import 路径并集
+		tpkg       *types.Package
+		skip       bool // 含语法错误（或依赖坏掉）：跳过 types 检查（对齐 go build）
+	}
+	byPath := map[string]*fastPkg{} // importPath -> pkg
+	pkgOf := func(dir string) *fastPkg {
+		ip := joinModulePath(cfg.modulePath, dir)
+		pk, found := byPath[ip]
+		if !found {
+			pk = &fastPkg{importPath: ip}
+			byPath[ip] = pk
+		}
+		return pk
+	}
+	// 长会话防膨胀：FileSet 只增不减，累计解析字节超阈值就在本轮开头
+	// 整体重置（代价是下一轮全量重解析，毫秒级）。
+	c.astMu.Lock()
+	if c.fsetTooBig {
+		c.fset = token.NewFileSet()
+		c.astCache = map[string]*astCacheEntry{}
+		c.fsetBytes = 0
+		c.fsetTooBig = false
+	}
+	c.astMu.Unlock()
+	for _, f := range files {
+		name := filepath.ToSlash(filepath.Clean(f.Name))
+		if name == "." || name == ".." || strings.HasPrefix(name, "../") || strings.HasPrefix(name, "/") {
+			name = "main.go" // 与 buildFiles 的写入防御一致
+		}
+		dir := slashDir(name)
+		pk := pkgOf(dir)
+		af, errs := c.parseCached(name, f.Source)
+		if len(errs) > 0 {
+			// 语法错误本身就是高质量诊断（位置精确）；所在包跳过 types
+			// 检查，避免符号丢失的级联噪声（对齐 go build 只报 parse 错）。
+			for _, e := range errs {
 				diags = append(diags, Diagnostic{
 					Line: e.Pos.Line, Col: e.Pos.Column,
 					Message: e.Msg, File: filepath.ToSlash(e.Pos.Filename),
 				})
 			}
-			return diags, true
+			pk.skip = true
+			continue
 		}
+		if pk.skip || af == nil {
+			continue // 包内已有语法错误文件：其余文件不参与检查
+		}
+		if len(pk.afs) > 0 && af.Name.Name != pk.name {
+			return nil, false // 同目录两个包名：回退 go build 报 "found packages"
+		}
+		pk.name = af.Name.Name
+		pk.afs = append(pk.afs, af)
+		pk.names = append(pk.names, name)
+		for _, imp := range af.Imports {
+			path, uerr := strconv.Unquote(imp.Path.Value)
+			if uerr != nil {
+				return nil, false
+			}
+			pk.imports = append(pk.imports, path)
+		}
+	}
+	if len(byPath) == 0 {
 		return nil, false
 	}
 
-	var imports []string
-	for _, imp := range af.Imports {
-		path, uerr := strconv.Unquote(imp.Path.Value)
-		if uerr != nil {
-			return nil, false
+	// 2. 外部 import 并集（本地包由进程内解决，不进 go list）。
+	var external []string
+	local := func(p string) bool { _, found := byPath[p]; return found }
+	seen := map[string]bool{}
+	for _, pk := range byPath {
+		for _, p := range pk.imports {
+			if local(p) || seen[p] {
+				continue
+			}
+			seen[p] = true
+			external = append(external, p)
 		}
-		imports = append(imports, path)
 	}
-	exports, err := c.exportData(ctx, imports, cfg)
+	exports, err := c.exportData(ctx, external, cfg)
 	if err != nil {
-		return nil, false // 模块解析/环境问题交给 go build 路径
+		return nil, false
 	}
-	for _, p := range imports {
+	for _, p := range external {
 		if _, found := exports[p]; !found {
-			return nil, false // 无法定位的 import：回退 go build 保留模块级诊断
+			return nil, false // 无法定位的外部 import：回退 go build 保留模块级诊断
 		}
 	}
+
+	// 3. 拓扑序逐包检查（三色标记；import 环回退 go build）。
 	lookup := func(path string) (io.ReadCloser, error) {
 		fp, found := exports[path]
 		if !found {
@@ -411,24 +488,162 @@ func (c *Checker) fastCheck(ctx context.Context, files []SourceFile, cfg buildCo
 		}
 		return os.Open(fp)
 	}
-	imp := importer.ForCompiler(fset, "gc", lookup)
-	conf := &types.Config{
-		Importer:  imp,
-		GoVersion: "go1.27",
-		Error: func(err error) {
-			if te, isErr := err.(types.Error); isErr {
-				pos := te.Fset.Position(te.Pos)
-				diags = append(diags, Diagnostic{
-					Line: pos.Line, Col: pos.Column,
-					Message: te.Msg, File: filepath.ToSlash(pos.Filename),
-				})
-				return
+	exportImp := importer.ForCompiler(c.fset, "gc", lookup)
+	const (
+		stNew = iota
+		stVisiting
+		stDone
+	)
+	states := make(map[*fastPkg]int, len(byPath))
+	var visit func(pk *fastPkg) bool
+	visit = func(pk *fastPkg) bool {
+		switch states[pk] {
+		case stDone:
+			return true
+		case stVisiting:
+			return false // import 环
+		}
+		states[pk] = stVisiting
+		if !pk.skip {
+			// 先递归本地依赖；依赖坏掉（语法错）则本包也跳过——对齐
+			// go build「上游编不过下游不编」的行为，避免级联噪声。
+			broken := false
+			li := &localImporter{exportImp: exportImp, local: map[string]*types.Package{}}
+			for _, imp := range pk.imports {
+				dep, isLocal := byPath[imp]
+				if !isLocal {
+					continue
+				}
+				if !visit(dep) {
+					return false
+				}
+				if dep.skip {
+					broken = true
+					continue
+				}
+				li.local[imp] = dep.tpkg
 			}
-			diags = append(diags, Diagnostic{Line: 1, Col: 1, Message: err.Error(), File: name})
-		},
+			if !broken {
+				var pkgDiags []Diagnostic
+				conf := &types.Config{
+					Importer:  li,
+					GoVersion: "go1.27",
+					Error: func(err error) {
+						if te, isErr := err.(types.Error); isErr {
+							pos := te.Fset.Position(te.Pos)
+							pkgDiags = append(pkgDiags, Diagnostic{
+								Line: pos.Line, Col: pos.Column,
+								Message: te.Msg, File: filepath.ToSlash(pos.Filename),
+							})
+							return
+						}
+						pkgDiags = append(pkgDiags, Diagnostic{Line: 1, Col: 1, Message: err.Error(), File: pk.names[0]})
+					},
+				}
+				tp, _ := conf.Check(pk.importPath, c.fset, pk.afs, nil) // 错误经 Error 回调收集
+				pk.tpkg = tp
+				diags = append(diags, pkgDiags...)
+			} else {
+				pk.skip = true
+			}
+		}
+		if pk.tpkg == nil {
+			pk.tpkg = types.NewPackage(pk.importPath, pk.name) // skip 包占位
+		}
+		states[pk] = stDone
+		return true
 	}
-	_, _ = conf.Check("gxcheck", fset, []*ast.File{af}, nil) // 错误已经 Error 回调收集
+	for _, pk := range byPath {
+		if !visit(pk) {
+			return nil, false
+		}
+	}
 	return diags, true
+}
+
+// astCacheEntry 是单文件的解析缓存；键为相对文件名，内容哈希校验。
+type astCacheEntry struct {
+	hash string
+	af   *ast.File
+}
+
+// astCacheLimit 是 AST 缓存条目上限（超过整体清空，熔断防膨胀）。
+const astCacheLimit = 128
+
+// fsetResetThreshold 是 FileSet 累计解析字节的重置阈值（64MB）。
+const fsetResetThreshold = 64 << 20
+
+// parseCached 用持久 FileSet 解析文件；同名同内容命中缓存零解析成本。
+// 返回 errs 非空表示语法错误（错误结果不缓存，每轮重试以便用户边写边查）。
+func (c *Checker) parseCached(name, src string) (af *ast.File, errs scanner.ErrorList) {
+	sum := sha256.Sum256([]byte(src))
+	hash := hex.EncodeToString(sum[:16])
+
+	c.astMu.Lock()
+	defer c.astMu.Unlock()
+	if c.fset == nil {
+		c.fset = token.NewFileSet()
+	}
+	if c.astCache == nil {
+		c.astCache = map[string]*astCacheEntry{}
+	}
+	if e, found := c.astCache[name]; found && e.hash == hash {
+		c.parseHits++
+		return e.af, nil
+	}
+	c.parseMisses++
+	paf, err := parser.ParseFile(c.fset, name, src, parser.AllErrors)
+	if err != nil {
+		errs, _ = err.(scanner.ErrorList)
+		return nil, errs
+	}
+	if len(c.astCache) >= astCacheLimit {
+		c.astCache = map[string]*astCacheEntry{}
+	}
+	c.astCache[name] = &astCacheEntry{hash: hash, af: paf}
+	c.fsetBytes += len(src)
+	if c.fsetBytes > fsetResetThreshold {
+		c.fsetTooBig = true
+	}
+	return paf, nil
+}
+
+// ParseCacheStats 返回解析缓存命中统计（测试/观测用）。
+func (c *Checker) ParseCacheStats() (hits, misses int) {
+	c.astMu.Lock()
+	defer c.astMu.Unlock()
+	return c.parseHits, c.parseMisses
+}
+
+// slashDir 返回文件名所在的斜杠目录（"." 表示根）。
+func slashDir(name string) string {
+	d := filepath.ToSlash(filepath.Dir(filepath.ToSlash(name)))
+	if d == "" {
+		return "."
+	}
+	return d
+}
+
+// joinModulePath 把相对目录拼成模块内 import path。
+func joinModulePath(mod, dir string) string {
+	dir = filepath.ToSlash(dir)
+	if dir == "." || dir == "" {
+		return mod
+	}
+	return mod + "/" + strings.TrimPrefix(dir, "./")
+}
+
+// localImporter 先查模块内本地包（本轮拓扑序检查产物），否则落 gc 导出数据。
+type localImporter struct {
+	exportImp types.Importer
+	local     map[string]*types.Package
+}
+
+func (li *localImporter) Import(path string) (*types.Package, error) {
+	if p, found := li.local[path]; found {
+		return p, nil
+	}
+	return li.exportImp.Import(path)
 }
 
 // exportData 返回 imports 及其全部传递依赖的 gc 导出数据文件表，

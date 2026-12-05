@@ -318,3 +318,86 @@ func TestDemotedMainStillTypeChecks(t *testing.T) {
 		t.Fatalf("诊断 File 应保持 main.go, got %q", diags[0].File)
 	}
 }
+
+func TestFastCheckReusesParsedASTs(t *testing.T) {
+	// 多文件快路径：只改一个文件时，其他文件复用上轮解析结果（零 parse），
+	// 且跨包类型检查诊断正常回投。
+	c := New(8)
+	c.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")
+	c.SetModulePath("example.com/proj")
+	mkFiles := func(extra string) []SourceFile {
+		return []SourceFile{
+			{Name: "main.go", Source: "package main\n\nimport \"example.com/proj/util\"\n\nfunc main() {\n\tprintln(util.Add(1, 2))\n" + extra + "}\n"},
+			{Name: "util/math.go", Source: "package util\n\nfunc Add(a, b int) int { return a + b }\n"},
+		}
+	}
+	// 第一轮：两个文件都解析
+	if _, err := c.CheckFiles(context.Background(), mkFiles("")); err != nil {
+		t.Fatal(err)
+	}
+	if hits, misses := c.ParseCacheStats(); hits != 0 || misses != 2 {
+		t.Fatalf("第一轮应 0 hit 2 miss, got %d hit %d miss", hits, misses)
+	}
+	// 第二轮：只改 main.go，util/math.go 应命中缓存
+	if _, err := c.CheckFiles(context.Background(), mkFiles("\t_ = 1\n")); err != nil {
+		t.Fatal(err)
+	}
+	if hits, misses := c.ParseCacheStats(); hits != 1 || misses != 3 {
+		t.Fatalf("第二轮应 1 hit 1 miss, got %d hit %d miss", hits, misses)
+	}
+	// 第三轮：再改 main.go（内容不同才不会被内容 LRU 挡在解析层之外），
+	// util/math.go 继续命中
+	if _, err := c.CheckFiles(context.Background(), mkFiles("\t_ = 2\n")); err != nil {
+		t.Fatal(err)
+	}
+	if hits, misses := c.ParseCacheStats(); hits != 2 || misses != 4 {
+		t.Fatalf("第三轮应 2 hit 1 miss, got %d hit %d miss", hits, misses)
+	}
+}
+
+func TestFastCheckLocalDepDiagnosticFile(t *testing.T) {
+	// 快路径下本地依赖包的类型错误：File 应指向依赖包源文件（sourcemap 回投依据）。
+	c := New(8)
+	c.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")
+	c.SetModulePath("example.com/proj")
+	files := []SourceFile{
+		{Name: "main.go", Source: "package main\n\nimport \"example.com/proj/util\"\n\nfunc main() { println(util.Add(1, 2)) }\n"},
+		{Name: "util/math.go", Source: "package util\n\nfunc Add(a, b int) int {\n\tvar s string = 123\n\treturn a + b + len(s)\n}\n"},
+	}
+	diags, err := c.CheckFiles(context.Background(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range diags {
+		if d.File == "util/math.go" && d.Line == 4 && d.Col > 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("快路径应产出 util/math.go:4 的诊断, got %v", diags)
+	}
+}
+
+func TestFastCheckSyntaxErrorSkipsPackage(t *testing.T) {
+	// 包内语法错误：只报精确的 parse 诊断，不产生下游未定义符号级联噪声。
+	c := New(8)
+	c.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")
+	c.SetModulePath("example.com/proj")
+	files := []SourceFile{
+		{Name: "main.go", Source: "package main\n\nimport \"example.com/proj/util\"\n\nfunc main() { println(util.Add(1, 2)) }\n"},
+		{Name: "util/math.go", Source: "package util\n\nfunc Add(a, b int) int { return a + b\n"},
+	}
+	diags, err := c.CheckFiles(context.Background(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diags) == 0 {
+		t.Fatal("语法错误应产生诊断")
+	}
+	for _, d := range diags {
+		if d.File == "main.go" {
+			t.Errorf("util 语法错误不应污染 main 包诊断: %+v", d)
+		}
+	}
+}

@@ -6,22 +6,28 @@ import (
 	"testing"
 )
 
-// BenchmarkCheckWarm 测热缓存下单次 deep check 的耗时。
-// 走 Check 完整入口（含内容哈希 miss 模拟编辑），当前应命中
-// 进程内快路径（~ms 级）；若回归到 go build 子进程会变成 ~270ms。
-func BenchmarkCheckWarm(b *testing.B) {
+// BenchmarkCheckFilesWarm 模拟多文件项目"只改 main.go 一个文件"的稳态检查：
+// 其余文件复用解析缓存，外部 import 集合不变（零子进程），应停留在毫秒级。
+func BenchmarkCheckFilesWarm(b *testing.B) {
 	c := New(8)
 	c.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")
-	src := "package main\n\nimport (\n\t\"fmt\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nfunc main() {\n\ts := strings.ToUpper(\"hello\")\n\tn, _ := strconv.Atoi(\"42\")\n\tfmt.Println(s, n)\n}\n"
-	if _, err := c.Check(context.Background(), src); err != nil {
+	c.SetModulePath("example.com/proj")
+	files := func(i int) []SourceFile {
+		return []SourceFile{
+			{Name: "main.go", Source: fmt.Sprintf("package main\n\nimport \"example.com/proj/util\"\n\nfunc main() {\n\tprintln(util.Add(1, 2), %d)\n}\n", i)},
+			{Name: "util/math.go", Source: "package util\n\nfunc Add(a, b int) int { return a + b }\n"},
+			{Name: "util/extra.go", Source: "package util\n\nfunc Double(x int) int { return x * 2 }\n"},
+			{Name: "stringsx/str.go", Source: "package stringsx\n\nimport \"strings\"\n\nfunc Upper(s string) string { return strings.ToUpper(s) }\n"},
+		}
+	}
+	if _, err := c.CheckFiles(context.Background(), files(0)); err != nil {
 		b.Fatal(err)
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		// 每轮微改内容模拟一次真实编辑（绕过内容缓存）
-		mutated := fmt.Sprintf("%s\nvar _ = %d\n", src, i)
-		if _, err := c.Check(context.Background(), mutated); err != nil {
+		if _, err := c.CheckFiles(context.Background(), files(i+1)); err != nil {
 			b.Fatal(err)
 		}
 	}
 }
+
