@@ -8,6 +8,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/scanner"
+	"go/token"
+	"go/types"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +44,12 @@ type Checker struct {
 	order    *list.List               // 最近使用在前，Element.Value = *cacheEntry
 	capacity int
 
+	// 进程内类型检查快路径：import 集合 -> 导出数据文件表
+	// （pkgPath -> go list -export 给出的导出文件路径）。
+	// 稳态单次检查 ~3ms（对比 go build 子进程 ~270ms），import 集合
+	// 变化时重跑一次 go list（~250ms），由 LRU 缓存的 key 空间独立。
+	exports map[string]map[string]string
+
 	// toolchain 用于 go 命令（默认 "go"；测试可注入）。
 	toolchain string
 	extraEnv  []string
@@ -62,6 +75,7 @@ func New(capacity int) *Checker {
 		cache:      map[string]*list.Element{},
 		order:      list.New(),
 		capacity:   capacity,
+		exports:    map[string]map[string]string{},
 		toolchain:  "go",
 		replaces:   map[string]string{},
 		modulePath: "buildcheck",
@@ -77,6 +91,7 @@ func (c *Checker) SetToolchain(bin string, env ...string) {
 	c.extraEnv = append([]string(nil), env...)
 	c.cache = map[string]*list.Element{}
 	c.order.Init()
+	c.exports = map[string]map[string]string{}
 }
 
 // AddReplace 添加一条 go.mod replace 指令（module 路径 -> 本地目录），
@@ -87,6 +102,7 @@ func (c *Checker) AddReplace(modulePath, localDir string) {
 	c.replaces[modulePath] = localDir
 	c.cache = map[string]*list.Element{}
 	c.order.Init()
+	c.exports = map[string]map[string]string{}
 }
 
 // SetModulePath 设置临时 go.mod 的 module 声明（GX 项目模式下为项目 module 路径），
@@ -100,6 +116,7 @@ func (c *Checker) SetModulePath(path string) {
 	c.modulePath = path
 	c.cache = map[string]*list.Element{}
 	c.order.Init()
+	c.exports = map[string]map[string]string{}
 }
 
 // buildConfig 是一次构建所用配置的一致快照。build 只读取快照，
@@ -199,6 +216,9 @@ type SourceFile struct {
 // CheckFiles 对一组 Go 源文件执行构建检查，诊断的 File 字段是 SourceFile.Name。
 // 供 GX 项目模式使用：多份 .gx 转译产物需一起 go build 才能解析跨包引用。
 func (c *Checker) CheckFiles(ctx context.Context, files []SourceFile) ([]Diagnostic, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err // 快路径零 import 时可能不触碰 ctx，入口先显式检查
+	}
 	cfg := c.snapshot()
 	key := cacheKeyFiles(files, cfg)
 
@@ -211,9 +231,15 @@ func (c *Checker) CheckFiles(ctx context.Context, files []SourceFile) ([]Diagnos
 	}
 	c.mu.Unlock()
 
-	diags, err := c.buildFiles(ctx, files, cfg)
-	if err != nil {
-		return nil, err
+	// 快路径：单文件进程内类型检查（零 go build 子进程，稳态 ~3ms）。
+	// 内部失败（多文件 / import 解析不了 / 其他内部错误）回退 go build。
+	diags, ok := c.fastCheck(ctx, files, cfg)
+	if !ok {
+		var err error
+		diags, err = c.buildFiles(ctx, files, cfg)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	c.mu.Lock()
@@ -308,13 +334,8 @@ func demoteMain(src string) string {
 	return src
 }
 
-func (c *Checker) buildFiles(ctx context.Context, files []SourceFile, cfg buildConfig) ([]Diagnostic, error) {
-	dir, err := os.MkdirTemp("", "gox-buildcheck-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-
+// goModContent 生成临时模块的 go.mod（go build 检查与导出数据收集共用）。
+func goModContent(cfg buildConfig) string {
 	var gomod strings.Builder
 	fmt.Fprintf(&gomod, "module %s\n\ngo 1.27\n", cfg.modulePath)
 	if len(cfg.replaces) > 0 {
@@ -333,7 +354,168 @@ func (c *Checker) buildFiles(ctx context.Context, files []SourceFile, cfg buildC
 			fmt.Fprintf(&gomod, "replace %s => %s\n", mod, cfg.replaces[mod])
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod.String()), 0644); err != nil {
+	return gomod.String()
+}
+
+// fastCheck 单文件进程内类型检查（零 go build 子进程，稳态 ~3ms）。
+//
+// go build 子进程每次调用有 ~270ms 固定开销（进程启动 + 包图加载），而
+// parser + go/types 读 GOCACHE 里的 gc 导出数据只要 ~3ms。直接 import 的
+// 包若解析不到导出数据（模块无法定位，如 demo 模式缺 replace），返回
+// ok=false 回退 go build 路径——那里的 go build 会给出模块解析类诊断。
+// 多文件项目模式同样回退（跨包类型检查需要按依赖序逐包检查，暂不做）。
+func (c *Checker) fastCheck(ctx context.Context, files []SourceFile, cfg buildConfig) (diags []Diagnostic, ok bool) {
+	if len(files) != 1 {
+		return nil, false
+	}
+	name := files[0].Name
+	src := files[0].Source
+
+	fset := token.NewFileSet()
+	af, err := parser.ParseFile(fset, name, src, parser.AllErrors)
+	if err != nil {
+		// 语法错误本身就是高质量诊断（位置精确），直接产出。
+		if list, isList := err.(scanner.ErrorList); isList && len(list) > 0 {
+			for _, e := range list {
+				diags = append(diags, Diagnostic{
+					Line: e.Pos.Line, Col: e.Pos.Column,
+					Message: e.Msg, File: filepath.ToSlash(e.Pos.Filename),
+				})
+			}
+			return diags, true
+		}
+		return nil, false
+	}
+
+	var imports []string
+	for _, imp := range af.Imports {
+		path, uerr := strconv.Unquote(imp.Path.Value)
+		if uerr != nil {
+			return nil, false
+		}
+		imports = append(imports, path)
+	}
+	exports, err := c.exportData(ctx, imports, cfg)
+	if err != nil {
+		return nil, false // 模块解析/环境问题交给 go build 路径
+	}
+	for _, p := range imports {
+		if _, found := exports[p]; !found {
+			return nil, false // 无法定位的 import：回退 go build 保留模块级诊断
+		}
+	}
+	lookup := func(path string) (io.ReadCloser, error) {
+		fp, found := exports[path]
+		if !found {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(fp)
+	}
+	imp := importer.ForCompiler(fset, "gc", lookup)
+	conf := &types.Config{
+		Importer:  imp,
+		GoVersion: "go1.27",
+		Error: func(err error) {
+			if te, isErr := err.(types.Error); isErr {
+				pos := te.Fset.Position(te.Pos)
+				diags = append(diags, Diagnostic{
+					Line: pos.Line, Col: pos.Column,
+					Message: te.Msg, File: filepath.ToSlash(pos.Filename),
+				})
+				return
+			}
+			diags = append(diags, Diagnostic{Line: 1, Col: 1, Message: err.Error(), File: name})
+		},
+	}
+	_, _ = conf.Check("gxcheck", fset, []*ast.File{af}, nil) // 错误已经 Error 回调收集
+	return diags, true
+}
+
+// exportData 返回 imports 及其全部传递依赖的 gc 导出数据文件表，
+// 按「import 集合 + 构建配置」缓存：首次见到某集合跑一次
+// go list -export -deps（热 GOCACHE ~250ms，由 gox-lsp 预热兜底），
+// 之后命中缓存零开销——这是快路径里唯一的子进程调用。
+func (c *Checker) exportData(ctx context.Context, imports []string, cfg buildConfig) (map[string]string, error) {
+	if len(imports) == 0 {
+		return map[string]string{}, nil
+	}
+	sorted := append([]string(nil), imports...)
+	sort.Strings(sorted)
+	h := sha256.New()
+	for _, p := range sorted {
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+	}
+	h.Write([]byte(cfg.toolchain))
+	h.Write([]byte{0})
+	h.Write([]byte(cfg.modulePath))
+	for _, e := range cfg.extraEnv {
+		h.Write([]byte{0})
+		h.Write([]byte(e))
+	}
+	keys := make([]string, 0, len(cfg.replaces))
+	for k := range cfg.replaces {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		h.Write([]byte{0})
+		h.Write([]byte(k))
+		h.Write([]byte{0})
+		h.Write([]byte(cfg.replaces[k]))
+	}
+	ek := hex.EncodeToString(h.Sum(nil))
+
+	c.mu.Lock()
+	if m, found := c.exports[ek]; found {
+		c.mu.Unlock()
+		return m, nil
+	}
+	c.mu.Unlock()
+
+	dir, err := os.MkdirTemp("", "gox-exports-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goModContent(cfg)), 0644); err != nil {
+		return nil, err
+	}
+	args := []string{"list", "-export", "-deps", "-f",
+		"{{if .Export}}{{.ImportPath}}={{.Export}}{{end}}"}
+	args = append(args, sorted...)
+	cmd := exec.CommandContext(ctx, cfg.toolchain, args...)
+	cmd.Dir = dir
+	// 与 buildFiles 一致：extraEnv 覆盖而非追加（Windows 同键首值胜出问题）。
+	cmd.Env = mergedEnv(cfg.extraEnv)
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("go list -export: %w", err)
+	}
+	m := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if i := strings.IndexByte(line, '='); i > 0 {
+			m[line[:i]] = line[i+1:]
+		}
+	}
+	c.mu.Lock()
+	c.exports[ek] = m
+	c.mu.Unlock()
+	return m, nil
+}
+
+func (c *Checker) buildFiles(ctx context.Context, files []SourceFile, cfg buildConfig) ([]Diagnostic, error) {
+	dir, err := os.MkdirTemp("", "gox-buildcheck-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goModContent(cfg)), 0644); err != nil {
 		return nil, err
 	}
 	// 逐份写入源码，保留相对路径（含子目录），使跨包引用可解析、
@@ -406,4 +588,5 @@ func (c *Checker) Clear() {
 	defer c.mu.Unlock()
 	c.cache = map[string]*list.Element{}
 	c.order.Init()
+	c.exports = map[string]map[string]string{}
 }
