@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,7 +118,16 @@ func (s *Server) Run() error {
 		}
 
 		if req.ID == nil { // 通知
-			s.handleNotification(req, body, w)
+			// panic 隔离：通知处理（含同步快路径诊断）panic 不能杀死主循环，
+			// 否则服务器进程退出，编辑器侧表现为 LSP 静默断连、诊断滞留旧值。
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("notification %s panic recovered: %v", req.Method, r)
+					}
+				}()
+				s.handleNotification(req, body, w)
+			}()
 			// 通知（如 textDocument/didOpen 触发的 publishDiagnostics）产生的输出必须立即
 			// 推送给客户端，否则诊断会滞留在缓冲区，直到下一个带 id 的请求才可见。
 			// 编辑器依赖诊断即时到达来刷新波浪线，这里不能等。
@@ -124,7 +135,15 @@ func (s *Server) Run() error {
 			continue
 		}
 
-		result, rpcErr := s.handleRequest(req, body)
+		result, rpcErr := func() (result any, rpcErr *RPCError) {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("request %s panic recovered: %v", req.Method, r)
+					rpcErr = &RPCError{Code: -32603, Message: fmt.Sprintf("internal panic: %v", r)}
+				}
+			}()
+			return s.handleRequest(req, body)
+		}()
 		resp := ResponseMessage{JSONRPC: "2.0", ID: req.ID}
 		if rpcErr != nil {
 			resp.Error = rpcErr
@@ -342,17 +361,28 @@ func (s *Server) publishDiagnosticsSnapshot(uri, text string, diags []Diagnostic
 }
 
 // writeMessage 串行化 JSON-RPC 写入并立即 flush：主循环和诊断 worker 共用同一个 writer。
-func (s *Server) writeMessage(w *bufio.Writer, v any) error {
+// panic 安全：writeMu 持锁期间的 panic 必须 defer 解锁，否则整个服务端的所有
+// 后续写入（诊断 publish 和请求响应）永久阻塞，表现为「诊断冻结在旧状态」。
+func (s *Server) writeMessage(w *bufio.Writer, v any) (err error) {
 	if w == nil {
 		return nil
 	}
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("writeMessage panic recovered: %v", r)
+			err = errWritePanicked
+		}
+		s.writeMu.Unlock()
+	}()
 	if err := writeMessage(w, v); err != nil {
 		return err
 	}
 	return w.Flush()
 }
+
+// errWritePanicked 写路径 panic 恢复后的占位错误（调用方只做丢弃处理）。
+var errWritePanicked = errors.New("writeMessage panicked")
 
 // scheduleDeepDiagnostics 记录最新文本并唤醒 worker；连续敲键只保留最后一份。
 func (s *Server) scheduleDeepDiagnostics(uri, text string) {
@@ -427,51 +457,69 @@ func (s *Server) diagnosticsLoop(w *bufio.Writer) {
 			s.diagMu.Unlock()
 
 			for _, job := range jobs {
-				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-				s.diagMu.Lock()
-				s.diagCancel[job.uri] = cancel
-				s.diagCancelSeq[job.uri] = job.seq
-				s.diagMu.Unlock()
-
-				if s.deepCheckProject(ctx, job, w) {
-					// 项目级检查已按文件发布诊断。entry 的过期检查与
-					// 单文件路径同样处理：有更新任务则本轮作废。
-					cancel()
-					s.diagMu.Lock()
-					if s.diagCancelSeq[job.uri] == job.seq {
-						delete(s.diagCancel, job.uri)
-						delete(s.diagCancelSeq, job.uri)
-					}
-					stale := false
-					if newer, ok := s.diagJobs[job.uri]; ok && newer.seq > job.seq {
-						stale = true
-					}
-					s.diagMu.Unlock()
-					if stale {
-						continue
-					}
-					continue
-				}
-
-				diags, _, err := compileAndCheckCtx(ctx, job.text, s.checker)
-				cancel()
-
-				s.diagMu.Lock()
-				if s.diagCancelSeq[job.uri] == job.seq {
-					delete(s.diagCancel, job.uri)
-					delete(s.diagCancelSeq, job.uri)
-				}
-				stale := err == context.Canceled
-				if newer, ok := s.diagJobs[job.uri]; ok && newer.seq > job.seq {
-					stale = true
-				}
-				s.diagMu.Unlock()
-				if stale {
-					continue
-				}
-				s.publishDiagnosticsSnapshot(job.uri, job.text, diags, nil, w)
+				// panic 隔离：单次检查 panic 只丢弃本轮，绝不能杀死 worker
+				// goroutine——worker 一死，所有后续 deep 诊断永远不发布，
+				// 编辑器诊断就冻结在最后一次快路径的状态（实测故障模式）。
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							log.Printf("diagnostics job %s panic recovered: %v", job.uri, r)
+						}
+					}()
+					s.runDiagJob(job, w)
+				}()
 			}
 		}
+	}
+}
+
+// runDiagJob 执行单个 deep 诊断任务（项目级优先，回退单文件）。
+// 从 diagnosticsLoop 抽出是为了包住 recover 边界。
+func (s *Server) runDiagJob(job diagJob, w *bufio.Writer) {
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		s.diagMu.Lock()
+		s.diagCancel[job.uri] = cancel
+		s.diagCancelSeq[job.uri] = job.seq
+		s.diagMu.Unlock()
+
+		if s.deepCheckProject(ctx, job, w) {
+			// 项目级检查已按文件发布诊断。entry 的过期检查与
+			// 单文件路径同样处理：有更新任务则本轮作废。
+			cancel()
+			s.diagMu.Lock()
+			if s.diagCancelSeq[job.uri] == job.seq {
+				delete(s.diagCancel, job.uri)
+				delete(s.diagCancelSeq, job.uri)
+			}
+			stale := false
+			if newer, ok := s.diagJobs[job.uri]; ok && newer.seq > job.seq {
+				stale = true
+			}
+			s.diagMu.Unlock()
+			if stale {
+				return
+			}
+			return
+		}
+
+		diags, _, err := compileAndCheckCtx(ctx, job.text, s.checker)
+		cancel()
+
+		s.diagMu.Lock()
+		if s.diagCancelSeq[job.uri] == job.seq {
+			delete(s.diagCancel, job.uri)
+			delete(s.diagCancelSeq, job.uri)
+		}
+		stale := err == context.Canceled
+		if newer, ok := s.diagJobs[job.uri]; ok && newer.seq > job.seq {
+			stale = true
+		}
+		s.diagMu.Unlock()
+		if stale {
+			return
+		}
+		s.publishDiagnosticsSnapshot(job.uri, job.text, diags, nil, w)
 	}
 }
 
