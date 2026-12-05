@@ -92,3 +92,22 @@ func TestCompleteTypedPrefix(t *testing.T) {
 		t.Fatalf("fmt.Pr 应含 Println, got %s", names(cs))
 	}
 }
+
+// TestCompleteEnumMembers GX enum 转译产物（具名类型+同类型常量组）在类型名
+// receiver 的点号补全必须列出常量成员——此前只走方法集，`color.` 只能补出
+// String()，看不到 red/green/blue（用户报「提示列表是 string」）。
+func TestCompleteEnumMembers(t *testing.T) {
+	imp := NewImporter(stdLookup(t))
+	src := "package main\n\ntype Color int\n\nconst (\n\tColorRed Color = iota\n\tColorGreen\n\tColorBlue\n)\n\nfunc (x Color) String() string { return \"\" }\n\nfunc main() {\n\t_ = Color.GxCompleteX_\n}\n"
+	off := strings.Index(src, "Color.Gx") + len("Color.")
+	cs := imp.Complete(src, off)
+	got := names(cs)
+	for _, want := range []string{"ColorRed", "ColorGreen", "ColorBlue"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("枚举成员补全应含 %s, got %s", want, got)
+		}
+	}
+	if !strings.Contains(got, "String") {
+		t.Fatalf("方法集成员 String 不应丢失, got %s", got)
+	}
+}

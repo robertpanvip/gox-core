@@ -41,9 +41,24 @@ type enumInfo struct {
 	p          Pos
 }
 
+// gxEnumRef 供点号成员引用改写使用的枚举摘要（GX 声明名 -> 常量前缀+成员集）。
+type gxEnumRef struct {
+	constPrefix string
+	members     map[string]bool
+}
+
+// gxEnumDecl genEnum 的声明侧摘要；transformEnum 每展开一个 enum 后消费。
+type gxEnumDecl struct {
+	name        string
+	constPrefix string
+	memberSet   map[string]bool
+}
+
 func transformEnum(in []Token, names map[string]string) []Token {
 	s := &stream{toks: in, pubNames: names}
 	out := make([]Token, 0, len(in))
+	// gxName -> 常量前缀 + 成员名集合。供第二遍把 `enum名.成员名` 改写成裸常量。
+	reg := map[string]*gxEnumRef{}
 	for i := 0; i < len(s.toks); i++ {
 		t := s.toks[i]
 		isPub := false
@@ -64,8 +79,64 @@ func transformEnum(in []Token, names map[string]string) []Token {
 		gen, end, _ := s.genEnum(enumIdx, isPub)
 		out = append(out, gen...)
 		i = end // 跳过 enum ... '}'
+		// 回填注册表：声明名（GX 小写原名）在 genEnum 内部已解析，这里从
+		// 生成代码的常量名反推（constPrefix + upperFirst(member) 已知，
+		// 声明名取 genEnum 记录的 recordName 映射的 lower 键）。
+		if s.lastEnumDecl != nil {
+			reg[s.lastEnumDecl.name] = &gxEnumRef{
+				constPrefix: s.lastEnumDecl.constPrefix,
+				members:     s.lastEnumDecl.memberSet,
+			}
+			s.lastEnumDecl = nil
+		}
 	}
+	out = rewriteEnumMemberRefs(out, reg)
 	// strconv import 由 ReconcileImports 按实际使用情况统一注入。
+	return out
+}
+
+// rewriteEnumMemberRefs 把 `enum名.成员名` 点号引用改写为裸常量标识符。
+//
+// Go 没有「类型的成员常量」语法：pub enum color { red } 的成员引用
+// color.red 若按 selector 机械 upperFirst 会产出无效 Go `Color.Red`（go/types
+// 报 Color.Red undefined）。正确形态是裸常量 ColorRed。改写为三 token 合一：
+// 点号与成员 token 从输出流中删除，声明名 token 就地变为常量名（Pos 保留
+// 声明名位置，sourcemap 回投不受影响）。
+func rewriteEnumMemberRefs(toks []Token, reg map[string]*gxEnumRef) []Token {
+	if len(reg) == 0 {
+		return toks
+	}
+	out := make([]Token, 0, len(toks))
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if t.Kind != Ident {
+			out = append(out, t)
+			continue
+		}
+		e, ok := reg[t.Text]
+		if !ok {
+			out = append(out, t)
+			continue
+		}
+		j := i + 1
+		for j < len(toks) && (toks[j].Kind == Space || toks[j].Kind == Comment) {
+			j++
+		}
+		if j >= len(toks) || toks[j].Text != "." {
+			out = append(out, t)
+			continue
+		}
+		k := j + 1
+		for k < len(toks) && (toks[k].Kind == Space || toks[k].Kind == Comment) {
+			k++
+		}
+		if k >= len(toks) || toks[k].Kind != Ident || !e.members[toks[k].Text] {
+			out = append(out, t)
+			continue
+		}
+		out = append(out, Token{Kind: Ident, Text: e.constPrefix + upperFirst(toks[k].Text), Pos: t.Pos})
+		i = k
+	}
 	return out
 }
 
@@ -114,7 +185,21 @@ func (s *stream) genEnum(enumIdx int, isPub bool) ([]Token, int, bool) {
 	}
 	// Parse 的裸小写引用还原，同理私有 enum 时是 no-op。
 	s.recordName(lowerFirst(parseName), parseName)
+	s.lastEnumDecl = &gxEnumDecl{
+		name:        name,
+		constPrefix: constPrefix,
+		memberSet:   memberSetOf(members),
+	}
 	return genGoCode(code, p), closeIdx, underlying == "int"
+}
+
+// memberSetOf 提取成员名集合（供点号引用改写判定）。
+func memberSetOf(ms []enumMember) map[string]bool {
+	set := make(map[string]bool, len(ms))
+	for _, m := range ms {
+		set[m.name] = true
+	}
+	return set
 }
 
 // namesOf 提取成员名列表（供 String/Parse 的 case 生成）。

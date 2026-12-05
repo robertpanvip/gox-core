@@ -16,6 +16,9 @@ type stream struct {
 	// 两处回填幂等（IsPub=true / PubName=upperFirst），同时执行无副作用。
 	// 无绑定表的调用点（ScanExports / 单 stage dump）为 nil，回填静默跳过。
 	b *Bindings
+	// lastEnumDecl genEnum 展开完一个 enum 声明后的摘要，供 transformEnum
+	// 构建「GX 声明名 → 常量前缀+成员集」注册表（点号引用改写用）。
+	lastEnumDecl *gxEnumDecl
 }
 
 // ns 返回 i 之后第一个非空白/注释 token 的下标。

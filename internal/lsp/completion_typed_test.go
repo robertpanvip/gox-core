@@ -151,3 +151,40 @@ func TestMemberSpelling(t *testing.T) {
 		}
 	}
 }
+
+// TestCompletionEnumMembers 用户在 `color.` 触发补全必须列出枚举成员
+// （red/green/blue 与 ColorRed 别名都要有）。此前转译产物是无效 Go `Color.`，
+// 类型层 receiver 解析不到常量，列表只剩 String()→string 一个候选。
+func TestCompletionEnumMembers(t *testing.T) {
+	if runtime.GOROOT() == "" {
+		t.Skip("无 GOROOT")
+	}
+	s := NewServer(strings.NewReader(""), io.Discard, nil)
+	src := "package main\n\npub enum color { red, green, blue }\n\nfunc main() {\n\tx := color.\n}\n"
+	s.docs["file:///e.gx"] = &document{Text: src}
+	res, rpcErr := s.completion([]byte(`{"textDocument":{"uri":"file:///e.gx"},"position":{"line":5,"character":10}}`))
+	if rpcErr != nil {
+		t.Fatal(rpcErr.Message)
+	}
+	list, ok := res.(CompletionList)
+	if !ok {
+		t.Fatalf("返回类型错误: %T", res)
+	}
+	gxSeen := map[string]bool{}
+	for _, it := range list.Items {
+		gxSeen[it.Label] = true
+	}
+	for _, want := range []string{"red", "green", "blue"} {
+		if !gxSeen[want] {
+			t.Fatalf("color. 补全应含小写成员 %s, got %v", want, labels(list.Items))
+		}
+	}
+}
+
+func labels(items []CompletionItem) []string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.Label)
+	}
+	return out
+}

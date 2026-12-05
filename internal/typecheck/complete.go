@@ -88,6 +88,12 @@ func (in *Importer) Complete(src string, cursor int) []Candidate {
 			if pn, isPkg := obj.(*types.PkgName); isPkg {
 				return pkgMembers(pn.Imported())
 			}
+			if tn, isTN := obj.(*types.TypeName); isTN {
+				// 类型名作 receiver：GX enum 转译产物是「具名类型 + 同类型常量组」
+				// （Go 枚举惯例），go/types 的方法集里没有常量，需要单独枚举，
+				// 否则 `color.` 只能补出 String() 一个方法、看不到 red/green/blue。
+				return typeMembers(info, tn)
+			}
 			if obj != nil && obj.Type() != nil {
 				return membersOf(obj.Type())
 			}
@@ -99,8 +105,39 @@ func (in *Importer) Complete(src string, cursor int) []Candidate {
 	return nil
 }
 
-func objKind(o types.Object) string {
-	switch o.(type) {
+// typeMembers 枚举类型名 receiver 的成员：方法集（membersOf）+ 该命名类型的
+// 常量（GX enum / Go 枚举惯例）。常量来源：本文件声明（info.Defs）与类型所属
+// 包作用域（跨包 GX enum 经导出数据加载时可达）。按名字去重，常量排前面。
+func typeMembers(info *types.Info, tn *types.TypeName) []Candidate {
+	out := []Candidate{}
+	seen := map[string]bool{}
+	addConst := func(obj types.Object) {
+		c, isConst := obj.(*types.Const)
+		if !isConst || c.Name() == "" || seen[c.Name()] {
+			return
+		}
+		if !types.Identical(c.Type(), tn.Type()) {
+			return
+		}
+		seen[c.Name()] = true
+		sig := c.Type().String()
+		out = append(out, Candidate{Name: c.Name(), Signature: sig, Kind: "constant", Pkg: candPkg(c)})
+	}
+	if info != nil {
+		for _, obj := range info.Defs {
+			addConst(obj)
+		}
+	}
+	if pkg := tn.Pkg(); pkg != nil && pkg.Scope() != nil {
+		for _, name := range pkg.Scope().Names() {
+			addConst(pkg.Scope().Lookup(name))
+		}
+	}
+	out = append(out, membersOf(tn.Type())...)
+	return out
+}
+
+func objKind(o types.Object) string {	switch o.(type) {
 	case *types.Func:
 		return "function"
 	case *types.Var:

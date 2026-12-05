@@ -131,6 +131,12 @@ func (s *Server) Run() error {
 		} else {
 			resp.Result = result
 		}
+		if result == nil && rpcErr == nil {
+			// JSON-RPC 2.0：成功响应必须携带 result（null 合法）。
+			// omitempty 会把 nil any 整个丢掉，产出缺 result 字段的坏帧
+			// （IDE 端按错误处理，导航/补全静默失效）。
+			resp.Result = json.RawMessage("null")
+		}
 		if err := s.writeMessage(w, resp); err != nil {
 			return err
 		}
