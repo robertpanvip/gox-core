@@ -10,8 +10,10 @@ import (
 // DownloadManager 是宿主侧的下载任务管理器：按 NodeID 管理下载 Task，
 // 实现 app.DownloadStater / app.DownloadController，三端共用。
 //
-// 下载引擎是纯 Go 的（runtime/download），落盘也在 Go 侧完成，因此不需要
-// 每个后端各自实现——这与 video（需各后端渲染帧/读解码器状态）不同。
+// 下载引擎是纯 Go 的（runtime/download）。落盘走可注入的 download.Sink 协议：
+// 默认 fileSink 用 os.WriteAt 随机写 + 断点续传（桌面/headless 零改动）；
+// Web 后端注入 StreamSaver sink，把字节流直接写进浏览器下载器。这一点与
+// video 不同（video 需各后端渲染帧/读解码器状态）——落盘由后端可选复写。
 //
 // 事件回投：构造时注入 dispatch 回调，宿主用它把进度/状态/错误交到 UI 线程
 // 并派发到对应节点 handler（通常 findNodeByID + DispatchBubble + SetData）。
@@ -22,6 +24,7 @@ type DownloadManager struct {
 	opts     map[scene.NodeID]gxdownload.Options
 	lastProgress map[scene.NodeID]gxdownload.Progress // 最近一次进度快照，供 State 派生字段
 	dispatch func(scene.NodeID, string, map[string]any) // nodeID, eventName, data
+	sinkFactory func() gxdownload.Sink                  // 落盘 sink 工厂；nil 用默认 fileSink
 }
 
 // NewDownloadManager 创建管理器。dispatch 可为 nil。
@@ -32,6 +35,24 @@ func NewDownloadManager(dispatch func(scene.NodeID, string, map[string]any)) *Do
 		lastProgress: make(map[scene.NodeID]gxdownload.Progress),
 		dispatch: dispatch,
 	}
+}
+
+// SetSinkFactory 设置落盘 sink 工厂，之后启动的任务都用它创建 sink。
+// 传 nil 恢复默认 fileSink（本地文件随机写 + 断点续传）。
+// 用于后端可选复写落盘：Web 端注入 StreamSaver sink。
+func (m *DownloadManager) SetSinkFactory(fn func() gxdownload.Sink) {
+	m.mu.Lock()
+	m.sinkFactory = fn
+	m.mu.Unlock()
+}
+
+// SetSinkProvider 从后端可选能力注入落盘工厂（便捷封装，见 app.DownloadSinkProvider）。
+func (m *DownloadManager) SetSinkProvider(p DownloadSinkProvider) {
+	if p == nil {
+		m.SetSinkFactory(nil)
+		return
+	}
+	m.SetSinkFactory(p.NewDownloadSink)
 }
 
 // SetDispatcher 设置/替换事件回投函数（宿主可后装）。
@@ -124,6 +145,7 @@ func (m *DownloadManager) start(id scene.NodeID) bool {
 	if t == nil {
 		// 注入进度/状态/错误回调：经 dispatch 回投到 UI 线程与节点 handler。
 		base := opts
+		base.SinkFactory = m.sinkFactory // 后端可选落盘；nil 用默认 fileSink
 		base.OnProgress = func(p gxdownload.Progress) {
 			m.mu.Lock()
 			m.lastProgress[id] = p

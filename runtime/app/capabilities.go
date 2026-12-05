@@ -1,6 +1,7 @@
 package app
 
 import (
+	gxdownload "github.com/robertpanvip/gox-core/runtime/download"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
@@ -66,6 +67,18 @@ type DownloadStater interface {
 // 返回 true 表示后端已接受该命令。
 type DownloadController interface {
 	DownloadControl(id scene.NodeID, action string) bool
+}
+
+// DownloadSinkProvider 是可选的「落盘能力」——Backend 协议层的核心扩展点。
+//
+// 后端实现它后，其 DownloadManager 用 NewDownloadSink 产出的 sink 代替默认
+// fileSink。桌面后端不实现即走默认本地文件随机写（行为零变化）；Web 后端
+// 实现它并返回 StreamSaver sink，把字节流直接写进浏览器下载器——绕开 wasm
+// 沙箱无法 os.OpenFile 的限制。
+//
+// 工厂每次调用须产出一个全新 sink（sink 持有单次下载状态）。
+type DownloadSinkProvider interface {
+	NewDownloadSink() gxdownload.Sink
 }
 
 // ---- App 侧：把后端能力适配进场景树 ----

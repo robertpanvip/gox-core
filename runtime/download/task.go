@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -72,6 +71,10 @@ type Options struct {
 	Header map[string]string
 	// Client 自定义 http.Client。nil 用默认（30s 超时、禁用压缩以便 Range）。
 	Client *http.Client
+	// SinkFactory 落盘 sink 工厂。每次 Start 调用一次创建独立 sink。
+	// nil 用默认 fileSink（本地文件随机写 + 断点续传 + 原子重命名）。
+	// Web 后端注入 StreamSaver sink；桌面/headless 不注入即保持原行为。
+	SinkFactory func() Sink
 	// OnProgress 进度事件回调（后台线程调用，宿主负责投递 UI 线程）。
 	OnProgress func(Progress)
 	// OnState 状态变更回调（参数见 State* 常量）。
@@ -109,14 +112,15 @@ type progressFile struct {
 
 // Task 是一次下载任务。线程安全。
 type Task struct {
-	mu       sync.RWMutex
-	opts     Options
-	state    string
-	total    int64
-	loaded   int64
-	chunks   []chunk
-	partPath string
-	destPath string
+	mu         sync.RWMutex
+	opts       Options
+	state      string
+	total      int64
+	loaded     int64
+	chunks     []chunk
+	sink       Sink   // 落盘后端；nil 时用 fileSink
+	sequential bool   // sink.Mode()==SinkSequential：强制单连接顺序写
+	destPath   string // 目标名（来自 sink.Name()，用于进度/日志）
 
 	cancel       context.CancelFunc
 	pauseCh      chan struct{}
@@ -153,6 +157,16 @@ func NewTask(opts Options) *Task {
 		pauseCh: make(chan struct{}),
 		doneCh:  make(chan struct{}),
 	}
+}
+
+// sinkFor 返回本次任务使用的落盘 sink（工厂每次调用产出独立实例）。
+func (t *Task) sinkFor() Sink {
+	if t.opts.SinkFactory != nil {
+		if s := t.opts.SinkFactory(); s != nil {
+			return s
+		}
+	}
+	return NewFileSink()
 }
 
 // State 返回当前状态与进度快照。
@@ -272,6 +286,13 @@ func (t *Task) run() {
 	t.mu.Unlock()
 	defer func() {
 		cancel()
+		// 非成功终态统一放弃落盘：顺序 sink 取消流，随机 sink 保留 .part 供续传。
+		t.mu.RLock()
+		st := t.state
+		t.mu.RUnlock()
+		if st != StateDone {
+			t.abort()
+		}
 		t.closeDone() // run 一旦退出即表示任务结束，无条件唤醒 Wait
 	}()
 
@@ -368,23 +389,14 @@ func (t *Task) run() {
 	t.finish(StateDone, nil)
 }
 
-// prepare 探测大小、规划分片、打开 .part 文件、读取断点元数据。
+// prepare 探测大小、创建 sink、规划分片、读取断点元数据。
 func (t *Task) prepare(ctx context.Context) error {
 	client := t.client()
 
-	// 推断目标路径。
+	// 推断目标名（ sinks 自行决定如何解释：本地当路径，Web 当下载文件名）。
 	dest := t.opts.Dest
 	if dest == "" {
 		dest = inferFileName(t.opts.URL)
-	}
-	abs, err := filepath.Abs(dest)
-	if err != nil {
-		abs = dest
-	}
-	t.destPath = abs
-	t.partPath = abs + ".part"
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return fmt.Errorf("gx/download: 建目录失败: %w", err)
 	}
 
 	// HEAD 探测总大小与 Range 支持。
@@ -402,15 +414,25 @@ func (t *Task) prepare(ctx context.Context) error {
 	if total <= 0 {
 		total, acceptRanges = probeRange(client, ctx, t.opts.URL, t.opts.Header)
 	}
-	t.mu.Lock()
-	t.total = total
-	t.mu.Unlock()
 
-	// 加载断点元数据（仅当 .part 与 meta 都存在且 URL 匹配）。
-	metaPath := t.partPath + ".json"
+	// 创建并准备落盘 sink。
+	sink := t.sinkFor()
+	if err := sink.Prepare(dest, total); err != nil {
+		return err
+	}
+	sequential := sink.Mode() == SinkSequential
+	t.mu.Lock()
+	t.sink = sink
+	t.sequential = sequential
+	t.total = total
+	t.destPath = sink.Name()
+	t.mu.Unlock()
+	_ = acceptRanges // 顺序模式一律整段 GET；随机模式用 Range（服务端忽略会降级）
+
+	// 加载断点元数据（仅随机模式 + 已知大小；顺序 sink 无断点概念）。
 	var pf *progressFile
-	if total > 0 {
-		if data, e := os.ReadFile(metaPath); e == nil {
+	if !sequential && total > 0 {
+		if data, ok := sink.LoadMeta(); ok {
 			var loaded progressFile
 			if json.Unmarshal(data, &loaded) == nil && loaded.URL == t.opts.URL && loaded.Total == total {
 				pf = &loaded
@@ -418,8 +440,12 @@ func (t *Task) prepare(ctx context.Context) error {
 		}
 	}
 
-	// 规划分片。
-	chunks := planChunks(total, t.opts.Threads, t.opts.ChunkSize)
+	// 规划分片：顺序 sink 强制单片（整段流式）；随机 sink 保持多线程分片。
+	threads := t.opts.Threads
+	if sequential {
+		threads = 1
+	}
+	chunks := planChunks(total, threads, t.opts.ChunkSize)
 	if pf != nil && len(pf.Chunks) == len(chunks) {
 		for i := range chunks {
 			chunks[i].Done = pf.Chunks[i].Done
@@ -437,28 +463,7 @@ func (t *Task) prepare(ctx context.Context) error {
 	t.loaded = sum
 	t.mu.Unlock()
 
-	// 打开 .part 文件（按总大小预分配）。
-	if total > 0 {
-		f, err := os.OpenFile(t.partPath, os.O_CREATE|os.O_RDWR, 0o644)
-		if err != nil {
-			return fmt.Errorf("gx/download: 打开 .part 失败: %w", err)
-		}
-		if err := f.Truncate(total); err != nil {
-			f.Close()
-			return fmt.Errorf("gx/download: 预分配 .part 失败: %w", err)
-		}
-		f.Close()
-	} else {
-		// 未知大小：单线程流式写 .part，不支持断点续传。
-		f, err := os.Create(t.partPath)
-		if err != nil {
-			return fmt.Errorf("gx/download: 创建 .part 失败: %w", err)
-		}
-		f.Close()
-	}
-	_ = acceptRanges // 后续 downloadChunk 对总大小>0 一律用 Range（服务端若忽略会降级）
-
-	// 保存初始元数据。
+	// 保存初始元数据（顺序 sink 内部可 no-op）。
 	t.saveProgress()
 	return nil
 }
@@ -467,18 +472,19 @@ func (t *Task) prepare(ctx context.Context) error {
 func (t *Task) downloadChunk(ctx context.Context, idx int) error {
 	t.mu.RLock()
 	c := t.chunks[idx]
-	part := t.partPath
 	total := t.total
 	client := t.client()
+	sequential := t.sequential
+	sink := t.sink
 	t.mu.RUnlock()
 
 	chunkLen := c.End - c.Start + 1
 	// 已完成（断点续传）。
-	if c.Done >= chunkLen {
+	if c.Done >= chunkLen && !sequential {
 		return nil
 	}
-	// 未知大小：流式追加（仅单分片场景，planChunks 未知大小只产 1 片）。
-	if total <= 0 {
+	// 顺序 sink（StreamSaver）或未知大小：整段 GET + 顺序写，不使用 Range 分片。
+	if sequential || total <= 0 {
 		return t.downloadChunkStream(ctx, idx, client)
 	}
 
@@ -499,12 +505,6 @@ func (t *Task) downloadChunk(ctx context.Context, idx int) error {
 		return fmt.Errorf("gx/download: 分片 %d 状态 %d", idx, resp.StatusCode)
 	}
 
-	f, err := os.OpenFile(part, os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("gx/download: 打开 .part 写失败: %w", err)
-	}
-	defer f.Close()
-
 	buf := make([]byte, 64<<10)
 	pos := start
 	for {
@@ -521,8 +521,8 @@ func (t *Task) downloadChunk(ctx context.Context, idx int) error {
 		}
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
-			if _, werr := f.WriteAt(buf[:n], pos); werr != nil {
-				return fmt.Errorf("gx/download: 写 .part 失败: %w", werr)
+			if _, werr := sink.WriteAt(buf[:n], pos); werr != nil {
+				return werr
 			}
 			pos += int64(n)
 			added := int64(n)
@@ -545,7 +545,7 @@ func (t *Task) downloadChunk(ctx context.Context, idx int) error {
 func (t *Task) downloadChunkFallback(ctx context.Context, idx int, body io.Reader) error {
 	t.mu.RLock()
 	c := t.chunks[idx]
-	part := t.partPath
+	sink := t.sink
 	t.mu.RUnlock()
 	if c.Done > 0 {
 		// 已部分下载但服务端不支持 Range：从头重下本分片。
@@ -554,11 +554,6 @@ func (t *Task) downloadChunkFallback(ctx context.Context, idx int, body io.Reade
 		t.chunks[idx].Done = 0
 		t.mu.Unlock()
 	}
-	f, err := os.OpenFile(part, os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	buf := make([]byte, 64<<10)
 	var pos int64
 	for {
@@ -571,7 +566,7 @@ func (t *Task) downloadChunkFallback(ctx context.Context, idx int, body io.Reade
 			if pos+take > c.End+1 {
 				take = c.End + 1 - pos
 			}
-			if _, werr := f.WriteAt(buf[:take], pos); werr != nil {
+			if _, werr := sink.WriteAt(buf[:take], pos); werr != nil {
 				return werr
 			}
 			added := take - c.Done
@@ -594,8 +589,14 @@ func (t *Task) downloadChunkFallback(ctx context.Context, idx int, body io.Reade
 	}
 }
 
-// downloadChunkStream 未知大小的流式下载（单分片，追加写）。
+// downloadChunkStream 顺序流式下载：整段 GET，按到达顺序写入 sink。
+// 未知大小的本地下载与所有顺序 sink（StreamSaver）都走这里。
 func (t *Task) downloadChunkStream(ctx context.Context, idx int, client *http.Client) error {
+	t.mu.RLock()
+	sink := t.sink
+	sequential := t.sequential
+	t.mu.RUnlock()
+
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, t.opts.URL, nil)
 	t.applyHeader(req)
 	resp, err := client.Do(req)
@@ -603,22 +604,34 @@ func (t *Task) downloadChunkStream(ctx context.Context, idx int, client *http.Cl
 		return err
 	}
 	defer resp.Body.Close()
-	f, err := os.OpenFile(t.partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("gx/download: 流式下载状态 %d", resp.StatusCode)
 	}
-	defer f.Close()
 	buf := make([]byte, 64<<10)
 	for {
+		// 暂停检测。
+		for t.paused.Load() && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
-			if _, werr := f.Write(buf[:n]); werr != nil {
+			if _, werr := sink.Write(buf[:n]); werr != nil {
 				return werr
 			}
 			t.mu.Lock()
 			t.loaded += int64(n)
 			t.chunks[idx].Done += int64(n)
-			t.total += int64(n)
+			// 顺序 sink 的大小已在 prepare 探测；未知大小则边下边累加。
+			if !sequential {
+				t.total += int64(n)
+			}
 			t.mu.Unlock()
 			t.tickSpeed(int64(n))
 		}
@@ -631,32 +644,41 @@ func (t *Task) downloadChunkStream(ctx context.Context, idx int, client *http.Cl
 	}
 }
 
-// commit 把 .part 原子重命名为目标文件，并清理元数据。
+// commit 提交落盘：随机 sink 原子重命名 .part→目标；顺序 sink 关闭流触发下载。
 func (t *Task) commit() error {
 	t.mu.RLock()
-	part, dest := t.partPath, t.destPath
+	sink := t.sink
 	t.mu.RUnlock()
-	if err := os.Rename(part, dest); err != nil {
-		return fmt.Errorf("gx/download: 合并文件失败: %w", err)
-	}
-	_ = os.Remove(part + ".json")
-	return nil
+	return sink.Commit()
 }
 
-// saveProgress 保存断点元数据（尽力而为）。
+// saveProgress 保存断点元数据（尽力而为；顺序 sink 内部 no-op）。
 func (t *Task) saveProgress() {
 	t.mu.RLock()
+	sink := t.sink
 	pf := progressFile{
 		URL: t.opts.URL, Total: t.total,
 		Chunks: append([]chunk(nil), t.chunks...),
 	}
-	path := t.partPath + ".json"
 	t.mu.RUnlock()
+	if sink == nil {
+		return
+	}
 	data, err := json.Marshal(pf)
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(path, data, 0o644)
+	_ = sink.SaveMeta(data)
+}
+
+// abort 放弃落盘（取消/错误时调用；顺序 sink 取消流，随机 sink 保留 .part 供续传）。
+func (t *Task) abort() {
+	t.mu.RLock()
+	sink := t.sink
+	t.mu.RUnlock()
+	if sink != nil {
+		_ = sink.Abort()
+	}
 }
 
 // reportProgress 计算并上报进度（含瞬时速度与剩余时间）。

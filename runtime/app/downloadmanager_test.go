@@ -107,6 +107,79 @@ func TestDownloadManagerEndToEnd(t *testing.T) {
 	}
 }
 
+func TestDownloadManagerSinkFactory(t *testing.T) {
+	// 验证 SetSinkFactory 注入的落盘 sink 真正被任务使用：顺序 sink 的 Commit
+	// 被调用，目标文件由 sink 决定（不落磁盘）。
+	srv, _ := dlServer(t, 1024*20)
+	defer srv.Close()
+
+	var mu sync.Mutex
+	var committed int
+	var written int
+	factory := func() gxdownload.Sink { return &countSink{
+		onCommit: func() { mu.Lock(); committed++; mu.Unlock() },
+		onWrite:  func(n int) { mu.Lock(); written += n; mu.Unlock() },
+	} }
+
+	mgr := NewDownloadManager(nil)
+	mgr.SetSinkFactory(factory)
+	defer mgr.Close()
+
+	id := scene.NodeID(77)
+	mgr.Configure(id, gxdownload.Options{URL: srv.URL, Dest: "virtual.bin", Threads: 4})
+	if !mgr.DownloadControl(id, gxdownload.ActionStart) {
+		t.Fatal("Start 应返回 true")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		st, ok := mgr.DownloadState(id)
+		if ok && st.State == gxdownload.StateDone {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	st, _ := mgr.DownloadState(id)
+	if st.State != gxdownload.StateDone {
+		t.Fatalf("状态=%s err=%s", st.State, st.ErrorMsg)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if committed != 1 {
+		t.Fatalf("sink.Commit 应调用 1 次，实际 %d", committed)
+	}
+	if written <= 0 {
+		t.Fatal("sink 应收到写入")
+	}
+	// 未注入 factory 时默认 fileSink 会在 dest 落盘；这里用了 seq sink，不应有文件。
+	if _, err := readFile("virtual.bin"); err == nil {
+		t.Fatal("注入 sink 后不应走默认文件落盘")
+	}
+}
+
+// countSink 是只计数的顺序 sink，用于验证工厂注入。
+type countSink struct {
+	onCommit func()
+	onWrite  func(int)
+}
+
+func (s *countSink) Mode() gxdownload.SinkMode { return gxdownload.SinkSequential }
+func (s *countSink) Name() string               { return "count" }
+func (s *countSink) Prepare(string, int64) error { return nil }
+func (s *countSink) WriteAt([]byte, int64) (int, error) {
+	return 0, gxdownload.ErrNoRandomWrite
+}
+func (s *countSink) Write(p []byte) (int, error) {
+	s.onWrite(len(p))
+	return len(p), nil
+}
+func (s *countSink) LoadMeta() ([]byte, bool) { return nil, false }
+func (s *countSink) SaveMeta([]byte) error    { return nil }
+func (s *countSink) Commit() error {
+	s.onCommit()
+	return nil
+}
+func (s *countSink) Abort() error { return nil }
+
 func TestDownloadManagerRejectsUnknownNode(t *testing.T) {
 	mgr := NewDownloadManager(nil)
 	id := scene.NodeID(999)
