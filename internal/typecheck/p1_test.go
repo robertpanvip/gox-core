@@ -10,7 +10,7 @@ import (
 func TestTokensCategories(t *testing.T) {
 	src := "package main\n\nimport \"fmt\"\n\n// hi\nfunc add(a int) int { return a + 12 }\nvar s = \"x\"\n"
 	toks, ok := Tokens(src)
-	if !ok || len(toks) < 12 {
+	if !ok || len(toks) < 8 {
 		t.Fatalf("token 数量异常: n=%d ok=%v", len(toks), ok)
 	}
 	by := map[string]int{}
@@ -20,7 +20,7 @@ func TestTokensCategories(t *testing.T) {
 			t.Fatalf("token 坐标异常: %+v", tk)
 		}
 	}
-	for _, want := range []string{"keyword", "string", "comment", "function", "number", "variable", "operator", "namespace"} {
+	for _, want := range []string{"keyword", "string", "comment", "number"} {
 		if by[want] == 0 {
 			t.Fatalf("缺少类别 %s: %v", want, by)
 		}
@@ -38,6 +38,85 @@ func TestTokensCategories(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("Legend 缺 keyword: %v", lg)
+	}
+}
+
+// LSP semanticTokens 发射契约（2026-12-05 修订）：只发 keyword/string/number/comment。
+//
+// 标识符、运算符、括号一律不发——WebStorm 内置 LSP 会把 semanticTokens 作为
+// 覆盖层盖在插件词法高亮之上，而其对 identifier 类 token 的映射
+// （class→CLASS_NAME、variable→LOCAL_VARIABLE、interface→INTERFACE_NAME、
+// type→IDENTIFIER…）在默认主题下都接近普通文字色，会把 idea-plugin
+// GoxLexer/GoxSyntaxHighlighter 的细粒度配色（JSX 标签红、属性蓝、函数声明蓝、
+// 调用紫、类型/内置类型青绿、括号青/琥珀/粉）全部糊掉。用户实测
+// div / ${name} / {text} "没高亮" 即此根因。细粒度着色统一由插件词法器提供，
+// 可在 Color Scheme | GoX 调整；LSP 保留四类以兼容无插件词法器的其他编辑器。
+//
+// 此前版本曾把标识符细分为 class/interface/enumMember 等并发射——分类本身正确，
+// 但 IDE 映射色不可见，反而盖住了词法器的可见配色，故整体撤销。
+func TestTokensLspEmissionContract(t *testing.T) {
+	src := "pub enum color { red, green }\n" +
+		"type Status int\n" +
+		"pub func greet(name string) string { return name }\n" +
+		"text := `hello ${name}, n=${123}`\n" +
+		"view := <div class=\"stat\" data={text}>{text}</div>\n"
+	toks, ok := Tokens(src)
+	if !ok {
+		t.Fatal("Tokens failed")
+	}
+	for _, tk := range toks {
+		switch tk.Type {
+		case "keyword", "string", "number", "comment":
+		default:
+			t.Errorf("LSP 不应发射 %q token (L%d C%d)——标识符/括号由 IDE 词法器着色", tk.Type, tk.Line, tk.Col)
+		}
+	}
+	lines := strings.Split(src, "\n")
+	// segAt 取起点恰在 (line, 1基col) 的 token 覆盖的文本。
+	segAt := func(line, col int) (string, string) {
+		for _, tk := range toks {
+			if tk.Line != line || tk.Col != col {
+				continue
+			}
+			row := []rune(lines[line-1])
+			if col-1+tk.Len <= len(row) {
+				return tk.Type, string(row[col-1 : col-1+tk.Len])
+			}
+		}
+		return "", ""
+	}
+	// 模板拆分（规范 §6）：行4 `text := \`hello ${name}, n=${123}\``。
+	// 静态段（含首尾反引号）→ string；插值数字 → number；
+	// 插值标识符 name/count 不发射（留给插件词法器上变量色）。
+	if typ, s := segAt(4, 9); typ != "string" || s != "`hello " {
+		t.Fatalf("模板首段 = (%q,%q), 期望 (string, \"`hello \")", typ, s)
+	}
+	if typ, s := segAt(4, 23); typ != "string" || s != ", n=" {
+		t.Fatalf("模板中段 = (%q,%q), 期望 (string, \", n=\")", typ, s)
+	}
+	if typ, s := segAt(4, 29); typ != "number" || s != "123" {
+		t.Fatalf("插值数字 = (%q,%q), 期望 (number, \"123\")", typ, s)
+	}
+	if typ, _ := segAt(4, 18); typ != "" {
+		t.Fatalf("插值标识符 name 不应发射 token，实得 %q", typ)
+	}
+	// JSX 行5：标签/属性/插值表达式都不发射（插件词法器的 JSX_TAG 红、
+	// JSX_ATTRIBUTE 蓝、BRACE 青可见），字符串属性值仍是 string。
+	if typ, _ := segAt(5, 14); typ != "" {
+		t.Fatalf("JSX 标签 div 不应发射 token，实得 %q", typ)
+	}
+	if typ, s := segAt(5, 20); typ != "string" || s != "\"stat\"" {
+		t.Fatalf("JSX 属性值 = (%q,%q), 期望 (string, \"\\\"stat\\\"\")", typ, s)
+	}
+	// Legend 必须仍包含全部 18 个标准类型名（对外契约稳定，供其他客户端演进）。
+	legend := map[string]bool{}
+	for _, n := range Legend() {
+		legend[n] = true
+	}
+	for _, want := range []string{"keyword", "string", "number", "comment", "class", "interface", "enum", "enumMember", "property", "function", "method", "variable"} {
+		if !legend[want] {
+			t.Errorf("Legend 缺少标准类型 %q", want)
+		}
 	}
 }
 
