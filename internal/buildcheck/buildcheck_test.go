@@ -252,3 +252,69 @@ func TestMergedEnvOverridesBase(t *testing.T) {
 		t.Fatalf("extraEnv 应覆盖 base 中同名变量，实际 %v", found)
 	}
 }
+
+func TestDemoteMain(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{
+			name: "普通 main 包改写",
+			in:   "package main\n\nfunc main() {}\n",
+			want: "package gxcheck\n\nfunc main() {}\n",
+		},
+		{
+			name: "带尾注释",
+			in:   "package main // entry\nfunc main() {}\n",
+			want: "package gxcheck // entry\nfunc main() {}\n",
+		},
+		{
+			name: "BOM 与注释先行",
+			in:   "\ufeff// generated\n\npackage main\nfunc main() {}\n",
+			want: "\ufeff// generated\n\npackage gxcheck\nfunc main() {}\n",
+		},
+		{
+			name: "非 main 包不改写",
+			in:   "package util\n\nfunc Add() {}\n",
+			want: "package util\n\nfunc Add() {}\n",
+		},
+		{
+			name: "字符串字面量中的 package main 不受影响",
+			in:   "package main\n\nvar s = \"package main\"\n",
+			want: "package gxcheck\n\nvar s = \"package main\"\n",
+		},
+		{
+			name: "块注释开头保守不改写",
+			in:   "/* header */\npackage main\n",
+			want: "/* header */\npackage main\n",
+		},
+		{
+			name: "首个非注释行不是 package 子句",
+			in:   "\n\nimport \"fmt\"\n",
+			want: "\n\nimport \"fmt\"\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := demoteMain(tc.in); got != tc.want {
+				t.Errorf("demoteMain(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDemotedMainStillTypeChecks(t *testing.T) {
+	// 改写后 main 包的类型错误照常上报（go build 对库包同样做类型检查），
+	// 且诊断 File 仍是 main.go——sourcemap 回投不受改写影响。
+	c := New(8)
+	c.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")
+	diags, err := c.Check(context.Background(), "package main\n\nfunc main() { undefinedFunc() }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diags) == 0 {
+		t.Fatal("改写后错误代码仍应产生诊断")
+	}
+	if diags[0].File != "main.go" {
+		t.Fatalf("诊断 File 应保持 main.go, got %q", diags[0].File)
+	}
+}

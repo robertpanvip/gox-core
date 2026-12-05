@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -63,6 +64,28 @@ func main() {
 	}
 
 	srv := lsp.NewServer(in, out, checker)
+
+	// 预热：后台先跑一次最小构建，把 GOTOOLCHAIN 固定版本的 stdlib 编译产物
+	// 灌进 GOCACHE（冷缓存下用户首次保存的检查要 ~8s，预热后 ~0.4s）。
+	// 失败静默：预热只是加速，不影响诊断正确性。
+	go func() {
+		const warmSrc = `package main
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+func main() {
+	_ = []any{errors.New, fmt.Sprint, sort.Ints, strconv.Itoa, strings.TrimSpace}
+}
+`
+		_, _ = checker.Check(context.Background(), warmSrc)
+	}()
+
 	if err := srv.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "gox-lsp:", err)
 		os.Exit(1)
