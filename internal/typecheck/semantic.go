@@ -53,7 +53,13 @@ func Tokens(src string) ([]STok, bool) {
 		}
 		n := len(lit)
 		if n == 0 {
-			continue // 合成词（换行分号等）不参与着色
+			// go/scanner 对括号/运算符返回空 lit，但它们必须着色（IDE 里
+			// 三种括号/运算符各有颜色）。按 token 文本给 1 字符长度；
+			// 合成分号(自动插入)不参与着色。
+			if tk == token.SEMICOLON {
+				continue
+			}
+			n = 1
 		}
 		p := fset.Position(pos)
 		raws = append(raws, rawTok{p.Line, p.Column, n, tk})
@@ -61,10 +67,47 @@ func Tokens(src string) ([]STok, bool) {
 	if len(raws) == 0 {
 		return nil, false
 	}
+	// go/token 的 Column 与 len(lit) 都是字节单位；LSP semantic tokens 要求
+	// UTF-16 code unit。按行把字节偏移换算成 UTF-16 偏移，含中文注释的行才不会
+	// 让后续 token 整体水平错位（用户实测中文注释后 enum/func 被切色）。
+	lines := strings.Split(src, "\n")
+	utf16Col := func(line1, col1 int) int {
+		if line1 < 1 || line1 > len(lines) {
+			return col1 - 1
+		}
+		row := lines[line1-1]
+		byteCol := col1 - 1
+		if byteCol > len(row) {
+			byteCol = len(row)
+		}
+		return utf16Len(row[:byteCol])
+	}
+
+	// go/scanner 不认识 GX 自定义关键字（pub/enum/sig/let/is/struct 是 Go 关键字，
+	// 但 pub/enum/sig/let/is 被当 IDENT）；按文本补一层识别，交给 keyword 类别。
+	gxKeywords := map[string]bool{"pub": true, "enum": true, "sig": true, "let": true, "is": true}
+
 	out := make([]STok, 0, len(raws))
-	prevKw := token.Token(0)
+	prevWord := "" // 上一个有意义词（含 GX 关键字文本），用于 type/enum 后的名字
 	inImport := false
+	importLine := 0
 	for i, r := range raws {
+		// 关键字与标识符都要取文本：prevWord 要靠 package/type/enum/func 等
+		// 关键字的实际文本来判定后继标识符类别。
+		word := ""
+		{
+			lineText := ""
+			if r.line >= 1 && r.line <= len(lines) {
+				lineText = lines[r.line-1]
+			}
+			byteCol := r.col - 1
+			if byteCol < 0 {
+				byteCol = 0
+			}
+			if byteCol+r.len_ <= len(lineText) {
+				word = lineText[byteCol : byteCol+r.len_]
+			}
+		}
 		typ := ""
 		switch {
 		case r.tok == token.COMMENT:
@@ -73,44 +116,89 @@ func Tokens(src string) ([]STok, bool) {
 			typ = "string"
 		case r.tok == token.CHAR || r.tok == token.INT || r.tok == token.FLOAT:
 			typ = "number"
-		case r.tok.IsKeyword():
+		case r.tok.IsKeyword() || gxKeywords[word]:
 			typ = "keyword"
 			if r.tok == token.IMPORT {
 				inImport = true
+				importLine = r.line
 			} else {
-				inImport = false // 任何其它关键字都终结 import 语境（块形态的括号不是关键字）
+				inImport = false
 			}
-			prevKw = r.tok
+			prevWord = word
 		case r.tok == token.IDENT:
 			switch {
-			case inImport:
+			// import 语境只在同一行的字符串/别名有效，换行即结束（旧实现跨行残留，
+			// 把 import 之后所有 IDENT 都染成 string，导致 pub/enum/color 变色）。
+			case inImport && r.line == importLine:
 				typ = "string"
-			case prevKw == token.PACKAGE:
+			case prevWord == "package":
 				typ = "namespace"
-			case prevKw == token.TYPE:
+			case prevWord == "type" || prevWord == "enum":
 				typ = "type"
-			case prevKw == token.CONST:
+			case prevWord == "const":
 				typ = "constant"
-			case prevKw == token.VAR:
+			case prevWord == "var" || prevWord == "sig" || prevWord == "let":
 				typ = "variable"
 			case i+1 < len(raws) && raws[i+1].tok == token.LPAREN:
 				typ = "function"
-			case prevKw == token.FUNC:
+			case prevWord == "func":
 				typ = "function"
 			default:
 				typ = "variable"
 			}
-			prevKw = 0
+			prevWord = ""
 		default:
 			typ = "operator"
-			prevKw = 0
+			prevWord = ""
 		}
-		out = append(out, STok{Line: r.line, Col: r.col, Len: r.len_, Type: typ})
+		lineText := ""
+		if r.line >= 1 && r.line <= len(lines) {
+			lineText = lines[r.line-1]
+		}
+		byteCol := r.col - 1
+		if byteCol < 0 {
+			byteCol = 0
+		}
+		if byteCol > len(lineText) {
+			byteCol = len(lineText)
+		}
+		end := byteCol + r.len_
+		if end > len(lineText) {
+			end = len(lineText)
+		}
+		u16len := utf16Len(lineText[byteCol:end])
+		if u16len == 0 {
+			continue // 合成词/越界 token 不参与着色
+		}
+		out = append(out, STok{
+			Line: r.line,
+			Col:  utf16Col(r.line, r.col) + 1, // STok 保持 1 基，EncodeTokens 再转 0 基
+			Len:  u16len,
+			Type: typ,
+		})
 	}
 	return out, true
 }
 
+// utf16Len 返回 s 的 UTF-16 code unit 数（BMP 字符算 1，星平面算 2）。
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
 // EncodeTokens 转 LSP 编码 [deltaLine, deltaStart, length, typeIdx, modifiers]。
+//
+// 关键：STok.Line/Col 来自 go/token，是 1 基；LSP semantic tokens 的
+// deltaLine/deltaStart 必须是 0 基 UTF-16 字符偏移。若把 1 基值直接当 0 基用，
+// 所有 token 会整体偏移 +1 行 +1 列，IDE 端会把 `enum` 切成 e / num、
+// `func` 切成 f / unc（用户实测到的高亮错乱）。这里统一先转 0 基再算 delta。
 func EncodeTokens(toks []STok) []int {
 	idx := map[string]int{}
 	for i, n := range Legend() {
@@ -123,12 +211,21 @@ func EncodeTokens(toks []STok) []int {
 		if !ok {
 			ti = idx["operator"]
 		}
-		ds := t.Col - pcol
-		if t.Line != pline {
-			ds = t.Col - 1
+		// go/token 1 基 -> LSP 0 基
+		line := t.Line - 1
+		if line < 0 {
+			line = 0
 		}
-		out = append(out, t.Line-pline, ds, t.Len, ti, 0)
-		pline, pcol = t.Line, t.Col
+		col := t.Col - 1
+		if col < 0 {
+			col = 0
+		}
+		ds := col - pcol
+		if line != pline {
+			ds = col // 新行：deltaStart 是相对行首的绝对偏移
+		}
+		out = append(out, line-pline, ds, t.Len, ti, 0)
+		pline, pcol = line, col
 	}
 	return out
 }
