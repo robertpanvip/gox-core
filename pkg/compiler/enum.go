@@ -44,13 +44,20 @@ type enumInfo struct {
 // gxEnumRef 供点号成员引用改写使用的枚举摘要（GX 声明名 -> 常量前缀+成员集）。
 type gxEnumRef struct {
 	constPrefix string
+	typeName    string // 生成的 Go 类型名（pub 时大写），补全占位符改写用
 	members     map[string]bool
+	aliases     map[string]bool // 成员的别名拼写：ColorRed / colorRed（规范 §2 三拼写）
 }
+
+// CompletionDummy 是 LSP 点号补全的占位符前缀（typecheck.Complete 与
+// completion_typed 共用此常量，保证改写判定与插入方一致）。
+const CompletionDummy = "GxCompleteX_"
 
 // gxEnumDecl genEnum 的声明侧摘要；transformEnum 每展开一个 enum 后消费。
 type gxEnumDecl struct {
 	name        string
 	constPrefix string
+	goTypeName  string // 生成的 Go 类型名（transformEnum 回填 gxEnumRef.typeName）
 	memberSet   map[string]bool
 }
 
@@ -83,10 +90,18 @@ func transformEnum(in []Token, names map[string]string) []Token {
 		// 生成代码的常量名反推（constPrefix + upperFirst(member) 已知，
 		// 声明名取 genEnum 记录的 recordName 映射的 lower 键）。
 		if s.lastEnumDecl != nil {
-			reg[s.lastEnumDecl.name] = &gxEnumRef{
+			ref := &gxEnumRef{
 				constPrefix: s.lastEnumDecl.constPrefix,
+				typeName:    s.lastEnumDecl.goTypeName,
 				members:     s.lastEnumDecl.memberSet,
+				aliases:     map[string]bool{},
 			}
+			for m := range ref.members {
+				full := ref.constPrefix + upperFirst(m)
+				ref.aliases[full] = true
+				ref.aliases[lowerFirst(full)] = true
+			}
+			reg[s.lastEnumDecl.name] = ref
 			s.lastEnumDecl = nil
 		}
 	}
@@ -102,6 +117,15 @@ func transformEnum(in []Token, names map[string]string) []Token {
 // 报 Color.Red undefined）。正确形态是裸常量 ColorRed。改写为三 token 合一：
 // 点号与成员 token 从输出流中删除，声明名 token 就地变为常量名（Pos 保留
 // 声明名位置，sourcemap 回投不受影响）。
+//
+// 另两种容错：
+//   - 别名拼写（规范 §2 三拼写）：color.ColorBlue / color.colorBlue 同样
+//     改写为裸常量 ColorBlue——补全候选展示别名时用户选中仍能编译；
+//   - 补全占位符（GxCompleteX_ 前缀，LSP 补全管线插入）：不是成员，不能删
+//     点号——sourcemap 需要保留点号作映射锚点（completion_typed 依赖
+//     `res.GoSource[off] == '.'` 判定）。改写为 Go 类型名 selector：
+//     color.GxCompleteX_red -> Color.GxCompleteX_red，go/types 把 Color
+//     记录为 TypeName 使用，typeMembers 即可枚举常量成员。
 func rewriteEnumMemberRefs(toks []Token, reg map[string]*gxEnumRef) []Token {
 	if len(reg) == 0 {
 		return toks
@@ -130,12 +154,27 @@ func rewriteEnumMemberRefs(toks []Token, reg map[string]*gxEnumRef) []Token {
 		for k < len(toks) && (toks[k].Kind == Space || toks[k].Kind == Comment) {
 			k++
 		}
-		if k >= len(toks) || toks[k].Kind != Ident || !e.members[toks[k].Text] {
+		if k >= len(toks) || toks[k].Kind != Ident {
 			out = append(out, t)
 			continue
 		}
-		out = append(out, Token{Kind: Ident, Text: e.constPrefix + upperFirst(toks[k].Text), Pos: t.Pos})
-		i = k
+		member := toks[k].Text
+		switch {
+		case e.members[member]:
+			// 正宗成员引用：三 token 合一为裸常量。
+			out = append(out, Token{Kind: Ident, Text: e.constPrefix + upperFirst(member), Pos: t.Pos})
+			i = k
+		case e.aliases[member]:
+			// 别名拼写（ColorBlue / colorBlue）：同样归一为裸常量。
+			out = append(out, Token{Kind: Ident, Text: member, Pos: t.Pos})
+			i = k
+		case strings.HasPrefix(member, CompletionDummy):
+			// 补全占位符：保留点号锚点，仅把声明名还原为 Go 类型名。
+			out = append(out, Token{Kind: Ident, Text: e.typeName, Pos: t.Pos})
+			// 点号与占位符 token 原样保留，主循环继续。
+		default:
+			out = append(out, t)
+		}
 	}
 	return out
 }
@@ -188,6 +227,7 @@ func (s *stream) genEnum(enumIdx int, isPub bool) ([]Token, int, bool) {
 	s.lastEnumDecl = &gxEnumDecl{
 		name:        name,
 		constPrefix: constPrefix,
+		goTypeName:  typeName,
 		memberSet:   memberSetOf(members),
 	}
 	return genGoCode(code, p), closeIdx, underlying == "int"

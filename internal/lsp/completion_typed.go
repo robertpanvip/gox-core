@@ -13,9 +13,10 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
-// completeDummy 与 typecheck.completeDummy 保持一致：补全占位符。
-// 直接写这里是为了在不导出内部常量的前提下在 lsp 层构造可转译的完整表达式。
-const completeDummy = "GxCompleteX_"
+// completeDummy 与 pkg/compiler.CompletionDummy 保持一致：补全占位符。
+// 编译器的 enum 引用改写靠同一字面量识别占位符（保留点号锚点），常量定义
+// 在 compiler 包，这里只做别名引用。
+const completeDummy = compiler.CompletionDummy
 
 // gxIdentChar 判定标识符字节（含 UTF-8 多字节首字节，兼容中文标识符场景）。
 func gxIdentChar(b byte) bool {
@@ -47,11 +48,32 @@ func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem,
 	}
 	dot := j // 点号在行内的 0 基下标
 
-	res, err := compiler.Compile("input.gx", gxSrc)
-	if err != nil || res == nil || res.InvalidGo || res.SourceMap == nil {
-		fixed := make([]string, len(ls))
-		copy(fixed, ls)
-		fixed[line] = ln[:dot+1] + completeDummy + ln[dot+1:]
+	// 统一走「点号后插占位符重编译」，不信首次编译：
+	//  - enum 成员完整引用（color.red）会被改写成裸常量，点号从产物里删除，
+	//    sourcemap 没有点号锚点可映射；
+	//  - enum 半截引用（color.re）语法合法但 qualifier 在 go/types 层未定义，
+	//    typecheck.Complete 拿不到 TypeName。
+	// 占位符插在点号后，enum 改写规则识别 CompletionDummy 保留点号
+	// （color.GxCompleteX_re -> Color.GxCompleteX_re），两条路都通。
+	fixed := make([]string, len(ls))
+	copy(fixed, ls)
+	fixed[line] = ln[:dot+1] + completeDummy + ln[dot+1:]
+	res, err := compiler.Compile("input.gx", strings.Join(fixed, "\n"))
+	if err != nil || res == nil {
+		return nil, false
+	}
+	if res.InvalidGo || res.SourceMap == nil {
+		// 其它行可能有行尾悬空点号（用户在别处敲了一半 `x := color.` 就跳走），
+		// 整文件语法不合法会吞掉本次补全。对所有悬空点号行也补占位符再试一次；
+		// 仍失败则回退符号表路径，零回归。
+		for i2, l2 := range fixed {
+			if i2 == line {
+				continue
+			}
+			if t2 := strings.TrimRight(l2, " \t"); strings.HasSuffix(t2, ".") {
+				fixed[i2] = l2 + completeDummy
+			}
+		}
 		res, err = compiler.Compile("input.gx", strings.Join(fixed, "\n"))
 		if err != nil || res == nil || res.InvalidGo || res.SourceMap == nil {
 			return nil, false

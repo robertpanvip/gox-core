@@ -69,3 +69,37 @@ func main() {
 	got := compileOK(t, "enumdot4.gx", src)
 	containsAll(t, got, "take(ColorRed, ColorBlue)")
 }
+
+// 别名拼写容错（规范 §2 三拼写）：color.ColorBlue / color.colorBlue 同样
+// 归一为裸常量——补全候选展示别名时用户选中仍能编译。
+func TestEnumDottedAliasRef(t *testing.T) {
+	src := `package main
+
+pub enum color { red, green, blue }
+
+func main() {
+    a := color.ColorBlue
+    b := color.colorGreen
+    _, _ = a, b
+}
+`
+	got := compileOK(t, "enumalias.gx", src)
+	containsAll(t, got, "a := ColorBlue", "b := ColorGreen")
+}
+
+// 补全占位符：enum名.GxCompleteX_ 不是成员，不能删点号（sourcemap 需要点号
+// 作映射锚点，completion_typed 依赖 `GoSource[off] == '.'`），只把声明名
+// 还原为 Go 类型名，让 go/types 能把 Color 记录为 TypeName 使用。
+func TestEnumDottedCompletionDummyKeepsDot(t *testing.T) {
+	src := `package main
+
+pub enum color { red, green, blue }
+
+func main() {
+    x := color.GxCompleteX_red
+    _ = x
+}
+`
+	got := compileOK(t, "enumdummy.gx", src)
+	containsAll(t, got, "x := Color.GxCompleteX_red")
+}

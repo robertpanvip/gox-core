@@ -13,6 +13,8 @@ import (
 	"go/ast"
 	"go/types"
 	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // Candidate 是一条补全候选。Kind ∈ package|function|method|field|variable|constant|type。
@@ -24,7 +26,9 @@ type Candidate struct {
 	Pkg string
 }
 
-const completeDummy = "GxCompleteX_"
+// completeDummy 补全占位符前缀。唯一定义在 pkg/compiler.CompletionDummy——
+// 编译器的 enum 引用改写依赖同一字面量识别占位符（保留点号锚点）。
+const completeDummy = compiler.CompletionDummy
 
 func isIdentChar(b byte) bool {
 	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80
@@ -108,6 +112,11 @@ func (in *Importer) Complete(src string, cursor int) []Candidate {
 // typeMembers 枚举类型名 receiver 的成员：方法集（membersOf）+ 该命名类型的
 // 常量（GX enum / Go 枚举惯例）。常量来源：本文件声明（info.Defs）与类型所属
 // 包作用域（跨包 GX enum 经导出数据加载时可达）。按名字去重，常量排前面。
+//
+// 枚举常量的候选名剥掉类型前缀：ColorRed -> red（GX 书写约定是 color.red，
+// 编译器引用改写负责还原成 ColorRed）。直接露出 ColorBlue 会让用户敲出
+// color.ColorBlue 这类编译不过的引用。非枚举的同类型常量组（前缀不匹配）
+// 保持原名。
 func typeMembers(info *types.Info, tn *types.TypeName) []Candidate {
 	out := []Candidate{}
 	seen := map[string]bool{}
@@ -121,7 +130,7 @@ func typeMembers(info *types.Info, tn *types.TypeName) []Candidate {
 		}
 		seen[c.Name()] = true
 		sig := c.Type().String()
-		out = append(out, Candidate{Name: c.Name(), Signature: sig, Kind: "constant", Pkg: candPkg(c)})
+		out = append(out, Candidate{Name: enumMemberLabel(c.Name(), tn.Name()), Signature: sig, Kind: "constant", Pkg: candPkg(c)})
 	}
 	if info != nil {
 		for _, obj := range info.Defs {
@@ -135,6 +144,30 @@ func typeMembers(info *types.Info, tn *types.TypeName) []Candidate {
 	}
 	out = append(out, membersOf(tn.Type())...)
 	return out
+}
+
+// enumMemberLabel 把枚举常量名换回 GX 成员拼写：ColorRed + Color -> red。
+// 前缀不匹配（非枚举惯例命名）时原样返回。
+func enumMemberLabel(constName, typeName string) string {
+	if typeName == "" || !strings.HasPrefix(constName, typeName) {
+		return constName
+	}
+	rest := constName[len(typeName):]
+	if rest == "" || rest[0] < 'A' || rest[0] > 'Z' {
+		return constName
+	}
+	return lowerFirst(rest)
+}
+
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	if r[0] >= 'A' && r[0] <= 'Z' {
+		r[0] += 'a' - 'A'
+	}
+	return string(r)
 }
 
 func objKind(o types.Object) string {	switch o.(type) {

@@ -30,6 +30,7 @@ var (
 	reType   = regexp.MustCompile(`\bpub\s+type\s+([a-zA-Z_][\w]*)|^type\s+([a-zA-Z_][\w]*)`)
 	reEnum   = regexp.MustCompile(`^\s*(?:pub\s+)?enum\s+([a-zA-Z_][\w]*)(?:\s+(int|string))?`)
 	reVar    = regexp.MustCompile(`^\s*(?:pub\s+)?(?:var|const)\s+([a-zA-Z_][\w]*)`)
+	reLet    = regexp.MustCompile(`^\s*(?:pub\s+)?let\s+([a-zA-Z_][\w]*)`)
 	reAssign = regexp.MustCompile(`^\s*([a-zA-Z_][\w]*)\s*:=`)
 	reMember = regexp.MustCompile(`^\s*([a-zA-Z_][\w]*)`)
 	// T4.3：sig 声明 sig name [Type] = expr；Type 可省略（从 expr 推断）。
@@ -221,6 +222,19 @@ func BuildSymbolMap(src string) *SymbolMap {
 		}
 		if r := reVar.FindStringSubmatch(trimmed); r != nil {
 			add(r[1], 13, i, col+strings.Index(trimmed, r[1]), "var", "变量 "+r[1])
+		}
+		// let 声明（派生信号，如 let doubled = count * 2）：与 var/const 同级。
+		// 缺了它 {doubled} 的 definition/hover 全部落空。
+		if r := reLet.FindStringSubmatch(trimmed); r != nil {
+			typ := ""
+			if eq := strings.IndexByte(trimmed, '='); eq >= 0 {
+				typ = inferLitType(trimmed[eq+1:])
+			}
+			detail := "let"
+			if typ != "" {
+				detail = typ + " (推导)"
+			}
+			add(r[1], 13, i, col+strings.Index(trimmed, r[1]), detail, "let 变量 "+r[1])
 		}
 		if r := reAssign.FindStringSubmatch(trimmed); r != nil {
 			// T4.1：从 := 右侧字面量推断类型填 Detail，hover 展示推导类型。

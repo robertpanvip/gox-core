@@ -96,15 +96,22 @@ func TestCompleteTypedPrefix(t *testing.T) {
 // TestCompleteEnumMembers GX enum 转译产物（具名类型+同类型常量组）在类型名
 // receiver 的点号补全必须列出常量成员——此前只走方法集，`color.` 只能补出
 // String()，看不到 red/green/blue（用户报「提示列表是 string」）。
+// 候选名剥类型前缀换回 GX 成员拼写（ColorRed -> red）：直接露出 ColorBlue
+// 会让用户敲出 color.ColorBlue 这类编译不过的引用（用户踩过）。
 func TestCompleteEnumMembers(t *testing.T) {
 	imp := NewImporter(stdLookup(t))
 	src := "package main\n\ntype Color int\n\nconst (\n\tColorRed Color = iota\n\tColorGreen\n\tColorBlue\n)\n\nfunc (x Color) String() string { return \"\" }\n\nfunc main() {\n\t_ = Color.GxCompleteX_\n}\n"
 	off := strings.Index(src, "Color.Gx") + len("Color.")
 	cs := imp.Complete(src, off)
 	got := names(cs)
-	for _, want := range []string{"ColorRed", "ColorGreen", "ColorBlue"} {
+	for _, want := range []string{"red", "green", "blue"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("枚举成员补全应含 %s, got %s", want, got)
+		}
+	}
+	for _, absent := range []string{"ColorRed", "ColorGreen", "ColorBlue"} {
+		if strings.Contains(got, absent) {
+			t.Fatalf("补全不应露出 Go 原始常量名 %s（用户会敲出 color.%s 编译不过）, got %s", absent, absent, got)
 		}
 	}
 	if !strings.Contains(got, "String") {

@@ -276,3 +276,21 @@ func TestFindIdentifierEditsSkipsBlockComment(t *testing.T) {
 		t.Fatalf("只应改块注释之后的 1 处，实际 %+v", edits)
 	}
 }
+
+// let 声明（派生信号）必须进符号表——缺了它 JSX 大括号里的 {doubled}
+// definition/hover 全部落空（用户实测报障）。
+func TestBuildSymbolMapLetDecl(t *testing.T) {
+	src := `func main() {
+    sig count = 0
+    let doubled = count * 2
+    view := <span>{doubled}</span>
+}`
+	m := BuildSymbolMap(src)
+	syms := m.Lookup("doubled")
+	if len(syms) == 0 {
+		t.Fatalf("let doubled 应登记为符号")
+	}
+	if syms[0].Line != 2 {
+		t.Fatalf("let doubled 应在第 3 行(0基 2), got %d", syms[0].Line)
+	}
+}
