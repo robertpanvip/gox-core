@@ -35,6 +35,26 @@ type hostCaps struct {
 	// videoState 读 video 节点的实时播放状态（currentTime/duration/paused/…）。
 	// ok=false 表示后端放弃该节点，Element 回退到从节点 Props 还原控制意图。
 	videoState func(NodeID) (VideoState, bool)
+	// downloadState 读 downloader 节点的实时下载状态（loaded/total/speed/…）。
+	// ok=false 表示后端放弃该节点，DownloadHandle.State 回退零值。
+	downloadState func(NodeID) (DownloadState, bool)
+	// downloadctl 向后端下发下载控制命令（start/pause/resume/cancel）。
+	// 由 app.DownloadController 注入；nil 时命令式控制 silent no-op。
+	downloadctl func(NodeID, string) bool
+}
+
+// SetDownloadStateCap 注入下载状态读取 + 控制能力。fn 返回 ok=false 表示放弃该节点。
+func (i *Instance) SetDownloadStateCap(
+	state func(NodeID) (DownloadState, bool),
+	ctl func(NodeID, string) bool,
+) {
+	if i == nil || i.changes == nil {
+		return
+	}
+	i.changes.mu.Lock()
+	i.changes.caps.downloadState = state
+	i.changes.caps.downloadctl = ctl
+	i.changes.mu.Unlock()
 }
 
 // SetVideoStateCap 单独注入 video 实时状态读取能力，避免改动 SetElementCaps 签名。
@@ -81,6 +101,7 @@ func (i *Instance) SetComputedStyleCap(fn func(NodeID, string) map[string]string
 //   - GetComputedStyle()   读计算样式快照（DOM 风格 getPropertyValue）；
 //   - GetContext()         类型为 canvas 时返回命令式 2D 绘制上下文；
 //   - GetVideo()           类型为 video 时返回命令式播放句柄（play/pause/seek/…）。
+//   - GetDownload()        类型为 downloader 时返回命令式下载句柄（start/pause/cancel/…）。
 //
 // GX 侧按小写书写（el.focus() / el.boundingClientRect() / el.measure(...)），
 // 由编译器的 transformExternal 还原为上述首字母大写的方法。
@@ -89,8 +110,9 @@ type Element struct {
 	sink  *changeSink
 	node  *Node          // 对应场景节点，供命令式写回（如 canvas context）改 Props
 	owner *Instance      // 记录变更所用的实例（按节点发 ChangeSetAttr）
-	ctx   *CanvasContext // getContext 的缓存句柄，同一节点多次调用返回同一上下文
-	video *VideoHandle   // getVideo 的缓存句柄，同一节点多次调用返回同一句柄
+	ctx      *CanvasContext  // getContext 的缓存句柄，同一节点多次调用返回同一上下文
+	video    *VideoHandle    // getVideo 的缓存句柄，同一节点多次调用返回同一句柄
+	download *DownloadHandle // getDownload 的缓存句柄，同一节点多次调用返回同一句柄
 	// dead 在 ref 收到 nil（Dispose）后置位，之后所有方法变 no-op。
 	dead bool
 }

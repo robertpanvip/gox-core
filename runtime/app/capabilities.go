@@ -53,6 +53,21 @@ type VideoStater interface {
 	VideoState(id scene.NodeID) (scene.VideoState, bool)
 }
 
+// DownloadStater 是可选的下载状态读取能力。后端实现后，ref 句柄的
+// el.getDownload().state()/loaded()/percent() 等能读到下载引擎的实时值。
+// 未实现时 DownloadHandle 从节点 Props 还原状态意图、实时值零值——安全降级。
+type DownloadStater interface {
+	DownloadState(id scene.NodeID) (scene.DownloadState, bool)
+}
+
+// DownloadController 是可选的下载控制能力。后端实现后，ref 句柄的
+// start()/pause()/resume()/cancel() 会真正下发到下载引擎；未实现时降级写
+// Props 意图（download-action），声明式后端仍可消费。action 见 download 包常量。
+// 返回 true 表示后端已接受该命令。
+type DownloadController interface {
+	DownloadControl(id scene.NodeID, action string) bool
+}
+
 // ---- App 侧：把后端能力适配进场景树 ----
 
 // measureReq 是一条待回填的异步布局读取请求。
@@ -97,6 +112,20 @@ func (a *App) installElementCaps(inst *scene.Instance) {
 		inst.SetVideoStateCap(func(id scene.NodeID) (scene.VideoState, bool) {
 			return vs.VideoState(id)
 		})
+	}
+
+	// download 状态+控制能力（可选）：注入后 el.getDownload() 读实时状态、
+	// 命令式控制真正落到下载引擎。未实现的后端（含 headless/Web）零改动降级。
+	var ds func(scene.NodeID) (scene.DownloadState, bool)
+	var dc func(scene.NodeID, string) bool
+	if st, ok := a.win.(DownloadStater); ok {
+		ds = func(id scene.NodeID) (scene.DownloadState, bool) { return st.DownloadState(id) }
+	}
+	if ctl, ok := a.win.(DownloadController); ok {
+		dc = func(id scene.NodeID, action string) bool { return ctl.DownloadControl(id, action) }
+	}
+	if ds != nil || dc != nil {
+		inst.SetDownloadStateCap(ds, dc)
 	}
 
 	// 异步回填钩子：Element.Measure 同步拿不到布局时把请求挂到这里。

@@ -320,6 +320,14 @@ const (
 	EventFieldVolume      = "volume"
 	EventFieldMuted       = "muted" // bool
 
+	// 下载 DownloaderEvent：进度/状态（loaded/total 为 float64 字节数）
+	EventFieldLoaded     = "loaded"
+	EventFieldTotal      = "total"
+	EventFieldSpeed      = "speed"
+	EventFieldPercent    = "percent"
+	EventFieldSpeedHuman = "speedText" // 可读速度（如 "1.2 MB/s"）
+	EventFieldError      = "error"
+
 	// 剪贴板 ClipboardEvent：clipboardData 以字符串传递
 	EventFieldClipboardData = "clipboardData"
 
