@@ -80,3 +80,51 @@ func TestRadioTransition(t *testing.T) {
 	}
 	assertTransition(t, ring.Children[0], "bg")
 }
+
+// TestSliderTransition 锁定 Slider 的进度条 fill 宽度与 thumb 位置都走 transition 渐变。
+// 回归：旧实现只有 thumb 声明了 left 过渡，fill 的 width 直接跳变，
+// 视觉上「滑块滑动、进度条却瞬移」，两者不同步显得生硬。
+func TestSliderTransition(t *testing.T) {
+	val := signal.New(40.0)
+	root := Slider(scene.Props{
+		"value":    func() any { return val() },
+		"min":      0,
+		"max":      100,
+		"step":     1,
+		"onChange": BindNumber(func(v float64) { val(v) }),
+		"label":    func() any { return "音量" },
+	}).Root()
+
+	// fill 与 thumb 都是 relative 轨道容器下的 absolute div：
+	// fill 无 box-shadow、过渡 width；thumb 有 box-shadow、过渡 left。
+	var fill, thumb *scene.Node
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind == "div" {
+			if pos, ok := n.Props["position"]; ok && pos == "absolute" {
+				if tr, ok := n.Props["transition"].(string); ok && tr != "" {
+					if _, hasShadow := n.Props["box-shadow"]; hasShadow {
+						thumb = n
+					} else {
+						fill = n
+					}
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	if fill == nil {
+		t.Fatal("未找到带 transition 的 Slider 进度条 fill 节点")
+	}
+	if thumb == nil {
+		t.Fatal("未找到带 transition 的 Slider thumb 节点")
+	}
+	assertTransition(t, fill, "width")
+	assertTransition(t, thumb, "left")
+}
