@@ -115,6 +115,35 @@ func (c *Checker) AddReplace(modulePath, localDir string) {
 	c.exports = map[string]map[string]string{}
 }
 
+// SetReplaces 整体替换 replace 指令集（LSP 项目切换用，避免跨项目累积旧
+// replace 污染）。集合内容变更时清空缓存。
+func (c *Checker) SetReplaces(replaces map[string]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if replacesEqual(c.replaces, replaces) {
+		return
+	}
+	c.replaces = make(map[string]string, len(replaces))
+	for k, v := range replaces {
+		c.replaces[k] = v
+	}
+	c.cache = map[string]*list.Element{}
+	c.order.Init()
+	c.exports = map[string]map[string]string{}
+}
+
+func replacesEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
+}
+
 // SetModulePath 设置临时 go.mod 的 module 声明（GX 项目模式下为项目 module 路径），
 // 使本地包 import（如 example.com/proj/util）可被解析。变更会使缓存失效。
 func (c *Checker) SetModulePath(path string) {

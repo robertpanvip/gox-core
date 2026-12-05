@@ -39,6 +39,16 @@ type Server struct {
 	diagCancel    map[string]context.CancelFunc
 	diagCancelSeq map[string]uint64
 	diagStarted   bool
+
+	// docsMu 保护 docs map 的并发访问：主循环读写，诊断 worker 的
+	// 项目级检查快照只读。
+	docsMu sync.Mutex
+
+	// 项目级检查的 checker 配置记录（仅诊断 worker 访问）：与上次相同时
+	// 跳过重配，避免每轮清空 checker 缓存。
+	projCfgMu    sync.Mutex
+	projModule   string
+	projReplaces map[string]string
 }
 
 type diagJob struct {
@@ -238,7 +248,9 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 		var p DidOpenParams
 		if json.Unmarshal(body, &p) == nil {
 			uri := p.TextDocument.URI
+			s.docsMu.Lock()
 			s.docs[uri] = &document{Text: p.TextDocument.Text, SymbolsDirty: true}
+			s.docsMu.Unlock()
 			// 立刻给出 GX 语义/词法诊断；go build 兜底异步补发。
 			s.publishFastDiagnostics(uri, w)
 			s.scheduleDeepDiagnostics(uri, p.TextDocument.Text)
@@ -253,12 +265,23 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 				s.scheduleDeepDiagnostics(p.TextDocument.URI, d.Text)
 			}
 		}
+	case "textDocument/didSave":
+		// 保存后 buffer 与磁盘一致：项目级检查可以用磁盘内容覆盖该文件，
+		// 触发一次 deep 检查把全项目诊断补齐。
+		var p DidSaveParams
+		if json.Unmarshal(body, &p) == nil {
+			if d := s.docs[p.TextDocument.URI]; d != nil {
+				s.scheduleDeepDiagnostics(p.TextDocument.URI, d.Text)
+			}
+		}
 	case "workspace/didRenameFiles":
 		s.didRenameFiles(body, w)
 	case "textDocument/didClose":
 		var p DidCloseParams
 		if json.Unmarshal(body, &p) == nil {
+			s.docsMu.Lock()
 			delete(s.docs, p.TextDocument.URI)
+			s.docsMu.Unlock()
 			s.cancelDeepDiagnostics(p.TextDocument.URI)
 			// 清空诊断
 			if err := s.writeMessage(w, NotificationMessage{
@@ -403,6 +426,26 @@ func (s *Server) diagnosticsLoop(w *bufio.Writer) {
 				s.diagCancel[job.uri] = cancel
 				s.diagCancelSeq[job.uri] = job.seq
 				s.diagMu.Unlock()
+
+				if s.deepCheckProject(ctx, job, w) {
+					// 项目级检查已按文件发布诊断。entry 的过期检查与
+					// 单文件路径同样处理：有更新任务则本轮作废。
+					cancel()
+					s.diagMu.Lock()
+					if s.diagCancelSeq[job.uri] == job.seq {
+						delete(s.diagCancel, job.uri)
+						delete(s.diagCancelSeq, job.uri)
+					}
+					stale := false
+					if newer, ok := s.diagJobs[job.uri]; ok && newer.seq > job.seq {
+						stale = true
+					}
+					s.diagMu.Unlock()
+					if stale {
+						continue
+					}
+					continue
+				}
 
 				diags, _, err := compileAndCheckCtx(ctx, job.text, s.checker)
 				cancel()

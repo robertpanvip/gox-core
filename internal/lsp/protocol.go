@@ -135,6 +135,10 @@ type DidCloseParams struct {
 	TextDocument TextDocumentIdentifier `json:"textDocument"`
 }
 
+type DidSaveParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+}
+
 // ---- definition / hover / completion ----
 
 type TextDocumentPositionParams struct {
