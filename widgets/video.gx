@@ -15,6 +15,23 @@
 //   - playback-id: int，播放会话版本（变更时后端重新打开视频）
 //   - playing:     bool，播放/暂停意图（后端据此暂停/恢复解码进程）
 //   - seek-to:     float64，目标时间秒（变更时后端 seek）
+//
+// 命令式控制（ref）：除了上面的声明式 Props，video 节点还支持 ref 句柄，与 canvas
+// 的 getContext 同构：
+//
+//	func onMount(el *scene.Element) {
+//	    v := el.getVideo()          // 拿命令式句柄
+//	    v.play(); v.pause(); v.stop(); v.seek(12.5)
+//	    v.setMuted(true); v.setLoop(false); v.setPlaybackRate(2.0); v.setVolume(0.8)
+//	    t := v.currentTime(); d := v.duration(); p := v.paused(); e := v.ended()
+//	    vol := v.volume(); m := v.muted(); lp := v.loop(); r := v.playbackRate()
+//	    st := v.state()             // 一次读全量 VideoState
+//	}
+//	// <video ref={onMount} src="a.mp4" />
+//
+// 写方法（play/pause/seek/…）写回与声明式相同的 Props，三端共用；读方法
+// （currentTime/duration/paused/…）由后端实现 VideoStater 时读实时值，未实现的
+// 后端/headless 从 Props 降级还原控制意图、实时值返回零值，安全不崩溃。
 package widgets
 
 import (

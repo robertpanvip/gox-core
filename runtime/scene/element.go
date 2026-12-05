@@ -32,6 +32,20 @@ type hostCaps struct {
 	// computedStyle 读后端权威计算样式（含默认值/继承/动画插值）；state 为规整后的
 	// 伪状态名（"" 表示基础样式）。返回 nil 表示后端放弃、由 Element 回退到 Props。
 	computedStyle func(NodeID, string) map[string]string
+	// videoState 读 video 节点的实时播放状态（currentTime/duration/paused/…）。
+	// ok=false 表示后端放弃该节点，Element 回退到从节点 Props 还原控制意图。
+	videoState func(NodeID) (VideoState, bool)
+}
+
+// SetVideoStateCap 单独注入 video 实时状态读取能力，避免改动 SetElementCaps 签名。
+// fn 返回 ok=false 表示放弃该节点，VideoHandle.State 回退到 Props。传 nil 清空。
+func (i *Instance) SetVideoStateCap(fn func(NodeID) (VideoState, bool)) {
+	if i == nil || i.changes == nil {
+		return
+	}
+	i.changes.mu.Lock()
+	i.changes.caps.videoState = fn
+	i.changes.mu.Unlock()
 }
 
 // SetElementCaps 由 app 在 Render 拿到实例后调用，把窗口后端能力注入整棵共享树。
@@ -64,7 +78,9 @@ func (i *Instance) SetComputedStyleCap(fn func(NodeID, string) map[string]string
 //   - Focus()              请求后端把焦点移到该节点；
 //   - BoundingClientRect() 同步读最近一次布局矩形（无布局时返回零值）；
 //   - Measure(cb)          登记异步读布局：下一帧绘制后由 app 用最新布局回填 cb；
-//   - GetComputedStyle()   读计算样式快照（DOM 风格 getPropertyValue）。
+//   - GetComputedStyle()   读计算样式快照（DOM 风格 getPropertyValue）；
+//   - GetContext()         类型为 canvas 时返回命令式 2D 绘制上下文；
+//   - GetVideo()           类型为 video 时返回命令式播放句柄（play/pause/seek/…）。
 //
 // GX 侧按小写书写（el.focus() / el.boundingClientRect() / el.measure(...)），
 // 由编译器的 transformExternal 还原为上述首字母大写的方法。
@@ -74,6 +90,7 @@ type Element struct {
 	node  *Node          // 对应场景节点，供命令式写回（如 canvas context）改 Props
 	owner *Instance      // 记录变更所用的实例（按节点发 ChangeSetAttr）
 	ctx   *CanvasContext // getContext 的缓存句柄，同一节点多次调用返回同一上下文
+	video *VideoHandle   // getVideo 的缓存句柄，同一节点多次调用返回同一句柄
 	// dead 在 ref 收到 nil（Dispose）后置位，之后所有方法变 no-op。
 	dead bool
 }

@@ -43,6 +43,16 @@ type ComputedStyler interface {
 	ComputedStyle(id scene.NodeID, state string) map[string]string
 }
 
+// VideoStater 是可选的 video 实时状态读取能力。后端实现后，ref 句柄的
+// el.getVideo().currentTime()/duration()/paused() 等能读到解码器的实时值；
+// 未实现时 VideoHandle 从节点 Props 还原控制意图（paused/muted/loop/rate），
+// 实时值（currentTime/duration/ended）返回零值——安全降级，不崩溃。
+//
+// ok=false 表示后端放弃该节点（无解码器 / 节点非 video），Element 回退 Props。
+type VideoStater interface {
+	VideoState(id scene.NodeID) (scene.VideoState, bool)
+}
+
 // ---- App 侧：把后端能力适配进场景树 ----
 
 // measureReq 是一条待回填的异步布局读取请求。
@@ -78,6 +88,14 @@ func (a *App) installElementCaps(inst *scene.Instance) {
 	if _, ok := a.win.(ComputedStyler); ok {
 		inst.SetComputedStyleCap(func(id scene.NodeID, state string) map[string]string {
 			return a.win.(ComputedStyler).ComputedStyle(id, state)
+		})
+	}
+
+	// video 实时状态能力（可选）：注入后 el.getVideo() 的读方法拿到后端权威值。
+	// 未实现的后端（含 headless / Web）零改动，读方法走 Props 回退。
+	if vs, ok := a.win.(VideoStater); ok {
+		inst.SetVideoStateCap(func(id scene.NodeID) (scene.VideoState, bool) {
+			return vs.VideoState(id)
 		})
 	}
 
