@@ -122,6 +122,19 @@ func main() { _ = P{1}.get() }
 	containsAll(t, got, "func (p P) get() int {")
 }
 
+func TestFuncReturnInferMethodCallSameNameNotRecursive(t *testing.T) {
+	// 包装函数与接收者方法同名：editorState.SetCharWidth(w) 是方法调用，
+	// 不是对顶层 SetCharWidth 的递归。回归：不得报 infer-recursive。
+	got := friCompileOK(t, "fri_methodsame.gx", `package main
+type EditorState struct{}
+func (s *EditorState) SetCharWidth(w float64) {}
+func SetCharWidth(w float64) { editorState.SetCharWidth(w) }
+var editorState *EditorState
+func main() { SetCharWidth(7.2) }
+`)
+	containsAll(t, got, "func SetCharWidth(w float64) {")
+}
+
 func TestFuncReturnInferCallsKnownFunc(t *testing.T) {
 	got := friCompileOK(t, "fri_call.gx", `package main
 func base() int { return 1 }

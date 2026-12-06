@@ -225,6 +225,13 @@ func calledNamesInBody(toks []Token, brace, bodyEnd int) []string {
 		}
 		t := toks[i]
 		if t.Kind == Ident && isExportedGoIdent(t.Text) {
+			// 跳过方法/字段调用：形如 `editorState.SetCharWidth(w)` 中，
+			// `SetCharWidth` 前面是 `.`，它是接收者的方法而非顶层函数调用。
+			// 若不跳过，包装函数 `func SetCharWidth(w float64){editorState.SetCharWidth(w)}`
+			// 会因与自身同名而被误判成递归，触发 infer-recursive 诊断。
+			if i > brace && toks[i-1].Text == "." {
+				continue
+			}
 			if n := nextSig(toks, i+1); n >= 0 && n < bodyEnd && toks[n].Text == "(" {
 				if !seen[t.Text] {
 					seen[t.Text] = true
