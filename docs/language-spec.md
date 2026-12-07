@@ -55,19 +55,20 @@ var _ reader = file{}
 
 | enum 声明 | 类型名（Go） | 常量前缀 | Parse |
 |---|---|---|---|
-| `pub enum color { red }` | `Color` | `Color` → `ColorRed` | `ParseColor` |
+| `pub enum Color { Red }` | `Color` | `Color` → `ColorRed` | `ParseColor` |
 | `enum status { pending }` | `status`（私有） | `status` → `statusPending` | `parseStatus` |
 
 即 `pub` 时常量/Parse 全程导出；非 `pub` 时类型、常量、Parse **全部私有**（小写）。
-私有 enum 的引用在 GX 源码里也写小写全名（如 `statusPending`、`parseStatus(...)`）。
+
+**大写规则**：带 `pub` 的枚举，类型名与成员首字母大写（`pub enum Color { Red }`），与 Go 导出风格一致；此时 `String()` 返回大写成员名（`"Red"`）。**私有枚举（`enum`，无 `pub`）必须保持小写声明**——Go 靠首字母大小写决定可见性，若写 `enum Status { pending }` 会生成导出的 `type Status` / `StatusPending`，失去私有语义；只有 `enum status` 才是真正私有的 `type status` / `statusPending`。私有 enum 的引用在 GX 源码里也写小写全名（如 `statusPending`、`parseStatus(...)`）。
 
 ### 三种底层类型
 
 ```gx
-pub enum color { red, green, blue }              // int，iota 0,1,2
-enum code { ok = 200, fail = 500 }               // 显式值
-pub enum method string { get = "GET", post = "POST" }  // 字符串枚举
-pub enum perm { read = 1 << iota, write, exec }  // 位标志 1,2,4
+pub enum Color { Red, Green, Blue }              // int，iota 0,1,2
+enum code { ok = 200, fail = 500 }               // 显式值（私有，保持小写）
+pub enum Method string { Get = "GET", Post = "POST" }  // 字符串枚举
+pub enum Perm { Read = 1 << iota, Write, Exec }  // 位标志 1,2,4
 ```
 
 - 整数枚举无值成员重复上一表达式并递增 `iota`；`String()` 返回成员简名，未知值返回数字字符串。
@@ -76,7 +77,7 @@ pub enum perm { read = 1 << iota, write, exec }  // 位标志 1,2,4
 
 ### 三种拼写与使用
 
-成员声明处写简名 `green`；使用处写完整名 `ColorGreen`、首字母小写 `colorGreen`（跨包），LSP 三种拼写命中同一符号。重命名时声明处写新简名，使用处自动派生新全名（`yellow` → `ColorYellow` / `colorYellow`），编辑范围按各自拼写宽度精确计算。
+成员声明处写简名 `Green`；使用处写完整名 `ColorGreen`、首字母小写 `colorGreen`（跨包），LSP 三种拼写命中同一符号。重命名时声明处写新简名，使用处自动派生新全名（`Yellow` → `ColorYellow` / `colorYellow`），编辑范围按各自拼写宽度精确计算。
 
 ## 3. JSX
 

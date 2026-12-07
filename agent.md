@@ -90,8 +90,8 @@ handle.run()
 
 | 语法糖 | GX 写法 | 要点 |
 |---|---|---|
-| pub 可见性 | `pub func greet()` / `pub type point` / `pub enum color` | 声明处导出的开关；组件名也要大写开头如 `pub func Stat` |
-| enum 枚举 | `pub enum color { red, green, blue }`，用 `ColorRed` | 常量前缀大写 |
+| pub 可见性 | `pub func greet()` / `pub type point` / `pub enum Color` | 声明处导出的开关；组件名也要大写开头如 `pub func Stat` |
+| enum 枚举 | `pub enum Color { Red, Green, Blue }`，用 `ColorRed` | 导出枚举类型名/成员首字母大写；私有 enum（无 pub）保持小写，否则意外导出 |
 | 外部符号还原 | `http.newRequest(...)`、`fmt.sprintf(...)` | 小写书写，机械还原 |
 | 集合链式 | `nums.map(fn).filter(fn).reduce(0, add)` | `[]T` 全局提升为 `list.List[T]`（Go 1.27 泛型方法） |
 | 模板字符串 | `` `hi ${name}` `` | 编译为字符串拼接 |

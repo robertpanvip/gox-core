@@ -52,7 +52,7 @@ gox run main.gx
 | 特性 | GX 写法 | 生成的 Go |
 |---|---|---|
 | **pub 导出** | `pub func greet(){}` | `func Greet(){}`（引用处作用域感知还原） |
-| **枚举** | `pub enum color { red, green }` | `type Color int` + `const(ColorRed…)` + `String()`/`ParseColor()` |
+| **枚举** | `pub enum Color { Red, Green }` | `type Color int` + `const(ColorRed…)` + `String()`/`ParseColor()` |
 | **JSX** | `<div class="box">hi</div>` | `scene.Render(scene.Template{Ops:[…]})` opcode 模板 + getter |
 | **外部符号** | `http.NewRequest`、`URL` | 原样保留；小写形式 `http.newRequest`、`newRequest` 机械还原 |
 | **集合链式** | `xs.map(f).filter(g)` | `list.List[T].Map(f).Filter(g)`，切片 `[]T` 按需提升 |
@@ -76,7 +76,7 @@ gox run main.gx
 > **语言状态与兼容性**：GX 目前是 v0，语法与 API 仍可能调整。近期一处源码级不兼容变更——
 > 底层运行时 API 不再允许手写：`Signal.New` / `Signal.Computed` / `Signal.Effect` 等大写构造器
 > 改为编译错误，统一走语法糖（`sig n = v` / `Signal.computed(...)` / `Signal.effect(...)`）；
-> 相应地 `view.BindReactive(signal.Effect)` 的手写调用改为小写 `Signal.effect` 函数值传递。
+> 相应地接线写法改为小写 `view.bindReactive(Signal.effect)`（`Signal.effect` 以函数值传递）。
 > `Signal` 是保留标识符（占位包名语义优先），勿用作变量名。详见
 > [语言规范 §11](docs/language-spec.md#11-响应式-sig) 与 §11.1。
 
@@ -97,16 +97,18 @@ func main() { greet() }      // → func main() { Greet() }
 
 ## 2. 枚举：`enum`
 
-展开为**具名类型 + const 组 + `String()` + `Parse<T>()`**；常量采用**前缀式命名**（`Color` + `red` → `ColorRed`），与 `http.MethodGet` 一致。
+展开为**具名类型 + const 组 + `String()` + `Parse<T>()`**；常量采用**前缀式命名**（`Color` + `Red` → `ColorRed`），与 `http.MethodGet` 一致。导出枚举（`pub`）的类型名与成员**首字母大写**，与 Go 导出风格一致。
 
 ```gx
-pub enum color { red, green, blue }        // 整数：iota 0,1,2
-enum status { pending = 1, done = 3 }      // 显式值（私有类型 status）
-pub enum method string { get = "GET" }     // 字符串枚举
-pub enum perm { read = 1 << iota, write }  // 位标志 1,2
+pub enum Color { Red, Green, Blue }        // 整数：iota 0,1,2
+enum status { pending = 1, done = 3 }      // 私有枚举保持小写：大写会意外导出（见下）
+pub enum Method string { Get = "GET" }     // 字符串枚举
+pub enum Perm { Read = 1 << iota, Write }  // 位标志 1,2
 ```
 
-使用处写完整名 `ColorRed`、或首字母小写 `colorRed`（跨包）、或声明处简名 `green`——LSP 三种拼写都能跳转到同一符号。
+> **私有枚举必须小写声明**：Go 靠首字母大小写决定可见性，`enum Status`（大写、无 `pub`）会生成导出的 `type Status` / `StatusPending`；写 `enum status` 才是真正私有的 `type status` / `statusPending`。所以只有带 `pub` 的枚举用大写，`enum`（私有）保持小写。
+
+使用处写完整名 `ColorRed`、或首字母小写 `colorRed`（跨包）、或声明处简名 `Red`——LSP 三种拼写都能跳转到同一符号。大写声明时 `String()` 返回大写成员名（`ColorRed.String()` → `"Red"`），小写声明则返回小写。
 
 ## 3. JSX
 
@@ -176,7 +178,7 @@ scene 后端**没有 Diff、没有重建**。更新 = 重新求值 getter + 只�
 | 方式 | 用法 | 适用 |
 |---|---|---|
 | **闭包 getter** | `title={title}` 编成 `func() any{return title}`；改变量后调 `view.Update()` | 外部普通变量；手动驱动 |
-| **sig 自动接线（推荐）** | `view.BindReactive(signal.Effect)` 一行接线；之后 `count(5)` 写 sig 即自动精确更新，无需 `Update()` | 响应式 UI；sig 沿 Props 传到叶子，叶子在插槽里读 |
+| **sig 自动接线（推荐）** | `view.bindReactive(Signal.effect)` 一行接线；之后 `count(5)` 写 sig 即自动精确更新，无需 `Update()` | 响应式 UI；sig 沿 Props 传到叶子，叶子在插槽里读 |
 | **命令式 `SetPart`** | `view.SetPart(slot, value)` 按插槽下标直接写，绕过 getter | 事件回调里精确改一个值；需知道 slot 下标，较少用 |
 
 `Update()` 返回本次**实际写入的节点数**，值没变则写 0（`equalValue` 按类型严格比较）。观测指标：`Instance.Writes`（累计写入，各 `Instance` 独立，不跨子树累加）、`Instance.Updates`（Update 调用次数）。
@@ -203,7 +205,7 @@ func main() {
     //   func() any { return count() } / { return doubled() }
     view := <div id="app"><span>{count}</span><b>{doubled}</b></div>
 
-    view.BindReactive(signal.Effect)  // 一行接线
+    view.bindReactive(Signal.effect)  // 一行接线
 
     count = 5   // 自动更新：count→"5"、doubled→"10"，无需 view.Update()
 }
