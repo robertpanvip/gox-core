@@ -56,8 +56,8 @@ host 内置的 `HeadlessWindow` + `TextBackend` 只是参考实现/占位实现�
 
 **① 谁保证 Node 更新与 Backend 读取不竞争？——Host 的串行提交门。**
 
-- Signal 可在任意 goroutine 写入；响应式 effect 的调度由 `runtime/signal` 负责。
-- 但**所有 Scene Mutation**（effect body 里的 `SetPart`/子树 graft、`App.Update()`）与 **Backend Draw**（`Window.Draw` / `FramePresenter.Present` 遍历 Node）都在 Host 的 `commitGate` 内串行执行，二者绝不并发。`commitGate` 基于 goroutine id 可重入——effect body 内同步写 signal 触发的嵌套 effect 不会自锁。
+- **业务任务可以是多线程的；Signal 只能在所属 UI Runtime 线程读写。** 响应式系统本身是单线程的——Signal 读写、Computed 重算、Effect 执行、Owner 生命周期全部发生在唯一的 UI Runtime 上下文中。后台 goroutine（网络/IO/定时器）**不得直接读写** Signal，必须通过 `Runtime.Dispatch` / `Signal.Safe(fn)` 把更新闭包投递回 UI Runtime。`Signal.Batch(fn)` 只在同一上下文内合并一批写入，**不负责线程切换**。这与 `runtime/signal` 包注释、`safe.go`、`owner.go` 的线程契约一致（详见 §2.11）。
+- **所有 Scene Mutation**（effect body 里的 `SetPart`/子树 graft、`App.Update()`）与 **Backend Draw**（`Window.Draw` / `FramePresenter.Present` 遍历 Node）都在 Host 的 `commitGate` 内串行执行，二者绝不并发。`commitGate` 基于 goroutine id 可重入——effect body 内同步写 signal 触发的嵌套 effect 不会自锁。
 - 结论：**后端遍历 `*Node` 时，Node 树一定处于一次完整 Mutation 提交后的稳定状态**，不会有 effect 并发写入。后端无需自己加锁保护读树。
 - 派发器负责把 Draw 请求投递到正确的执行环境，`commitGate` 负责 Node 读写的互斥。两者正交、缺一不可（只调度 Draw 而不串行 Mutation 仍然会竞争）。
 
