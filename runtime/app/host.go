@@ -298,6 +298,20 @@ func (h *Host) openEntry(cfg WindowConfig, backend Backend, win Window) (*hostWi
 		_ = app.Close()
 		return nil, fmt.Errorf("app: Host 已关闭，窗口已回收")
 	}
+	// 审查修复：多窗约束必须在「发布窗口」的临界区内判定，与 h.windows 计数
+	// 原子化。第一次加锁（上方）的检查只是快速失败——它到本次加锁之间隔着
+	// initBackend/NewWindow/OpenWith 慢路径，两个并发 openEntry 都可能看到
+	// len(windows)==0 而通过。这里以最终的窗口计数为准兜底，确保声明
+	// MultiWindow=false 的后端绝不会被并发开出第二扇窗口。
+	if len(h.windows) > 0 && !backendAllowsMultiWindow(backend) {
+		h.mu.Unlock()
+		_ = app.Close()
+		name := "unknown"
+		if backend != nil {
+			name = backend.Name()
+		}
+		return nil, fmt.Errorf("app: Backend %q 声明不支持多窗口（MultiWindow=false），拒绝打开第二扇窗口", name)
+	}
 	h.windows = append(h.windows, entry)
 	h.mu.Unlock()
 	return entry, nil
@@ -450,13 +464,17 @@ func (h *Host) initBackend(b Backend) error {
 	// Init 结束才进入收尾，杜绝 InitBackend 与 ShutdownBackend 交错。
 	h.inits.Add(1)
 	h.mu.Unlock()
+	// 审查修复：Done 用 defer 注册，确保覆盖「InitBackend + 补偿 Shutdown」的
+	// 完整生命周期。旧实现在补偿 Shutdown 之前就 Done，Close 的 Wait 随即返回，
+	// 可能在补偿关闭尚未执行完时就完成收尾并返回，破坏同步语义；且 InitBackend
+	// 若 panic，显式 Done 会被跳过令 Wait 永久阻塞。defer 同时堵住这两个缺口。
+	defer h.inits.Done()
 
 	// 评审 P1：先执行 Init，成功后才登记。旧实现在调用前就置 inited[b]=true，
 	// 一旦 InitBackend 失败，后续开窗会因 need=false 跳过重试，后端永久不可用。
 	err := ini.InitBackend()
 
 	h.mu.Lock()
-	h.inits.Done()
 	// Init 期间 Close 可能已推进到 closing/closed。此时本次 Init 的成果必须
 	// 就地补偿 Shutdown，且不登记 inited——否则 Close 的 shutdownBackends
 	// 看不到它，残留一个永不释放的后端。
@@ -469,8 +487,17 @@ func (h *Host) initBackend(b Backend) error {
 	}
 	h.mu.Unlock()
 
+	// 补偿关闭放在 defer h.inits.Done() 之前：Close 的 Wait 会等到它完成。
+	// 补偿路径同样隔离 Shutdown 的 panic，避免污染调用方且确保 Done 执行。
 	if compensate {
-		ini.ShutdownBackend()
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					h.reportFault(&hostWindow{backend: b.Name()}, "init-compensate", r)
+				}
+			}()
+			ini.ShutdownBackend()
+		}()
 	}
 	return err
 }
