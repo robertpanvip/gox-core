@@ -1013,16 +1013,12 @@ func (a *Analysis) processChain(toks []Token, start int, processed map[int]bool)
 
 		// 诊断 1：守卫目标不是联合成员（仅当 recv 声明为已知联合时）。
 		if cur.IsUnion() && !cur.Has(target.String()) {
-			a.diags = append(a.diags, GXDiagnostic{
-				Pos: toks[i].Pos, Code: "union-member",
-				Message: fmt.Sprintf("类型 %s 不属于 %s 的联合类型 %s", target.String(), g.recv, cur.String()),
-			})
+			AppendDiag(&a.diags, toks[i].Pos, "union-member",
+				fmt.Sprintf("类型 %s 不属于 %s 的联合类型 %s", target.String(), g.recv, cur.String()))
 		} else if !cur.IsUnion() && cur.String() == target.String() && cur.String() != "unknown" && cur.String() != "any" {
 			// 诊断 2：已收窄到同类型的守卫冗余（嵌套守卫）。
-			a.diags = append(a.diags, GXDiagnostic{
-				Pos: toks[i].Pos, Code: "redundant-guard",
-				Message: fmt.Sprintf("冗余守卫：%s 已收窄为 %s", g.recv, target.String()),
-			})
+			AppendDiag(&a.diags, toks[i].Pos, "redundant-guard",
+				fmt.Sprintf("冗余守卫：%s 已收窄为 %s", g.recv, target.String()))
 		}
 
 		// then 分支收窄事实。
@@ -1069,10 +1065,8 @@ func (a *Analysis) processChain(toks []Token, start int, processed map[int]bool)
 			// 链尾无 else 兜底：覆盖 >=2 个成员且仍有剩余时，报穷尽性。
 			// 单分支守卫（只判断一种情况）是常见写法，不报以免噪音。
 			if covered >= 2 && cur.String() != "never" && cur.String() != "unknown" {
-				a.diags = append(a.diags, GXDiagnostic{
-					Pos: toks[start].Pos, Code: "non-exhaustive",
-					Message: fmt.Sprintf("if 守卫链未穷尽 %s 的联合类型，缺少：%s", g.recv, cur.String()),
-				})
+				AppendDiag(&a.diags, toks[start].Pos, "non-exhaustive",
+					fmt.Sprintf("if 守卫链未穷尽 %s 的联合类型，缺少：%s", g.recv, cur.String()))
 			}
 			return
 		}

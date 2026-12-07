@@ -1089,14 +1089,7 @@ func rewriteSignalFieldRefs(toks []Token, b *Bindings, tbl signalFieldTable, dia
 	}
 	out := make([]Token, 0, len(toks))
 	// isSigSeg 判断 k 是否是链上的 sig 字段段。
-	isSigSeg := func(segs []int, k int) bool {
-		for _, s := range segs {
-			if s == k {
-				return true
-			}
-		}
-		return false
-	}
+	isSigSeg := func(segs []int, k int) bool { return intSliceContains(segs, k) }
 	// emitChain 原样输出 [from,to]，在 segs 中每个「尚未被调用」的 sig 段后补 ()。
 	// writeIdx >= 0 时该段是写目标：不补 ()，由调用方在函数体外追加写载荷。
 	// 段后已是 '('（用户已显式写调用式，如 o.mid.b.v() 的 v）→ 该段不重复补，
@@ -1347,10 +1340,8 @@ func exprHasSignalRead(toks []Token, from, to int, b *Bindings, tbl signalFieldT
 // signalComputedCall 生成 Signal.Computed(func() T { return <expr> }) token 序列，
 // 用于手写构造的派生档（与 JSX signalFieldPropTokens 的派生档语义一致：保鲜）。
 func signalComputedCall(T string, p Pos, expr []Token) []Token {
-	out := []Token{
-		signalPkgToken(p), tokOp(".", p), tokIdent("Computed", p), tokOp("(", p),
-		tokIdent("func", p), tokOp("(", p), tokOp(")", p), tokSpace(" ", p),
-	}
+	out := append(signalCallPrefix("Computed", p),
+		tokIdent("func", p), tokOp("(", p), tokOp(")", p), tokSpace(" ", p))
 	out = append(out, tokensForType(T, p)...)
 	out = append(out, tokSpace(" ", p), tokOp("{", p), tokSpace(" ", p), tokIdent("return", p), tokSpace(" ", p))
 	for _, t := range expr {
@@ -2004,10 +1995,8 @@ func signalLockKey(ref []Token, b *Bindings, pos Pos) string {
 // <ref> 是单个可赋值变量/selector（assignableRef 的结果，const 已排除）。
 func signalLockedGetterCall(T string, p Pos, key string, ref []Token) []Token {
 	// Signal.LockedGetterShared(
-	out := []Token{
-		signalPkgToken(p), tokOp(".", p), tokIdent("LockedGetterShared", p), tokOp("(", p),
-		tokString(strconv.Quote(key), p), tokOp(",", p),
-	}
+	out := append(signalCallPrefix("LockedGetterShared", p),
+		tokString(strconv.Quote(key), p), tokOp(",", p))
 	// func() T { return <ref> }
 	out = append(out, tokIdent("func", p), tokOp("(", p), tokOp(")", p), tokSpace(" ", p))
 	out = append(out, tokensForType(T, p)...)
@@ -2118,14 +2107,7 @@ func rewriteJSXSignalFieldSelectors(toks []Token, b *Bindings, tbl signalFieldTa
 		return toks
 	}
 	out := make([]Token, 0, len(toks)+8)
-	isSeg := func(segs []int, k int) bool {
-		for _, s := range segs {
-			if s == k {
-				return true
-			}
-		}
-		return false
-	}
+	isSeg := func(segs []int, k int) bool { return intSliceContains(segs, k) }
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		out = append(out, t)

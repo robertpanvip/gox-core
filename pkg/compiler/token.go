@@ -110,3 +110,14 @@ func tokSpace(s string, p Pos) Token  { return Token{Kind: Space, Text: s, Pos: 
 func replaceRange(out []Token, from, to int, toks []Token) []Token {
 	return append(out[:from], append(toks, out[to:]...)...)
 }
+
+// intSliceContains 判断下标 k 是否在 segs 中。供 sig 字段链等处复用，
+// 避免各处重复手写线性查找闭包。
+func intSliceContains(segs []int, k int) bool {
+	for _, s := range segs {
+		if s == k {
+			return true
+		}
+	}
+	return false
+}

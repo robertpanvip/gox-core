@@ -186,7 +186,7 @@ func signalNewCall(lit ...Token) []Token {
 		return nil
 	}
 	p := lit[0].Pos
-	out := []Token{signalPkgToken(p), tokOp(".", p), tokIdent("New", p), tokOp("(", p)}
+	out := signalCallPrefix("New", p)
 	out = append(out, lit...)
 	out = append(out, tokOp(")", p))
 	return out

@@ -172,6 +172,18 @@ func isBuiltinType(s string) bool {
 	return false
 }
 
+// exprUnparen 剥去表达式外层的括号，返回最内层非括号表达式。
+// checkOperand 与 checkTypeSwitch 都要对 subject 剥括号后再取标识符，统一复用。
+func exprUnparen(e ast.Expr) ast.Expr {
+	for {
+		p, ok := e.(*ast.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
+}
+
 // typeExprName 把 AST 类型表达式还原为 GX 类型文本。
 func typeExprName(e ast.Expr) string {
 	switch x := e.(type) {
@@ -405,13 +417,7 @@ func (v *visitor) checkBinary(b *ast.BinaryExpr) {
 // else 分支的分析层收窄没有对应 shadow，仍视为未收窄，避免 check 通过但 build 失败。
 func (v *visitor) checkOperand(e ast.Expr, op string) {
 	// 解包括号
-	for {
-		p, ok := e.(*ast.ParenExpr)
-		if !ok {
-			break
-		}
-		e = p.X
-	}
+	e = exprUnparen(e)
 	id, ok := e.(*ast.Ident)
 	if !ok {
 		return
@@ -450,13 +456,7 @@ func (v *visitor) checkTypeSwitch(ts *ast.TypeSwitchStmt) {
 	}
 	// 解包括号：switch (v).(type) 与 switch v.(type) 等价，不能因括号漏掉穷尽性检查。
 	// 与 checkOperand 的 subject 处理保持一致。
-	for {
-		p, ok := subject.(*ast.ParenExpr)
-		if !ok {
-			break
-		}
-		subject = p.X
-	}
+	subject = exprUnparen(subject)
 	id, ok := subject.(*ast.Ident)
 	if !ok {
 		return

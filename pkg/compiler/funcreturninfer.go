@@ -116,10 +116,8 @@ func transformFuncReturnInfer(toks []Token, an *Analysis, b *Bindings, sigTypes 
 	cyclic, topo := detectInferCyclesAndTopo(cands, byName)
 	for _, c := range cands {
 		if cyclic[c.plan.name] {
-			an.diags = append(an.diags, GXDiagnostic{
-				Pos: c.plan.pos, Code: "infer-recursive",
-				Message: fmt.Sprintf("函数 %s 递归/互递归且省略了返回类型，无法推断；请显式写出返回类型（如 func %s(...) T）", c.plan.name, c.plan.name),
-			})
+			AppendDiag(&an.diags, c.plan.pos, "infer-recursive",
+				fmt.Sprintf("函数 %s 递归/互递归且省略了返回类型，无法推断；请显式写出返回类型（如 func %s(...) T）", c.plan.name, c.plan.name))
 		}
 	}
 	// 拓扑序单轮推断：topo 已保证被依赖者排在调用者之前，每个函数推断时

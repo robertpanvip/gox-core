@@ -328,12 +328,15 @@ func isNumericLiteral(s string) bool {
 	return digits > 0
 }
 
-// ---------- token 构造 helper（与 tokIdent/tokOp 等价，独立命名避免误用 IsGen 语义） ----------
+// ---------- token 构造 helper ----------
+//
+// styleTok* 历史上独立定义，与 token.go 的 tok* 逐字段等价（均 IsGen: true）。
+// 现统一委托 tok*，消除重复实现；保留独立命名使 styleobj 层调用语义清晰。
 
-func styleTokIdent(s string, p Pos) Token { return Token{Kind: Ident, Text: s, Pos: p, IsGen: true} }
-func styleTokOp(s string, p Pos) Token    { return Token{Kind: Operator, Text: s, Pos: p, IsGen: true} }
+func styleTokIdent(s string, p Pos) Token { return tokIdent(s, p) }
+func styleTokOp(s string, p Pos) Token    { return tokOp(s, p) }
 func styleTokString(s string, p Pos) Token {
-	return Token{Kind: String, Text: s, Pos: p, IsGen: true}
+	return tokString(s, p)
 }
 
 // ---------- transition 对象形式 → CSS 简写字符串的编译期 lower ----------

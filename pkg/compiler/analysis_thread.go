@@ -88,13 +88,10 @@ func checkCrossThreadSigWrite(toks []Token, sigs map[string]bool) []GXDiagnostic
 			if !write || inSafe(k) {
 				continue
 			}
-			out = append(out, GXDiagnostic{
-				Pos:  t.Pos,
-				Code: "signal-cross-thread",
-				Message: "后台 goroutine 直接写 sig " + t.Text +
-					" 会与 UI 线程并发重建依赖图（可致 concurrent map writes）；请用 Signal.safe(() => { " +
-					t.Text + " = ... }) 投递到 UI Runtime",
-			})
+			AppendDiag(&out, t.Pos, "signal-cross-thread",
+				"后台 goroutine 直接写 sig "+t.Text+
+					" 会与 UI 线程并发重建依赖图（可致 concurrent map writes）；请用 Signal.safe(() => { "+
+					t.Text+" = ... }) 投递到 UI Runtime")
 			k = op // 跳过运算符，避免同一语句重复命中
 		}
 		i = e // 跳过整个函数体

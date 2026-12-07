@@ -434,7 +434,7 @@ func rewriteSignals(toks []Token, ast *SignalAST, b *Bindings) []Token {
 				// 找 `=` 与表达式边界
 				end := signalExprEnd(toks, eq+1)
 				out = append(out, tokSpace(" ", t.Pos), tokOp("=", t.Pos), tokSpace(" ", t.Pos))
-				out = append(out, signalPkgToken(t.Pos), tokOp(".", t.Pos), tokIdent("New", t.Pos), tokOp("(", t.Pos))
+				out = append(out, signalCallPrefix("New", t.Pos)...)
 				// 跳过表达式起始空白，避免 `New( 0)`
 				k := eq + 1
 				for k < end && toks[k].Kind == Space {
@@ -808,6 +808,13 @@ func signalExprEnd(toks []Token, start int) int {
 // signalPkgToken 生成标记为 IsGen 的 Signal 占位包名 token。
 func signalPkgToken(p Pos) Token {
 	return Token{Kind: Ident, Text: "Signal", Pos: p, IsGen: true}
+}
+
+// signalCallPrefix 生成 Signal.<name>( 方法调用的前缀 token 序列（Signal . name (）。
+// 供 Signal.New / Computed / LockedGetterShared 等调用构造复用，
+// 调用方在返回值后继续 append 参数与右括号；Pos 由调用方显式传入，保持 sourcemap 不变。
+func signalCallPrefix(name string, p Pos) []Token {
+	return []Token{signalPkgToken(p), tokOp(".", p), tokIdent(name, p), tokOp("(", p)}
 }
 
 // signalImportPath 返回 sig 运行时的 import 路径。

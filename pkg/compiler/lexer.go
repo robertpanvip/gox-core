@@ -171,7 +171,7 @@ func scanUnterminated(src string) []GXDiagnostic {
 				advance()
 			}
 			if !closed {
-				out = append(out, GXDiagnostic{Pos: start, Code: "unterminated-comment", Message: "块注释 /* 未闭合，已到文件结尾"})
+				AppendDiag(&out, start, "unterminated-comment", "块注释 /* 未闭合，已到文件结尾")
 			}
 			continue
 		}
@@ -200,7 +200,7 @@ func scanUnterminated(src string) []GXDiagnostic {
 				}
 			}
 			if !closed {
-				out = append(out, GXDiagnostic{Pos: start, Code: "unterminated-string", Message: "字符串字面量未闭合（到行尾或文件结尾）"})
+				AppendDiag(&out, start, "unterminated-string", "字符串字面量未闭合（到行尾或文件结尾）")
 			}
 			continue
 		}
@@ -217,7 +217,7 @@ func scanUnterminated(src string) []GXDiagnostic {
 				}
 			}
 			if !closed {
-				out = append(out, GXDiagnostic{Pos: start, Code: "unterminated-string", Message: "原始字符串字面量未闭合，已到文件结尾"})
+				AppendDiag(&out, start, "unterminated-string", "原始字符串字面量未闭合，已到文件结尾")
 			}
 			continue
 		}

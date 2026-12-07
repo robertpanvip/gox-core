@@ -119,7 +119,7 @@ func (fd *fieldDefault) valueTokens(pos Pos) []Token {
 		return inner
 	}
 	// sig 字段：Signal.New(<expr>)。
-	out := []Token{signalPkgToken(pos), tokOp(".", pos), tokIdent("New", pos), tokOp("(", pos)}
+	out := signalCallPrefix("New", pos)
 	out = append(out, inner...)
 	out = append(out, tokOp(")", pos))
 	return out
