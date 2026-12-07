@@ -218,6 +218,13 @@ func (a *App) SetUIExecutor(exec UIExecutor) {
 	if a == nil {
 		return
 	}
+	// 审查 P1：拒绝向已关闭的 App 注入 executor。Host.openEntry 把注入提前到
+	// 窗口发布前，但 Close 仍可能在 OpenWith 与注入之间抢先关闭 App；此时若
+	// 继续 InstallGlobalPost 会在 Close 释放租约之后重新污染全局投递器、并让
+	// 一个已销毁的 App 持有 executor，构成生命周期倒挂。
+	if a.closed.Load() {
+		return
+	}
 	if exec == nil {
 		a.setDispatcher(nil)
 		a.detachUITaskPoster()

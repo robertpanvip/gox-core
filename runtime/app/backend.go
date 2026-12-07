@@ -128,6 +128,21 @@ type BackendCapabilities interface {
 	Capabilities() Capabilities
 }
 
+// backendAllowsMultiWindow 判定后端是否允许 Host 下开多扇窗口。
+// 审查 P1：只有显式实现 BackendCapabilities 且声明 MultiWindow=false 的后端
+// 才被拒绝多窗；未实现该接口的后端（含 nil / 测试桩 / 简单后端）一律放行，
+// 保持向后兼容——很多轻量后端没有能力声明但多窗实际可用。
+func backendAllowsMultiWindow(b Backend) bool {
+	if b == nil {
+		return true
+	}
+	bc, ok := b.(BackendCapabilities)
+	if !ok {
+		return true
+	}
+	return bc.Capabilities().MultiWindow
+}
+
 // registryBackend 是 Backend 的包内适配器：把注册表工厂包装成接口值，
 // 只服务 Host.OpenBackendWindow（注册表便利层），不是接入路径——接入唯一
 // 路径是 Use(接口值)。
@@ -146,6 +161,11 @@ func (b registryBackend) NewWindow(cfg WindowConfig) (Window, error) {
 	}
 	return b.factory(cfg)
 }
+
+// 注意：registryBackend 刻意不实现 BackendCapabilities。注册表工厂签名只产
+// Window，无法回溯到 Backend 的能力声明；若强行返回 MultiWindow=false 会误伤
+// 实际支持多窗的注册后端。因此 OpenBackendWindow 路径对多窗能力保守放行，
+// 精确检查由 Use(Backend) 直接注入路径承担（审查 P1）。
 
 // ---- Backend 注册表 ----
 //

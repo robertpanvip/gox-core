@@ -75,15 +75,30 @@ type hostWindow struct {
 	win     Window
 }
 
+// hostState 是 Host 的生命周期状态机（mu 保护）：active → closing → closed，
+// 单向不可逆。审查 P1：原先用单个 closed bool，initBackend 在锁外执行慢速
+// InitBackend 期间，Close 可能已推进收尾并把 inited 清空，Init 完成后又把
+// 后端登记回去，造成「已关闭的 Host 残留一个永不 Shutdown 的后端」泄漏。
+// 状态机让 initBackend 只在 active 接受、Close 置 closing 后等待在途 Init
+// 完成再收尾，杜绝 Init / Shutdown 交错。
+type hostState int
+
+const (
+	hostActive  hostState = iota // 接受新窗口与后端 Init
+	hostClosing                  // Close 已开始：不再 Init / 开新窗，等待在途 Init 完成
+	hostClosed                   // 收尾完成（窗口关闭、后端 Shutdown、Loop 停止）
+)
+
 // Host 是进程级应用宿主：持有唯一 UI Loop 与全部窗口，提供统一主循环与故障隔离。
 type Host struct {
 	mu       sync.Mutex
 	seq      int
 	windows  []*hostWindow
 	fault    func(Fault)
-	closed   bool
+	state    hostState        // 生命周期状态机（替代原 closed bool）
 	inited   map[Backend]bool // 已 Init 的 BackendInitializer（幂等去重）
 	shut     map[Backend]bool // 已 Shutdown 的后端（幂等去重）
+	inits    sync.WaitGroup   // 在途 InitBackend：Close 置 closing 后 Wait 其完成
 	loopq    *loop.Queue      // 唯一 UI Loop（WithLoop 可复用外部实例）
 	wake     chan struct{}    // Loop.Wake → 主循环空闲等待的即时打断
 	idleWait time.Duration    // 主循环空闲轮询间隔
@@ -205,9 +220,22 @@ func backendFromRegistry(name string) (Backend, error) {
 // backend 为 nil 时用内置 Headless（无头测试 / 纯逻辑验收）。
 func (h *Host) openEntry(cfg WindowConfig, backend Backend, win Window) (*hostWindow, error) {
 	h.mu.Lock()
-	if h.closed {
+	if h.state != hostActive {
 		h.mu.Unlock()
 		return nil, fmt.Errorf("app: Host 已关闭，拒绝新窗口")
+	}
+	// 审查 P1：后端显式声明不支持多窗口（Capabilities.MultiWindow=false）时，
+	// 拒绝第二扇窗口。Rust/GPUI 后端每窗独立 EventLoop，winit 在部分平台要求
+	// 创建/泵/关闭固定同一 OS Thread，多窗并发会踩线程约束；与其在运行时
+	// 崩溃/UB，不如在装配期给出清晰错误。判定在锁内与窗口计数原子化，避免
+	// 并发开窗绕过检查。未实现 BackendCapabilities 的后端不限制（向后兼容）。
+	if len(h.windows) > 0 && !backendAllowsMultiWindow(backend) {
+		h.mu.Unlock()
+		name := "unknown"
+		if backend != nil {
+			name = backend.Name()
+		}
+		return nil, fmt.Errorf("app: Backend %q 声明不支持多窗口（MultiWindow=false），拒绝打开第二扇窗口", name)
 	}
 	h.seq++
 	id := h.seq
@@ -256,18 +284,22 @@ func (h *Host) openEntry(cfg WindowConfig, backend Backend, win Window) (*hostWi
 	}
 
 	entry := &hostWindow{id: id, backend: backendName, app: app, win: win}
+
+	// 审查 P1：UIExecutor 必须在窗口「发布」（加入 h.windows，可被 Windows/
+	// WindowOf/Close 观察到）之前注入。旧实现先发布再注入，存在竞态窗口：
+	// 后台 goroutine 在二阶段拿到已发布但尚未注入 executor 的 App，其 Dispatch
+	// 走默认 InlineDispatcher，会在非 UI 线程直接 Draw。SetUIExecutor 内部
+	// 会拒绝已关闭的 App（见 app.SetUIExecutor 的 closed.Load 检查）。
+	app.SetUIExecutor(hostUIExecutor{h: h, w: entry})
+
 	h.mu.Lock()
-	if h.closed {
+	if h.state != hostActive {
 		h.mu.Unlock()
 		_ = app.Close()
 		return nil, fmt.Errorf("app: Host 已关闭，窗口已回收")
 	}
 	h.windows = append(h.windows, entry)
 	h.mu.Unlock()
-
-	// 单一 UI Loop：窗口的全部 UI 任务（Dispatch / RAF / 帧重绘）经共享 Loop
-	// 投递，由 Host.Run 的 DrainTurn 串行执行；外层包窗口级 guard 归因熔断。
-	app.SetUIExecutor(hostUIExecutor{h: h, w: entry})
 	return entry, nil
 }
 
@@ -403,26 +435,48 @@ func (h *Host) initBackend(b Backend) error {
 		return nil
 	}
 	h.mu.Lock()
+	// 审查 P1：closing/closed 状态拒绝新的后端 Init。旧实现只看 closed bool，
+	// InitBackend 在锁外慢速执行期间 Close 已推进收尾，Init 完成后仍登记到
+	// 已清空的 inited，造成永不 Shutdown 的后端泄漏。
+	if h.state != hostActive {
+		h.mu.Unlock()
+		return fmt.Errorf("app: Host 正在关闭，拒绝初始化后端 %q", b.Name())
+	}
 	if h.inited[b] {
 		h.mu.Unlock()
 		return nil
 	}
+	// 在途 Init 计数（锁内 Add）：Close 置 closing 后会 Wait(inits)，确保本
+	// Init 结束才进入收尾，杜绝 InitBackend 与 ShutdownBackend 交错。
+	h.inits.Add(1)
 	h.mu.Unlock()
+
 	// 评审 P1：先执行 Init，成功后才登记。旧实现在调用前就置 inited[b]=true，
 	// 一旦 InitBackend 失败，后续开窗会因 need=false 跳过重试，后端永久不可用。
-	if err := ini.InitBackend(); err != nil {
-		return err
-	}
+	err := ini.InitBackend()
+
 	h.mu.Lock()
-	if h.inited == nil {
-		h.inited = map[Backend]bool{}
+	h.inits.Done()
+	// Init 期间 Close 可能已推进到 closing/closed。此时本次 Init 的成果必须
+	// 就地补偿 Shutdown，且不登记 inited——否则 Close 的 shutdownBackends
+	// 看不到它，残留一个永不释放的后端。
+	compensate := err == nil && h.state != hostActive
+	if err == nil && h.state == hostActive {
+		if h.inited == nil {
+			h.inited = map[Backend]bool{}
+		}
+		h.inited[b] = true
 	}
-	h.inited[b] = true
 	h.mu.Unlock()
-	return nil
+
+	if compensate {
+		ini.ShutdownBackend()
+	}
+	return err
 }
 
 // shutdownBackends 对已 Init 的后端逐个 Shutdown（幂等，错误收集为日志级忽略）。
+// 审查 P1：单个后端 ShutdownBackend panic 必须隔离，不能阻断其余后端与 Loop 停止。
 func (h *Host) shutdownBackends() {
 	h.mu.Lock()
 	inited := h.inited
@@ -430,7 +484,14 @@ func (h *Host) shutdownBackends() {
 	h.mu.Unlock()
 	for b := range inited {
 		if ini, ok := b.(BackendInitializer); ok {
-			ini.ShutdownBackend()
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						h.reportFault(&hostWindow{backend: b.Name()}, "close", r)
+					}
+				}()
+				ini.ShutdownBackend()
+			}()
 		}
 	}
 }
@@ -451,23 +512,53 @@ func (h *Host) WindowOf(app *App) Window {
 // Close 关闭全部窗口、停掉 UI Loop 并拒绝后续新窗口。幂等。
 func (h *Host) Close() error {
 	h.mu.Lock()
-	if h.closed {
+	// 审查 P1：状态机替代 closed bool。只有 active → closing 的第一个调用者
+	// 执行收尾；并发 Close / openEntry 看到 closing/closed 立即返回，杜绝双重
+	// Shutdown 与「关闭中途又被新窗口/inited 登记穿插」。
+	if h.state != hostActive {
 		h.mu.Unlock()
 		return nil
 	}
-	h.closed = true
+	h.state = hostClosing
 	wins := h.windows
 	h.windows = nil
 	h.mu.Unlock()
+	// 审查 P1：无论收尾路径发生什么，状态都必须落到 closed——否则 state 永久
+	// 停在 closing，后续 Close 永远早退，shutdownBackends 再无机会执行。
+	defer func() {
+		h.mu.Lock()
+		h.state = hostClosed
+		h.mu.Unlock()
+	}()
+
+	// 审查 P1：等待在途 InitBackend 完成后再收尾。否则 Init 与 Shutdown 可能
+	// 交错：Close 已 shutdown 完 inited，在途 Init 又登记一个永不释放的后端。
+	h.inits.Wait()
+
 	var first error
 	for _, w := range wins {
-		if err := w.app.Close(); err != nil {
-			h.reportFault(w, "close", nil)
-			if first == nil {
-				first = err
+		// 审查 P1：逐窗口隔离 App.Close panic。App.Close 内部会 repanic 收集到
+		// 的 cleanup/teardown 异常；旧实现不隔离，第一个窗口的 panic 会跳过
+		// 其余窗口关闭、shutdownBackends 与 loopq.Stop，造成资源泄漏与悬挂。
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					h.reportFault(w, "close", r)
+					if first == nil {
+						first = fmt.Errorf("app: 关闭窗口 %q panic（已隔离）: %v", w.app.cfg.Title, r)
+					}
+				}
+			}()
+			if err := w.app.Close(); err != nil {
+				h.reportFault(w, "close", nil)
+				if first == nil {
+					first = err
+				}
 			}
-		}
+		}()
 	}
+	// 审查 P1：后端 Shutdown 与 Loop 停止必须执行——即便某个后端的
+	// ShutdownBackend 实现 panic，也不能阻断其余后端收尾与 Loop 停止。
 	h.shutdownBackends()
 	_ = h.loopq.Stop() // 丢弃未执行任务（Dropped 计数）；正在执行的任务自然返回
 	return first
