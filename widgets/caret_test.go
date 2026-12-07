@@ -146,3 +146,165 @@ func TestInputCaretFollowsEmptyTransition(t *testing.T) {
 		t.Errorf("删空后光标应切回起始位: %+v", l)
 	}
 }
+
+// ---------- 审计修复：字符级光标定位 + 超长裁剪 ----------
+
+// newCaretInput 构造一个固定 id 的 Input 并返回根节点，供光标定位测试复用。
+func newCaretInput(t *testing.T, id, value string) (*scene.Instance, *scene.Node) {
+	t.Helper()
+	v := signal.New(value)
+	inp := Input(InputProps{
+		Id: signal.New(id), Value: v, Placeholder: signal.New("请输入"),
+		Width: signal.New("200"), Tone: signal.New(""), Icon: signal.New(""),
+	})
+	box := findKind(inp.Root(), "input")
+	if box == nil {
+		t.Fatal("未找到 input 根节点")
+	}
+	return inp, box
+}
+
+// TestInputOverflowHiddenByDefault 验证 overflow=hidden 是 Input 默认行为——
+// 超长文字必须裁剪在框内，不依赖调用方设置 overflow 属性。
+func TestInputOverflowHiddenByDefault(t *testing.T) {
+	_, box := newCaretInput(t, "ovf-default", "abc")
+	if got, _ := box.Props["overflow"].(string); got != "hidden" {
+		t.Errorf("Input 默认 overflow 应为 hidden, got %q", got)
+	}
+}
+
+// TestFocusAtCaretColumn 验证点击命中：x 落在第几个字符间隙，光标就定位到该列。
+// 用 ASCII（7.15px/char）：x=7 → 列 1；x=15 → 列 2；x=100 → 末尾。
+func TestFocusAtCaretColumn(t *testing.T) {
+	Blur()
+	defer Blur()
+	SetInputMetrics(7.15, 13.0)
+	inp, box := newCaretInput(t, "focus-at", "abcdef")
+	Focus(box)
+	inp.Update()
+
+	for _, tc := range []struct {
+		name string
+		x    float64
+		want int
+	}{
+		{"头部", 0, 0},
+		{"第1字符后", 7.15, 1},
+		{"第2字符后", 15.0, 2},
+		{"中间就近", 10.7, 1},
+		{"超出末尾", 100, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !FocusAt(box, tc.x) {
+				t.Fatal("FocusAt 应命中输入框")
+			}
+			inp.Update()
+			if got := CaretColumn(); got != tc.want {
+				t.Errorf("x=%.1f 光标列应为 %d, got %d", tc.x, tc.want, got)
+			}
+			l := inputCaretLayout(inp)
+			midW, _ := findCaretRole(inp, "caret-mid")
+			if tc.want > 0 && tc.want < len("abcdef") {
+				if midW != "2" {
+					t.Errorf("中间列应显示 caret-mid(width=2), got %v", midW)
+				}
+			}
+			_ = l
+		})
+	}
+}
+
+// findCaretRole 返回指定 gx-role 的 caret span width。
+func findCaretRole(inp *scene.Instance, role string) (any, bool) {
+	box := findKind(inp.Root(), "input")
+	if box == nil {
+		return nil, false
+	}
+	for _, c := range box.Children {
+		if r, _ := c.Props["gx-role"].(string); r == role {
+			return c.Props["width"], true
+		}
+	}
+	return nil, false
+}
+
+// TestInputCharAtInsertsAtCaret 验证在光标列插入字符（非末尾）。
+func TestInputCharAtInsertsAtCaret(t *testing.T) {
+	Blur()
+	defer Blur()
+	SetInputMetrics(7.15, 13.0)
+	val := signal.New("ac")
+	inp := Input(InputProps{
+		Id: signal.New("insert-at"), Value: val, Placeholder: signal.New(""),
+		Width: signal.New("200"), Tone: signal.New(""), Icon: signal.New(""),
+		OnInput: BindInput(func(s string) { val(s) }),
+	})
+	box := findKind(inp.Root(), "input")
+	Focus(box)
+	inp.Update()
+
+	// 点击到 "ac" 中间（列 1），插入 'b' → "abc"。
+	FocusAt(box, 7.15)
+	inp.Update()
+	if got := CaretColumn(); got != 1 {
+		t.Fatalf("点击后光标列应为 1, got %d", got)
+	}
+	if !InputCharAt(box, 'b') {
+		t.Fatal("InputCharAt 应成功")
+	}
+	inp.Update()
+	if got := val(); got != "abc" {
+		t.Errorf("插入后文本应为 abc, got %q", got)
+	}
+	if got := CaretColumn(); got != 2 {
+		t.Errorf("插入后光标列应为 2, got %d", got)
+	}
+}
+
+// TestInputBackspaceAtDeletesBeforeCaret 验证退格删除光标左侧字符。
+func TestInputBackspaceAtDeletesBeforeCaret(t *testing.T) {
+	Blur()
+	defer Blur()
+	SetInputMetrics(7.15, 13.0)
+	val := signal.New("abc")
+	inp := Input(InputProps{
+		Id: signal.New("bs-at"), Value: val, Placeholder: signal.New(""),
+		Width: signal.New("200"), Tone: signal.New(""), Icon: signal.New(""),
+		OnInput: BindInput(func(s string) { val(s) }),
+	})
+	box := findKind(inp.Root(), "input")
+	Focus(box)
+	inp.Update()
+
+	// 光标到列 2（b 与 c 之间），退格删 'b' → "ac"。
+	FocusAt(box, 14.3)
+	inp.Update()
+	if got := CaretColumn(); got != 2 {
+		t.Fatalf("点击后光标列应为 2, got %d", got)
+	}
+	if !InputBackspaceAt(box) {
+		t.Fatal("InputBackspaceAt 应成功")
+	}
+	inp.Update()
+	if got := val(); got != "ac" {
+		t.Errorf("退格后文本应为 ac, got %q", got)
+	}
+	if got := CaretColumn(); got != 1 {
+		t.Errorf("退格后光标列应为 1, got %d", got)
+	}
+}
+
+// TestCaretCJKWidth 验证 CJK 宽字符命中换算（2 格宽度）与 ASCII 不同。
+func TestCaretCJKWidth(t *testing.T) {
+	SetInputMetrics(7.15, 13.0)
+	// "中a"：第 1 列边界在 6.5px（宽字符一半），第 2 列边界在 13+3.575=16.575px。
+	if got := caretPickColumn("中a", 6.0); got != 0 {
+		t.Errorf("x=6 应落在列 0, got %d", got)
+	}
+	if got := caretPickColumn("中a", 10.0); got != 1 {
+		t.Errorf("x=10 应落在列 1(宽字符后), got %d", got)
+	}
+	if got := caretPickColumn("中a", 20.0); got != 2 {
+		t.Errorf("x=20 应落在列 2(末尾), got %d", got)
+	}
+}

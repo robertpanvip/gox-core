@@ -142,3 +142,12 @@ func pseudoBgStyle(base any, active bool) any {
 	// c 由本包生成，只含 #hex 与字母数字，无需再转义。
 	return `{"bg":"` + c + `","border":"` + c + `"}`
 }
+
+// pseudoStateColor 返回控件的交互态颜色（hover/active），供 GX 的
+// `style={{hover: {bg: ..., border: ...}}}` 对象字面量使用。
+// 与 pseudoBgStyle 同源（stateColor），但返回纯颜色串而非 JSON 子表——
+// 这样 GX 编译器能把整个 style 对象转成强类型 scene.Style，
+// 由 Style.Props() 生成后端协议键 `&:hover`（gx 唯一来源，产物零手工补丁）。
+func pseudoStateColor(base any, active bool) string {
+	return stateColor(fmt.Sprint(base), active)
+}
