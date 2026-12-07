@@ -147,7 +147,30 @@ func withObserver(n *node, fn func()) {
 	defer func() {
 		observers = observers[:len(observers)-1]
 	}()
+
+	// 审查 P1：保存旧依赖，直到确认本轮成功重建。旧实现先 clearDeps 再跑
+	// cleanup，cleanup panic 时 fn 不执行、新依赖未建立、旧依赖已清——Effect
+	// 永久失去订阅，注释承诺的"下次依赖变化重跑"永远不会发生。这里在
+	// cleanup/fn panic 时恢复旧依赖，保证下次仍能触发重跑。
+	oldDeps := make([]*node, 0, len(n.deps))
+	for dep := range n.deps {
+		oldDeps = append(oldDeps, dep)
+	}
 	clearDeps(n)
+	restored := false
+	defer func() {
+		if r := recover(); r != nil && !restored {
+			// 恢复旧依赖：重新登记 n → dep 的订阅关系。
+			for _, dep := range oldDeps {
+				if dep.disposed {
+					continue
+				}
+				n.deps[dep] = struct{}{}
+				dep.subs[n] = struct{}{}
+			}
+			panic(r) // panic 原样向上传播（不吞用户异常）
+		}
+	}()
 
 	cleanups := n.runCleanups
 	n.runCleanups = nil
@@ -157,6 +180,7 @@ func withObserver(n *node, fn func()) {
 	// 恢复创建时的 Owner 作用域：重跑/条件分支/列表重建子树时 fn 内会
 	// 新建计算、注册 cleanup，并沿 Owner 链 Lookup context。
 	runWithOwner(n.owner, fn)
+	restored = true
 }
 
 // ---------- 公开 API ----------

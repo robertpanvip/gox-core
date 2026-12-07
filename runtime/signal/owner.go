@@ -192,14 +192,26 @@ func CreateRoot(f func(o *Owner)) *Owner {
 		parent.mu.Unlock()
 	}
 
+	// 审查 P1：f(o) 构建期 panic 时，o 已创建且 Effect/Cleanup 已登记，但
+	// CreateRoot 不会正常返回，调用方拿不到 o 无法 Dispose → 泄漏。这里在
+	// defer 中检测 panic，Dispose(o) 级联销毁后原样 re-panic。Dispose 自身
+	// 的异常被隔离（runFuncSafely），确保原始 panic 不被覆盖。
+	rebuilt := false
 	defer func() {
 		ownerStack = ownerStack[:len(ownerStack)-1]
+		if r := recover(); r != nil && !rebuilt {
+			for _, e := range runFuncSafely(o.Dispose) {
+				_ = e // 抑制销毁期二次异常，保留构建期原始 panic
+			}
+			panic(r)
+		}
 	}()
 
 	if f != nil {
 		f(o)
 	}
 	runMounts(o)
+	rebuilt = true
 	return o
 }
 
@@ -324,7 +336,23 @@ func (o *Owner) Dispose() {
 	o.children = nil
 	o.cleanups = nil
 	o.mounts = nil
+	parent := o.parent
 	o.mu.Unlock()
+
+	// 审查 P1：从父的 children 移除自己，避免长生命周期父 Owner 持续持有
+	// 已销毁的子 Owner（动态分支/列表反复切换时累积内存）。锁顺序：此处
+	// o.mu 已释放，只拿 parent.mu；父 Dispose 遍历 children 时也不持 parent.mu
+	// （见上方阶段 2 在锁外调 ch.Dispose），故不会死锁。
+	if parent != nil {
+		parent.mu.Lock()
+		for i, ch := range parent.children {
+			if ch == o {
+				parent.children = append(parent.children[:i], parent.children[i+1:]...)
+				break
+			}
+		}
+		parent.mu.Unlock()
+	}
 
 	var caught []any
 	// 阶段 1：销毁所有 computation。disposeNode 已隔离单个 cleanup panic。
