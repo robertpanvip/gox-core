@@ -159,3 +159,56 @@ func TestThreadGuardCatchesUnsubscribedWrite(t *testing.T) {
 		t.Fatalf("应有 signalWrite 检查点上报, got %+v", got)
 	}
 }
+
+// 审查 P1：带观察者读取（computed/effect 重建依赖时读 signal）会 track 写共享
+// 依赖图（ob.deps / n.subs），gxthreadcheck 构建下后台 goroutine 这么做必须诊断。
+// 旧实现读路径完全没有检查点，这类违规完全漏检。
+// 无观察者的纯读热路径刻意不检查，保持零开销，故这里在后台 goroutine 内建
+// Effect（首帧立即走 withObserver(n, f)），f 里读信号即触发 signalRead。
+func TestThreadGuardCatchesBackgroundObservedRead(t *testing.T) {
+	if !signal.ThreadGuardEnabled() {
+		t.Skip("默认构建未启用线程守卫")
+	}
+	signal.BindUIThread()
+	var mu sync.Mutex
+	var got []signal.ThreadViolation
+	un := signal.SetThreadViolationHook(func(v signal.ThreadViolation) {
+		mu.Lock()
+		got = append(got, v)
+		mu.Unlock()
+	})
+	defer un()
+
+	src := signal.New(42)
+	done := make(chan struct{})
+	go func() {
+		// Effect 首帧在后台 goroutine 同步执行：withObserver 压栈后读 src，
+		// 命中读路径的 signalRead 检查点。
+		c := signal.Effect(func() { _ = src() })
+		c.Dispose()
+		close(done)
+	}()
+	<-done
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	found := false
+	for _, v := range got {
+		if v.Op == "signalRead" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("后台带观察者读取应上报 signalRead 检查点, got %+v", got)
+	}
+}

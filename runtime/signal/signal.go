@@ -242,6 +242,10 @@ func NewWithEquals[T any](v T, equals func(a, b T) bool) Signal[T] {
 		// 读热路径：无观察者时只做一次切片判空，直接返回——无锁、无 goid、
 		// 无原子操作。 observers 非空说明当前在 computed/effect 内，登记依赖。
 		if len(observers) > 0 {
+			// 审查 P1：带观察者读取会修改共享依赖图（track 写 ob.deps/n.subs），
+			// gxthreadcheck 下须诊断后台线程读取。默认构建此调用是内联空函数，
+			// 零开销；无观察者（纯读）路径不检查，保持读热路径零成本。
+			checkUIThread("signalRead")
 			track(st.n)
 		}
 		return st.value

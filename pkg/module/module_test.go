@@ -131,6 +131,34 @@ func fb() { a.fa() }
 	}
 }
 
+// 审查 P1：GX 包导入自己应被识别为循环依赖（X → X）。
+// 旧实现在 Order 里过滤 dep.ImportPath == g.ImportPath，导致自引用被静默吞掉，
+// 直到 Go 编译器阶段才以 import cycle 暴露，诊断归因丢失。
+func TestOrderDetectsSelfImport(t *testing.T) {
+	root := t.TempDir()
+	// 根目录包的 importPath = modulePath = example.com/proj；
+	// 让它导入自己，DFS 应把这条自环识别为回边。
+	writeFile(t, filepath.Join(root, "main.gx"), `package main
+import "example.com/proj"
+func main() {}
+`)
+	p, err := LoadProject(root, "example.com/proj", PreferGX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Order()
+	if err == nil {
+		t.Fatal("包导入自己应被检测为循环依赖")
+	}
+	if !strings.Contains(err.Error(), "循环依赖") {
+		t.Errorf("循环诊断应含'循环依赖': %v", err)
+	}
+	want := "example.com/proj → example.com/proj"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("自引用循环链应含 %q，得到: %v", want, err)
+	}
+}
+
 func TestBuildCrossFile(t *testing.T) {
 	root := sampleProject(t)
 	p, err := LoadProject(root, "example.com/proj", PreferGX)

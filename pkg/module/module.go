@@ -217,7 +217,10 @@ func (p *Project) Order() ([]*GXModule, error) {
 		index[g.ImportPath] = g
 		var deps []string
 		for _, imp := range g.imports {
-			if dep, ok := p.packagesForImport(imp); ok && dep.ImportPath != g.ImportPath {
+			if dep, ok := p.packagesForImport(imp); ok {
+				// 审查 P1：不再过滤自引用。GX 包导入自己是明确的循环依赖
+				// （下方 DFS 会识别为回边，报 "X → X"）。旧实现过滤掉自引用，
+				// 使检查器漏报，直到 Go 编译器阶段才暴露 import cycle。
 				deps = append(deps, dep.ImportPath)
 			}
 		}
