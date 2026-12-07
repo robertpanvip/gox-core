@@ -251,6 +251,14 @@ type GXDiagnostic struct {
 	Message string
 }
 
+// AppendDiag 追加一条 GX 诊断到 diags；diags 为 nil 时静默（单阶段/单文件路径）。
+// 供各 desugar 层统一复用，避免重复手写 append + 构造式。
+func AppendDiag(diags *[]GXDiagnostic, pos Pos, code, msg string) {
+	if diags != nil {
+		*diags = append(*diags, GXDiagnostic{Pos: pos, Code: code, Message: msg})
+	}
+}
+
 func (d GXDiagnostic) String() string {
 	return fmt.Sprintf("%d:%d: %s: %s", d.Pos.Line, d.Pos.Col, d.Code, d.Message)
 }

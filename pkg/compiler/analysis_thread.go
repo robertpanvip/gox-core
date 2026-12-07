@@ -84,8 +84,7 @@ func checkCrossThreadSigWrite(toks []Token, sigs map[string]bool) []GXDiagnostic
 			if op < 0 {
 				continue
 			}
-			write := isAssignOp(toks[op].Text) || compoundAssignOps[toks[op].Text] ||
-				toks[op].Text == "++" || toks[op].Text == "--"
+			write := IsWriteOp(toks[op].Text)
 			if !write || inSafe(k) {
 				continue
 			}

@@ -103,3 +103,10 @@ func tokString(s string, p Pos) Token { return Token{Kind: String, Text: s, Pos:
 func tokOp(s string, p Pos) Token     { return Token{Kind: Operator, Text: s, Pos: p, IsGen: true} }
 func tokNewline(p Pos) Token          { return Token{Kind: Newline, Text: "\n", Pos: p, IsGen: true} }
 func tokSpace(s string, p Pos) Token  { return Token{Kind: Space, Text: s, Pos: p, IsGen: true} }
+
+// replaceRange 把 out 的 [from, to) 区间替换为 toks，返回新切片。
+// from == to 时等价于在 from 处插入 toks。各 desugar 层按区间起点降序调用它，
+// 保证前面的替换不影响尚未处理区间的下标。表达式与原内联写法完全一致。
+func replaceRange(out []Token, from, to int, toks []Token) []Token {
+	return append(out[:from], append(toks, out[to:]...)...)
+}

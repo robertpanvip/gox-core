@@ -238,7 +238,7 @@ func expandDefaults(in []Token, defs map[string]*funcDefault) []Token {
 	out := append([]Token(nil), in...)
 	for k := len(ins) - 1; k >= 0; k-- {
 		x := ins[k]
-		out = append(out[:x.at], append(x.toks, out[x.at:]...)...)
+		out = replaceRange(out, x.at, x.at, x.toks)
 	}
 	return out
 }

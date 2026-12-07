@@ -165,7 +165,7 @@ func transformFuncReturnInfer(toks []Token, an *Analysis, b *Bindings, sigTypes 
 		}
 		typeToks := tokenizeTypeText(p.typeText, out[insertPos].Pos)
 		typeToks = append(typeToks, tokSpace(" ", out[insertPos].Pos)) // 类型与 '{' 之间留空格
-		out = append(out[:insertPos], append(typeToks, out[insertPos:]...)...)
+		out = replaceRange(out, insertPos, insertPos, typeToks)
 	}
 	return out
 }

@@ -360,7 +360,7 @@ func insertUnionGuards(in []Token, guards []unionGuard) []Token {
 			continue
 		}
 		block := buildGuardBlock(byBrace[brace])
-		out = append(out[:idx+1], append(block, out[idx+1:]...)...)
+		out = replaceRange(out, idx+1, idx+1, block)
 	}
 	return out
 }

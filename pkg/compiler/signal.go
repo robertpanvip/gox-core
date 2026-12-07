@@ -698,6 +698,12 @@ var compoundAssignOps = map[string]bool{
 	"&=": true, "|=": true, "^=": true, "<<=": true, ">>=": true, "&^=": true,
 }
 
+// IsWriteOp 判断 token 文本是否为写运算符：简单赋值、复合赋值、自增或自减。
+// 供 sig 写检测在类型守卫、sig 字段变换、跨线程检查等处统一复用，避免各处重复拼判定式。
+func IsWriteOp(s string) bool {
+	return isAssignOp(s) || compoundAssignOps[s] || s == "++" || s == "--"
+}
+
 // isSignalDeclTarget 判断位置 i 是否是变量声明/短声明的左侧目标。
 func isSignalDeclTarget(toks []Token, i int) bool {
 	if n := nextSig(toks, i+1); n >= 0 && toks[n].Text == ":=" {

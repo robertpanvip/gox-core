@@ -62,7 +62,7 @@ func transformUnion(in []Token) []Token {
 		rp := filtered[i]
 		p := in[rp.s].Pos
 		anyTok := Token{Kind: Ident, Text: "any", Pos: p, IsGen: true}
-		out = append(out[:rp.s], append([]Token{anyTok}, out[rp.e:]...)...)
+		out = replaceRange(out, rp.s, rp.e, []Token{anyTok})
 	}
 	return out
 }

@@ -300,7 +300,7 @@ func expandDestructures(in []Token, b *Bindings) ([]Token, error) {
 			gen = append(gen, base...)
 			gen = append(gen, tokOp(".", p), tokIdent(nm.name, p), tokNewline(p))
 		}
-		out = append(out[:d.from], append(gen, out[d.to:]...)...)
+		out = replaceRange(out, d.from, d.to, gen)
 	}
 	return out, nil
 }

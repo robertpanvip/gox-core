@@ -1361,7 +1361,7 @@ func transformObjectLitsWithContracts(in []Token, an *Analysis, b *Bindings, def
 		// 从后往前替换，避免下标漂移
 		for k := len(reps) - 1; k >= 0; k-- {
 			r := reps[k]
-			out = append(out[:r.from], append(r.toks, out[r.to:]...)...)
+			out = replaceRange(out, r.from, r.to, r.toks)
 		}
 	}
 	return out, nil

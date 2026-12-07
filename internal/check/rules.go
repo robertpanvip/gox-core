@@ -448,6 +448,15 @@ func (v *visitor) checkTypeSwitch(ts *ast.TypeSwitchStmt) {
 			subject = ta.X
 		}
 	}
+	// 解包括号：switch (v).(type) 与 switch v.(type) 等价，不能因括号漏掉穷尽性检查。
+	// 与 checkOperand 的 subject 处理保持一致。
+	for {
+		p, ok := subject.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		subject = p.X
+	}
 	id, ok := subject.(*ast.Ident)
 	if !ok {
 		return

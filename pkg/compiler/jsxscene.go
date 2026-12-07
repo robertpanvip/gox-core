@@ -1573,11 +1573,8 @@ func (ctx *jsxSceneCtx) reportForNotList(n *jsxNode, collType string) {
 	if ctx == nil || ctx.diags == nil {
 		return
 	}
-	*ctx.diags = append(*ctx.diags, GXDiagnostic{
-		Pos:     ctx.jsxPos,
-		Code:    "for-not-list",
-		Message: "<For> 需要列表，但 each 的类型 " + collType + " 不是列表；请先转成切片再用 <For> 渲染",
-	})
+	AppendDiag(ctx.diags, ctx.jsxPos, "for-not-list",
+		"<For> 需要列表，但 each 的类型 "+collType+" 不是列表；请先转成切片再用 <For> 渲染")
 }
 
 // report 追加一条带 GX 坐标的诊断。diags 为空时静默（如 CompileStage 不收集诊断）。
@@ -1585,7 +1582,7 @@ func (ctx *jsxSceneCtx) report(code string, pos Pos, msg string) {
 	if ctx == nil || ctx.diags == nil {
 		return
 	}
-	*ctx.diags = append(*ctx.diags, GXDiagnostic{Pos: pos, Code: code, Message: msg})
+	AppendDiag(ctx.diags, pos, code, msg)
 }
 
 // reportAttrUnsupported 对不支持的属性写法追加带坐标的 GX 诊断（A2/A3/B10）。

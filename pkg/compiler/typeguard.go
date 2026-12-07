@@ -337,8 +337,7 @@ func transformTypeGuard(in []Token, an *Analysis) []Token {
 					continue
 				}
 				n := nextSig(in, last+1)
-				if n >= 0 && (isAssignOp(in[n].Text) || compoundAssignOps[in[n].Text] ||
-					in[n].Text == "++" || in[n].Text == "--") {
+				if n >= 0 && IsWriteOp(in[n].Text) {
 					continue // 写目标：字段赋值本身合法，保持原样
 				}
 				out = append(out, tokIdent(r.vName, in[i].Pos))

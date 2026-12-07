@@ -170,6 +170,38 @@ func f(v int | string) {
 	}
 }
 
+func TestTypeSwitchParenSubjectNonExhaustive(t *testing.T) {
+	// switch (v).(type) 与 switch v.(type) 等价，括号不应让穷尽性检查漏报。
+	src := `package main
+func f(v int | string) {
+    switch (v).(type) {
+    case int:
+        _ = 1
+    }
+}
+`
+	hasDiag(t, checkGx(t, src), "non-exhaustive", "string")
+}
+
+func TestTypeSwitchParenSubjectExhaustiveSkipped(t *testing.T) {
+	// 带括号且已覆盖全部成员时同样不报。
+	src := `package main
+func f(v int | string) {
+    switch (v).(type) {
+    case int:
+        _ = 1
+    case string:
+        _ = 2
+    }
+}
+`
+	for _, d := range checkGx(t, src) {
+		if d.Code == "non-exhaustive" {
+			t.Errorf("带括号且覆盖全部成员不应报错: %v", d)
+		}
+	}
+}
+
 // ---------- 统一出口：CheckAll 合并 Analysis 层诊断 ----------
 
 func TestCheckAllMergesAnalysisDiagnostics(t *testing.T) {

@@ -50,9 +50,7 @@ func isLowerStart(s string) bool {
 
 // reportCaseMismatch 追加一条大小写诊断。diags 为 nil 时静默（单阶段/单文件路径）。
 func reportCaseMismatch(diags *[]GXDiagnostic, p Pos, code, msg string) {
-	if diags != nil {
-		*diags = append(*diags, GXDiagnostic{Pos: p, Code: code, Message: msg})
-	}
+	AppendDiag(diags, p, code, msg)
 }
 
 // caseFoldTopLevelExport 在 GX 导出表里按大小写不敏感查找 sel 对应的唯一导出名。

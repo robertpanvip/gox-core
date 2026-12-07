@@ -300,11 +300,11 @@ func wrapChainReceivers(in []Token, listVars map[string]bool) []Token {
 		w := wraps[k]
 		p := out[w.recv].Pos
 		// 接收者前插 'list.Of('，接收者后（'.' 前）插 ')'：list.Of(xs).Map(f)
-		out = append(out[:w.recv+1], append([]Token{tokOp(")", p)}, out[w.recv+1:]...)...)
+		out = replaceRange(out, w.recv+1, w.recv+1, []Token{tokOp(")", p)})
 		open := []Token{
 			tokIdent("list", p), tokOp(".", p), tokIdent("Of", p), tokOp("(", p),
 		}
-		out = append(out[:w.recv], append(open, out[w.recv:]...)...)
+		out = replaceRange(out, w.recv, w.recv, open)
 	}
 	return out
 }

@@ -296,7 +296,7 @@ func downgradeSignalFields(toks []Token, decls []signalFieldDecl) []Token {
 			repl = append(repl, toks[k])
 		}
 		repl = append(repl, tokOp("]", p))
-		out = append(out[:decl.sigIdx], append(repl, out[decl.typeTo:]...)...)
+		out = replaceRange(out, decl.sigIdx, decl.typeTo, repl)
 	}
 	return out
 }
@@ -1076,11 +1076,7 @@ func checkSignalValueDeepWriteFunc(toks []Token, isSig func(name string, pos Pos
 		if reportPos.valid() {
 			dpos = reportPos // JSX 片段假坐标回投到 JSX 根真实位置
 		}
-		*diags = append(*diags, GXDiagnostic{
-			Pos:     dpos,
-			Code:    "signal-deep-write",
-			Message: msg,
-		})
+		AppendDiag(diags, dpos, "signal-deep-write", msg)
 		i = op
 	}
 }
@@ -1143,11 +1139,8 @@ func rewriteSignalFieldRefs(toks []Token, b *Bindings, tbl signalFieldTable, dia
 			// 报明确诊断让用户显式标注或改用切片变量。
 			if diags != nil {
 				if field, hit := silentIndexedSignalField(toks, i, 0, tbl, b); hit {
-					*diags = append(*diags, GXDiagnostic{
-						Pos:     toks[i].Pos,
-						Code:    "signal-field-index-unknown",
-						Message: "无法推断索引元素的类型，字段 " + field + " 是 sig 字段但读未被改写；请显式标注元素类型或改用切片变量",
-					})
+					AppendDiag(diags, toks[i].Pos, "signal-field-index-unknown",
+						"无法推断索引元素的类型，字段 "+field+" 是 sig 字段但读未被改写；请显式标注元素类型或改用切片变量")
 				}
 			}
 			out = append(out, t)
@@ -1174,7 +1167,7 @@ func rewriteSignalFieldRefs(toks []Token, b *Bindings, tbl signalFieldTable, dia
 		op := ""
 		if opIdx >= 0 {
 			candidate := toks[opIdx].Text
-			if isAssignOp(candidate) || compoundAssignOps[candidate] || candidate == "++" || candidate == "--" {
+			if IsWriteOp(candidate) {
 				op = candidate
 			}
 		}
@@ -1191,12 +1184,9 @@ func rewriteSignalFieldRefs(toks []Token, b *Bindings, tbl signalFieldTable, dia
 				chainText := exprText(toks, i, fieldIdx+1)
 				lastSig := chain.segs[len(chain.segs)-1]
 				sigChainText := exprText(toks, i, lastSig+1) // 如 h.s（到最后一个 sig 段）
-				*diags = append(*diags, GXDiagnostic{
-					Pos:  toks[i].Pos,
-					Code: "signal-deep-write",
-					Message: "sig 字段持有的复合值不支持字段直接赋值（" + chainText +
-						"）；请整体替换后写回 sig，如 " + sigChainText + "(新值)",
-				})
+				AppendDiag(diags, toks[i].Pos, "signal-deep-write",
+					"sig 字段持有的复合值不支持字段直接赋值（"+chainText+
+						"）；请整体替换后写回 sig，如 "+sigChainText+"(新值)")
 			}
 			emitChain(i, fieldIdx, chain.segs, -1)
 			i = fieldIdx

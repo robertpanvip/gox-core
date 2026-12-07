@@ -311,7 +311,7 @@ func transformQuestion(in []Token, an *Analysis, b *Bindings) ([]Token, error) {
 		gen = append(gen, retArgs...)
 		gen = append(gen, tokNewline(p), tokOp("}", p), tokNewline(p))
 
-		out = append(out[:s.stmtFrom], append(gen, out[s.stmtTo:]...)...)
+		out = replaceRange(out, s.stmtFrom, s.stmtTo, gen)
 	}
 	return out, nil
 }

@@ -363,7 +363,7 @@ func wrapNamedCompositeWithDefaults(toks []Token, an *Analysis, b *Bindings, def
 	out := append([]Token(nil), toks...)
 	for k := len(reps) - 1; k >= 0; k-- {
 		r := reps[k]
-		out = append(out[:r.from], append(r.toks, out[r.to:]...)...)
+		out = replaceRange(out, r.from, r.to, r.toks)
 	}
 	return out
 }
