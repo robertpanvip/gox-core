@@ -57,6 +57,10 @@ func newCanvasContext(el *Element) *CanvasContext {
 		alpha:     1,
 		m:         canvas.Identity(),
 		composite: "source-over",
+		// Canvas 规范：fillStyle/strokeStyle 默认纯黑。此前留空串，Rust 端
+		// make_paint 解析空色返回 None，导致未显式设色的 ctx.FillRect 不绘制。
+		fill:   "#000000",
+		stroke: "#000000",
 	}
 }
 

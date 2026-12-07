@@ -410,3 +410,50 @@ func TestCanvasContextRestoreEmptyStackNoop(t *testing.T) {
 		t.Fatalf("空栈 restore 应 no-op，got %+v", m)
 	}
 }
+
+// 审查 P1：Canvas 默认 fillStyle/strokeStyle 应为纯黑（Web Canvas 规范）。
+// 此前留空串，Rust 端 parse_color_rgba 解析失败 → 未显式设色的 FillRect 不绘制。
+func TestCanvasContextDefaultFillStrokeBlack(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+	if ctx.fill != "#000000" || ctx.stroke != "#000000" {
+		t.Fatalf("默认 fill/stroke 应为纯黑，got fill=%q stroke=%q", ctx.fill, ctx.stroke)
+	}
+	// 未显式设色直接绘制：命令应带黑色，后端才能画出内容。
+	ctx.FillRect(0, 0, 10, 10)
+	cmds := canvas.DecodeBitmap(el.node.Props[canvas.BitmapPropKey].(string))
+	if len(cmds) != 1 || cmds[0].Fill != "#000000" {
+		t.Fatalf("默认黑色未进入命令，got %+v", cmds)
+	}
+}
+
+// 审查 P1：globalAlpha=0（完全透明）是合法状态，不得被 NormalizeCmd 改成 1。
+func TestCanvasGlobalAlphaZeroPreserved(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+	ctx.SetGlobalAlpha(0)
+	ctx.FillRect(0, 0, 10, 10)
+	cmds := canvas.DecodeBitmap(el.node.Props[canvas.BitmapPropKey].(string))
+	if len(cmds) != 1 || cmds[0].Alpha != 0 {
+		t.Fatalf("globalAlpha=0 应被保留，got %+v", cmds)
+	}
+}
+
+// 审查 P1：零矩阵（SetTransform 全 0）是合法状态，不得被改成单位矩阵。
+func TestCanvasZeroMatrixPreserved(t *testing.T) {
+	inst, el := refCanvas(t)
+	defer inst.Dispose()
+	ctx := el.GetContext()
+	ctx.SetTransform(0, 0, 0, 0, 0, 0)
+	ctx.FillRect(0, 0, 10, 10)
+	cmds := canvas.DecodeBitmap(el.node.Props[canvas.BitmapPropKey].(string))
+	if len(cmds) != 1 {
+		t.Fatalf("应有 1 条命令，got %d", len(cmds))
+	}
+	m := cmds[0].M
+	if m != (canvas.Matrix{}) {
+		t.Fatalf("零矩阵应被保留，got %+v", m)
+	}
+}

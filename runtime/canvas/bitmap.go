@@ -27,12 +27,12 @@ import (
 type CmdKind string
 
 const (
-	CmdClearRect  CmdKind = "clearRect"   // 清空矩形区域（局部擦除）
-	CmdFillRect   CmdKind = "fillRect"    // 填充矩形（含圆角）
-	CmdStrokeRect CmdKind = "strokeRect"  // 描边矩形
-	CmdFill       CmdKind = "fill"        // 填充当前 path
-	CmdStroke     CmdKind = "stroke"      // 描边当前 path
-	CmdDrawImage  CmdKind = "drawImage"   // 从源位图/画布拷贝像素
+	CmdClearRect  CmdKind = "clearRect"  // 清空矩形区域（局部擦除）
+	CmdFillRect   CmdKind = "fillRect"   // 填充矩形（含圆角）
+	CmdStrokeRect CmdKind = "strokeRect" // 描边矩形
+	CmdFill       CmdKind = "fill"       // 填充当前 path
+	CmdStroke     CmdKind = "stroke"     // 描边当前 path
+	CmdDrawImage  CmdKind = "drawImage"  // 从源位图/画布拷贝像素
 )
 
 // Matrix 是 2D 仿射变换 [a,b,c,d,e,f]：
@@ -70,9 +70,9 @@ type BitmapCmd struct {
 	Op CmdKind `json:"op"`
 
 	// 执行时刻的状态快照（每条命令自带，便于独立/增量执行）。
-	M         Matrix  `json:"m"`                    // 变换矩阵
-	Alpha     float32 `json:"alpha"`                // globalAlpha，1=不透明
-	Composite string  `json:"composite,omitempty"`  // 混合模式，空=source-over
+	M         Matrix  `json:"m"`                   // 变换矩阵
+	Alpha     float32 `json:"alpha"`               // globalAlpha，1=不透明
+	Composite string  `json:"composite,omitempty"` // 混合模式，空=source-over
 
 	// 几何参数。注意：每个字段必须单独 tag——Go 对 "X, Y, W, H float32 `json:"x"`"
 	// 这种多字段共享声明只会用同一个 tag 名，导致 y/w/h 无法编码/解码。
@@ -123,17 +123,18 @@ func DecodeBitmap(s string) []BitmapCmd {
 	return cmds
 }
 
-// NormalizeCmd 补齐命令的状态快照默认值（alpha=1、单位矩阵），
-// 保证后端执行时拿到的是完整状态而非零值。
-func NormalizeCmd(c BitmapCmd) BitmapCmd {
-	if c.Alpha == 0 {
-		c.Alpha = 1
-	}
-	if c.M == (Matrix{}) {
-		c.M = Identity()
-	}
-	return c
-}
+// NormalizeCmd 返回命令的状态快照（当前为恒等：命令生成时状态已完整）。
+//
+// 旧实现用零值猜测"未提供"：
+//
+//	if c.Alpha == 0 { c.Alpha = 1 }
+//	if c.M == (Matrix{}) { c.M = Identity() }
+//
+// 这是错的——alpha=0（完全透明）和零矩阵（缩放为零）都是 Canvas 合法状态，
+// SetGlobalAlpha(0) / SetTransform(0,0,0,0,0,0) 会被静默改成不透明/单位矩阵。
+// BitmapCmd 的 m/alpha 是必填 JSON 字段（无 omitempty），每条命令自带完整状态
+// 快照，本来就不存在"未提供"，无需零值补偿。保留此函数是为了调用点稳定。
+func NormalizeCmd(c BitmapCmd) BitmapCmd { return c }
 
 // pathCommands 供 path 命令复用：判断一个字符串是否为合法 path 指令序列。
 func looksLikePath(s string) bool {
