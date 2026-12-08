@@ -24,6 +24,41 @@ func (l *Lexer) skipWS() {
 	}
 }
 
+// atJSXLineComment 判断当前位置是否为行注释起始（'//'）。
+// 只在前一个字符是行首或横向空白时成立，避免把文本/属性值里的 URL（http://x）
+// 或 a//b 误当注释——与 jsxParser.atLineComment 的口径一致。
+func (l *Lexer) atJSXLineComment() bool {
+	if l.peek() != '/' || l.peekAt(1) != '/' {
+		return false
+	}
+	if l.i == 0 {
+		return true
+	}
+	prev := l.src[l.i-1]
+	return isHSpace(prev) || prev == '\n' || prev == '\r'
+}
+
+// skipJSXLineCommentRaw 吞掉当前 '//' 到行尾（不含换行）。
+func (l *Lexer) skipJSXLineCommentRaw() {
+	for !l.eof() && l.peek() != '\n' && l.peek() != '\r' {
+		l.advance()
+	}
+}
+
+// skipJSXBlockCommentRaw 吞掉当前 '/* ... */'（不嵌套）。
+func (l *Lexer) skipJSXBlockCommentRaw() {
+	l.advance() // '/'
+	l.advance() // '*'
+	for !l.eof() {
+		if l.peek() == '*' && l.peekAt(1) == '/' {
+			l.advance()
+			l.advance()
+			return
+		}
+		l.advance()
+	}
+}
+
 func (l *Lexer) skipElement() {
 	if l.peek() != '<' {
 		return
@@ -36,6 +71,16 @@ func (l *Lexer) skipElement() {
 		l.skipWS()
 		if l.eof() {
 			return
+		}
+		// 属性区的行/块注释：注释里的伪标签（如 // <img>）不能被当成嵌套元素，
+		// 否则 skipElement 会把它们当开标签、吞到 EOF，产物缺闭合报 parse EOF。
+		if l.atJSXLineComment() {
+			l.skipJSXLineCommentRaw()
+			continue
+		}
+		if l.peek() == '/' && l.peekAt(1) == '*' {
+			l.skipJSXBlockCommentRaw()
+			continue
 		}
 		if l.peek() == '/' && l.peekAt(1) == '>' {
 			l.advance()
@@ -69,6 +114,16 @@ func (l *Lexer) skipElement() {
 
 func (l *Lexer) skipChildren() {
 	for !l.eof() {
+		// 子节点区的行/块注释：注释里的伪标签（如 // <img>）不能被当成嵌套元素，
+		// 否则 skipElement 会为其找 '</img>' 找不到而吞到 EOF，产物缺闭合报 parse EOF。
+		if l.atJSXLineComment() {
+			l.skipJSXLineCommentRaw()
+			continue
+		}
+		if l.peek() == '/' && l.peekAt(1) == '*' {
+			l.skipJSXBlockCommentRaw()
+			continue
+		}
 		if l.peek() == '<' && l.peekAt(1) == '/' {
 			l.advance()
 			l.advance()
@@ -316,6 +371,25 @@ func (p *jsxParser) skipLineComment() {
 	}
 }
 
+// atBlockComment 判断当前是否是块注释起始 '/*'。
+func (p *jsxParser) atBlockComment() bool {
+	return p.cur() == '/' && p.next() == '*'
+}
+
+// skipBlockComment 吞掉从当前 '/*' 到 '*/' 的注释（不嵌套）。
+func (p *jsxParser) skipBlockComment() {
+	p.advance() // '/'
+	p.advance() // '*'
+	for !p.eof() {
+		if p.cur() == '*' && p.next() == '/' {
+			p.advance()
+			p.advance()
+			return
+		}
+		p.advance()
+	}
+}
+
 func (p *jsxParser) readName() string {
 	start := p.i
 	for !p.eof() && isJSXNameChar(p.cur()) {
@@ -418,6 +492,11 @@ func (p *jsxParser) parseElement() *jsxNode {
 			p.skipLineComment()
 			continue
 		}
+		// 块注释（含伪标签）同样要跳过，与词法层 skipElement 口径一致。
+		if p.atBlockComment() {
+			p.skipBlockComment()
+			continue
+		}
 		if p.eof() {
 			break
 		}
@@ -478,6 +557,11 @@ func (p *jsxParser) parseChildren(n *jsxNode) {
 		// 可见文本节点渲染出来（A7）。
 		if p.atLineComment() {
 			p.skipLineComment()
+			continue
+		}
+		// 块注释（含伪标签如 /* <img> */）同样跳过，否则会被解析成文本+元素节点。
+		if p.atBlockComment() {
+			p.skipBlockComment()
 			continue
 		}
 		if p.cur() == '<' && p.next() == '/' {
