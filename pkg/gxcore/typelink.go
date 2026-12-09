@@ -83,7 +83,7 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			continue
 		}
 		idx.types[n.Name] = &typeDeclInfo{
-			key:     typeKey{pkg: g.pkg, name: n.Name},
+			key:     typeKey{pkg: g.identity, name: n.Name},
 			kind:    kind,
 			anchor:  as,
 			end:     ae,
@@ -130,8 +130,8 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			continue
 		}
 		mi := &methodInfo{
-			key:     methodKey{recv: typeKey{pkg: g.pkg, name: recvName}, name: n.Name},
-			recv:    typeKey{pkg: g.pkg, name: recvName},
+			key:     methodKey{recv: typeKey{pkg: g.identity, name: recvName}, name: n.Name},
+			recv:    typeKey{pkg: g.identity, name: recvName},
 			name:    n.Name,
 			anchor:  as,
 			end:     ae,
@@ -530,7 +530,7 @@ func (w *Workspace) resolveMethodCall(g *wsGroup, off int) *methodTarget {
 	if mi == nil {
 		return nil
 	}
-	if key.pkg != g.pkg && !mi.pub {
+	if key.pkg != g.identity && !mi.pub {
 		return nil // 私有方法对导入方不可见
 	}
 	return &methodTarget{info: mi, selStart: ss, selEnd: se}
@@ -610,23 +610,27 @@ func (w *Workspace) methodCallRefsTo(target *methodInfo) []FileRange {
 }
 
 // methodInfoAt 返回光标命中的方法声明（供从声明侧查引用/rename）。
+// off 是 g 拼接源码内的字节偏移；各 group 的拼接源码都从 0 计偏移，同名包
+// 相同源码的 anchor 会碰撞，故必须限定在光标所属 group 的类型索引内查找。
 func (w *Workspace) methodInfoAt(g *wsGroup, off int) *methodInfo {
 	if g == nil {
 		return nil
 	}
-	for _, idx := range w.types {
-		for _, td := range idx.types {
-			for _, mi := range td.methods {
-				if mi.anchor <= off && off < mi.end {
-					return mi
-				}
+	idx := w.types[g.identity]
+	if idx == nil {
+		return nil
+	}
+	for _, td := range idx.types {
+		for _, mi := range td.methods {
+			if mi.anchor <= off && off < mi.end {
+				return mi
 			}
 		}
-		for _, mm := range idx.methods {
-			for _, mi := range mm {
-				if mi.anchor <= off && off < mi.end {
-					return mi
-				}
+	}
+	for _, mm := range idx.methods {
+		for _, mi := range mm {
+			if mi.anchor <= off && off < mi.end {
+				return mi
 			}
 		}
 	}

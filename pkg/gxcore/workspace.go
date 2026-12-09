@@ -502,7 +502,7 @@ func (w *Workspace) Hover(uri string, line, byteCol int) *HoverResult {
 		mi := ct.info
 		return &HoverResult{
 			Name:     mi.name,
-			TypeText: "func (" + mi.recv.pkg + "." + mi.recv.name + ") " + mi.name + "()",
+			TypeText: "func (" + pkgFromImportPath(mi.recv.pkg) + "." + mi.recv.name + ") " + mi.name + "()",
 			Doc:      "方法 " + mi.name,
 			Role:     mi.role,
 		}
