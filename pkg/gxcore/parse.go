@@ -106,8 +106,25 @@ func (b *builder) parseDeclarations(parent int, lo, hi int) {
 			i = b.parseFunc(parent, i, hi, true)
 		case b.is(i, "func"):
 			i = b.parseFunc(parent, i, hi, false)
-		case b.is(i, "type"):
-			i = b.parseType(parent, i, hi)
+		case b.is(i, "type") || (b.is(i, "pub") && i+1 < hi && b.is(i+1, "type")):
+			// pub type X ...：parseType 仍从 `type` 起解析（其内部按 i+1 取类型名），
+			// 解析完把 PUB_MODIFIER 挂到新建的 TYPE_DECL 上，供跨包导出识别。
+			pubType := b.is(i, "pub")
+			typeStart := i
+			if pubType {
+				typeStart = i + 1
+			}
+			pubOff := b.toks[i].Pos.Offset // pub 的字节起点（非 pub 时不用）
+			declBefore := len(b.nodes)
+			i = b.parseType(parent, typeStart, hi)
+			if pubType {
+				for k := declBefore; k < len(b.nodes); k++ {
+					if b.nodes[k].Kind == NTypeDecl && b.nodes[k].Parent == parent {
+						b.add(k, NPubModifier, "pub", pubOff, pubOff+3, false, false)
+						break
+					}
+				}
+			}
 		case b.is(i, "enum") || (b.is(i, "pub") && i+1 < hi && b.is(i+1, "enum")):
 			i = b.parseEnum(parent, i, hi)
 		case b.is(i, "var"):

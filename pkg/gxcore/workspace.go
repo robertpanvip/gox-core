@@ -15,7 +15,12 @@ package gxcore
 // 包隔离：不同 package 的文档各自建组、各自查询，绝不合并——避免把 main 与 foo
 // 两个包的文件拼成一个作用域产生误解析。
 
-import "sort"
+import (
+	"sort"
+	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+)
 
 // FileLoc 是一个带文件归属的位置（0 基 line + 0 基 UTF-8 字节列）。
 type FileLoc struct {
@@ -59,13 +64,26 @@ type wsFile struct {
 	offBase  int   // 该文件第 0 字节在拼接源码中的全局字节偏移
 }
 
+// pubDecl 是一个包导出的 pub 声明锚点（供跨包 selector 解析）。
+type pubDecl struct {
+	pkg      string     // 声明所属 package 名
+	name     string     // 导出原名（GX 侧小写）
+	anchor   int        // 名字锚点在拼接源码中的字节偏移
+	nameEnd  int        // 名字锚点末尾字节偏移
+	fileLoc  FileLoc    // 声明位置（带 URI/UTF-16）
+	endLoc   FileLoc    // 声明末尾位置
+	role     SymbolRole // 声明符号类别
+}
+
 // wsGroup 是一个 package 内所有文档组成的联合查询单元。
 type wsGroup struct {
+	pkg         string // 该组的 package 名
 	q           *Query
 	src         string // 拼接源码（供 UTF-16 偏移换算）
 	files       []wsFile
 	fileIndex   map[string]int
 	globalStart []int // 全局行号 → 该行首字节偏移（= q.lineStart）
+	pubDecls    map[string]*pubDecl // 导出原名 → 声明锚点（跨包 selector 解析）
 }
 
 func (g *wsGroup) globalOffset(uri string, line, byteCol int) (int, bool) {
@@ -197,7 +215,7 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 		w.byURI[d.URI] = pkg
 	}
 	for _, pkg := range pkgOrder {
-		g := buildGroup(pkgDocs[pkg])
+		g := buildGroup(pkg, pkgDocs[pkg])
 		w.groups[pkg] = g
 	}
 	return w
@@ -215,8 +233,8 @@ func packageNameOf(src string) string {
 }
 
 // buildGroup 把同包文档拼接成一个联合 Query，并建立偏移映射。
-func buildGroup(docs []WSDoc) *wsGroup {
-	g := &wsGroup{files: make([]wsFile, 0, len(docs)), fileIndex: map[string]int{}}
+func buildGroup(pkg string, docs []WSDoc) *wsGroup {
+	g := &wsGroup{pkg: pkg, files: make([]wsFile, 0, len(docs)), fileIndex: map[string]int{}, pubDecls: map[string]*pubDecl{}}
 	var joined []byte
 	line := 0
 	for _, d := range docs {
@@ -239,7 +257,73 @@ func buildGroup(docs []WSDoc) *wsGroup {
 	g.src = string(joined)
 	g.q = NewQuery(g.src)
 	g.globalStart = g.q.lineStart
+	g.buildPubDecls()
 	return g
+}
+
+// buildPubDecls 扫描联合 AST，收集所有带 NPubModifier 的声明，建立"导出原名 →
+// 声明锚点"索引。这是跨包 selector（pkg.Sym）解析的目标表：被导入方的 pub 声明
+// 才对导入方可见。名字锚点取声明节点的 NIdentExpr 子节点（安放跳转/rename 区间）。
+func (g *wsGroup) buildPubDecls() {
+	nodes := g.q.AST.Nodes
+	// 先按父索引聚合子节点，避免 O(n²) 全表扫描。
+	children := make([][]int, len(nodes))
+	for j := range nodes {
+		p := nodes[j].Parent
+		if p >= 0 && p < len(nodes) {
+			children[p] = append(children[p], j)
+		}
+	}
+	for i := range nodes {
+		n := &nodes[i]
+		if !n.IsDeclaration || n.Name == "" {
+			continue
+		}
+		isPub := false
+		for _, c := range children[i] {
+			if nodes[c].Kind == NPubModifier {
+				isPub = true
+				break
+			}
+		}
+		if !isPub {
+			continue
+		}
+		// 名字锚点：声明节点下、名字匹配的 NIdentExpr。
+		anchor := -1
+		for _, c := range children[i] {
+			if nodes[c].Kind == NIdentExpr && nodes[c].Name == n.Name {
+				anchor = c
+				break
+			}
+		}
+		if anchor < 0 {
+			continue
+		}
+		a := &nodes[anchor]
+		g.pubDecls[n.Name] = &pubDecl{
+			pkg:     g.pkg,
+			name:    n.Name,
+			anchor:  a.Start,
+			nameEnd: a.End,
+			fileLoc: g.fileLoc(a.Start),
+			endLoc:  g.fileLoc(a.End),
+			role:    declarationRole(n.Kind),
+		}
+	}
+}
+
+func declarationRole(k NodeKind) SymbolRole {
+	switch k {
+	case NFunctionDecl, NMethodDecl:
+		return RoleFunction
+	case NTypeDecl, NTypeSpec:
+		return RoleType
+	case NEnumDecl, NEnumMember:
+		return RoleEnum
+	default:
+		return RoleVariable
+	}
 }
 
 func (w *Workspace) groupFor(uri string) *wsGroup {
@@ -250,31 +334,68 @@ func (w *Workspace) groupFor(uri string) *wsGroup {
 	return w.groups[pkg]
 }
 
-// Definition 跨文件定义查询：返回声明所在文件与局部位置（仅同包内跨文件）。
+// Definition 定义查询：先同包精确边，未命中再试跨包 selector（pkg.Sym）。
 func (w *Workspace) Definition(uri string, line, byteCol int) *FileDef {
 	g := w.groupFor(uri)
 	if g == nil {
 		return nil
 	}
-	return g.definition(uri, line, byteCol)
+	if d := g.definition(uri, line, byteCol); d != nil {
+		return d
+	}
+	return w.crossDefinition(uri, line, byteCol)
 }
 
-// References 跨文件引用查询：返回全部引用（带文件归属），不含声明本身。
+// References 引用查询：同包精确边 + （光标在 pub 声明上时）跨包 selector 引用。
+// 光标未解析（nil）时再试 selector 侧跨包解析。
 func (w *Workspace) References(uri string, line, byteCol int) []FileRange {
 	g := w.groupFor(uri)
 	if g == nil {
 		return nil
 	}
-	return g.references(uri, line, byteCol)
+	refs := g.references(uri, line, byteCol)
+	if refs == nil {
+		return w.crossReferences(uri, line, byteCol)
+	}
+	// 从 pub 声明发起：补上所有导入方对该 selector 的引用（gopls 语义）。
+	if off, ok := g.globalOffset(uri, line, byteCol); ok {
+		if d := g.pubDeclAt(off); d != nil {
+			for _, dg := range w.groups {
+				refs = append(refs, dg.selectorRefsTo(d)...)
+			}
+		}
+	}
+	return refs
 }
 
-// RenameTargetAt 跨文件重命名目标：声明锚点 + 全部精确引用（均带文件归属）。
+// RenameTargetAt 重命名目标：同包精确边 + 跨包；光标在 pub 声明上时合并导入方 selector。
 func (w *Workspace) RenameTargetAt(uri string, line, byteCol int) *FileRenameTarget {
 	g := w.groupFor(uri)
 	if g == nil {
 		return nil
 	}
-	return g.renameTarget(uri, line, byteCol)
+	rt := g.renameTarget(uri, line, byteCol)
+	if rt == nil {
+		return w.crossRenameTarget(uri, line, byteCol)
+	}
+	if off, ok := g.globalOffset(uri, line, byteCol); ok {
+		if d := g.pubDeclAt(off); d != nil {
+			for _, dg := range w.groups {
+				rt.RefRanges = append(rt.RefRanges, dg.selectorRefsTo(d)...)
+			}
+		}
+	}
+	return rt
+}
+
+// pubDeclAt 返回字节偏移 off 命中的 pub 声明锚点（供从声明侧查跨包引用）。
+func (g *wsGroup) pubDeclAt(off int) *pubDecl {
+	for _, d := range g.pubDecls {
+		if d.anchor <= off && off < d.nameEnd {
+			return d
+		}
+	}
+	return nil
 }
 
 // Hover 跨文件悬停查询。
@@ -289,4 +410,205 @@ func (w *Workspace) Hover(uri string, line, byteCol int) *HoverResult {
 	}
 	l := g.q.lineCol(off)
 	return g.q.Hover(l.Line, l.Col)
+}
+
+// ---- 跨包 selector 解析（docs/24 §10.11，P6）--------------------------------
+//
+// 光标落在 selector 右侧（`imp.Sym`）时，本包作用域无该符号的声明：左侧别名
+// 在 compiler.Bindings 中是 BkImport 绑定，带 ImportPath。经 importPath 末段
+// 找到被导入 package 的 group，在其 pubDecls 表定位导出声明。这样跨包跳转/
+// 查引用/重命名都复用同一套 import → 包 → pub 声明映射，不按名全局扫描。
+//
+// 边界：
+//   - 只认真正的 selector（左侧是标识符 + `.`），且左侧能解析到 BkImport；
+//     局部变量字段选择（`obj.field`）左侧非 import，不误判为跨包。
+//   - 目标符号必须是被导入包的 pub 声明（pubDecls 表），私有符号对导入方不可见。
+//   - 别名与默认包名都支持（ResolveAt 对二者都返回 BkImport）。
+
+// crossTarget 是一次跨包 selector 解析的结果。
+type crossTarget struct {
+	group       *wsGroup // 声明所在的包 group
+	decl        *pubDecl // 目标 pub 声明
+	selStart    int      // 光标侧 selector 名字在"消费方"拼接源码中的字节偏移
+	selEnd      int
+}
+
+// selectorAt 从拼接源码字节偏移 off 处取 selector 名字与左侧别名。
+// off 必须落在 selector 右侧标识符内；返回 (sel, alias, selStart, selEnd, ok)。
+func selectorAt(src string, off int) (sel, alias string, selStart, selEnd int, ok bool) {
+	if off < 0 || off >= len(src) || !isIdentByte(src[off]) {
+		return "", "", 0, 0, false
+	}
+	s := off
+	for s > 0 && isIdentByte(src[s-1]) {
+		s--
+	}
+	e := off
+	for e < len(src) && isIdentByte(src[e]) {
+		e++
+	}
+	sel = src[s:e]
+	// 向左跳过空格/空白找 '.'。
+	j := s - 1
+	for j >= 0 && (src[j] == ' ' || src[j] == '\t') {
+		j--
+	}
+	if j < 0 || src[j] != '.' {
+		return "", "", 0, 0, false
+	}
+	j--
+	for j >= 0 && (src[j] == ' ' || src[j] == '\t') {
+		j--
+	}
+	ae := j + 1
+	for j >= 0 && isIdentByte(src[j]) {
+		j--
+	}
+	alias = src[j+1 : ae]
+	return sel, alias, s, e, alias != ""
+}
+
+// pkgFromImportPath 取 import 路径末段为包名，去掉语义化版本后缀（/v2 等）。
+func pkgFromImportPath(path string) string {
+	base := path
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	if len(base) >= 2 && base[0] == 'v' {
+		all := true
+		for i := 1; i < len(base); i++ {
+			if base[i] < '0' || base[i] > '9' {
+				all = false
+				break
+			}
+		}
+		if all {
+			// /v2 这类版本段通常不是包名；退回到上一段。
+			if i := strings.LastIndex(path[:len(path)-len(base)], "/"); i >= 0 {
+				prev := path[i+1 : len(path)-len(base)-1]
+				if prev != "" {
+					return prev
+				}
+			}
+		}
+	}
+	return base
+}
+
+// crossResolve 把当前 group 的字节偏移解析为跨包 selector 目标。
+func (w *Workspace) crossResolve(g *wsGroup, off int) *crossTarget {
+	if g == nil || off < 0 || off >= len(g.src) {
+		return nil
+	}
+	sel, alias, selStart, selEnd, ok := selectorAt(g.src, off)
+	if !ok {
+		return nil
+	}
+	// 左侧别名必须解析到 BkImport 绑定（局部字段名选择不满足）。
+	aliasOff := strings.LastIndex(g.src[:selStart], alias)
+	if aliasOff < 0 {
+		return nil
+	}
+	bd := g.q.Sema.bindings.ResolveAt(alias, compiler.Pos{Offset: aliasOff})
+	if bd == nil || bd.ImportPath == "" {
+		return nil
+	}
+	pkg := pkgFromImportPath(bd.ImportPath)
+	target := w.groups[pkg]
+	if target == nil || target == g {
+		return nil
+	}
+	decl := target.pubDecls[sel]
+	if decl == nil {
+		return nil
+	}
+	return &crossTarget{group: target, decl: decl, selStart: selStart, selEnd: selEnd}
+}
+
+// crossResolveAt 以 (uri, line, byteCol) 入口解析跨包 selector。
+func (w *Workspace) crossResolveAt(uri string, line, byteCol int) *crossTarget {
+	g := w.groupFor(uri)
+	if g == nil {
+		return nil
+	}
+	off, ok := g.globalOffset(uri, line, byteCol)
+	if !ok {
+		return nil
+	}
+	return w.crossResolve(g, off)
+}
+
+// crossDefinition 返回跨包 selector 的定义位置。
+func (w *Workspace) crossDefinition(uri string, line, byteCol int) *FileDef {
+	ct := w.crossResolveAt(uri, line, byteCol)
+	if ct == nil {
+		return nil
+	}
+	d := ct.decl
+	return &FileDef{Loc: d.fileLoc, End: d.endLoc, Name: d.name, Role: d.role}
+}
+
+// crossRenameTarget 返回跨包 selector 的重命名目标：被导入包的 pub 声明 +
+// 所有导入方对该 selector 的引用（含当前光标处的调用）。
+func (w *Workspace) crossRenameTarget(uri string, line, byteCol int) *FileRenameTarget {
+	ct := w.crossResolveAt(uri, line, byteCol)
+	if ct == nil {
+		return nil
+	}
+	d := ct.decl
+	out := &FileRenameTarget{
+		Name:      d.name,
+		DeclRange: FileRange{Start: d.fileLoc, End: d.endLoc},
+	}
+	// 遍历所有 group，收集指向同一 pub 声明的 selector 引用。
+	for _, g := range w.groups {
+		refs := g.selectorRefsTo(d)
+		for _, fr := range refs {
+			out.RefRanges = append(out.RefRanges, fr)
+		}
+	}
+	return out
+}
+
+// selectorRefsTo 在一个 group 内找所有指向目标 pub 声明的 selector 引用。
+// 复用 compiler.Bindings 的 BkImport 解析，不按名字裸扫。
+func (g *wsGroup) selectorRefsTo(target *pubDecl) []FileRange {
+	out := []FileRange{}
+	src := g.src
+	for i := 0; i < len(src); i++ {
+		if !isIdentByte(src[i]) || (i > 0 && isIdentByte(src[i-1])) {
+			continue
+		}
+		sel, alias, ss, se, ok := selectorAt(src, i)
+		if !ok || sel != target.name {
+			continue
+		}
+		aliasOff := strings.LastIndex(src[:ss], alias)
+		if aliasOff < 0 {
+			continue
+		}
+		bd := g.q.Sema.bindings.ResolveAt(alias, compiler.Pos{Offset: aliasOff})
+		if bd == nil || bd.ImportPath == "" || pkgFromImportPath(bd.ImportPath) != target.pkg {
+			continue
+		}
+		// 跳过声明侧自身的名字锚点（声明不是引用）。
+		if g.pkg == target.pkg && ss == target.anchor {
+			continue
+		}
+		out = append(out, FileRange{Start: g.fileLoc(ss), End: g.fileLoc(se)})
+	}
+	return out
+}
+
+// crossReferences 返回跨包 selector 的全部引用（不含声明本身）。
+func (w *Workspace) crossReferences(uri string, line, byteCol int) []FileRange {
+	ct := w.crossResolveAt(uri, line, byteCol)
+	if ct == nil {
+		return nil
+	}
+	out := []FileRange{}
+	for _, g := range w.groups {
+		out = append(out, g.selectorRefsTo(ct.decl)...)
+	}
+	return out
 }
