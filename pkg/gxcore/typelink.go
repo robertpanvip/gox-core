@@ -34,6 +34,8 @@ type typeDeclInfo struct {
 	fileLoc FileLoc
 	endLoc  FileLoc
 	methods map[string]*methodInfo // 接口内声明的方法
+	fields  map[string]string      // struct 字段名 → 类型文本（链式 receiver 用）
+	aliasTo string                 // `type A = B` 中的 B 类型文本（kind=alias 且为纯别名时）
 }
 
 type methodInfo struct {
@@ -88,6 +90,10 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			fileLoc: g.fileLoc(as),
 			endLoc:  g.fileLoc(ae),
 			methods: map[string]*methodInfo{},
+			fields:  map[string]string{},
+		}
+		if kind == "alias" {
+			idx.types[n.Name].aliasTo = aliasTargetOf(g.src, n.Start, n.End)
 		}
 	}
 
@@ -136,7 +142,66 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		}
 		idx.addMethod(mi)
 	}
+
+	// 第三遍：struct 字段（字段名 → 类型文本），供链式 receiver `b.inner.Method()`。
+	for i := range nodes {
+		n := &nodes[i]
+		if n.Kind != NFieldDecl || n.Name == "" || n.Start < 0 || n.End > len(g.src) {
+			continue
+		}
+		owner := enclosingTypeDecl(nodes, n.Parent)
+		if owner == "" || idx.types[owner] == nil {
+			continue
+		}
+		toks := compiler.New(g.src[n.Start:n.End]).AllTokens()
+		if len(toks) < 2 {
+			continue
+		}
+		// 字段文本形如 `inner f.Thing`：第 0 个 token 是字段名，其后为类型文本。
+		var b strings.Builder
+		for _, t := range toks[1:] {
+			if t.Kind == compiler.Newline {
+				break
+			}
+			b.WriteString(t.Text)
+		}
+		if typ := strings.TrimSpace(b.String()); typ != "" {
+			idx.types[owner].fields[n.Name] = typ
+		}
+	}
 	return idx
+}
+
+// enclosingTypeDecl 沿父链找最近的 NTypeDecl 名字。
+func enclosingTypeDecl(nodes []Node, parent int) string {
+	for p := parent; p >= 0 && p < len(nodes); p = nodes[p].Parent {
+		if nodes[p].Kind == NTypeDecl && nodes[p].Name != "" {
+			return nodes[p].Name
+		}
+	}
+	return ""
+}
+
+// aliasTargetOf 从 `type A = B` 声明文本取别名目标类型文本 B；无 '=' 返回空串
+// （`type A int` 是定义新类型，不是别名）。
+func aliasTargetOf(src string, start, end int) string {
+	if start < 0 || end > len(src) || start >= end {
+		return ""
+	}
+	toks := compiler.New(src[start:end]).AllTokens()
+	for i, t := range toks {
+		if t.Text == "=" && i+1 < len(toks) {
+			var b strings.Builder
+			for _, nt := range toks[i+1:] {
+				if nt.Kind == compiler.Newline {
+					break
+				}
+				b.WriteString(nt.Text)
+			}
+			return strings.TrimSpace(b.String())
+		}
+	}
+	return ""
 }
 
 // typeKindAt 判定类型声明的底层类别。层级是 NTypeDecl → NTypeSpec →
@@ -237,14 +302,19 @@ func receiverTypeName(src string, nodes []Node, kids []int) string {
 }
 
 // resolveTypeRef 把绑定里的类型文本解析为 (package, typeName)。
-// 支持 `T`、`*T`、`[]T`、`f.T` 与点导入后的裸名类型。
+// 支持 `T`、`*T`、`[]T`、`f.T`、点导入裸名，并展开 `type A = B` 别名。
 func (w *Workspace) resolveTypeRef(g *wsGroup, typeText string, off int) *typeKey {
+	return w.resolveTypeRefDepth(g, typeText, off, map[typeKey]bool{})
+}
+
+func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, seen map[typeKey]bool) *typeKey {
 	t := strings.TrimSpace(typeText)
 	t = strings.TrimLeft(t, "*[] ")
 	t = strings.TrimSpace(t)
 	if t == "" || strings.HasPrefix(t, "func") {
 		return nil
 	}
+	var key *typeKey
 	if i := strings.LastIndex(t, "."); i >= 0 {
 		alias := strings.TrimSpace(t[:i])
 		name := strings.TrimSpace(t[i+1:])
@@ -258,19 +328,39 @@ func (w *Workspace) resolveTypeRef(g *wsGroup, typeText string, off int) *typeKe
 		if w.types[pkg] == nil || w.types[pkg].types[name] == nil {
 			return nil
 		}
-		return &typeKey{pkg: pkg, name: name}
-	}
-	name := strings.Trim(t, "[] ")
-	if w.types[g.pkg] != nil && w.types[g.pkg].types[name] != nil {
-		return &typeKey{pkg: g.pkg, name: name}
-	}
-	for _, path := range g.dotImports {
-		pkg := pkgFromImportPath(path)
-		if w.types[pkg] != nil && w.types[pkg].types[name] != nil {
-			return &typeKey{pkg: pkg, name: name}
+		key = &typeKey{pkg: pkg, name: name}
+	} else {
+		name := strings.Trim(t, "[] ")
+		if w.types[g.pkg] != nil && w.types[g.pkg].types[name] != nil {
+			key = &typeKey{pkg: g.pkg, name: name}
+		} else {
+			for _, path := range g.dotImports {
+				pkg := pkgFromImportPath(path)
+				if w.types[pkg] != nil && w.types[pkg].types[name] != nil {
+					key = &typeKey{pkg: pkg, name: name}
+					break
+				}
+			}
 		}
 	}
-	return nil
+	if key == nil {
+		return nil
+	}
+	// 展开纯别名（type A = B）：解析到目标类型，带访问集合防环。别名目标文本
+	// 在别名声明所在 package 的上下文里解析（f.T 的 import 绑定来自该 group）。
+	if seen[*key] {
+		return nil
+	}
+	td := w.types[key.pkg].types[key.name]
+	if td != nil && td.aliasTo != "" {
+		seen[*key] = true
+		dg := w.groups[key.pkg]
+		if dg == nil {
+			dg = g
+		}
+		return w.resolveTypeRefDepth(dg, td.aliasTo, td.anchor, seen)
+	}
+	return key
 }
 
 // receiverBeforeDot 取 selector 左侧接收者标识符及其偏移。
@@ -294,6 +384,106 @@ func receiverBeforeDot(src string, selStart int) (name string, off int, ok bool)
 		return "", 0, false
 	}
 	return src[j+1 : e], j + 1, true
+}
+
+// receiverTypeKeyAt 解析 selector 点左侧的接收者类型（点偏移 dotPos）。
+// 支持三种形态（§10.16）：
+//   - `t.M()`         简单变量/参数：Bindings.Type；
+//   - `makeThing().M()` 调用链：函数名 → FuncResult；
+//   - `b.inner.M()`   字段链：接收者类型 → struct 字段类型表。
+func (w *Workspace) receiverTypeKeyAt(g *wsGroup, dotPos int, seen map[typeKey]bool) *typeKey {
+	src := g.src
+	// 跳过点左侧空白，取紧邻 token 的右端。
+	j := dotPos - 1
+	for j >= 0 && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n') {
+		j--
+	}
+	if j < 0 {
+		return nil
+	}
+	// 形态2：调用链 `f()` — 点前是 ')'，向左匹配 '(' 取函数名。
+	if src[j] == ')' {
+		depth := 0
+		k := j
+		for k >= 0 {
+			if src[k] == ')' {
+				depth++
+			} else if src[k] == '(' {
+				depth--
+				if depth == 0 {
+					break
+				}
+			}
+			k--
+		}
+		if k < 0 {
+			return nil
+		}
+		// '(' 前是函数名标识符。
+		e := k - 1
+		for e >= 0 && (src[e] == ' ' || src[e] == '\t') {
+			e--
+		}
+		s := e
+		for s >= 0 && isIdentByte(src[s]) {
+			s--
+		}
+		if s >= e {
+			return nil
+		}
+		fname := src[s+1 : e+1]
+		ret := g.q.Sema.bindings.FuncResult(fname)
+		if ret == "" {
+			return nil
+		}
+		return w.resolveTypeRefDepth(g, ret, s+1, seen)
+	}
+	// 形态1/3：点前是标识符（字段名或变量名）。
+	e := j + 1
+	s := j
+	for s >= 0 && isIdentByte(src[s]) {
+		s--
+	}
+	s++ // 跳回标识符首字节
+	if s >= e {
+		return nil
+	}
+	name := src[s:e]
+	nameOff := s
+	// 形态3：标识符左侧还有点（`b.inner` 的 inner）→ 字段链。
+	k := s - 1
+	for k >= 0 && (src[k] == ' ' || src[k] == '\t') {
+		k--
+	}
+	if k >= 0 && src[k] == '.' {
+		recvKey := w.receiverTypeKeyAt(g, k, seen)
+		if recvKey == nil {
+			return nil
+		}
+		idx := w.types[recvKey.pkg]
+		if idx == nil || idx.types[recvKey.name] == nil {
+			return nil
+		}
+		fieldType := idx.types[recvKey.name].fields[name]
+		if fieldType == "" {
+			return nil
+		}
+		return w.resolveTypeRefDepth(w.groupsOr(recvKey.pkg, g), fieldType, nameOff, seen)
+	}
+	// 形态1：简单变量/参数。
+	bd := g.q.Sema.bindings.ResolveAt(name, compiler.Pos{Offset: nameOff})
+	if bd == nil || bd.Type == "" {
+		return nil
+	}
+	return w.resolveTypeRefDepth(g, bd.Type, nameOff, seen)
+}
+
+// groupsOr 取 pkg 对应 group，缺省回退 g。
+func (w *Workspace) groupsOr(pkg string, g *wsGroup) *wsGroup {
+	if dg := w.groups[pkg]; dg != nil {
+		return dg
+	}
+	return g
 }
 
 type methodTarget struct {
@@ -320,15 +510,12 @@ func (w *Workspace) resolveMethodCall(g *wsGroup, off int) *methodTarget {
 	if p >= len(g.src) || g.src[p] != '(' {
 		return nil
 	}
-	recvName, recvOff, ok := receiverBeforeDot(g.src, ss)
-	if !ok {
-		return nil
+	// 点位置：ss 前 skipping 空白即为 '.'。
+	dot := ss - 1
+	for dot >= 0 && (g.src[dot] == ' ' || g.src[dot] == '\t') {
+		dot--
 	}
-	bd := g.q.Sema.bindings.ResolveAt(recvName, compiler.Pos{Offset: recvOff})
-	if bd == nil || bd.Type == "" {
-		return nil
-	}
-	key := w.resolveTypeRef(g, bd.Type, recvOff)
+	key := w.receiverTypeKeyAt(g, dot, map[typeKey]bool{})
 	if key == nil {
 		return nil
 	}
