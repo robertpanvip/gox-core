@@ -5,7 +5,11 @@ package gxcore
 // 不重造 go/types。命中返回精确 FileDef，未命中返回 nil/空让 LSP 回退旧类型图
 // （std 包、GOROOT 真实路径仍由桌面 typecheck 处理），零行为回归。
 
-import "github.com/robertpanvip/gox-core/pkg/compiler"
+import (
+	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+)
 
 // identWithQualifier 取标识符及其可选的 `alias.` 前缀：光标在 `f.Thing` 的
 // `Thing` 上时返回 "f.Thing"，让 resolveTypeRef 能解析带包限定的类型引用。
@@ -147,7 +151,7 @@ func (w *Workspace) Implementations(uri string, line, byteCol int) []FileDef {
 			if mm == nil {
 				continue
 			}
-			if !methodsSatisfy(iface.methods, mm) {
+			if !w.methodsSatisfy(iface.methods, mm) {
 				continue
 			}
 			out = append(out, FileDef{Loc: td.fileLoc, End: td.endLoc, Name: tname, Role: RoleType})
@@ -157,17 +161,126 @@ func (w *Workspace) Implementations(uri string, line, byteCol int) []FileDef {
 }
 
 // methodsSatisfy 判断候选方法集 mm 是否满足接口方法集 ifaceM：
-// 每个接口方法在 mm 中须同名存在，且当双方签名都可提取时签名须一致。
+// 每个接口方法在 mm 中须同名存在，且当双方签名都可提取时，按别名展开归一后
+// 签名须一致（`type A = B` 与 B 视为同一类型，§10.22）。
 // 任一方签名为空时退化为名字匹配（兼容无法提取签名的场景）。
-func methodsSatisfy(ifaceM map[string]*methodInfo, mm map[string]*methodInfo) bool {
+func (w *Workspace) methodsSatisfy(ifaceM map[string]*methodInfo, mm map[string]*methodInfo) bool {
 	for name, want := range ifaceM {
 		got := mm[name]
 		if got == nil {
 			return false
 		}
-		if want.sig != "" && got.sig != "" && want.sig != got.sig {
+		if want.sig == "" || got.sig == "" {
+			continue // 退化为名字匹配
+		}
+		if w.canonicalSig(want.sig, want.recv.pkg) != w.canonicalSig(got.sig, got.recv.pkg) {
 			return false
 		}
 	}
 	return true
+}
+
+// canonicalSig 把签名里的具名类型沿 `type A = B` 别名链展开到终点类型，
+// 使等价类型得到同一文本（如 `(int)->bool`）。签名形如 `(T,T)->R`，参数/返回
+// 可能是 `Alias`、`map[K]Alias`、`chan Alias`、`*Alias`、`f.Alias`。
+// pkgID 是方法声明所在 group 的 identity，用于解析签名里的包限定符与查别名。
+// 带访问集合防环：别名环（type A = B; type B = A）在某节点命中即停，展开为
+// 该节点名，保证比较稳定且不死循环。
+func (w *Workspace) canonicalSig(sig, pkgID string) string {
+	if sig == "" {
+		return sig
+	}
+	ctx := w.groups[pkgID]
+	if ctx == nil {
+		return sig
+	}
+	return w.canonicalFragment(sig, ctx, map[string]bool{})
+}
+
+// canonicalFragment 对一段类型文本 token 化，逐个展开其中的具名类型（含
+// `f.Alias` 限定形态）。结构符、空格与内置类型原样保留；限定名识别时跳过
+// 中间空白。seen 为跨递归的别名访问集合。
+func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string]bool) string {
+	toks := compiler.New(text).AllTokens()
+	// 去掉 EOF；其余 token（含空格）原样参与重建。
+	if len(toks) > 0 && toks[len(toks)-1].Kind == compiler.EOF {
+		toks = toks[:len(toks)-1]
+	}
+	skipSpace := func(i int) int {
+		for i < len(toks) && toks[i].Kind == compiler.Space {
+			i++
+		}
+		return i
+	}
+	var b strings.Builder
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if t.Kind != compiler.Ident || t.Text == "map" || t.Text == "chan" || isBuiltinType(t.Text) {
+			b.WriteString(t.Text)
+			continue
+		}
+		// 识别 `qual . Name`（允许中间空白）：限定名整体展开。
+		j := skipSpace(i + 1)
+		if j < len(toks) && toks[j].Text == "." {
+			k := skipSpace(j + 1)
+			if k < len(toks) && toks[k].Kind == compiler.Ident {
+				qual, nm := t.Text, toks[k].Text
+				b.WriteString(w.expandNamedType(qual, nm, ctx, seen))
+				i = k // 跳过限定符/点/名字，中间空白一并吸收
+				continue
+			}
+		}
+		b.WriteString(w.expandNamedType("", t.Text, ctx, seen))
+	}
+	return b.String()
+}
+
+// expandNamedType 展开一个具名类型的别名链，返回终点类型文本。
+// qual 非空表示限定名 `qual.name`：先用 ctx 的绑定把 qual 解析到目标 group，
+// 在该 group 查别名；无 qual 则在 ctx 本包查。别名目标文本用「别名声明所在
+// group」作上下文递归展开。命中访问集合（别名环）时返回原名，保证不死循环。
+func (w *Workspace) expandNamedType(qual, name string, ctx *wsGroup, seen map[string]bool) string {
+	targetGroup := ctx
+	if qual != "" {
+		if bd := ctx.q.Sema.bindings.ResolveAt(qual, compiler.Pos{Offset: 0}); bd != nil && bd.ImportPath != "" {
+			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
+				targetGroup = tg
+			} else {
+				return qual + "." + name // 限定包未加载，原样保留
+			}
+		} else {
+			return qual + "." + name // 无法解析的限定符，原样保留
+		}
+	}
+	idx := w.types[targetGroup.identity]
+	if idx == nil {
+		return name
+	}
+	key := targetGroup.identity + "." + name
+	if seen[key] {
+		return name
+	}
+	td := idx.types[name]
+	if td == nil || td.kind != "alias" || td.aliasTo == "" {
+		// 非别名：保留限定前缀，避免不同包的同名类型被归一成相同文本。
+		if qual != "" {
+			return qual + "." + name
+		}
+		return name
+	}
+	seen[key] = true
+	// 别名目标用不带限定符的裸文本重建（目标里的限定名由 canonicalFragment
+	// 在 targetGroup 上下文自行解析）。不同包经别名归一到同一终点类型文本。
+	return w.canonicalFragment(strings.TrimSpace(td.aliasTo), targetGroup, seen)
+}
+
+// isBuiltinType 判断是否为 Go/GX 内置类型名（无别名可展开，且归一化时原样保留）。
+func isBuiltinType(s string) bool {
+	switch s {
+	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16",
+		"uint32", "uint64", "uintptr", "byte", "rune", "string", "bool",
+		"float32", "float64", "complex64", "complex128", "any", "error":
+		return true
+	}
+	return false
 }
