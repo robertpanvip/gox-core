@@ -144,6 +144,12 @@ func (q *Query) nodeAt(off int) *Node {
 		if off < n.Start || off > n.End {
 			continue
 		}
+		// 声明节点覆盖整个函数/块；光标落在函数体内部未解析的调用上时，
+		// 不能把外层声明当成光标符号（曾导致点导入裸名误跳到 function run）。
+		// 声明节点只在名字锚点区间内参与命中。
+		if n.IsDeclaration && !q.inDeclarationName(n, off) {
+			continue
+		}
 		// 优先 NIdentExpr（最细粒度锚点）；同等取区间更短者。
 		if best == nil ||
 			(n.Kind == NIdentExpr && best.Kind != NIdentExpr) ||
@@ -152,6 +158,29 @@ func (q *Query) nodeAt(off int) *Node {
 		}
 	}
 	return best
+}
+
+// inDeclarationName 判断光标是否落在声明节点的名字锚点上。
+// 声明节点本身覆盖整个函数/块，若不限定名字区间，函数体内未解析的标识符
+// 会误命中外层声明（返回外层函数名），掩盖真正的跨包/点导入解析。
+func (q *Query) inDeclarationName(n *Node, off int) bool {
+	if n == nil || n.Name == "" {
+		return false
+	}
+	for _, ci := range n.Children {
+		if ci < 0 || ci >= len(q.AST.Nodes) {
+			continue
+		}
+		c := &q.AST.Nodes[ci]
+		if c.Kind == NIdentExpr && c.Name == n.Name {
+			return off >= c.Start && off <= c.End
+		}
+	}
+	// 没有独立名字锚点的声明（如枚举成员）自身即锚点。
+	if n.End-n.Start <= len(n.Name)+2 {
+		return off >= n.Start && off <= n.End
+	}
+	return false
 }
 
 // typeRefAfterStar 在 off（指向 '*'）之后寻找类型标注的 NIdentExpr 引用节点：

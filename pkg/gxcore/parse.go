@@ -178,7 +178,8 @@ func (b *builder) parseImport(parent, i, hi int) int {
 		return j + 1
 	}
 	j := i + 1
-	if j < hi && b.toks[j].Kind == compiler.Ident { // alias
+	// alias 可为标识符（含 _），也可为点导入的 `.`（Operator）。
+	if j < hi && (b.toks[j].Kind == compiler.Ident || b.isOp(j, ".")) {
 		j++
 	}
 	if j < hi && b.toks[j].Kind == compiler.String {

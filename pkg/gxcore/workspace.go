@@ -17,6 +17,7 @@ package gxcore
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/compiler"
@@ -84,6 +85,7 @@ type wsGroup struct {
 	fileIndex   map[string]int
 	globalStart []int // 全局行号 → 该行首字节偏移（= q.lineStart）
 	pubDecls    map[string]*pubDecl // 导出原名 → 声明锚点（跨包 selector 解析）
+	dotImports  []string            // . 导入路径列表（裸名跨包解析）
 }
 
 func (g *wsGroup) globalOffset(uri string, line, byteCol int) (int, bool) {
@@ -238,6 +240,7 @@ func buildGroup(pkg string, docs []WSDoc) *wsGroup {
 	var joined []byte
 	line := 0
 	for _, d := range docs {
+		g.dotImports = append(g.dotImports, dotImportPaths(d.Src)...)
 		fl := wsFile{uri: d.URI, srcLines: []int{0}}
 		for i := 0; i < len(d.Src); i++ {
 			if d.Src[i] == '\n' {
@@ -341,9 +344,21 @@ func (w *Workspace) Definition(uri string, line, byteCol int) *FileDef {
 		return nil
 	}
 	if d := g.definition(uri, line, byteCol); d != nil {
+		// 防御：查询命中外层声明但光标标识符并非该声明名时（未解析节点），
+		// 优先尝试点导入裸名，避免误跳到外层函数/变量。
+		if off, ok := g.globalOffset(uri, line, byteCol); ok {
+			if name, _, _, isIdent := bareIdentAt(g.src, off); isIdent && name != d.Name {
+				if dd := w.dotDefinition(uri, line, byteCol); dd != nil {
+					return dd
+				}
+			}
+		}
 		return d
 	}
-	return w.crossDefinition(uri, line, byteCol)
+	if d := w.crossDefinition(uri, line, byteCol); d != nil {
+		return d
+	}
+	return w.dotDefinition(uri, line, byteCol)
 }
 
 // References 引用查询：同包精确边 + （光标在 pub 声明上时）跨包 selector 引用。
@@ -354,14 +369,18 @@ func (w *Workspace) References(uri string, line, byteCol int) []FileRange {
 		return nil
 	}
 	refs := g.references(uri, line, byteCol)
-	if refs == nil {
-		return w.crossReferences(uri, line, byteCol)
+	if len(refs) == 0 {
+		refs = w.crossReferences(uri, line, byteCol)
 	}
-	// 从 pub 声明发起：补上所有导入方对该 selector 的引用（gopls 语义）。
+	if len(refs) == 0 {
+		refs = w.dotReferences(uri, line, byteCol)
+	}
+	// 从 pub 声明发起：补上所有导入方对该 selector / 点导入裸名的引用（gopls 语义）。
 	if off, ok := g.globalOffset(uri, line, byteCol); ok {
 		if d := g.pubDeclAt(off); d != nil {
 			for _, dg := range w.groups {
 				refs = append(refs, dg.selectorRefsTo(d)...)
+				refs = append(refs, dg.dotImportRefsTo(d)...)
 			}
 		}
 	}
@@ -375,13 +394,30 @@ func (w *Workspace) RenameTargetAt(uri string, line, byteCol int) *FileRenameTar
 		return nil
 	}
 	rt := g.renameTarget(uri, line, byteCol)
+	if rt != nil {
+		// 同 Definition 的防御：命中外层声明而光标标识符不同名时，点导入优先。
+		if off, ok := g.globalOffset(uri, line, byteCol); ok {
+			if name, _, _, isIdent := bareIdentAt(g.src, off); isIdent && name != rt.Name {
+				if dotRT := w.dotRenameTarget(uri, line, byteCol); dotRT != nil {
+					rt = dotRT
+				}
+			}
+		}
+	}
 	if rt == nil {
-		return w.crossRenameTarget(uri, line, byteCol)
+		rt = w.crossRenameTarget(uri, line, byteCol)
+	}
+	if rt == nil {
+		rt = w.dotRenameTarget(uri, line, byteCol)
+	}
+	if rt == nil {
+		return nil
 	}
 	if off, ok := g.globalOffset(uri, line, byteCol); ok {
 		if d := g.pubDeclAt(off); d != nil {
 			for _, dg := range w.groups {
 				rt.RefRanges = append(rt.RefRanges, dg.selectorRefsTo(d)...)
+				rt.RefRanges = append(rt.RefRanges, dg.dotImportRefsTo(d)...)
 			}
 		}
 	}
@@ -493,6 +529,203 @@ func pkgFromImportPath(path string) string {
 		}
 	}
 	return base
+}
+
+// ---- 点导入（import . "path"）裸名解析 -------------------------------------
+//
+// compiler.Bindings 有意不为 `.` / `_` 导入建绑定（scope.go collectImportSpecs），
+// 所以裸名 `doFoo()` 在 gxcore.Query 中无本地边。这里按源码 import 声明建立
+// `. 导入路径 → 被导入包 group → pubDecls` 的映射：只认 pub 声明，多个点导入
+// 暴露同名符号视为歧义不跳转；局部绑定（含短变量/参数/同包声明）优先，避免遮蔽。
+// 这不是按名字全局扫描——候选表来自被导入包的导出声明，且必须存在显式点导入。
+
+// dotImportPaths 从源码 token 流中提取所有 `. "path"` 导入路径。
+// 支持单条与 import ( ... ) 分组两种形态；_` 导入不做裸名解析。
+func dotImportPaths(src string) []string {
+	toks := compiler.New(src).AllTokens()
+	nextSig := func(i int) int {
+		for i < len(toks) && (toks[i].Kind == compiler.Space || toks[i].Kind == compiler.Newline || toks[i].Kind == compiler.Comment) {
+			i++
+		}
+		return i
+	}
+	out := []string{}
+	addPath := func(t compiler.Token) {
+		p, err := strconv.Unquote(t.Text)
+		if err == nil && p != "" {
+			out = append(out, p)
+		}
+	}
+	for i := range toks {
+		if toks[i].Kind != compiler.Ident || toks[i].Text != "import" {
+			continue
+		}
+		j := nextSig(i + 1)
+		if j < len(toks) && toks[j].Kind == compiler.Operator && toks[j].Text == "(" {
+			j++
+			for j < len(toks) {
+				j = nextSig(j)
+				if j >= len(toks) || (toks[j].Kind == compiler.Operator && toks[j].Text == ")") {
+					break
+				}
+				if toks[j].Kind == compiler.Operator && toks[j].Text == "." {
+					k := nextSig(j + 1)
+					if k < len(toks) && toks[k].Kind == compiler.String {
+						addPath(toks[k])
+						j = k + 1
+						continue
+					}
+				}
+				j++
+			}
+			continue
+		}
+		if j < len(toks) && toks[j].Kind == compiler.Operator && toks[j].Text == "." {
+			k := nextSig(j + 1)
+			if k < len(toks) && toks[k].Kind == compiler.String {
+				addPath(toks[k])
+			}
+		}
+	}
+	return out
+}
+
+// bareIdentAt 取 off 所在标识符的原文与精确字节区间。
+func bareIdentAt(src string, off int) (name string, start, end int, ok bool) {
+	if off < 0 || off >= len(src) || !isIdentByte(src[off]) {
+		return "", 0, 0, false
+	}
+	s := off
+	for s > 0 && isIdentByte(src[s-1]) {
+		s--
+	}
+	e := off
+	for e < len(src) && isIdentByte(src[e]) {
+		e++
+	}
+	return src[s:e], s, e, true
+}
+
+// prevNonSpaceIsDot 判断标识符左侧（跳过空白）是否为 '.'，用于排除 selector 右侧
+// （`obj.doFoo` 的 doFoo 不是点导入裸名）。
+func prevNonSpaceIsDot(src string, start int) bool {
+	j := start - 1
+	for j >= 0 && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n') {
+		j--
+	}
+	return j >= 0 && src[j] == '.'
+}
+
+// dotResolveAt 把当前 group 的字节偏移解析为点导入目标。
+func (w *Workspace) dotResolveAt(uri string, line, byteCol int) *crossTarget {
+	g := w.groupFor(uri)
+	if g == nil {
+		return nil
+	}
+	off, ok := g.globalOffset(uri, line, byteCol)
+	if !ok {
+		return nil
+	}
+	name, ss, se, ok := bareIdentAt(g.src, off)
+	if !ok || prevNonSpaceIsDot(g.src, ss) {
+		return nil
+	}
+	// 局部绑定优先：能解析到本地声明/参数/变量时不跨包（遮蔽语义）。
+	if bd := g.q.Sema.bindings.ResolveAt(name, compiler.Pos{Offset: ss}); bd != nil && bd.Kind != compiler.BkImport {
+		return nil
+	}
+	var found *pubDecl
+	for _, path := range g.dotImports {
+		tg := w.groups[pkgFromImportPath(path)]
+		if tg == nil || tg == g {
+			continue
+		}
+		d := tg.pubDecls[name]
+		if d == nil {
+			continue
+		}
+		if found != nil && found != d {
+			return nil // 两个点导入导出同名：歧义，不跳转
+		}
+		found = d
+	}
+	if found == nil {
+		return nil
+	}
+	return &crossTarget{group: g, decl: found, selStart: ss, selEnd: se}
+}
+
+func (w *Workspace) dotDefinition(uri string, line, byteCol int) *FileDef {
+	ct := w.dotResolveAt(uri, line, byteCol)
+	if ct == nil {
+		return nil
+	}
+	d := ct.decl
+	return &FileDef{Loc: d.fileLoc, End: d.endLoc, Name: d.name, Role: d.role}
+}
+
+func (w *Workspace) dotReferences(uri string, line, byteCol int) []FileRange {
+	ct := w.dotResolveAt(uri, line, byteCol)
+	if ct == nil {
+		return nil
+	}
+	out := []FileRange{}
+	for _, g := range w.groups {
+		out = append(out, g.dotImportRefsTo(ct.decl)...)
+	}
+	return out
+}
+
+func (w *Workspace) dotRenameTarget(uri string, line, byteCol int) *FileRenameTarget {
+	ct := w.dotResolveAt(uri, line, byteCol)
+	if ct == nil {
+		return nil
+	}
+	d := ct.decl
+	out := &FileRenameTarget{
+		Name:      d.name,
+		DeclRange: FileRange{Start: d.fileLoc, End: d.endLoc},
+	}
+	for _, g := range w.groups {
+		out.RefRanges = append(out.RefRanges, g.dotImportRefsTo(d)...)
+	}
+	return out
+}
+
+func (g *wsGroup) dotImportsTarget(target *pubDecl) bool {
+	for _, path := range g.dotImports {
+		if pkgFromImportPath(path) == target.pkg {
+			return true
+		}
+	}
+	return false
+}
+
+// dotImportRefsTo 在一个 group 内找所有指向目标 pub 声明的点导入裸名引用。
+// 局部绑定命中的位置跳过（遮蔽不算跨包引用），selector 右侧跳过。
+func (g *wsGroup) dotImportRefsTo(target *pubDecl) []FileRange {
+	if !g.dotImportsTarget(target) {
+		return nil
+	}
+	out := []FileRange{}
+	src := g.src
+	for i := 0; i < len(src); i++ {
+		if !isIdentByte(src[i]) || (i > 0 && isIdentByte(src[i-1])) {
+			continue
+		}
+		name, ss, se, ok := bareIdentAt(src, i)
+		if !ok || name != target.name || prevNonSpaceIsDot(src, ss) {
+			continue
+		}
+		if g.pkg == target.pkg && ss == target.anchor {
+			continue // 声明自身不是引用
+		}
+		if bd := g.q.Sema.bindings.ResolveAt(name, compiler.Pos{Offset: ss}); bd != nil && bd.Kind != compiler.BkImport {
+			continue // 局部遮蔽
+		}
+		out = append(out, FileRange{Start: g.fileLoc(ss), End: g.fileLoc(se)})
+	}
+	return out
 }
 
 // crossResolve 把当前 group 的字节偏移解析为跨包 selector 目标。
