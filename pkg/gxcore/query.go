@@ -1,0 +1,257 @@
+package gxcore
+
+// query.go —— gxcore 面向 LSP/IDE 的「位置 → 语义」门面（docs/24 §2.3 P3）。
+//
+// 背景：gox-lsp（internal/lsp 与 pkg/goxlsp）原先用各自的正则 SymbolMap.At()
+// 做定义/悬停——那是「按名字取首个」的近似，无法处理遮蔽/作用域，且与 PSI 侧
+// 的 gxcore 精确语义漂移。P3 把两套 LSP 的语义查询统一改调本门面：
+//
+//   - 输入是 LSP 坐标（0 基 line + 0 基 UTF-8 字节列，与编译器内部一致）；
+//   - 门面把坐标落到 AST 的 NodeID，再经 Semantics 的精确边回答；
+//   - 查询一律 by NodeID，内部不按名字全局扫描（用户明确否定过按名解析）。
+//
+// 消费者仍可保留各自的补全/大纲/rename 词法逻辑；定义与悬停这类「语义」查询
+// 优先走这里，std/外部符号（类型图）缺席时自然回退原有路径。
+
+import "sort"
+
+// Loc 是一个 0 基源码位置。Col 为 UTF-8 字节列（与 compiler.Position 一致）。
+type Loc struct {
+	Line int
+	Col  int
+}
+
+// Range 是半开区间 [Start, End)，列均为 UTF-8 字节列。
+type Range struct {
+	Start Loc
+	End   Loc
+}
+
+// DefResult 是一次定义查询的结果：声明标识符的位置与名字。
+type DefResult struct {
+	Loc   Loc
+	End   Loc
+	Name  string
+	Role  SymbolRole
+	RefID NodeID // 触发查询的引用节点（供调用方做 shadowing 断言）
+	DefID NodeID // 命中的声明节点
+}
+
+// HoverResult 是一次悬停查询的结果。
+type HoverResult struct {
+	Name     string
+	TypeText string
+	Doc      string
+	Role     SymbolRole
+	NodeID   NodeID
+}
+
+// Query 绑定一份源码的 AST + 语义，提供位置查询。非并发安全（每个 Session 一份）。
+type Query struct {
+	AST  *AST
+	Sema *Semantics
+	src  string
+	// lineStart[i] 是第 i 行的首字节偏移（0 基行）。
+	lineStart []int
+}
+
+// NewQuery 对源码建 AST + 语义并返回查询门面。空源码也返回非 nil（查询全 miss）。
+func NewQuery(src string) *Query {
+	a := Parse(src)
+	q := &Query{AST: a, Sema: Analyze(a), src: src}
+	q.lineStart = []int{0}
+	for i := 0; i < len(src); i++ {
+		if src[i] == '\n' {
+			q.lineStart = append(q.lineStart, i+1)
+		}
+	}
+	return q
+}
+
+// nodeSpan 返回节点覆盖的 [Start,End) 字节偏移（对声明节点下探到其标识符锚点，
+// 使跳转定位到名字而非整个函数体）。
+func (q *Query) nodeSpan(n *Node) (int, int) {
+	if n == nil {
+		return -1, -1
+	}
+	start, end := n.Start, n.End
+	if n.IsDeclaration && n.Name != "" {
+		for _, ci := range n.Children {
+			c := &q.AST.Nodes[ci]
+			if c.Kind == NIdentExpr && c.Name == n.Name {
+				start, end = c.Start, c.End
+				break
+			}
+		}
+	}
+	return start, end
+}
+
+// byteOffset 把 0 基 (line, byteCol) 转成字节偏移；越界返回 -1。
+func (q *Query) byteOffset(line, byteCol int) int {
+	if line < 0 || line >= len(q.lineStart) || byteCol < 0 {
+		return -1
+	}
+	off := q.lineStart[line] + byteCol
+	if off > len(q.src) {
+		return -1
+	}
+	// 不允许跨到下一行（列超过本行长度视为落空）。
+	if line+1 < len(q.lineStart) && off >= q.lineStart[line+1] {
+		return -1
+	}
+	return off
+}
+
+// lineCol 把字节偏移转成 0 基 (line, byteCol)。
+func (q *Query) lineCol(off int) Loc {
+	if off < 0 {
+		off = 0
+	}
+	if off > len(q.src) {
+		off = len(q.src)
+	}
+	li := sort.Search(len(q.lineStart), func(i int) bool {
+		return q.lineStart[i] > off
+	}) - 1
+	if li < 0 {
+		li = 0
+	}
+	return Loc{Line: li, Col: off - q.lineStart[li]}
+}
+
+// nodeAt 返回覆盖 off 的最内层命名节点（NIdentExpr 优先），供位置查询锚定 NodeID。
+// 光标语义：off 落在 [Start, End] 闭区间内即命中（LSP character 常指向标识符内某处）。
+func (q *Query) nodeAt(off int) *Node {
+	if off < 0 || q.AST == nil {
+		return nil
+	}
+	var best *Node
+	for i := range q.AST.Nodes {
+		n := &q.AST.Nodes[i]
+		if n.Name == "" || !n.Named {
+			continue
+		}
+		if off < n.Start || off > n.End {
+			continue
+		}
+		// 优先 NIdentExpr（最细粒度锚点）；同等取区间更短者。
+		if best == nil ||
+			(n.Kind == NIdentExpr && best.Kind != NIdentExpr) ||
+			(n.Kind == best.Kind && (n.End-n.Start) < (best.End-best.Start)) {
+			best = n
+		}
+	}
+	return best
+}
+
+// resolveDefID 把光标命中的节点解析到声明节点 ID：
+//   - 声明节点本身 → 自身；
+//   - 声明的名字锚点（NIdentExpr，父为声明）→ 上溯到父声明；
+//   - 引用节点 → 走精确边 RefToDef。
+//
+// 未解析的引用返回 NullNodeID。
+func (q *Query) resolveDefID(n *Node) NodeID {
+	if n == nil {
+		return NullNodeID
+	}
+	if n.IsDeclaration {
+		return n.ID
+	}
+	if n.Parent >= 0 {
+		p := &q.AST.Nodes[n.Parent]
+		if p.IsDeclaration && p.Name == n.Name {
+			return p.ID
+		}
+	}
+	return q.Sema.Resolve(n.ID)
+}
+
+// Definition 返回光标处符号的定义位置。仅本地精确语义；未解析或远离标识符返回 nil。
+// 调用方在其上叠加类型图（std）兜底即可覆盖全部场景。
+func (q *Query) Definition(line, byteCol int) *DefResult {
+	off := q.byteOffset(line, byteCol)
+	n := q.nodeAt(off)
+	if n == nil {
+		return nil
+	}
+	defID := q.resolveDefID(n)
+	if defID == NullNodeID {
+		return nil
+	}
+	def := q.AST.NodeByID(defID)
+	if def == nil || def.Name == "" {
+		return nil
+	}
+	start, end := q.nodeSpan(def)
+	sym := q.Sema.SymbolAt(defID)
+	role := RoleVariable
+	if sym != nil {
+		role = sym.Role
+	}
+	return &DefResult{
+		Loc: q.lineCol(start), End: q.lineCol(end), Name: def.Name, Role: role,
+		RefID: n.ID, DefID: defID,
+	}
+}
+
+// Hover 返回光标处符号的类型/说明。优先取声明侧符号（类型文本更完整），再退到引用侧。
+func (q *Query) Hover(line, byteCol int) *HoverResult {
+	off := q.byteOffset(line, byteCol)
+	n := q.nodeAt(off)
+	if n == nil {
+		return nil
+	}
+	id := q.resolveDefID(n)
+	if id == NullNodeID {
+		// 未解析引用（如 std/外部符号）：returns nil，让调用方回退类型图。
+		return nil
+	}
+	def := q.AST.NodeByID(id)
+	if def == nil || def.Name == "" {
+		return nil
+	}
+	sym := q.Sema.SymbolAt(id)
+	if sym == nil {
+		return &HoverResult{Name: def.Name, TypeText: "", Doc: "symbol " + def.Name, Role: RoleVariable, NodeID: id}
+	}
+	doc := "symbol " + sym.Name
+	switch sym.Role {
+	case RoleFunction:
+		doc = "函数 " + sym.Name
+	case RoleParameter:
+		doc = "参数 " + sym.Name
+	case RoleType:
+		doc = "类型 " + sym.Name
+	case RoleEnum:
+		doc = "枚举成员 " + sym.Name
+	}
+	return &HoverResult{
+		Name: sym.Name, TypeText: sym.TypeText, Doc: doc, Role: sym.Role, NodeID: id,
+	}
+}
+
+// References 返回光标处符号的全部引用位置（精确边 def→refs）。
+// 若光标在声明上，直接取其 defToRefs；若在引用上，先解析到声明再取。
+func (q *Query) References(line, byteCol int) []Range {
+	off := q.byteOffset(line, byteCol)
+	n := q.nodeAt(off)
+	if n == nil {
+		return nil
+	}
+	defID := q.resolveDefID(n)
+	if defID == NullNodeID {
+		return nil
+	}
+	refs := q.Sema.References(defID) // 已按源码顺序
+	out := make([]Range, 0, len(refs))
+	for _, rid := range refs {
+		rn := q.AST.NodeByID(rid)
+		if rn == nil {
+			continue
+		}
+		start, end := q.nodeSpan(rn)
+		out = append(out, Range{Start: q.lineCol(start), End: q.lineCol(end)})
+	}
+	return out
+}

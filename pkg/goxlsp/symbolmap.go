@@ -217,6 +217,19 @@ func BuildSymbolMap(src string) *SymbolMap {
 	return m
 }
 
+// DeclAt 返回声明位置恰好落在 (line,col) 的符号（按位置，不按名字）。
+// P3：语义解析由 gxcore 精确边定位到声明后，用本方法取该声明的富展示文本
+// （Detail/Doc），避免退回 At() 的「按名字取首个」近似。
+func (m *SymbolMap) DeclAt(line, col int) *Symbol {
+	for i := range m.Symbols {
+		s := &m.Symbols[i]
+		if s.Line == line && s.Col == col {
+			return s
+		}
+	}
+	return nil
+}
+
 // At 返回恰好覆盖 line:col 的符号。
 func (m *SymbolMap) At(lines []string, line, col int) *Symbol {
 	if line < 0 || line >= len(lines) || col < 0 {

@@ -17,6 +17,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxcore"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
 
@@ -24,6 +25,9 @@ import (
 type Session struct {
 	src   string
 	syms  *SymbolMap
+	// gxq 是 gxcore 统一核心的位置查询门面（P3）：定义/悬停本地符号走精确语义边，
+	// 不再用 SymbolMap.At() 的「按名字取首个」近似。std/外部符号仍走类型图兜底。
+	gxq   *gxcore.Query
 	diags []Diagnostic
 	// timp 持久类型检查会话（embedstd 就绪时惰性创建，std 依赖图只建一次）
 	timp *typecheck.Importer
@@ -39,6 +43,7 @@ func New() *Session { return &Session{diags: []Diagnostic{}} }
 func (s *Session) SetSource(src string) {
 	s.src = src
 	s.syms = nil
+	s.gxq = gxcore.NewQuery(src)
 	s.diagnostics()
 }
 
@@ -161,6 +166,20 @@ func (s *Session) Diagnostics() []Diagnostic {
 // 编码一致：若编辑器按 UTF-16 报告列，宿主应先用 compiler.Utf16ColToByteCol 换算，
 // 并对返回的 Range.Character 用 compiler.ByteColToUtf16Col 转回。
 func (s *Session) HoverAt(line, col int) *Hover {
+	// P3：本地符号先走 gxcore 精确语义（按 NodeID 解析，处理遮蔽）。
+	// 命中声明后，用位置取该声明的富展示文本；取不到则用 gxcore 的类型文本。
+	if d := s.gxq.Definition(line, col); d != nil {
+		if sym := s.symbolMap().DeclAt(d.Loc.Line, d.Loc.Col); sym != nil {
+			return hoverMarkdown(fmt.Sprintf("**%s** — %s\n\n`%s`", sym.Name, sym.Doc, sym.Detail))
+		}
+		if h := s.gxq.Hover(line, col); h != nil {
+			detail := h.TypeText
+			if detail == "" {
+				detail = h.Doc
+			}
+			return hoverMarkdown(fmt.Sprintf("**%s** — %s\n\n`%s`", h.Name, h.Doc, detail))
+		}
+	}
 	sym := s.symbolMap().At(s.lines(), line, col)
 	if sym == nil {
 		if hv, ok := s.typedHover(line, col); ok {
@@ -168,7 +187,10 @@ func (s *Session) HoverAt(line, col int) *Hover {
 		}
 		return nil
 	}
-	value := fmt.Sprintf("**%s** — %s\n\n`%s`", sym.Name, sym.Doc, sym.Detail)
+	return hoverMarkdown(fmt.Sprintf("**%s** — %s\n\n`%s`", sym.Name, sym.Doc, sym.Detail))
+}
+
+func hoverMarkdown(value string) *Hover {
 	return &Hover{Contents: struct {
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
@@ -177,6 +199,16 @@ func (s *Session) HoverAt(line, col int) *Hover {
 
 // DefinitionAt 返回光标处符号的定义位置；无符号返回 nil。
 func (s *Session) DefinitionAt(line, col int) *Location {
+	// P3：本地符号先走 gxcore 精确语义（词法作用域，处理遮蔽/同名）；
+	// 未解析（std/外部符号）才回退符号表的按名近似。
+	if d := s.gxq.Definition(line, col); d != nil {
+		return &Location{
+			Range: Range{
+				Start: Position{Line: d.Loc.Line, Character: d.Loc.Col},
+				End:   Position{Line: d.End.Line, Character: d.End.Col},
+			},
+		}
+	}
 	sym := s.symbolMap().At(s.lines(), line, col)
 	if sym == nil {
 		return nil

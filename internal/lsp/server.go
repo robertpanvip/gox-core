@@ -16,6 +16,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxcore"
 )
 
 // Server 是 GX 语言服务器。
@@ -63,6 +64,8 @@ type document struct {
 	Text         string
 	Symbols      *SymbolMap
 	SymbolsDirty bool
+	// GX 是 gxcore 统一核心的位置查询门面（P3），与 Symbols 同批失效。
+	GX *gxcore.Query
 }
 
 // NewServer 创建 server；checker 可为 nil（将内部创建默认检查器）。
@@ -536,6 +539,14 @@ func (s *Server) symbolMap(d *document) *SymbolMap {
 	return d.Symbols
 }
 
+// gxQuery 惰性构建 gxcore 位置查询门面。符号表失效时一并重建（共享 SymbolsDirty）。
+func (s *Server) gxQuery(d *document) *gxcore.Query {
+	if d.GX == nil || d.SymbolsDirty {
+		d.GX = gxcore.NewQuery(d.Text)
+	}
+	return d.GX
+}
+
 func (s *Server) definition(body []byte) (any, *RPCError) {
 	var p TextDocumentPositionParams
 	if err := json.Unmarshal(body, &p); err != nil {
@@ -547,6 +558,17 @@ func (s *Server) definition(body []byte) (any, *RPCError) {
 	}
 	if loc, ok := s.typedDefinition(d.Text, p.Position.Line, p.Position.Character); ok {
 		return loc, nil
+	}
+	// P3：本地符号走 gxcore 精确语义（词法作用域，处理遮蔽/同名），
+	// 未解析（std/外部）才回退符号表的按名近似。
+	if def := s.gxQuery(d).Definition(p.Position.Line, p.Position.Character); def != nil {
+		return Location{
+			URI: p.TextDocument.URI,
+			Range: Range{
+				Start: Position{Line: def.Loc.Line, Character: def.Loc.Col},
+				End:   Position{Line: def.End.Line, Character: def.End.Col},
+			},
+		}, nil
 	}
 	sm := s.symbolMap(d)
 	lines := strings.Split(d.Text, "\n")
@@ -572,6 +594,22 @@ func (s *Server) hover(body []byte) (any, *RPCError) {
 	d, ok := s.docForURI(p.TextDocument.URI)
 	if !ok {
 		return nil, nil
+	}
+	// P3：本地符号先走 gxcore 精确语义。命中声明后按位置取富展示文本，
+	// 取不到用 gxcore 类型文本；std/外部符号回退符号表 + 类型图。
+	if def := s.gxQuery(d).Definition(p.Position.Line, p.Position.Character); def != nil {
+		if sym := s.symbolMap(d).DeclAt(def.Loc.Line, def.Loc.Col); sym != nil {
+			value := fmt.Sprintf("**%s** — %s\n\n`%s`", sym.Name, sym.Doc, sym.Detail)
+			return Hover{Contents: MarkupContent{Kind: "markdown", Value: value}}, nil
+		}
+		if h := s.gxQuery(d).Hover(p.Position.Line, p.Position.Character); h != nil {
+			detail := h.TypeText
+			if detail == "" {
+				detail = h.Doc
+			}
+			value := fmt.Sprintf("**%s** — %s\n\n`%s`", h.Name, h.Doc, detail)
+			return Hover{Contents: MarkupContent{Kind: "markdown", Value: value}}, nil
+		}
 	}
 	sm := s.symbolMap(d)
 	lines := strings.Split(d.Text, "\n")
