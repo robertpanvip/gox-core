@@ -70,8 +70,7 @@ func (w *Workspace) Completion(uri string, line, byteCol int) []CompletionItem {
 
 	// 形态A：包别名 `f.` → 列出被导入包的 pub 声明。
 	if bd := g.q.Sema.bindings.ResolveAt(recv, compiler.Pos{Offset: recvOff}); bd != nil && bd.ImportPath != "" {
-		pkg := pkgFromImportPath(bd.ImportPath)
-		if tg := w.groups[pkg]; tg != nil {
+		if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
 			return pubCompletions(tg)
 		}
 		return nil
@@ -84,7 +83,7 @@ func (w *Workspace) Completion(uri string, line, byteCol int) []CompletionItem {
 	}
 	idx := w.types[key.pkg]
 	if idx == nil {
-		idx = w.types[g.pkg] // 别名/未限定类型回退到本组
+		idx = w.types[g.identity] // 别名/未限定类型回退到本组
 	}
 	if idx == nil {
 		return nil
@@ -239,8 +238,7 @@ func (w *Workspace) SignatureAt(uri string, line, byteCol int) *SignatureInfo {
 	bd := g.q.Sema.bindings.ResolveAt(fname, compiler.Pos{Offset: nameOff})
 	sg := g
 	if bd != nil && bd.ImportPath != "" {
-		pkg := pkgFromImportPath(bd.ImportPath)
-		if alt := w.groups[pkg]; alt != nil {
+		if alt := w.groupForImportPath(bd.ImportPath); alt != nil {
 			sg = alt
 		} else {
 			return nil

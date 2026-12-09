@@ -320,7 +320,9 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 		name := strings.TrimSpace(t[i+1:])
 		pkg := ""
 		if bd := g.q.Sema.bindings.ResolveAt(alias, compiler.Pos{Offset: off}); bd != nil && bd.ImportPath != "" {
-			pkg = pkgFromImportPath(bd.ImportPath)
+			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
+				pkg = tg.identity
+			}
 		}
 		if pkg == "" {
 			pkg = alias
@@ -331,14 +333,15 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 		key = &typeKey{pkg: pkg, name: name}
 	} else {
 		name := strings.Trim(t, "[] ")
-		if w.types[g.pkg] != nil && w.types[g.pkg].types[name] != nil {
-			key = &typeKey{pkg: g.pkg, name: name}
+		if w.types[g.identity] != nil && w.types[g.identity].types[name] != nil {
+			key = &typeKey{pkg: g.identity, name: name}
 		} else {
 			for _, path := range g.dotImports {
-				pkg := pkgFromImportPath(path)
-				if w.types[pkg] != nil && w.types[pkg].types[name] != nil {
-					key = &typeKey{pkg: pkg, name: name}
-					break
+				if tg := w.groupForImportPath(path); tg != nil {
+					if w.types[tg.identity] != nil && w.types[tg.identity].types[name] != nil {
+						key = &typeKey{pkg: tg.identity, name: name}
+						break
+					}
 				}
 			}
 		}

@@ -103,7 +103,7 @@ func (w *Workspace) interfaceAt(g *wsGroup, off int) *typeDeclInfo {
 	key := w.resolveTypeRef(g, identWithQualifier(g.src, name, ss), ss)
 	if key == nil {
 		// 本地裸名可能在 resolveTypeRef 里因与点导入歧义未命中，直接查本包。
-		if idx := w.types[g.pkg]; idx != nil {
+		if idx := w.types[g.identity]; idx != nil {
 			if td := idx.types[name]; td != nil && td.kind == "interface" {
 				return td
 			}

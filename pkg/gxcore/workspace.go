@@ -54,8 +54,9 @@ type FileRenameTarget struct {
 
 // WSDoc 是工作区中的一份文档。
 type WSDoc struct {
-	URI string
-	Src string
+	URI        string
+	Src        string
+	ImportPath string // 可选：文档所属包的完整 import 路径（IDE 提供），用于同名包精确分组/解析
 }
 
 // wsFile 记录一份文档在拼接源码中的位置。
@@ -68,6 +69,7 @@ type wsFile struct {
 // pubDecl 是一个包导出的 pub 声明锚点（供跨包 selector 解析）。
 type pubDecl struct {
 	pkg      string     // 声明所属 package 名
+	identity string     // 声明所属 group identity（完整 import 路径或包名）
 	name     string     // 导出原名（GX 侧小写）
 	anchor   int        // 名字锚点在拼接源码中的字节偏移
 	nameEnd  int        // 名字锚点末尾字节偏移
@@ -78,7 +80,9 @@ type pubDecl struct {
 
 // wsGroup 是一个 package 内所有文档组成的联合查询单元。
 type wsGroup struct {
-	pkg         string // 该组的 package 名
+	pkg         string // 该组的 package 声明名
+	identity    string // 该组身份（完整 import 路径或 package 名）= Workspace map key
+	w           *Workspace // 反向指针，供 import 路径精确解析
 	q           *Query
 	src         string // 拼接源码（供 UTF-16 偏移换算）
 	files       []wsFile
@@ -187,9 +191,10 @@ func (g *wsGroup) renameTarget(uri string, line, byteCol int) *FileRenameTarget 
 
 // Workspace 是按 package 分组的多文档跨文件查询门面。非并发安全。
 type Workspace struct {
-	groups map[string]*wsGroup
-	byURI  map[string]string // uri → package 名
-	types  map[string]*wsTypeIndex // package 名 → 类型/方法索引
+	groups       map[string]*wsGroup    // identity → group
+	byURI        map[string]string      // uri → identity
+	types        map[string]*wsTypeIndex // identity → 类型/方法索引
+	byImportPath map[string]*wsGroup    // 完整 import 路径 → group（同名包精确解析）
 }
 
 // NewWorkspace 按 package 声明分组、组内按给定顺序拼接文档建工作区。
@@ -205,24 +210,47 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 			ordered = append(ordered, d)
 		}
 	}
-	w := &Workspace{groups: map[string]*wsGroup{}, byURI: map[string]string{}, types: map[string]*wsTypeIndex{}}
-	// 按 package 名收集文档（保持插入顺序）。
+	w := &Workspace{groups: map[string]*wsGroup{}, byURI: map[string]string{},
+		types: map[string]*wsTypeIndex{}, byImportPath: map[string]*wsGroup{}}
+	// 按 identity 收集文档：有 ImportPath 用完整路径（区分 a/util 与 b/util），
+	// 否则回退 package 声明名（兼容旧调用与单包场景）。保持插入顺序。
 	pkgOrder := []string{}
 	pkgDocs := map[string][]WSDoc{}
 	for _, d := range ordered {
-		pkg := packageNameOf(d.Src)
-		if _, ok := pkgDocs[pkg]; !ok {
-			pkgOrder = append(pkgOrder, pkg)
+		id := d.ImportPath
+		if id == "" {
+			id = packageNameOf(d.Src)
 		}
-		pkgDocs[pkg] = append(pkgDocs[pkg], d)
-		w.byURI[d.URI] = pkg
+		if _, ok := pkgDocs[id]; !ok {
+			pkgOrder = append(pkgOrder, id)
+		}
+		pkgDocs[id] = append(pkgDocs[id], d)
+		w.byURI[d.URI] = id
 	}
-	for _, pkg := range pkgOrder {
-		g := buildGroup(pkg, pkgDocs[pkg])
-		w.groups[pkg] = g
-		w.types[pkg] = buildTypeIndex(g)
+	for _, id := range pkgOrder {
+		g := buildGroup(packageNameOf(pkgDocs[id][0].Src), pkgDocs[id])
+		g.identity = id
+		g.w = w
+		for _, d := range g.pubDecls {
+			d.identity = id
+		}
+		w.groups[id] = g
+		w.types[id] = buildTypeIndex(g)
+		// 完整 import 路径登记（同名包声明下仍可精确区分）。
+		if ip := pkgDocs[id][0].ImportPath; ip != "" {
+			w.byImportPath[ip] = g
+		}
 	}
 	return w
+}
+
+// groupForImportPath 把 import 路径解析到 group：优先完整路径精确匹配，
+// 未登记时回退路径末段（兼容未传 ImportPath 的旧调用 / std 包）。
+func (w *Workspace) groupForImportPath(path string) *wsGroup {
+	if g := w.byImportPath[path]; g != nil {
+		return g
+	}
+	return w.groups[pkgFromImportPath(path)]
 }
 
 // packageNameOf 从源码提取 package 声明名；取不到返回空串（归为同组）。
@@ -671,7 +699,7 @@ func (w *Workspace) dotResolveAt(uri string, line, byteCol int) *crossTarget {
 	}
 	var found *pubDecl
 	for _, path := range g.dotImports {
-		tg := w.groups[pkgFromImportPath(path)]
+		tg := w.groupForImportPath(path)
 		if tg == nil || tg == g {
 			continue
 		}
@@ -729,7 +757,7 @@ func (w *Workspace) dotRenameTarget(uri string, line, byteCol int) *FileRenameTa
 
 func (g *wsGroup) dotImportsTarget(target *pubDecl) bool {
 	for _, path := range g.dotImports {
-		if pkgFromImportPath(path) == target.pkg {
+		if g.importTargets(path, target) {
 			return true
 		}
 	}
@@ -752,7 +780,7 @@ func (g *wsGroup) dotImportRefsTo(target *pubDecl) []FileRange {
 		if !ok || name != target.name || prevNonSpaceIsDot(src, ss) {
 			continue
 		}
-		if g.pkg == target.pkg && ss == target.anchor {
+		if g.identity == target.identity && ss == target.anchor {
 			continue // 声明自身不是引用
 		}
 		if bd := g.q.Sema.bindings.ResolveAt(name, compiler.Pos{Offset: ss}); bd != nil && bd.Kind != compiler.BkImport {
@@ -781,8 +809,7 @@ func (w *Workspace) crossResolve(g *wsGroup, off int) *crossTarget {
 	if bd == nil || bd.ImportPath == "" {
 		return nil
 	}
-	pkg := pkgFromImportPath(bd.ImportPath)
-	target := w.groups[pkg]
+	target := w.groupForImportPath(bd.ImportPath)
 	if target == nil || target == g {
 		return nil
 	}
@@ -856,16 +883,29 @@ func (g *wsGroup) selectorRefsTo(target *pubDecl) []FileRange {
 			continue
 		}
 		bd := g.q.Sema.bindings.ResolveAt(alias, compiler.Pos{Offset: aliasOff})
-		if bd == nil || bd.ImportPath == "" || pkgFromImportPath(bd.ImportPath) != target.pkg {
+		if bd == nil || bd.ImportPath == "" || !g.importTargets(bd.ImportPath, target) {
 			continue
 		}
 		// 跳过声明侧自身的名字锚点（声明不是引用）。
-		if g.pkg == target.pkg && ss == target.anchor {
+		if g.identity == target.identity && ss == target.anchor {
 			continue
 		}
 		out = append(out, FileRange{Start: g.fileLoc(ss), End: g.fileLoc(se)})
 	}
 	return out
+}
+
+// importTargets 判断当前 group 的 import 路径是否指向目标 pub 声明所属 group。
+// 完整路径精确匹配优先，回退到包名（兼容未传 ImportPath 的旧调用）。
+func (g *wsGroup) importTargets(importPath string, target *pubDecl) bool {
+	if g.w == nil {
+		return pkgFromImportPath(importPath) == target.pkg
+	}
+	tg := g.w.groupForImportPath(importPath)
+	if tg == nil {
+		return false
+	}
+	return tg.identity == target.identity
 }
 
 // crossReferences 返回跨包 selector 的全部引用（不含声明本身）。

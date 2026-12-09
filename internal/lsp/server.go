@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -556,6 +557,29 @@ func (s *Server) gxQuery(d *document) *gxcore.Query {
 	return d.GX
 }
 
+// importPathOf 从文档 URI 推断其 import 路径（module path + 相对目录）。
+// 命中 go.mod 项目时返回完整路径，供 gxcore 区分同名包（a/util 与 b/util）；
+// 散文件 / 无 go.mod 返回空串，gxcore 回退 package 声明名，行为不变。
+func importPathOf(uri string) string {
+	path, ok := uriToPath(uri)
+	if !ok {
+		return ""
+	}
+	proj := findGXProject(filepath.Dir(path))
+	if proj == nil {
+		return ""
+	}
+	rel, err := filepath.Rel(proj.root, filepath.Dir(path))
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	rel = filepath.ToSlash(rel)
+	if rel == "." || rel == "" {
+		return proj.modulePath
+	}
+	return proj.modulePath + "/" + rel
+}
+
 // gxWorkspace 惰性构建跨文件 gxcore.Workspace。任何文档集合/内容变化都会
 // 递增 wsStamp 使缓存失效。查询期间 docs 不变（主循环串行），无需持锁。
 func (s *Server) gxWorkspace() *gxcore.Workspace {
@@ -564,7 +588,7 @@ func (s *Server) gxWorkspace() *gxcore.Workspace {
 	}
 	docs := make([]gxcore.WSDoc, 0, len(s.docs))
 	for uri, d := range s.docs {
-		docs = append(docs, gxcore.WSDoc{URI: uri, Src: d.Text})
+		docs = append(docs, gxcore.WSDoc{URI: uri, Src: d.Text, ImportPath: importPathOf(uri)})
 	}
 	s.wsCache = gxcore.NewWorkspace(docs)
 	s.wsCached = s.wsStamp
