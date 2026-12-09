@@ -126,6 +126,15 @@ func (q *Query) nodeAt(off int) *Node {
 	if off < 0 || q.AST == nil {
 		return nil
 	}
+	// 邻近查找（对标 gopls definition/nearby.txt）：光标落在 `*T` 的 '*' 上时，
+	// 语义上应解析到类型名 T。类型引用节点的范围精确覆盖 T（供 rename/references
+	// 精确编辑），故此处特判 '*'：向后跳过空白，找起点在该处、且父为声明节点的
+	// NIdentExpr（即类型标注引用）。乘法/解引用的标识符父节点非声明，不会误伤。
+	if off < len(q.src) && q.src[off] == '*' {
+		if n := q.typeRefAfterStar(off); n != nil {
+			return n
+		}
+	}
 	var best *Node
 	for i := range q.AST.Nodes {
 		n := &q.AST.Nodes[i]
@@ -143,6 +152,27 @@ func (q *Query) nodeAt(off int) *Node {
 		}
 	}
 	return best
+}
+
+// typeRefAfterStar 在 off（指向 '*'）之后寻找类型标注的 NIdentExpr 引用节点：
+// 跳过空白后，取起点恰在该位置、且父节点是声明节点的 NIdentExpr。
+// 仅服务 nearby 跳转，不改变节点本身的编辑范围。
+func (q *Query) typeRefAfterStar(off int) *Node {
+	p := off + 1
+	for p < len(q.src) && (q.src[p] == ' ' || q.src[p] == '\t') {
+		p++
+	}
+	for i := range q.AST.Nodes {
+		n := &q.AST.Nodes[i]
+		if n.Kind != NIdentExpr || n.Start != p {
+			continue
+		}
+		if n.Parent < 0 || !q.AST.Nodes[n.Parent].IsDeclaration {
+			continue
+		}
+		return n
+	}
+	return nil
 }
 
 // resolveDefID 把光标命中的节点解析到声明节点 ID：

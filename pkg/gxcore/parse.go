@@ -253,6 +253,10 @@ func (b *builder) parseType(parent, i, hi int) int {
 		}
 		brace := b.matchBraceFrom(j, hi)
 		decl := b.add(parent, NTypeDecl, name, start, b.endOf(brace), true, true)
+		if name != "" {
+			b.add(decl, NIdentExpr, name, b.toks[i+1].Pos.Offset,
+				b.toks[i+1].Pos.Offset+len(name), true, false)
+		}
 		spec := b.add(decl, NTypeSpec, name, start, b.endOf(brace), true, true)
 		typ := b.add(spec, kind, "", b.toks[j].Pos.Offset, b.endOf(brace), false, false)
 		if b.isOp(brace, "{") {
@@ -295,7 +299,11 @@ func (b *builder) parseType(parent, i, hi int) int {
 	for end < hi && !b.isOp(end, ";") && b.toks[end].Kind != compiler.Newline {
 		end++
 	}
-	b.add(parent, NTypeDecl, name, start, b.endOf(end-1), true, true)
+	td := b.add(parent, NTypeDecl, name, start, b.endOf(end-1), true, true)
+	if name != "" {
+		b.add(td, NIdentExpr, name, b.toks[i+1].Pos.Offset,
+			b.toks[i+1].Pos.Offset+len(name), true, false)
+	}
 	return end + 1
 }
 
@@ -349,11 +357,50 @@ func (b *builder) parseSimpleDecl(parent, i, hi int, kind NodeKind, kw string) i
 		b.add(n, NIdentExpr, name, b.toks[i+1].Pos.Offset,
 			b.toks[i+1].Pos.Offset+len(name), true, false)
 	}
+	// 类型标注：名字之后、`=` 之前是类型位置（如 `var _ *T` 的 `*T`）。为其中的
+	// 类型标识符建引用节点，使光标落在类型名或前缀 `*` 上能解析到类型声明
+	// （对标 gopls definition/nearby.txt）。此前类型标注完全未建节点，`*` 会命中
+	// 覆盖整行的声明名。compiler.Bind 已为 type 声明建 BkType 绑定且 ResolveAt
+	// 能在类型位置解析，故这里只补 AST 节点，不触碰编译器语义。
+	eq := b.findOp(j, end, "=")
+	typeHi := end
+	if eq >= 0 {
+		typeHi = eq
+	}
+	b.parseTypeAnnotationRefs(n, j, typeHi)
+
 	// 右值：= 之后的部分做表达式结构识别（call/template/JSX/error-prop 等）。
-	if eq := b.findOp(j, end, "="); eq >= 0 {
+	if eq >= 0 {
 		b.parseExprRange(n, eq+1, end)
 	}
 	return end + 1
+}
+
+// parseTypeAnnotationRefs 为声明的类型标注建 NIdentExpr 引用节点（语义层据此建
+// ref→def 边）。扫描 [lo,hi) 内的标识符 token，跳过运算符（*、[]、map、点号、
+// 包名等），取"最后一个"标识符作为类型名（`*T`→T，`[]T`→T，`pkg.T`→T，
+// `map[K]V`→V）。
+//
+// 节点范围精确覆盖类型名本身（不含 `*` 前缀）——references/rename 的编辑范围
+// 必须落在标识符上，否则 rename `var b *T` 会把 `*T` 整段替换而丢失指针语义。
+// 光标落在 `*` 上的 nearby 跳转由 Query.nodeAt 的邻近查找单独处理（对标 gopls：
+// 跳转用语义对象、编辑用 token 位置，两者分离）。
+//
+// 内置类型（int/string/…）也建节点，但语义层无声明可解析，Definition 自然 miss。
+func (b *builder) parseTypeAnnotationRefs(parent, lo, hi int) {
+	lastIdent := -1
+	for k := lo; k < hi; k++ {
+		if b.toks[k].Kind == compiler.Ident && !isKeyword(b.toks[k].Text) && b.toks[k].Text != "_" {
+			lastIdent = k
+		}
+	}
+	if lastIdent < 0 || lo >= hi {
+		return
+	}
+	start := b.toks[lastIdent].Pos.Offset
+	end := start + len(b.toks[lastIdent].Text)
+	name := b.toks[lastIdent].Text
+	b.add(parent, NIdentExpr, name, start, end, true, false)
 }
 
 // parseParams 为参数列表建 NParameter + NIdentExpr（名字锚点，供语义绑定）。

@@ -366,16 +366,41 @@ func B() { A(); A() }
 // 已知 gap：gopls definition/nearby.txt —— 光标落在 *T 的 '*' 上跳到 T
 // =====================================================================
 
-func TestGxMarkerNearbyStarKnownGap(t *testing.T) {
-	t.Skip(`已知 gap：GX 的 AST 把 "var _ *T" 整体建成名为 "_" 的声明节点，
-类型标注中的 T 未建成 NIdentExpr 引用节点，因此光标落在 '*' 上无法解析到 T
-（实测会命中覆盖该偏移的 '_' 或外层函数声明 f）。这属编译器层「类型标注建引用边」
-能力缺失，非 LSP 门面问题；待 GX parser/semantics 为类型位置建节点后激活本测试。`)
+func TestGxMarkerNearbyStar(t *testing.T) {
+	// 对标 gopls definition/nearby.txt：光标落在 `*T` 的 '*' 上也应跳到 T。
+	// 曾为已知 gap（parser 未为类型标注建节点），现由 parseTypeAnnotationRefs 补齐。
 	src := "package main\n\ntype T int\n\nvar _ *T\n"
 	q := NewQuery(src)
-	// 期望（未来激活）：光标在 '*'（第 4 行字节列 6）应跳到 type T 声明（第 2 行）。
+	// 光标在 '*'（第 4 行字节列 6）应跳到 type T 声明（第 2 行）。
 	d := q.Definition(4, 6)
 	if d == nil || d.Name != "T" || d.Loc.Line != 2 {
 		t.Fatalf("nearby '*' 应跳到 type T@line2，实际 %+v", d)
+	}
+}
+
+func TestGxMarkerTypeAnnotationRefs(t *testing.T) {
+	// 类型标注建引用边：各形态的光标都应解析到对应类型声明，而非命中声明名。
+	cases := []struct {
+		name       string
+		src        string
+		line, col  int // 光标位置（类型标注起点/前缀）
+		wantLine   int
+		wantName   string
+	}{
+		{"简单类型", "package main\n\ntype T int\n\nvar x T\n", 4, 6, 2, "T"},
+		{"指针-*", "package main\n\ntype T int\n\nvar x *T\n", 4, 6, 2, "T"},
+		{"指针-T", "package main\n\ntype T int\n\nvar x *T\n", 4, 7, 2, "T"},
+		{"切片", "package main\n\ntype T int\n\nvar x []T\n", 4, 8, 2, "T"},
+		{"包限定", "package main\n\ntype T int\n\nvar x main.T\n", 4, 11, 2, "T"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := NewQuery(tc.src)
+			d := q.Definition(tc.line, tc.col)
+			if d == nil || d.Name != tc.wantName || d.Loc.Line != tc.wantLine {
+				t.Fatalf("类型标注光标 (%d,%d) 应跳到 %s@line%d，实际 %+v",
+					tc.line, tc.col, tc.wantName, tc.wantLine, d)
+			}
+		})
 	}
 }
