@@ -459,3 +459,22 @@ func TestFullEventGetters(t *testing.T) {
 		t.Fatalf("ClipboardData/CompositionData=%q %q", se.ClipboardData(), se.CompositionData())
 	}
 }
+
+// 动画/过渡四事件：JSX on* 名必须规范化到对应 Ev* 常量（保留驼峰），
+// 这是三端 onTransition*/onAnimation* handler 能被命中派发的前提。
+func TestAnimationTransitionEventNames(t *testing.T) {
+	cases := []struct {
+		jsx  string
+		want Event
+	}{
+		{"onTransitionStart", EvTransitionStart},
+		{"onTransitionEnd", EvTransitionEnd},
+		{"onAnimationStart", EvAnimationStart},
+		{"onAnimationEnd", EvAnimationEnd},
+	}
+	for _, c := range cases {
+		if got := NormalizeEventName(c.jsx); got != c.want {
+			t.Errorf("NormalizeEventName(%q)=%q, want %q", c.jsx, got, c.want)
+		}
+	}
+}
