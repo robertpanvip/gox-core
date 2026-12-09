@@ -121,8 +121,9 @@ func (w *Workspace) interfaceAt(g *wsGroup, off int) *typeDeclInfo {
 }
 
 // Implementations 返回所有实现光标处接口的命名类型（对标 textDocument/implementation）。
-// 轻量判定：接口方法名集合 ⊆ 候选类型的方法名集合。签名级匹配需完整类型图，
-// 本层只做编辑器跳转所需的名字覆盖判断；未命中接口返回空切片。
+// 结构化判定：接口每个方法需在候选类型上有同名方法，且签名（参数类型序列 +
+// 返回类型）一致——只有方法名相同但签名不同的类型不算实现。签名无法提取时
+// （如特殊语法）回退到仅名字匹配，保证零回归。未命中接口返回空切片。
 func (w *Workspace) Implementations(uri string, line, byteCol int) []FileDef {
 	g := w.groupFor(uri)
 	if g == nil {
@@ -137,7 +138,7 @@ func (w *Workspace) Implementations(uri string, line, byteCol int) []FileDef {
 		return []FileDef{}
 	}
 	out := []FileDef{}
-	for pkg, idx := range w.types {
+	for _, idx := range w.types {
 		for tname, td := range idx.types {
 			if td.kind == "interface" || td.key == iface.key {
 				continue
@@ -146,19 +147,27 @@ func (w *Workspace) Implementations(uri string, line, byteCol int) []FileDef {
 			if mm == nil {
 				continue
 			}
-			ok := true
-			for m := range iface.methods {
-				if mm[m] == nil {
-					ok = false
-					break
-				}
-			}
-			if !ok {
+			if !methodsSatisfy(iface.methods, mm) {
 				continue
 			}
 			out = append(out, FileDef{Loc: td.fileLoc, End: td.endLoc, Name: tname, Role: RoleType})
 		}
-		_ = pkg
 	}
 	return out
+}
+
+// methodsSatisfy 判断候选方法集 mm 是否满足接口方法集 ifaceM：
+// 每个接口方法在 mm 中须同名存在，且当双方签名都可提取时签名须一致。
+// 任一方签名为空时退化为名字匹配（兼容无法提取签名的场景）。
+func methodsSatisfy(ifaceM map[string]*methodInfo, mm map[string]*methodInfo) bool {
+	for name, want := range ifaceM {
+		got := mm[name]
+		if got == nil {
+			return false
+		}
+		if want.sig != "" && got.sig != "" && want.sig != got.sig {
+			return false
+		}
+	}
+	return true
 }
