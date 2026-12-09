@@ -195,8 +195,9 @@ func (q *Query) Definition(line, byteCol int) *DefResult {
 	}
 }
 
-// Hover 返回光标处符号的类型/说明。优先取声明侧符号（类型文本更完整），再退到引用侧。
-func (q *Query) Hover(line, byteCol int) *HoverResult {
+// ResolveIDAt 返回光标处节点解析到的声明 NodeID（by 精确边）。
+// 声明锚点上溯到父声明；未解析引用返回 nil。供 byId 架构的服务端按节点消费。
+func (q *Query) ResolveIDAt(line, byteCol int) *NodeID {
 	off := q.byteOffset(line, byteCol)
 	n := q.nodeAt(off)
 	if n == nil {
@@ -204,16 +205,20 @@ func (q *Query) Hover(line, byteCol int) *HoverResult {
 	}
 	id := q.resolveDefID(n)
 	if id == NullNodeID {
-		// 未解析引用（如 std/外部符号）：returns nil，让调用方回退类型图。
 		return nil
 	}
+	return &id
+}
+
+// HoverByID 按节点 ID 返回类型/说明（byId 架构服务端用）。
+func (q *Query) HoverByID(id NodeID) *HoverResult {
 	def := q.AST.NodeByID(id)
 	if def == nil || def.Name == "" {
 		return nil
 	}
 	sym := q.Sema.SymbolAt(id)
 	if sym == nil {
-		return &HoverResult{Name: def.Name, TypeText: "", Doc: "symbol " + def.Name, Role: RoleVariable, NodeID: id}
+		return &HoverResult{Name: def.Name, Doc: "symbol " + def.Name, NodeID: id}
 	}
 	doc := "symbol " + sym.Name
 	switch sym.Role {
@@ -226,9 +231,22 @@ func (q *Query) Hover(line, byteCol int) *HoverResult {
 	case RoleEnum:
 		doc = "枚举成员 " + sym.Name
 	}
-	return &HoverResult{
-		Name: sym.Name, TypeText: sym.TypeText, Doc: doc, Role: sym.Role, NodeID: id,
+	return &HoverResult{Name: sym.Name, TypeText: sym.TypeText, Doc: doc, Role: sym.Role, NodeID: id}
+}
+
+// Hover 返回光标处符号的类型/说明。优先取声明侧符号（类型文本更完整），再退到引用侧。
+func (q *Query) Hover(line, byteCol int) *HoverResult {
+	off := q.byteOffset(line, byteCol)
+	n := q.nodeAt(off)
+	if n == nil {
+		return nil
 	}
+	id := q.resolveDefID(n)
+	if id == NullNodeID {
+		// 未解析引用（如 std/外部符号）：returns nil，让调用方回退类型图。
+		return nil
+	}
+	return q.HoverByID(id)
 }
 
 // References 返回光标处符号的全部引用位置（精确边 def→refs）。
