@@ -800,6 +800,28 @@ func (s *Server) rename(body []byte) (any, *RPCError) {
 		return nil, &RPCError{Code: -32602, Message: "empty newName"}
 	}
 
+	// 负向守卫（对标 gopls rename/basic.txt errors.go）：_、builtin、非标识符
+	// 不产生任何编辑，直接报错。必须早于 gxcore 精确路径——这些符号在 gxcore 里
+	// 多为未解析引用（Definition==nil），否则会落到下方按名全局替换兜底而误改全文。
+	guardWord := wordAtPos(lines, p.Position.Line, p.Position.Character)
+	if guardWord == "_" {
+		return nil, &RPCError{Code: -32602, Message: `can't rename "_"`}
+	}
+	if guardWord == "" || !isIdentStart(guardWord[0]) {
+		return nil, &RPCError{Code: -32602, Message: "no identifier found"}
+	}
+	// builtin 名单：只有被「同名」局部声明遮蔽时才放行重命名（如 `len := 5`）。
+	// 用 def.Name == guardWord 判定真正的遮蔽——不能只看 def != nil：GX AST 把
+	// `var x = nil` 整段建成覆盖较宽的声明节点，光标在 nil 上会命中 x 的声明，
+	// 此时 def.Name=x != nil，仍应判为内建拒绝（对标 gopls 只有解析到 universe
+	// 内建对象才报 built-in，被同名变量遮蔽则可重命名）。
+	if isBuiltinIdent(guardWord) {
+		def := s.gxQuery(d).Definition(p.Position.Line, p.Position.Character)
+		if def == nil || def.Name != guardWord {
+			return nil, &RPCError{Code: -32602, Message: "built in and cannot be renamed: " + guardWord}
+		}
+	}
+
 	// P4：单文档、本地符号走 gxcore 精确语义边（词法作用域，处理遮蔽/同名）。
 	// 只改声明锚点 + 解析到同一 NodeID 的引用，同名但不同作用域的符号不动
 	// （对标 gopls rename）。enum 成员有多拼写富逻辑，留给下方符号表路径；

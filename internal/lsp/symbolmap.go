@@ -302,6 +302,40 @@ func isIdentByte(c byte) bool {
 	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
 }
 
+// isIdentStart 判断字节是否是标识符首字符（字母/下划线/UTF-8 多字节），
+// 数字不是——光标落在数字字面量上时 wordAtPos 会返回纯数字词，rename 应报
+// "no identifier found"（对标 gopls rename/basic.txt）。
+func isIdentStart(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+}
+
+// isBuiltinIdent 判断标识符是否为 Go/GX 内建符号（函数/类型/常量），这些无源码
+// 声明、不可重命名（对标 gopls "built in and cannot be renamed"）。GX 复用 Go
+// 内建集：append/cap/close/complex/copy/delete/imag/len/make/new/panic/print/
+// println/real/recover + 内建类型 + true/false/iota/nil。
+func isBuiltinIdent(s string) bool {
+	switch s {
+	case "append", "cap", "close", "complex", "copy", "delete", "imag", "len",
+		"make", "new", "panic", "print", "println", "real", "recover",
+		"true", "false", "iota", "nil":
+		return true
+	}
+	return isBuiltinTypeName(s)
+}
+
+// isBuiltinTypeName 是内建类型名名单，与 internal/check.rules.go / pkg/compiler
+// 的 isBuiltinType 保持一致。
+func isBuiltinTypeName(s string) bool {
+	switch s {
+	case "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+		"byte", "rune", "float32", "float64", "complex64", "complex128",
+		"string", "bool", "any", "error":
+		return true
+	}
+	return false
+}
+
 // splitLines 按 \n 切分源码行（保留行内容，去掉 \r 由调用方处理）。
 func splitLines(s string) []string {
 	var out []string
