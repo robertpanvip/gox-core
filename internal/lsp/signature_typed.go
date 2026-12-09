@@ -23,10 +23,49 @@ func (s *Server) signatureHelp(body []byte) (any, *RPCError) {
 	if !ok {
 		return SignatureHelp{}, nil
 	}
+	// P11：gxcore 统一核心优先——用户包内函数/方法实参签名走 Bindings 精确签名；
+	// std/未知被调函数返回 false，回退 typecheck + GOROOT，零回归。
+	if h, ok := s.coreSignature(p.TextDocument.URI, p.Position.Line, p.Position.Character); ok {
+		return h, nil
+	}
 	if h, ok := s.typedSignature(d.Text, p.Position.Line, p.Position.Character); ok {
 		return h, nil
 	}
 	return SignatureHelp{}, nil
+}
+
+// coreSignature 把 gxcore.SignatureInfo 转成 LSP SignatureHelp。
+func (s *Server) coreSignature(uri string, line, col int) (SignatureHelp, bool) {
+	info := s.gxWorkspace().SignatureAt(uri, line, col)
+	if info == nil {
+		return SignatureHelp{}, false
+	}
+	label := info.Label
+	// 参数区间：在 Label 内按出现顺序定位各参数文本。
+	params := make([]ParameterInformation, 0, len(info.Params))
+	searchFrom := strings.Index(label, "(")
+	if searchFrom < 0 {
+		searchFrom = 0
+	}
+	for _, pt := range info.Params {
+		if pt == "" {
+			params = append(params, ParameterInformation{Label: [2]int{0, 0}})
+			continue
+		}
+		idx := strings.Index(label[searchFrom:], pt)
+		if idx < 0 {
+			params = append(params, ParameterInformation{Label: [2]int{0, 0}})
+			continue
+		}
+		start := searchFrom + idx
+		params = append(params, ParameterInformation{Label: [2]int{start, start + len(pt)}})
+		searchFrom = start + len(pt)
+	}
+	return SignatureHelp{
+		Signatures:      []SignatureInformation{{Label: label, Parameters: params}},
+		ActiveSignature: 0,
+		ActiveParameter: info.ActiveParam,
+	}, true
 }
 
 // typedSignature 在 .gx 坐标（0 基 line/character）解析所在调用签名。

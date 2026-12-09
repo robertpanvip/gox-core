@@ -664,8 +664,13 @@ func (s *Server) completion(body []byte) (any, *RPCError) {
 			return CompletionList{IsIncomplete: false, Items: items}, nil
 		}
 	}
-	// 类型感知优先：点号上下文命中成员则直接返回（非点号/无类型层/映射失败
-	// 时 typedCompletion 自返回 ok=false，行为回退到符号表，零回归）
+	// P11：gxcore 统一核心优先——用户包内类型方法/struct 字段/跨包 pub 成员
+	// 走精确语义图；std/未知 receiver 返回 false，继续下列回退链。
+	if items, ok := s.coreCompletion(p.TextDocument.URI, p.Position.Line, p.Position.Character); ok {
+		return CompletionList{IsIncomplete: false, Items: items}, nil
+	}
+	// 类型感知：std 包点号成员（fmt./strings.）走 typecheck + GOROOT。
+	// 非点号/无类型层/映射失败时自返回 ok=false，回退符号表，零回归。
 	if items, ok := s.typedCompletion(d.Text, p.Position.Line, p.Position.Character); ok {
 		return CompletionList{IsIncomplete: false, Items: items}, nil
 	}

@@ -11,7 +11,50 @@ import (
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxcore"
 )
+
+// coreCompletion 先问 gxcore 统一核心：用户包内类型方法、struct 字段、
+// 跨包 pub 成员走精确语义图。返回 (items, true) 表示 gxcore 命中；
+// (nil, false) 表示 std/未知 receiver，交回 typecheck + 符号表路径，零回归。
+func (s *Server) coreCompletion(uri string, line, col int) ([]CompletionItem, bool) {
+	cands := s.gxWorkspace().Completion(uri, line, col)
+	if len(cands) == 0 {
+		return nil, false
+	}
+	items := make([]CompletionItem, 0, len(cands)*2)
+	for _, c := range cands {
+		kind := coreCompletionKind(c)
+		// 用户符号本就是 GX 小写写法，单条即可（无 Go 大写别名）。
+		items = append(items, CompletionItem{
+			Label: c.Name, Kind: kind, Detail: c.Detail,
+			FilterText: c.Name, InsertText: c.Name,
+		})
+	}
+	return items, true
+}
+
+// coreCompletionKind 结合语义角色与 Detail 细分补全图标。
+func coreCompletionKind(c gxcore.CompletionItem) int {
+	switch c.Kind {
+	case gxcore.RoleFunction:
+		if c.Detail == "method" {
+			return 2 // Method
+		}
+		return 3 // Function
+	case gxcore.RoleType:
+		return 22 // Struct/Type
+	case gxcore.RoleEnum:
+		return 21 // Enum/Constant
+	case gxcore.RoleParameter:
+		return 6 // Variable
+	default:
+		if c.Detail == "field" || strings.HasPrefix(c.Detail, "f.") {
+			return 5 // Field
+		}
+		return 6 // Variable
+	}
+}
 
 // completeDummy 与 pkg/compiler.CompletionDummy 保持一致：补全占位符。
 // 编译器的 enum 引用改写靠同一字面量识别占位符（保留点号锚点），常量定义

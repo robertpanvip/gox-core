@@ -1519,6 +1519,18 @@ func (b *Bindings) FuncParamAt(name string, idx int) string {
 	return sig.ParamTypes[idx]
 }
 
+// FuncParamCount 返回具名函数 name 的形参数量；未收录返回 -1。
+// 空参数列表返回 0（合法）；这与"未找到"的 -1 严格区分。
+func (b *Bindings) FuncParamCount(name string) int {
+	if b == nil || b.funcSigs == nil {
+		return -1
+	}
+	if sig := b.funcSigs[name]; sig != nil {
+		return len(sig.ParamTypes)
+	}
+	return -1
+}
+
 // SetFuncFirstParam 登记（或补全）具名函数 name 的首个参数类型。
 // 供同包跨文件组件契约注入：逐文件 build 时兄弟文件的 `func Popover(props PopoverProps)`
 // 不在本文件 token 流里，Bind 无法收录其签名；把组件名→props 类型写入后，
