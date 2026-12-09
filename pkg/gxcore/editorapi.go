@@ -50,34 +50,51 @@ func (w *Workspace) Completion(uri string, line, byteCol int) []CompletionItem {
 	}
 	dot := j // 点号全局偏移
 
-	// 点号左侧紧邻标识符 = receiver 表达式起点。
+	// 点号左侧紧邻标识符，供形态A（包别名）与简单 receiver 回退使用。
+	// 调用链 `makeThing().` 左侧是 ')' 而非标识符，此时 recv 为空，
+	// 但形态B 的 receiverTypeKeyAt 能解析，故不能在此提前返回。
 	e := dot - 1
 	for e >= 0 && (src[e] == ' ' || src[e] == '\t') {
 		e--
 	}
+	recv := ""
+	recvOff := -1
+	if e >= 0 {
+		s := e
+		for s >= 0 && isIdentByte(src[s]) {
+			s--
+		}
+		if s < e {
+			recv = src[s+1 : e+1]
+			recvOff = s + 1
+		}
+	}
 	if e < 0 {
 		return nil
 	}
-	s := e
-	for s >= 0 && isIdentByte(src[s]) {
-		s--
-	}
-	if s >= e {
-		return nil
-	}
-	recv := src[s+1 : e+1]
-	recvOff := s + 1
 
 	// 形态A：包别名 `f.` → 列出被导入包的 pub 声明。
-	if bd := g.q.Sema.bindings.ResolveAt(recv, compiler.Pos{Offset: recvOff}); bd != nil && bd.ImportPath != "" {
-		if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
-			return pubCompletions(tg)
+	if recv != "" {
+		if bd := g.q.Sema.bindings.ResolveAt(recv, compiler.Pos{Offset: recvOff}); bd != nil && bd.ImportPath != "" {
+			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
+				return pubCompletions(tg)
+			}
+			return nil
 		}
-		return nil
 	}
 
-	// 形态B：变量/类型 receiver → 类型方法 + struct 字段 + 接口方法。
-	key := w.resolveReceiver(g, recv, recvOff)
+	// 形态B：变量/类型/链式 receiver → 类型方法 + struct 字段 + 接口方法。
+	// 先复用 receiverTypeKeyAt（与 Definition/Hover 同源）解析链式形态：
+	//   - b.inner.        字段链（struct 字段类型表）
+	//   - makeThing().    调用链（FuncResult 返回类型）
+	//   - t.              简单变量/参数（Bindings.Type）
+	// 包别名形态A 已在上文优先返回，不会落到这里（BkImport 无 Type）。
+	// 链式解析失败时回退 resolveReceiver，保留「类型名直接解析」能力
+	// （如 `Thing.` 补全该类型方法，此时无变量绑定，只有类型名）。
+	key := w.receiverTypeKeyAt(g, dot, map[typeKey]bool{})
+	if key == nil && recv != "" {
+		key = w.resolveReceiver(g, recv, recvOff)
+	}
 	if key == nil {
 		return nil
 	}
