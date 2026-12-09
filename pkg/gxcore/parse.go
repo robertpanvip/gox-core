@@ -280,17 +280,23 @@ func (b *builder) parseType(parent, i, hi int) int {
 		if b.isOp(brace, "{") {
 			endBrace := b.matchBrace(brace, hi)
 			k := brace + 1
+			pubMember := false
+			pubOff := -1
 			for k < endBrace {
 				if b.toks[k].Kind == compiler.Newline {
 					k++
 					continue
 				}
-				// pub 修饰符：interface 方法可加 pub；struct 字段理论上也可，统一跳过。
+				// pub 修饰符：interface 方法可加 pub；struct 字段理论上也可。
+				// 必须挂到方法节点上——跨包可见性判定依赖 NPubModifier 子节点。
 				if b.is(k, "pub") {
+					pubMember = true
+					pubOff = b.toks[k].Pos.Offset
 					k++
 					continue
 				}
 				if b.toks[k].Kind == compiler.Ident {
+					fnameTok := k
 					fname := b.toks[k].Text
 					// interface 内的方法（后跟 '('）用 NMethodDecl，其余用 NFieldDecl。
 					fkind := NFieldDecl
@@ -301,8 +307,12 @@ func (b *builder) parseType(parent, i, hi int) int {
 					for fend < endBrace && !b.isOp(fend, ";") && b.toks[fend].Kind != compiler.Newline {
 						fend++
 					}
-					b.add(typ, fkind, fname, b.toks[k].Pos.Offset,
+					member := b.add(typ, fkind, fname, b.toks[fnameTok].Pos.Offset,
 						b.endOf(fend-1), true, true)
+					if pubMember && pubOff >= 0 {
+						b.add(member, NPubModifier, "pub", pubOff, pubOff+3, false, false)
+					}
+					pubMember, pubOff = false, -1
 					k = fend + 1
 				} else {
 					k++

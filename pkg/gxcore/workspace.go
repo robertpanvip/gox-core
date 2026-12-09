@@ -189,6 +189,7 @@ func (g *wsGroup) renameTarget(uri string, line, byteCol int) *FileRenameTarget 
 type Workspace struct {
 	groups map[string]*wsGroup
 	byURI  map[string]string // uri → package 名
+	types  map[string]*wsTypeIndex // package 名 → 类型/方法索引
 }
 
 // NewWorkspace 按 package 声明分组、组内按给定顺序拼接文档建工作区。
@@ -204,7 +205,7 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 			ordered = append(ordered, d)
 		}
 	}
-	w := &Workspace{groups: map[string]*wsGroup{}, byURI: map[string]string{}}
+	w := &Workspace{groups: map[string]*wsGroup{}, byURI: map[string]string{}, types: map[string]*wsTypeIndex{}}
 	// 按 package 名收集文档（保持插入顺序）。
 	pkgOrder := []string{}
 	pkgDocs := map[string][]WSDoc{}
@@ -219,6 +220,7 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 	for _, pkg := range pkgOrder {
 		g := buildGroup(pkg, pkgDocs[pkg])
 		w.groups[pkg] = g
+		w.types[pkg] = buildTypeIndex(g)
 	}
 	return w
 }
@@ -343,6 +345,10 @@ func (w *Workspace) Definition(uri string, line, byteCol int) *FileDef {
 	if g == nil {
 		return nil
 	}
+	// 方法调用优先走类型图：本地符号表可能按方法名误解析到同名的其他函数。
+	if d := w.methodDefinition(uri, line, byteCol); d != nil {
+		return d
+	}
 	if d := g.definition(uri, line, byteCol); d != nil {
 		// 防御：查询命中外层声明但光标标识符并非该声明名时（未解析节点），
 		// 优先尝试点导入裸名，避免误跳到外层函数/变量。
@@ -358,7 +364,10 @@ func (w *Workspace) Definition(uri string, line, byteCol int) *FileDef {
 	if d := w.crossDefinition(uri, line, byteCol); d != nil {
 		return d
 	}
-	return w.dotDefinition(uri, line, byteCol)
+	if d := w.dotDefinition(uri, line, byteCol); d != nil {
+		return d
+	}
+	return w.methodDefinition(uri, line, byteCol)
 }
 
 // References 引用查询：同包精确边 + （光标在 pub 声明上时）跨包 selector 引用。
@@ -368,6 +377,10 @@ func (w *Workspace) References(uri string, line, byteCol int) []FileRange {
 	if g == nil {
 		return nil
 	}
+	// 方法调用点：直接返回类型图的精确调用点集合（本地符号表可能按名误匹配）。
+	if mrefs := w.methodReferences(uri, line, byteCol); len(mrefs) > 0 {
+		return mrefs
+	}
 	refs := g.references(uri, line, byteCol)
 	if len(refs) == 0 {
 		refs = w.crossReferences(uri, line, byteCol)
@@ -375,13 +388,16 @@ func (w *Workspace) References(uri string, line, byteCol int) []FileRange {
 	if len(refs) == 0 {
 		refs = w.dotReferences(uri, line, byteCol)
 	}
-	// 从 pub 声明发起：补上所有导入方对该 selector / 点导入裸名的引用（gopls 语义）。
+	// 从 pub 声明发起：补上所有导入方对该 selector / 点导入裸名 / 方法的引用。
 	if off, ok := g.globalOffset(uri, line, byteCol); ok {
 		if d := g.pubDeclAt(off); d != nil {
 			for _, dg := range w.groups {
 				refs = append(refs, dg.selectorRefsTo(d)...)
 				refs = append(refs, dg.dotImportRefsTo(d)...)
 			}
+		}
+		if mi := w.methodInfoAt(g, off); mi != nil {
+			refs = append(refs, w.methodCallRefsTo(mi)...)
 		}
 	}
 	return refs
@@ -392,6 +408,9 @@ func (w *Workspace) RenameTargetAt(uri string, line, byteCol int) *FileRenameTar
 	g := w.groupFor(uri)
 	if g == nil {
 		return nil
+	}
+	if mrt := w.methodRenameTarget(uri, line, byteCol); mrt != nil {
+		return mrt
 	}
 	rt := g.renameTarget(uri, line, byteCol)
 	if rt != nil {
@@ -411,6 +430,9 @@ func (w *Workspace) RenameTargetAt(uri string, line, byteCol int) *FileRenameTar
 		rt = w.dotRenameTarget(uri, line, byteCol)
 	}
 	if rt == nil {
+		rt = w.methodRenameTarget(uri, line, byteCol)
+	}
+	if rt == nil {
 		return nil
 	}
 	if off, ok := g.globalOffset(uri, line, byteCol); ok {
@@ -419,6 +441,9 @@ func (w *Workspace) RenameTargetAt(uri string, line, byteCol int) *FileRenameTar
 				rt.RefRanges = append(rt.RefRanges, dg.selectorRefsTo(d)...)
 				rt.RefRanges = append(rt.RefRanges, dg.dotImportRefsTo(d)...)
 			}
+		}
+		if mi := w.methodInfoAt(g, off); mi != nil {
+			rt.RefRanges = append(rt.RefRanges, w.methodCallRefsTo(mi)...)
 		}
 	}
 	return rt
@@ -443,6 +468,16 @@ func (w *Workspace) Hover(uri string, line, byteCol int) *HoverResult {
 	off, ok := g.globalOffset(uri, line, byteCol)
 	if !ok {
 		return nil
+	}
+	// 方法调用的类型信息走类型图：本地符号表可能按方法名误解析到同名函数。
+	if ct := w.resolveMethodCall(g, off); ct != nil {
+		mi := ct.info
+		return &HoverResult{
+			Name:     mi.name,
+			TypeText: "func (" + mi.recv.pkg + "." + mi.recv.name + ") " + mi.name + "()",
+			Doc:      "方法 " + mi.name,
+			Role:     mi.role,
+		}
 	}
 	l := g.q.lineCol(off)
 	return g.q.Hover(l.Line, l.Col)
