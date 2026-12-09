@@ -188,8 +188,8 @@ func TestGxMarkerDefinitionMiss(t *testing.T) {
 func main() { unknown() }
 `)
 	misses := []struct {
-		name       string
-		line, col  int
+		name      string
+		line, col int
 	}{
 		{"package 关键字", 0, 0},
 		{"未解析外部符号", 2, 15}, // unknown 引用（无声明）
@@ -306,3 +306,76 @@ func TestGxMarkerUtf8ByteColumn(t *testing.T) {
 }
 
 func linesOf(src string) []string { return strings.Split(src, "\n") }
+
+// =====================================================================
+// rename 精确目标（对标 gopls rename/basic.txt + shadow）
+// =====================================================================
+
+func TestGxMarkerRenameTargetShadowing(t *testing.T) {
+	// 局部遮蔽 x：重命名目标应只含内层声明（第 4 行）+ 内层引用（第 5 行），
+	// 绝不含包级 x（第 2 行声明、第 7 行引用）。
+	src := `package main
+
+var x = 100
+func outer() {
+    x := 7
+    _ = x
+}
+func other() { _ = x }
+`
+	q := NewQuery(src)
+	rt := q.RenameTargetAt(4, 4) // 局部 x 声明
+	if rt == nil {
+		t.Fatal("RenameTargetAt 返回 nil")
+	}
+	if rt.Name != "x" {
+		t.Fatalf("rename name = %q, want x", rt.Name)
+	}
+	if rt.DeclRange.Start.Line != 4 || rt.DeclRange.Start.Col != 4 {
+		t.Fatalf("decl range = %+v, want line4 col4", rt.DeclRange)
+	}
+	if len(rt.RefRanges) != 1 || rt.RefRanges[0].Start.Line != 5 {
+		t.Fatalf("refs = %+v, want 1 ref at line 5", rt.RefRanges)
+	}
+	for _, r := range append([]Range{rt.DeclRange}, rt.RefRanges...) {
+		if r.Start.Line == 2 || r.Start.Line == 7 {
+			t.Fatalf("rename 目标混入包级同名 x @ line %d", r.Start.Line)
+		}
+	}
+}
+
+func TestGxMarkerRenameTargetFromReference(t *testing.T) {
+	// 光标落在调用点也应解析到同一声明+全部引用（gopls rename 从任意引用发起）。
+	src := `func A() {}
+func B() { A(); A() }
+`
+	q := NewQuery(src)
+	rt := q.RenameTargetAt(1, 11) // 第一次 A() 调用
+	if rt == nil {
+		t.Fatal("RenameTargetAt 从引用处返回 nil")
+	}
+	if rt.Name != "A" {
+		t.Fatalf("name = %q, want A", rt.Name)
+	}
+	if len(rt.RefRanges) != 2 {
+		t.Fatalf("refs = %d, want 2", len(rt.RefRanges))
+	}
+}
+
+// =====================================================================
+// 已知 gap：gopls definition/nearby.txt —— 光标落在 *T 的 '*' 上跳到 T
+// =====================================================================
+
+func TestGxMarkerNearbyStarKnownGap(t *testing.T) {
+	t.Skip(`已知 gap：GX 的 AST 把 "var _ *T" 整体建成名为 "_" 的声明节点，
+类型标注中的 T 未建成 NIdentExpr 引用节点，因此光标落在 '*' 上无法解析到 T
+（实测会命中覆盖该偏移的 '_' 或外层函数声明 f）。这属编译器层「类型标注建引用边」
+能力缺失，非 LSP 门面问题；待 GX parser/semantics 为类型位置建节点后激活本测试。`)
+	src := "package main\n\ntype T int\n\nvar _ *T\n"
+	q := NewQuery(src)
+	// 期望（未来激活）：光标在 '*'（第 4 行字节列 6）应跳到 type T 声明（第 2 行）。
+	d := q.Definition(4, 6)
+	if d == nil || d.Name != "T" || d.Loc.Line != 2 {
+		t.Fatalf("nearby '*' 应跳到 type T@line2，实际 %+v", d)
+	}
+}

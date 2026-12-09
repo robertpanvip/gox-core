@@ -273,3 +273,26 @@ func (q *Query) References(line, byteCol int) []Range {
 	}
 	return out
 }
+
+// RenameTarget 是一次精确重命名的目标集合：声明锚点 + 该声明的全部精确引用。
+// 仅包含词法作用域内解析到同一 NodeID 的位置，同名但不同作用域的符号不会混入
+// （对标 gopls rename：遮蔽符号只改内层声明与其引用）。
+// 未解析（std/外部符号）返回 nil，供调用方回退类型图/符号表路径。
+type RenameTarget struct {
+	Name      string  // 声明的标识符名（旧名）
+	DeclRange Range   // 声明锚点区间
+	RefRanges []Range // 全部引用区间（按源码顺序）
+}
+
+// RenameTargetAt 返回光标处本地符号的精确重命名目标。
+func (q *Query) RenameTargetAt(line, byteCol int) *RenameTarget {
+	d := q.Definition(line, byteCol)
+	if d == nil {
+		return nil
+	}
+	return &RenameTarget{
+		Name:      d.Name,
+		DeclRange: Range{Start: d.Loc, End: d.End},
+		RefRanges: q.References(line, byteCol),
+	}
+}

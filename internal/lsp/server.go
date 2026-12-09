@@ -800,6 +800,33 @@ func (s *Server) rename(body []byte) (any, *RPCError) {
 		return nil, &RPCError{Code: -32602, Message: "empty newName"}
 	}
 
+	// P4：单文档、本地符号走 gxcore 精确语义边（词法作用域，处理遮蔽/同名）。
+	// 只改声明锚点 + 解析到同一 NodeID 的引用，同名但不同作用域的符号不动
+	// （对标 gopls rename）。enum 成员有多拼写富逻辑，留给下方符号表路径；
+	// 未解析（std/外部）符号返回 nil，同样回退。
+	if sym == nil || !sym.IsEnumMember() {
+		rt := s.gxQuery(d).RenameTargetAt(p.Position.Line, p.Position.Character)
+		if rt != nil && rt.Name != newName {
+			edits := make([]TextEdit, 0, len(rt.RefRanges)+1)
+			decl := rt.DeclRange
+			edits = append(edits, TextEdit{
+				Range:   Range{Start: Position{Line: decl.Start.Line, Character: decl.Start.Col}, End: Position{Line: decl.End.Line, Character: decl.End.Col}},
+				NewText: newName,
+			})
+			for _, r := range rt.RefRanges {
+				edits = append(edits, TextEdit{
+					Range:   Range{Start: Position{Line: r.Start.Line, Character: r.Start.Col}, End: Position{Line: r.End.Line, Character: r.End.Col}},
+					NewText: newName,
+				})
+			}
+			return WorkspaceEdit{Changes: map[string][]TextEdit{p.TextDocument.URI: edits}}, nil
+		}
+		if rt != nil && rt.Name == newName {
+			// 新旧同名：gopls renameerr——无实际变更，返回空编辑（不报错）。
+			return WorkspaceEdit{Changes: map[string][]TextEdit{p.TextDocument.URI: {}}}, nil
+		}
+	}
+
 	// 符号表不含函数参数等局部标识符：光标处若能词法提取标识符，就按同名全局替换兜底。
 	if sym == nil {
 		word := wordAtPos(lines, p.Position.Line, p.Position.Character)
