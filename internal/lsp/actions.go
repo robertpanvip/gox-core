@@ -142,6 +142,32 @@ func (s *Server) documentHighlight(body []byte) (any, *RPCError) {
 	if !ok {
 		return []DocumentHighlight{}, nil
 	}
+	// P4 收尾：本地符号走 gxcore 精确语义边（词法作用域隔离，处理遮蔽/同名），
+	// 与 references/definition/hover 同源——此前本路径漏改、仍走类型图回投，
+	// 遮蔽局部符号会返回空。声明锚点标 write(3)，引用标 read(2)（对标 gopls
+	// highlight_kind.txt）。std/外部符号（gxcore 未解析）保留类型图回退。
+	q := s.gxQuery(d)
+	if def := q.Definition(p.Position.Line, p.Position.Character); def != nil {
+		out := make([]DocumentHighlight, 0, 1)
+		out = append(out, DocumentHighlight{
+			Range: Range{
+				Start: Position{Line: def.Loc.Line, Character: def.Loc.Col},
+				End:   Position{Line: def.End.Line, Character: def.End.Col},
+			},
+			Kind: 3, // write/decl
+		})
+		for _, r := range q.References(p.Position.Line, p.Position.Character) {
+			out = append(out, DocumentHighlight{
+				Range: Range{
+					Start: Position{Line: r.Start.Line, Character: r.Start.Col},
+					End:   Position{Line: r.End.Line, Character: r.End.Col},
+				},
+				Kind: 2, // read
+			})
+		}
+		return out, nil
+	}
+	// 回退：std/外部符号走类型图（含 GOROOT 磁盘符号）。
 	off, res, ok := navCompile(d.Text, p.Position.Line, p.Position.Character)
 	if !ok {
 		return []DocumentHighlight{}, nil
