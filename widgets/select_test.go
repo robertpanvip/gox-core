@@ -81,8 +81,10 @@ func TestSelectClosedNoMenu(t *testing.T) {
 	})
 	inst.BindReactive(signal.Effect)
 	root := inst.Root()
-	if findByRole(root, "select-menu") != nil {
-		t.Error("关闭时不应有菜单子树")
+	// 浮层常驻淡入：菜单子树仍在，但外层 popover opacity=0 + pointer-events=none
+	assertFadeHidden(t, findByGxRole(root, "popover"), "popover")
+	if findByRole(root, "select-menu") == nil {
+		t.Error("关闭时菜单子树应常驻（由浮层 opacity 控制显隐）")
 	}
 	if findByRole(root, "select-trigger") == nil {
 		t.Error("关闭时也应有触发器")
@@ -109,9 +111,8 @@ func TestSelectTriggerClickOpens(t *testing.T) {
 	if trig == nil {
 		t.Fatal("缺少 select-trigger")
 	}
-	if findByRole(root, "select-menu") != nil {
-		t.Fatal("初始关闭态不应有菜单")
-	}
+	// 初始关闭：浮层常驻但隐藏（opacity=0）
+	assertFadeHidden(t, findByGxRole(root, "popover"), "popover")
 
 	// 点击 trigger 内的最深子节点，验证事件冒泡到包装层也能打开。
 	leaf := deepestChild(trig)
@@ -122,6 +123,9 @@ func TestSelectTriggerClickOpens(t *testing.T) {
 	if !st.IsOpen() {
 		t.Fatal("点击 trigger 后浮层应打开，但 state 仍为关闭")
 	}
+	inst.BindReactive(signal.Effect) // 刷新动态 opacity
+	// 点击后浮层淡入：opacity=1 + 菜单子树可见
+	assertFadeVisible(t, findByGxRole(inst.Root(), "popover"), "popover", "auto")
 	if findByRole(inst.Root(), "select-menu") == nil {
 		t.Fatal("点击 trigger 后应出现 select-menu 菜单子树")
 	}

@@ -19,9 +19,9 @@ func TestAppleFilePickerClosedNoOverlay(t *testing.T) {
 	st := NewAppleFilePickerState(t.TempDir(), FileOptions{})
 	fp := bindPicker(st, scene.Props{"state": st})
 	root := fp.Root()
-	if findByGxRole(root, "modal") != nil || findByGxRole(root, "scrim") != nil {
-		t.Error("初始关闭不应有 modal/scrim 子树")
-	}
+	// 浮层常驻淡入：关闭态 modal/scrim 仍存在但 opacity=0、不拦截点击
+	assertFadeHidden(t, findByGxRole(root, "modal"), "modal")
+	assertFadeHidden(t, findByGxRole(root, "scrim"), "scrim")
 }
 
 func TestAppleFilePickerOpenStructure(t *testing.T) {

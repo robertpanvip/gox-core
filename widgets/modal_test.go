@@ -47,10 +47,11 @@ func TestModalClosedNoOverlay(t *testing.T) {
 		"title":   func() any { return "删除确认" },
 		"content": func() any { return modalBody() },
 	})
+	m.BindReactive(syncEffect)
 	root := m.Root()
-	if findByGxRole(root, "modal") != nil || findByGxRole(root, "scrim") != nil {
-		t.Error("初始关闭不应有 modal/scrim 子树")
-	}
+	// 浮层常驻淡入：关闭态 modal/scrim 仍存在但 opacity=0、不拦截点击
+	assertFadeHidden(t, findByGxRole(root, "modal"), "modal")
+	assertFadeHidden(t, findByGxRole(root, "scrim"), "scrim")
 }
 
 func TestModalOpenStructure(t *testing.T) {
@@ -70,6 +71,8 @@ func TestModalOpenStructure(t *testing.T) {
 	if panel == nil {
 		t.Fatal("打开应有 gx-role=modal 面板")
 	}
+	assertFadeVisible(t, panel, "modal", "auto")
+	assertFadeVisible(t, findByGxRole(root, "scrim"), "scrim", "auto")
 	if panel.Props["width"] != "480" {
 		t.Errorf("宽度 = %v, want 480", panel.Props["width"])
 	}
@@ -164,9 +167,8 @@ func TestPortalStructure(t *testing.T) {
 		"children": func() any { return modalBody() },
 	})
 	closed.BindReactive(syncEffect)
-	if findByGxRole(closed.Root(), "portal") != nil {
-		t.Error("open=false 不应有 portal 子树")
-	}
+	// 浮层常驻淡入：open=false 时 portal 仍存在但 opacity=0、不拦截点击
+	assertFadeHidden(t, findByGxRole(closed.Root(), "portal"), "portal")
 
 	// 无 open：默认常开
 	p := Portal(scene.Props{
@@ -177,6 +179,7 @@ func TestPortalStructure(t *testing.T) {
 	if portal == nil {
 		t.Fatal("默认应有 portal 子树")
 	}
+	assertFadeVisible(t, portal, "portal", "auto")
 	if !containsStr(scene.TextBackend{}.Paint(portal), "确定要删除吗") {
 		t.Error("portal 未包含子树内容")
 	}

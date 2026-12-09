@@ -22,12 +22,17 @@ func TestTooltipClosedByDefault(t *testing.T) {
 		"trigger": func() any { return triggerButton() },
 		"content": func() any { return tipContent() },
 	})
+	tp.BindReactive(signal.Effect)
 	root := tp.Root()
 	if findByGxRole(root, "tooltip-anchor") == nil {
 		t.Fatal("缺少 tooltip-anchor 锚点")
 	}
-	if findByGxRole(root, "tooltip") != nil {
-		t.Error("关闭态不应有 tooltip 浮层")
+	// 浮层常驻淡入：关闭态 tooltip 仍存在但 opacity=0、不拦截点击。
+	// Tooltip 浮层始终 pointer-events=none（提示气泡不该拦截点击）。
+	tip := findByGxRole(root, "tooltip")
+	assertFadeHidden(t, tip, "tooltip")
+	if got := tip.Props["pointer-events"]; got != "none" {
+		t.Errorf("Tooltip 显示/隐藏都应 pointer-events=none, got %v", got)
 	}
 	// 无 scrim（与 Popover 的关键差异）
 	if findByGxRole(root, "scrim") != nil {
@@ -77,6 +82,7 @@ func TestTooltipHoverOpensAndCloses(t *testing.T) {
 	if tip == nil {
 		t.Fatal("打开后应有 tooltip 浮层")
 	}
+	assertFadeVisible(t, tip, "tooltip", "none")
 	if tip.Props["gx-placement"] != "bottom" {
 		t.Errorf("placement=%v want bottom", tip.Props["gx-placement"])
 	}

@@ -8,6 +8,39 @@ import (
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
+// assertFadeHidden 断言浮层常驻但处于隐藏态：opacity=0 + pointer-events=none
+// + 声明了 opacity transition。浮层从"条件卸载"改为"常驻淡入"后，关闭态的
+// 正确性由这三个属性共同保证——缺 pointer-events=none 透明浮层仍会拦截点击。
+// 调用方须先 BindReactive，否则动态属性尚未写入 Props。
+func assertFadeHidden(t *testing.T, n *scene.Node, role string) {
+	t.Helper()
+	if n == nil {
+		t.Fatalf("gx-role=%q 浮层应常驻（即使隐藏），但节点不存在", role)
+	}
+	if got := n.Props["opacity"]; got != "0" {
+		t.Errorf("gx-role=%q 隐藏态 opacity=%v, want 0", role, got)
+	}
+	if got := n.Props["pointer-events"]; got != "none" {
+		t.Errorf("gx-role=%q 隐藏态 pointer-events=%v, want none（透明浮层不应拦截点击）", role, got)
+	}
+	assertTransition(t, n, "opacity")
+}
+
+// assertFadeVisible 断言常驻浮层处于显示态：opacity=1 + pointer-events=auto。
+func assertFadeVisible(t *testing.T, n *scene.Node, role string, wantPointer string) {
+	t.Helper()
+	if n == nil {
+		t.Fatalf("gx-role=%q 浮层应常驻，但节点不存在", role)
+	}
+	if got := n.Props["opacity"]; got != "1" {
+		t.Errorf("gx-role=%q 显示态 opacity=%v, want 1", role, got)
+	}
+	if got := n.Props["pointer-events"]; got != wantPointer {
+		t.Errorf("gx-role=%q 显示态 pointer-events=%v, want %s", role, got, wantPointer)
+	}
+	assertTransition(t, n, "opacity")
+}
+
 // assertTransition 校验节点 transition 声明存在且包含所有期望的属性名。
 func assertTransition(t *testing.T, n *scene.Node, wantProps ...string) {
 	t.Helper()

@@ -111,11 +111,11 @@ func TestFilePickerWindowTypeNoScrimAndFills(t *testing.T) {
 
 func TestFilePickerDefaultTypeStillModal(t *testing.T) {
 	st := NewAppleFilePickerState(t.TempDir(), FileOptions{})
-	if findByGxRole(bindPicker(st, scene.Props{"state": st}).Root(), "modal") != nil {
-		t.Error("未 Show 的默认 modal 形态不应有面板")
-	}
+	// 浮层常驻：未 Show 时 modal 存在但隐藏（opacity=0）
+	assertFadeHidden(t, findByGxRole(bindPicker(st, scene.Props{"state": st}).Root(), "modal"), "modal")
 	st.Show()
 	root := bindPicker(st, scene.Props{"state": st}).Root()
+	assertFadeVisible(t, findByGxRole(root, "modal"), "modal", "auto")
 	if findByGxRole(root, "scrim") == nil {
 		t.Error("默认 modal 形态应有 scrim")
 	}

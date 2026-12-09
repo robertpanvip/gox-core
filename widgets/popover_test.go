@@ -45,6 +45,7 @@ func TestPopoverStructure(t *testing.T) {
 		"trigger":    func() any { return triggerButton() },
 		"content":    func() any { return menuContent() },
 	})
+	p.BindReactive(signal.Effect) // 动态 opacity/pointer-events 需接线后写入
 	root := p.Root()
 
 	anchor := findByGxRole(root, "anchor")
@@ -59,10 +60,9 @@ func TestPopoverStructure(t *testing.T) {
 	if findKind(anchor, "button") == nil {
 		t.Error("trigger 按钮未挂到锚点下")
 	}
-	// 初始关闭：不应有 popover/scrim
-	if findByGxRole(root, "popover") != nil || findByGxRole(root, "scrim") != nil {
-		t.Error("初始关闭时不应有浮层/遮罩子树")
-	}
+	// 浮层常驻淡入：关闭态浮层/遮罩仍存在，但 opacity=0 + pointer-events=none
+	assertFadeHidden(t, findByGxRole(root, "popover"), "popover")
+	assertFadeHidden(t, findByGxRole(root, "scrim"), "scrim")
 }
 
 func TestPopoverOpensAndContent(t *testing.T) {
@@ -81,6 +81,8 @@ func TestPopoverOpensAndContent(t *testing.T) {
 	if pop == nil {
 		t.Fatal("打开时应有 gx-role=popover 浮层")
 	}
+	assertFadeVisible(t, pop, "popover", "auto")
+	assertFadeVisible(t, findByGxRole(root, "scrim"), "scrim", "auto")
 	if v := pop.Props["gx-placement"]; v != "top-start" {
 		t.Errorf("placement = %v, want top-start", v)
 	}
