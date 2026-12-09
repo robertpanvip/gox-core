@@ -75,6 +75,33 @@ func (s *Server) references(body []byte) (any, *RPCError) {
 	if !ok {
 		return []Location{}, nil
 	}
+	// P4：本地符号走 gxcore 精确语义边（词法作用域隔离，处理遮蔽/同名），
+	// 类型图只作为 std/外部符号的回退。这与 definition/hover 的 P3 路径同源。
+	if refs := s.gxQuery(d).References(p.Position.Line, p.Position.Character); refs != nil {
+		out := make([]Location, 0, len(refs)+1)
+		if p.Context.IncludeDeclaration {
+			if def := s.gxQuery(d).Definition(p.Position.Line, p.Position.Character); def != nil {
+				out = append(out, Location{
+					URI: p.TextDocument.URI,
+					Range: Range{
+						Start: Position{Line: def.Loc.Line, Character: def.Loc.Col},
+						End:   Position{Line: def.End.Line, Character: def.End.Col},
+					},
+				})
+			}
+		}
+		for _, r := range refs {
+			out = append(out, Location{
+				URI: p.TextDocument.URI,
+				Range: Range{
+					Start: Position{Line: r.Start.Line, Character: r.Start.Col},
+					End:   Position{Line: r.End.Line, Character: r.End.Col},
+				},
+			})
+		}
+		return out, nil
+	}
+	// 回退：std/外部符号走类型图（含 GOROOT 磁盘符号）。
 	off, res, ok := navCompile(d.Text, p.Position.Line, p.Position.Character)
 	if !ok {
 		return []Location{}, nil

@@ -11,7 +11,19 @@ import (
 )
 
 // ReferencesAt 返回光标（0 基行；col 指向光标前一字符的 1 基列）处符号的全部引用。
+//
+// P4：本地符号走 gxcore 精确语义边（词法作用域隔离，处理遮蔽/同名），
+// 与桌面 internal/lsp.references 同源；std/外部符号回退类型图。
 func (s *Session) ReferencesAt(line, col int) []Reference {
+	if gxrefs := s.gxq.References(line, col); gxrefs != nil {
+		out := make([]Reference, 0, len(gxrefs))
+		for _, r := range gxrefs {
+			out = append(out, Reference{
+				Name: "", Line: r.Start.Line, Col: r.Start.Col,
+			})
+		}
+		return out
+	}
 	off, ok := s.typedCursorPos(line, col)
 	if !ok {
 		return nil
