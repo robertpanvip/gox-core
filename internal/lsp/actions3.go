@@ -24,6 +24,17 @@ func (s *Server) typeDefinition(body []byte) (any, *RPCError) {
 	if !ok {
 		return nil, nil
 	}
+	// §10.15：用户包内类型（本地/跨包/点导入/函数返回值推断）走 gxcore 统一核心；
+	// 未命中（std/universe/GOROOT）才回退 typecheck 的转译+GOROOT 路径。
+	if def := s.gxWorkspace().TypeDefinition(p.TextDocument.URI, p.Position.Line, p.Position.Character); def != nil {
+		return Location{
+			URI: def.Loc.URI,
+			Range: Range{
+				Start: Position{Line: def.Loc.Line, Character: def.Loc.Col},
+				End:   Position{Line: def.End.Line, Character: def.End.Col},
+			},
+		}, nil
+	}
 	off, res, ok := navCompile(d.Text, p.Position.Line, p.Position.Character)
 	if !ok {
 		return nil, nil
@@ -58,6 +69,21 @@ func (s *Server) implementation(body []byte) (any, *RPCError) {
 	d, ok := s.docForURI(p.TextDocument.URI)
 	if !ok {
 		return []Location{}, nil
+	}
+	// §10.15：用户包内接口实现走 gxcore 轻量类型图；gxcore 命中（非空）即返回。
+	// 未命中（std 接口如 io.Reader）回退 typecheck 的 GOROOT 反查。
+	if defs := s.gxWorkspace().Implementations(p.TextDocument.URI, p.Position.Line, p.Position.Character); len(defs) > 0 {
+		out := make([]Location, 0, len(defs))
+		for _, def := range defs {
+			out = append(out, Location{
+				URI: def.Loc.URI,
+				Range: Range{
+					Start: Position{Line: def.Loc.Line, Character: def.Loc.Col},
+					End:   Position{Line: def.End.Line, Character: def.End.Col},
+				},
+			})
+		}
+		return out, nil
 	}
 	off, res, ok := navCompile(d.Text, p.Position.Line, p.Position.Character)
 	if !ok {

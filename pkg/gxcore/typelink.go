@@ -75,15 +75,7 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		if n.Kind != NTypeDecl || n.Name == "" || !n.IsDeclaration {
 			continue
 		}
-		kind := "alias"
-		for _, c := range children[i] {
-			switch nodes[c].Kind {
-			case NInterfaceType:
-				kind = "interface"
-			case NStructType:
-				kind = "struct"
-			}
-		}
+		kind := typeKindAt(nodes, children, i)
 		as, ae, ok := nameAnchor(nodes, children[i], n.Name)
 		if !ok {
 			continue
@@ -145,6 +137,31 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		idx.addMethod(mi)
 	}
 	return idx
+}
+
+// typeKindAt 判定类型声明的底层类别。层级是 NTypeDecl → NTypeSpec →
+// (NInterfaceType | NStructType)，需下探一层；早期只看直接子节点会把所有
+// interface/struct 误判为 alias（§10.15 修）。
+func typeKindAt(nodes []Node, children [][]int, i int) string {
+	kind := "alias"
+	for _, c := range children[i] {
+		switch nodes[c].Kind {
+		case NInterfaceType:
+			return "interface"
+		case NStructType:
+			return "struct"
+		case NTypeSpec:
+			for _, g := range children[c] {
+				switch nodes[g].Kind {
+				case NInterfaceType:
+					return "interface"
+				case NStructType:
+					return "struct"
+				}
+			}
+		}
+	}
+	return kind
 }
 
 func (idx *wsTypeIndex) addMethod(mi *methodInfo) {
