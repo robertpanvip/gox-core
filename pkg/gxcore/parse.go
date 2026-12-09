@@ -262,6 +262,13 @@ func (b *builder) parseType(parent, i, hi int) int {
 		name = b.toks[j].Text
 		j++
 	}
+	// 泛型类型 type X[T any] struct {...}：跳过类型参数列表 [..]，使后续
+	// struct/interface 判定与字段/方法解析照常进行（§10.21）。
+	if j < hi && b.isOp(j, "[") {
+		if close := b.matchParen(j, hi, "[", "]"); close > j {
+			j = close + 1
+		}
+	}
 	// type X struct {...} / interface {...} / <other-type>
 	if j < hi && (b.is(j, "struct") || b.is(j, "interface")) {
 		isStruct := b.is(j, "struct")
@@ -405,30 +412,39 @@ func (b *builder) parseSimpleDecl(parent, i, hi int, kind NodeKind, kw string) i
 }
 
 // parseTypeAnnotationRefs 为声明的类型标注建 NIdentExpr 引用节点（语义层据此建
-// ref→def 边）。扫描 [lo,hi) 内的标识符 token，跳过运算符（*、[]、map、点号、
-// 包名等），取"最后一个"标识符作为类型名（`*T`→T，`[]T`→T，`pkg.T`→T，
-// `map[K]V`→V）。
+// ref→def 边）。扫描 [lo,hi) 内每个有效类型标识符并建节点，覆盖复合类型：
+//   - *T / []T / [N]T → T
+//   - pkg.T          → T（跳过包别名 pkg，其后的 '.' 表明是限定名）
+//   - map[K]V        → K 与 V 都建节点（§10.21）
+//   - chan T / <-chan T / chan<- T → T
+//   - Box[int]       → 构造子 Box 与实参 int 都建节点（§10.21）
+//
+// 旧实现只取「最后一个」标识符，`map[K]V` 只覆盖 V、泛型 `Box[int]` 只覆盖
+// int（构造子 Box 无节点，光标落在 Box 上只能靠 nearby 侥幸跳转、rename/
+// references 不完整）。现按标识符逐个建节点，跳过关键字与包别名。
 //
 // 节点范围精确覆盖类型名本身（不含 `*` 前缀）——references/rename 的编辑范围
 // 必须落在标识符上，否则 rename `var b *T` 会把 `*T` 整段替换而丢失指针语义。
-// 光标落在 `*` 上的 nearby 跳转由 Query.nodeAt 的邻近查找单独处理（对标 gopls：
-// 跳转用语义对象、编辑用 token 位置，两者分离）。
-//
+// 光标落在 `*` 上的 nearby 跳转由 Query.nodeAt 的邻近查找单独处理。
 // 内置类型（int/string/…）也建节点，但语义层无声明可解析，Definition 自然 miss。
 func (b *builder) parseTypeAnnotationRefs(parent, lo, hi int) {
-	lastIdent := -1
 	for k := lo; k < hi; k++ {
-		if b.toks[k].Kind == compiler.Ident && !isKeyword(b.toks[k].Text) && b.toks[k].Text != "_" {
-			lastIdent = k
+		tk := b.toks[k]
+		if tk.Kind != compiler.Ident || tk.Text == "_" || isKeyword(tk.Text) {
+			continue
 		}
+		// map / chan 是类型构造关键字（未收录进 isKeyword），跳过。
+		if tk.Text == "map" || tk.Text == "chan" {
+			continue
+		}
+		// 后跟 '.' 的标识符是包别名（f.Thing 的 f），跳过——语义层由
+		// workspace 的跨包 selector 解析，不需在其上建本地类型引用。
+		if k+1 < hi && b.isOp(k+1, ".") {
+			continue
+		}
+		start := tk.Pos.Offset
+		b.add(parent, NIdentExpr, tk.Text, start, start+len(tk.Text), true, false)
 	}
-	if lastIdent < 0 || lo >= hi {
-		return
-	}
-	start := b.toks[lastIdent].Pos.Offset
-	end := start + len(b.toks[lastIdent].Text)
-	name := b.toks[lastIdent].Text
-	b.add(parent, NIdentExpr, name, start, end, true, false)
 }
 
 // parseParams 为参数列表建 NParameter + NIdentExpr（名字锚点，供语义绑定）。

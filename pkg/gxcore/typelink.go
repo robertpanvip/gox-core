@@ -244,21 +244,57 @@ func methodSignature(src string, start, end int, name string) string {
 	}
 	params := paramTypesFromSegs(segs)
 	// 返回类型：')' 之后到 '{' 之前的类型 token。
-	result := ""
+	resultToks := []compiler.Token{}
 	for i := close + 1; i < len(ts); i++ {
 		if ts[i].Text == "{" {
 			break
 		}
-		switch ts[i].Kind {
-		case compiler.Ident:
-			result += ts[i].Text
-		case compiler.Operator:
-			if ts[i].Text == "*" || ts[i].Text == "[" || ts[i].Text == "]" || ts[i].Text == "." {
-				result += ts[i].Text
+		resultToks = append(resultToks, ts[i])
+	}
+	result := typeTokensText(resultToks)
+	return "(" + strings.Join(params, ",") + ")->" + result
+}
+
+// typeTokensText 把一串类型 token 规范化为可读文本：标识符之间补空格（避免
+// `chanint` 粘连），`*` `[]` `map[K]V` `Box[int]` `.` 等紧凑拼接，通道方向
+// `<-chan` / `chan<-` 保留箭头且元素类型前有空格。§10.21。
+func typeTokensText(ts []compiler.Token) string {
+	var b strings.Builder
+	prev := ""
+	for i, t := range ts {
+		if t.Text == "" || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+			continue
+		}
+		// 类型 token 间空格规则：标识符（含 chan/map/内置类型名）跟在另一
+		// 标识符或 chan/`<-` 之后时补空格（chan int、chan<- Thing、int int）；
+		// 但 `<-chan` 作为接收方向整体紧凑拼接。`[` `]` `*` `.` `,`
+		// 均紧凑（map[K]V / *T / f.T / Box[int]）。§10.21。
+		if i > 0 {
+			cur := t.Text
+			if isIdentTokenText(cur) {
+				needSpace := isIdentTokenText(prev) || prev == "chan" || prev == "<-"
+				if prev == "<-" && cur == "chan" { // <-chan 紧凑
+					needSpace = false
+				}
+				if needSpace {
+					b.WriteString(" ")
+				}
 			}
 		}
+		b.WriteString(t.Text)
+		prev = t.Text
 	}
-	return "(" + strings.Join(params, ",") + ")->" + result
+	return b.String()
+}
+
+// isIdentTokenText 供 typeTokensText 判断「前一个 token 是否为标识符」（关键字
+// 如 chan/map/int 在 token 流里也是 Ident）。
+func isIdentTokenText(s string) bool {
+	if s == "" {
+		return false
+	}
+	c := s[0]
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // paramTypesFromSegs 把逗号分隔的参数段转为类型列表，处理共享类型 `x, y int`
@@ -323,11 +359,7 @@ func paramTypeText(seg []compiler.Token) string {
 			start = 1
 		}
 	}
-	var b strings.Builder
-	for _, t := range seg[start:] {
-		b.WriteString(t.Text)
-	}
-	return b.String()
+	return typeTokensText(seg[start:])
 }
 
 // enclosingTypeDecl 沿父链找最近的 NTypeDecl 名字。
@@ -447,29 +479,134 @@ func receiverTypeName(src string, nodes []Node, kids []int) string {
 		if r.Start < 0 || r.End > len(src) {
 			continue
 		}
+		// receiver 节点文本形如 `(b Box)` / `(b *Box)` / `(b Box[T])`。
+		// 跳过 '(' 与 receiver 变量名，取其后到 ')' 前的类型表达式，
+		// 交给 coreTypeText 归一到构造子名（Box[T]→Box）。不能用「最后一个
+		// Ident」——那会取到泛型参数 T（§10.21）。
 		toks := compiler.New(src[r.Start:r.End]).AllTokens()
-		last := ""
+		// 去掉空白/换行，只留有意义 token。
+		meaningful := make([]compiler.Token, 0, len(toks))
 		for _, t := range toks {
-			if t.Kind == compiler.Ident && !isKeyword(t.Text) && !isTypeName(t.Text) {
-				last = t.Text
+			if t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+				continue
+			}
+			meaningful = append(meaningful, t)
+		}
+		// 形态：`(` ident(var) type-expr `)`。变量名是 '(' 后的首个 Ident，
+		// 类型表达式从变量名的下一个 token 起到 ')' 前。
+		varName := -1
+		for i, t := range meaningful {
+			if t.Kind == compiler.Ident && t.Text != "_" {
+				varName = i
+				break
 			}
 		}
-		return last
+		if varName < 0 || varName+1 >= len(meaningful) {
+			return ""
+		}
+		var typ strings.Builder
+		for _, t := range meaningful[varName+1:] {
+			if t.Text == ")" || t.Text == "{" {
+				break
+			}
+			typ.WriteString(t.Text)
+		}
+		return coreTypeText(typ.String())
 	}
 	return ""
 }
 
+// coreTypeText 把复杂类型文本归一为可查类型表的构造子名，使 resolveTypeRefDepth
+// 能解析泛型实例/容器类型。规则可叠加、递归：
+//
+//	*T / []T / [N]T               → T
+//	chan T / <-chan T / chan<- T  → T
+//	map[K]V                       → V（成员导航按值类型语义）
+//	Box[int] / f.Box[int]         → Box / f.Box（去类型实参，保留限定名）
+//	func(...)                     → ""（不可解析）
+//
+// 普通类型名（Thing、f.Thing、内置类型）原样返回，由调用方查表决定是否存在。
+// 泛型实参本身若也是复杂类型（如 map[K][]T、Box[map[K]V]）由递归处理。
+func coreTypeText(typeText string) string {
+	t := strings.TrimSpace(typeText)
+	if t == "" {
+		return ""
+	}
+	for {
+		switch {
+		case strings.HasPrefix(t, "func("):
+			return ""
+		case strings.HasPrefix(t, "*"):
+			t = strings.TrimSpace(t[1:])
+		case strings.HasPrefix(t, "[]"):
+			t = strings.TrimSpace(t[2:])
+		case strings.HasPrefix(t, "<-chan"):
+			t = strings.TrimSpace(strings.TrimPrefix(t, "<-chan"))
+		case strings.HasPrefix(t, "chan<-"):
+			t = strings.TrimSpace(strings.TrimPrefix(t, "chan<-"))
+		case strings.HasPrefix(t, "chan ") || strings.HasPrefix(t, "chan\t"):
+			t = strings.TrimSpace(t[4:])
+		case strings.HasPrefix(t, "map") && len(t) > 3 && t[3] == '[':
+			close := matchingBracket(t, 3)
+			if close < 0 {
+				return ""
+			}
+			t = strings.TrimSpace(t[close+1:])
+		case t[0] == '[':
+			// 定长数组 [N]T：去 [N] 取 T。
+			close := matchingBracket(t, 0)
+			if close < 0 {
+				return ""
+			}
+			t = strings.TrimSpace(t[close+1:])
+		default:
+			// 去类型实参后缀：Box[int]、f.Box[map[K]V]（保留限定名）。
+			if i := strings.Index(t, "["); i >= 0 {
+				close := matchingBracket(t, i)
+				if close >= 0 && strings.TrimSpace(t[close+1:]) == "" {
+					t = strings.TrimSpace(t[:i])
+				}
+			}
+			return t
+		}
+		if t == "" {
+			return ""
+		}
+	}
+}
+
+// matchingBracket 返回 s[open] 的 '[' 所配对的 ']' 下标（支持嵌套），无配对返回 -1。
+func matchingBracket(s string, open int) int {
+	if open < 0 || open >= len(s) || s[open] != '[' {
+		return -1
+	}
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // resolveTypeRef 把绑定里的类型文本解析为 (package, typeName)。
-// 支持 `T`、`*T`、`[]T`、`f.T`、点导入裸名，并展开 `type A = B` 别名。
+// 支持 `T`、`*T`、`[]T`、`f.T`、点导入裸名，并展开 `type A = B` 别名；
+// 泛型实例/容器类型先经 coreTypeText 归一（§10.21）。
 func (w *Workspace) resolveTypeRef(g *wsGroup, typeText string, off int) *typeKey {
 	return w.resolveTypeRefDepth(g, typeText, off, map[typeKey]bool{})
 }
 
 func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, seen map[typeKey]bool) *typeKey {
-	t := strings.TrimSpace(typeText)
-	t = strings.TrimLeft(t, "*[] ")
-	t = strings.TrimSpace(t)
-	if t == "" || strings.HasPrefix(t, "func") {
+	// 复杂类型文本（指针/切片/数组/map/chan/泛型实例）先归一到可查表的构造子名，
+	// 再按原有 identity/别名逻辑解析。详见 coreTypeText。
+	t := coreTypeText(typeText)
+	if t == "" {
 		return nil
 	}
 	var key *typeKey
