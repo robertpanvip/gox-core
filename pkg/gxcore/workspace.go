@@ -85,6 +85,7 @@ type wsGroup struct {
 	w           *Workspace // 反向指针，供 import 路径精确解析
 	q           *Query
 	src         string // 拼接源码（供 UTF-16 偏移换算）
+	docs        []WSDoc    // 原始单文档（按拼接顺序），供 go/types 权威层按单文档降级
 	files       []wsFile
 	fileIndex   map[string]int
 	globalStart []int // 全局行号 → 该行首字节偏移（= q.lineStart）
@@ -195,6 +196,10 @@ type Workspace struct {
 	byURI        map[string]string      // uri → identity
 	types        map[string]*wsTypeIndex // identity → 类型/方法索引
 	byImportPath map[string]*wsGroup    // 完整 import 路径 → group（同名包精确解析）
+
+	// authority 是 go/types 类型权威层（懒加载、并发安全、可选）。
+	// 仅 implements 等需要真实类型身份的场景消费；不可用/失败时安全回退轻量图。
+	authority *typeAuthority
 }
 
 // NewWorkspace 按 package 声明分组、组内按给定顺序拼接文档建工作区。
@@ -212,6 +217,7 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 	}
 	w := &Workspace{groups: map[string]*wsGroup{}, byURI: map[string]string{},
 		types: map[string]*wsTypeIndex{}, byImportPath: map[string]*wsGroup{}}
+	w.authority = newTypeAuthority(w)
 	// 按 identity 收集文档：有 ImportPath 用完整路径（区分 a/util 与 b/util），
 	// 否则回退 package 声明名（兼容旧调用与单包场景）。保持插入顺序。
 	pkgOrder := []string{}
@@ -266,7 +272,7 @@ func packageNameOf(src string) string {
 
 // buildGroup 把同包文档拼接成一个联合 Query，并建立偏移映射。
 func buildGroup(pkg string, docs []WSDoc) *wsGroup {
-	g := &wsGroup{pkg: pkg, files: make([]wsFile, 0, len(docs)), fileIndex: map[string]int{}, pubDecls: map[string]*pubDecl{}}
+	g := &wsGroup{pkg: pkg, docs: docs, files: make([]wsFile, 0, len(docs)), fileIndex: map[string]int{}, pubDecls: map[string]*pubDecl{}}
 	var joined []byte
 	line := 0
 	for _, d := range docs {

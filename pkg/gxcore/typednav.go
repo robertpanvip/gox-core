@@ -142,11 +142,27 @@ func (w *Workspace) Implementations(uri string, line, byteCol int) []FileDef {
 		return []FileDef{}
 	}
 	out := []FileDef{}
+	// 类型权威层优先：go/types 按真实类型身份判定 implements（别名/泛型/复合类型
+	// 完全等价，§10.23）。权威层不可用/失败（decided=false）时按 identity 回退
+	// 到轻量签名匹配，保证 std/GOROOT/异常源码零行为回归。
+	useAuthority := false
+	if ip := w.authority.loadPackage(iface.key.pkg); ip != nil {
+		useAuthority = true
+	}
 	for _, idx := range w.types {
 		for tname, td := range idx.types {
 			if td.kind == "interface" || td.key == iface.key {
 				continue
 			}
+			if useAuthority {
+				if ok, decided := w.AuthorityImplements(iface.key, td.key); decided {
+					if ok {
+						out = append(out, FileDef{Loc: td.fileLoc, End: td.endLoc, Name: tname, Role: RoleType})
+					}
+					continue
+				}
+			}
+			// 回退：轻量签名别名归一（§10.20–§10.22）。
 			mm := idx.methods[tname]
 			if mm == nil {
 				continue
