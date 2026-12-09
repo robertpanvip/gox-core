@@ -149,6 +149,19 @@ func (s *Server) documentHighlight(body []byte) (any, *RPCError) {
 	// 遮蔽局部符号会返回空。声明锚点标 write(3)，引用标 read(2)（对标 gopls
 	// highlight_kind.txt）。std/外部符号（gxcore 未解析）保留类型图回退。
 	q := s.gxQuery(d)
+	// 控制流符号（for/break/continue）优先：对标 gopls highlight.txt，光标
+	// 落在任一控制流符号上时，高亮同一循环的全部控制流符号（text kind=1）。
+	// 这些是关键字，无普通声明/引用语义，必须先于符号路径判定。
+	if cf := q.ControlFlowRange(p.Position.Line, p.Position.Character); cf != nil {
+		out := make([]DocumentHighlight, 0, len(cf))
+		for _, r := range cf {
+			out = append(out, DocumentHighlight{Range: Range{
+				Start: Position{Line: r.Start.Line, Character: r.Start.Col},
+				End:   Position{Line: r.End.Line, Character: r.End.Col},
+			}, Kind: 1})
+		}
+		return out, nil
+	}
 	if def := q.Definition(p.Position.Line, p.Position.Character); def != nil {
 		out := make([]DocumentHighlight, 0, 1)
 		out = append(out, DocumentHighlight{

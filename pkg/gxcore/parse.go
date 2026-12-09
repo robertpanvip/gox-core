@@ -462,15 +462,37 @@ func (b *builder) parseIf(parent, i, hi int) int {
 func (b *builder) parseFor(parent, i, hi int) int {
 	start := b.toks[i].Pos.Offset
 	j := i + 1
-	brace := b.matchBraceFrom(j, hi)
-	stmt := b.add(parent, NForStmt, "", start, b.endOf(brace), false, false)
+	// for header 可含分号（`for i:=0; i<10; i++`），matchBraceFrom 遇分号即停，
+	// 会把 body 丢掉。这里用 for 专用匹配：跳过 header 分号，只在同一行内找 `{`。
+	brace := b.matchForBrace(j, hi)
+	end := brace
 	if brace < hi && b.isOp(brace, "{") {
-		endBrace := b.matchBrace(brace, hi)
-		blk := b.add(stmt, NBlock, "", b.toks[brace].Pos.Offset, b.endOf(endBrace), false, false)
-		b.parseDeclarations(blk, brace+1, endBrace)
-		return endBrace + 1
+		end = b.matchBrace(brace, hi)
+	}
+	stmt := b.add(parent, NForStmt, "", start, b.endOf(end), false, false)
+	// for 关键字锚点：供控制流高亮定位（对标 gopls highlight.txt 的 forDecl）。
+	b.add(stmt, NIdentExpr, "for", start, b.endOf(i), true, false)
+	if brace < hi && b.isOp(brace, "{") {
+		blk := b.add(stmt, NBlock, "", b.toks[brace].Pos.Offset, b.endOf(end), false, false)
+		b.parseDeclarations(blk, brace+1, end)
+		return end + 1
 	}
 	return brace
+}
+
+// matchForBrace 为 for header 专用：从 i 起跳过表达式与分号，在同一行内找第一个
+// `{` 并配平；遇换行仍未找到则返回换行下标（无 body）。与普通 matchBraceFrom
+// 的区别仅在于不把 `;` 当语句边界。
+func (b *builder) matchForBrace(i, hi int) int {
+	for k := i; k < hi; k++ {
+		if b.isOp(k, "{") {
+			return k
+		}
+		if b.toks[k].Kind == compiler.Newline {
+			return k
+		}
+	}
+	return hi
 }
 
 func (b *builder) parseStatement(parent, i, hi int) int {
@@ -480,6 +502,13 @@ func (b *builder) parseStatement(parent, i, hi int) int {
 	end := i + 1
 	for end < hi && !b.isOp(end, ";") && b.toks[end].Kind != compiler.Newline {
 		end++
+	}
+	// 控制流跳转语句：break/continue 建命名锚点，供控制流高亮关联到最近包围的
+	// for（对标 gopls highlight.txt）。它们是关键字（isKeyword=true），不会被
+	// parseExprRange 当变量引用，故此处显式建 Named 锚点。
+	if t.Kind == compiler.Ident && (t.Text == "break" || t.Text == "continue") {
+		b.add(parent, NIdentExpr, t.Text, start, b.endOf(i), true, false)
+		return end + 1
 	}
 	// := 短声明
 	for k := i; k < end; k++ {

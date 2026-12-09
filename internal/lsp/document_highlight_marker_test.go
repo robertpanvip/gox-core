@@ -9,6 +9,7 @@ package lsp
 // 本文件锁定本地符号高亮走 gxcore 精确边后的行为（ground truth 在 gxcore）。
 
 import (
+	"io"
 	"strings"
 	"testing"
 )
@@ -122,5 +123,73 @@ func TestDesktopMarkerDocumentHighlightMiss(t *testing.T) {
 	hs := docHighlightAt(t, s, uri, 0, 0) // package 关键字
 	if len(hs) != 0 {
 		t.Fatalf("关键字处高亮应为空，得到 %+v", hs)
+	}
+}
+
+// TestDesktopHighlightControlFlow 对标 gopls highlight.txt：光标在 break 上应
+// 高亮 for + break + continue 三处（kind=1 text）；嵌套循环不串层。
+func TestDesktopHighlightControlFlow(t *testing.T) {
+	src := `package main
+
+func f() {
+    for i := 0; i < 3; i++ {
+        if i > 1 {
+            break
+        }
+        continue
+    }
+}
+`
+	s := NewServer(strings.NewReader(""), io.Discard, nil)
+	uri := "file:///cf.gx"
+	s.docs[uri] = &document{Text: src, SymbolsDirty: true}
+	lines := strings.Split(src, "\n")
+	breakCol := colOf(lines[5], "break", 1)
+	hs := docHighlightAt(t, s, uri, 5, breakCol)
+	if len(hs) != 3 {
+		t.Fatalf("break 高亮应含 for+break+continue 共 3 处，得到 %d: %+v", len(hs), hs)
+	}
+	wantLines := map[int]bool{3: false, 5: false, 7: false}
+	for _, h := range hs {
+		if h.Kind != 1 {
+			t.Fatalf("控制流高亮 kind 应为 text(1)，得到 %d", h.Kind)
+		}
+		if _, ok := wantLines[h.Range.Start.Line]; ok {
+			wantLines[h.Range.Start.Line] = true
+		}
+	}
+	for ln, seen := range wantLines {
+		if !seen {
+			t.Fatalf("缺少 line %d 的高亮: %+v", ln, hs)
+		}
+	}
+}
+
+// TestDesktopHighlightControlFlowNested 嵌套循环：内层 continue 只高亮内层 for+continue。
+func TestDesktopHighlightControlFlowNested(t *testing.T) {
+	src := `package main
+
+func f() {
+    for i := 0; i < 3; i++ {
+        break
+        for j := 0; j < 3; j++ {
+            continue
+        }
+    }
+}
+`
+	s := NewServer(strings.NewReader(""), io.Discard, nil)
+	uri := "file:///cfn.gx"
+	s.docs[uri] = &document{Text: src, SymbolsDirty: true}
+	lines := strings.Split(src, "\n")
+	contCol := colOf(lines[6], "continue", 1)
+	hs := docHighlightAt(t, s, uri, 6, contCol)
+	if len(hs) != 2 {
+		t.Fatalf("内层 continue 应高亮 2 处，得到 %d: %+v", len(hs), hs)
+	}
+	for _, h := range hs {
+		if h.Range.Start.Line == 4 {
+			t.Fatalf("内层 continue 不得牵连外层 break: %+v", hs)
+		}
 	}
 }

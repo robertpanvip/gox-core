@@ -51,6 +51,10 @@ type Semantics struct {
 	Symbols   []Symbol
 	RefToDef  map[NodeID]NodeID
 	DefToRefs map[NodeID][]NodeID
+	// ControlFlowLinks 把同一循环的控制流符号（for 关键字 + 其 body 内的
+	// break/continue）互相链接，供 documentHighlight 成对高亮（对标 gopls
+	// highlight.txt）。嵌套循环按 parent 链最近的 NForStmt 归组，不串层。
+	ControlFlowLinks map[NodeID][]NodeID
 	bindings  *compiler.Bindings
 	analysis  *compiler.Analysis
 }
@@ -150,7 +154,77 @@ func Analyze(ast *AST) *Semantics {
 	sort.SliceStable(s.Symbols, func(i, j int) bool {
 		return s.Symbols[i].StartUTF16 < s.Symbols[j].StartUTF16
 	})
+	s.buildControlFlowLinks()
 	return s
+}
+
+// buildControlFlowLinks 物化控制流符号关联：沿 parent 链把每个 for/break/continue
+// 锚点归到最近的 NForStmt，同组内互相链接。这样光标落在任一控制流符号上，都能
+// 高亮该循环的所有控制流符号（对标 gopls highlight.txt 的 highlightall 语义）。
+func (s *Semantics) buildControlFlowLinks() {
+	s.ControlFlowLinks = map[NodeID][]NodeID{}
+	byFor := map[NodeID][]NodeID{}
+	ast := s.ast
+	for i := range ast.Nodes {
+		n := &ast.Nodes[i]
+		if n.Kind != NIdentExpr || (n.Name != "for" && n.Name != "break" && n.Name != "continue") {
+			continue
+		}
+		// 沿 parent 链找最近的 NForStmt（for 锚点自身 parent 即为 for）。
+		cur := n
+		loop := NodeID(0)
+		if cur.Parent >= 0 && ast.Nodes[cur.Parent].Kind == NForStmt {
+			loop = ast.Nodes[cur.Parent].ID
+		} else {
+			for p := n.Parent; p >= 0; p = ast.Nodes[p].Parent {
+				if ast.Nodes[p].Kind == NForStmt {
+					loop = ast.Nodes[p].ID
+					break
+				}
+			}
+		}
+		if loop == 0 {
+			continue
+		}
+		byFor[loop] = append(byFor[loop], n.ID)
+	}
+	for _, ids := range byFor {
+		// 按源码顺序稳定化。
+		sort.SliceStable(ids, func(i, j int) bool {
+			a := ast.NodeByID(ids[i])
+			b := ast.NodeByID(ids[j])
+			if a == nil || b == nil {
+				return false
+			}
+			return a.Start < b.Start
+		})
+		for _, id := range ids {
+			s.ControlFlowLinks[id] = ids
+		}
+	}
+}
+
+// ControlFlowRange 返回光标处控制流符号所在循环的全部控制流符号区间；非控制流符号返回 nil。
+func (q *Query) ControlFlowRange(line, byteCol int) []Range {
+	off := q.byteOffset(line, byteCol)
+	n := q.nodeAt(off)
+	if n == nil || q.Sema == nil {
+		return nil
+	}
+	ids := q.Sema.ControlFlowLinks[n.ID]
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]Range, 0, len(ids))
+	for _, id := range ids {
+		cn := q.AST.NodeByID(id)
+		if cn == nil {
+			continue
+		}
+		start, end := q.nodeSpan(cn)
+		out = append(out, Range{Start: q.lineCol(start), End: q.lineCol(end)})
+	}
+	return out
 }
 
 // Resolve 返回引用节点解析到的声明 NodeID；非引用或未解析返回 NullNodeID。
