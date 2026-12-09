@@ -75,14 +75,16 @@ func (s *Server) references(body []byte) (any, *RPCError) {
 	if !ok {
 		return []Location{}, nil
 	}
-	// P4：本地符号走 gxcore 精确语义边（词法作用域隔离，处理遮蔽/同名），
-	// 类型图只作为 std/外部符号的回退。这与 definition/hover 的 P3 路径同源。
-	if refs := s.gxQuery(d).References(p.Position.Line, p.Position.Character); refs != nil {
+	// P5：跨文件本地符号走 gxcore.Workspace 精确语义边（词法作用域隔离，
+	// 处理遮蔽/同名；同包别的文件里的引用也纳入）。类型图只作为 std/外部
+	// 符号的回退。单文档时 Workspace 退化为该文档的 Query，行为与 P4 一致。
+	ws := s.gxWorkspace()
+	if refs := ws.References(p.TextDocument.URI, p.Position.Line, p.Position.Character); refs != nil {
 		out := make([]Location, 0, len(refs)+1)
 		if p.Context.IncludeDeclaration {
-			if def := s.gxQuery(d).Definition(p.Position.Line, p.Position.Character); def != nil {
+			if def := ws.Definition(p.TextDocument.URI, p.Position.Line, p.Position.Character); def != nil {
 				out = append(out, Location{
-					URI: p.TextDocument.URI,
+					URI: def.Loc.URI,
 					Range: Range{
 						Start: Position{Line: def.Loc.Line, Character: def.Loc.Col},
 						End:   Position{Line: def.End.Line, Character: def.End.Col},
@@ -92,7 +94,7 @@ func (s *Server) references(body []byte) (any, *RPCError) {
 		}
 		for _, r := range refs {
 			out = append(out, Location{
-				URI: p.TextDocument.URI,
+				URI: r.Start.URI,
 				Range: Range{
 					Start: Position{Line: r.Start.Line, Character: r.Start.Col},
 					End:   Position{Line: r.End.Line, Character: r.End.Col},

@@ -47,6 +47,12 @@ type Server struct {
 	// 项目级检查快照只读。
 	docsMu sync.Mutex
 
+	// 跨文件 gxcore.Workspace 惰性缓存（refs/rename 用）：文档集合或内容
+	// 变化时 wsStamp++，缓存失效。仅主循环访问，无需额外锁。
+	wsCache  *gxcore.Workspace
+	wsStamp  uint64
+	wsCached uint64
+
 	// 项目级检查的 checker 配置记录（仅诊断 worker 访问）：与上次相同时
 	// 跳过重配，避免每轮清空 checker 缓存。
 	projCfgMu    sync.Mutex
@@ -279,6 +285,7 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 			s.docsMu.Lock()
 			s.docs[uri] = &document{Text: p.TextDocument.Text, SymbolsDirty: true}
 			s.docsMu.Unlock()
+			s.wsStamp++
 			// 立刻给出 GX 语义/词法诊断；go build 兜底异步补发。
 			s.publishFastDiagnostics(uri, w)
 			s.scheduleDeepDiagnostics(uri, p.TextDocument.Text)
@@ -289,6 +296,7 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 			if d := s.docs[p.TextDocument.URI]; d != nil && len(p.ContentChanges) > 0 {
 				d.Text = p.ContentChanges[len(p.ContentChanges)-1].Text
 				d.SymbolsDirty = true
+				s.wsStamp++
 				s.publishFastDiagnostics(p.TextDocument.URI, w)
 				s.scheduleDeepDiagnostics(p.TextDocument.URI, d.Text)
 			}
@@ -310,6 +318,7 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 			s.docsMu.Lock()
 			delete(s.docs, p.TextDocument.URI)
 			s.docsMu.Unlock()
+			s.wsStamp++
 			s.cancelDeepDiagnostics(p.TextDocument.URI)
 			// 清空诊断
 			if err := s.writeMessage(w, NotificationMessage{
@@ -547,6 +556,21 @@ func (s *Server) gxQuery(d *document) *gxcore.Query {
 	return d.GX
 }
 
+// gxWorkspace 惰性构建跨文件 gxcore.Workspace。任何文档集合/内容变化都会
+// 递增 wsStamp 使缓存失效。查询期间 docs 不变（主循环串行），无需持锁。
+func (s *Server) gxWorkspace() *gxcore.Workspace {
+	if s.wsCache != nil && s.wsCached == s.wsStamp {
+		return s.wsCache
+	}
+	docs := make([]gxcore.WSDoc, 0, len(s.docs))
+	for uri, d := range s.docs {
+		docs = append(docs, gxcore.WSDoc{URI: uri, Src: d.Text})
+	}
+	s.wsCache = gxcore.NewWorkspace(docs)
+	s.wsCached = s.wsStamp
+	return s.wsCache
+}
+
 func (s *Server) definition(body []byte) (any, *RPCError) {
 	var p TextDocumentPositionParams
 	if err := json.Unmarshal(body, &p); err != nil {
@@ -559,11 +583,12 @@ func (s *Server) definition(body []byte) (any, *RPCError) {
 	if loc, ok := s.typedDefinition(d.Text, p.Position.Line, p.Position.Character); ok {
 		return loc, nil
 	}
-	// P3：本地符号走 gxcore 精确语义（词法作用域，处理遮蔽/同名），
-	// 未解析（std/外部）才回退符号表的按名近似。
-	if def := s.gxQuery(d).Definition(p.Position.Line, p.Position.Character); def != nil {
+	// P5：本地符号走 gxcore.Workspace 精确语义（词法作用域隔离遮蔽；同包跨
+	// 文件声明也能跳转），未解析（std/外部）才回退符号表的按名近似。单文档
+	// 时 Workspace 退化为该文档的 Query，行为与 P3 一致。
+	if def := s.gxWorkspace().Definition(p.TextDocument.URI, p.Position.Line, p.Position.Character); def != nil {
 		return Location{
-			URI: p.TextDocument.URI,
+			URI: def.Loc.URI,
 			Range: Range{
 				Start: Position{Line: def.Loc.Line, Character: def.Loc.Col},
 				End:   Position{Line: def.End.Line, Character: def.End.Col},

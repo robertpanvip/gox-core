@@ -12,8 +12,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxcore"
 )
 
 func (s *Server) typeDefinition(body []byte) (any, *RPCError) {
@@ -97,42 +96,30 @@ func (s *Server) workspaceRename(p RenameParams) (WorkspaceEdit, bool) {
 	if newName == "" || len(s.docs) < 2 {
 		return WorkspaceEdit{}, false
 	}
-	in := s.navImporter()
-	if in == nil {
-		return WorkspaceEdit{}, false
-	}
-	d, ok := s.docForURI(p.TextDocument.URI)
-	if !ok {
-		return WorkspaceEdit{}, false
-	}
-	off, _, ok := navCursor(d.Text, p.Position.Line, p.Position.Character)
-	if !ok {
-		return WorkspaceEdit{}, false
-	}
-	files := make([]typecheck.File, 0, len(s.docs))
-	resByURI := map[string]*compiler.Result{}
-	for uri, dd := range s.docs {
-		res, err := compiler.Compile("input.gx", dd.Text)
-		if err != nil || res == nil || res.GoSource == "" || res.InvalidGo || res.SourceMap == nil {
-			return WorkspaceEdit{}, false // 任一文档坏 → 整体回退旧路径
-		}
-		files = append(files, typecheck.File{Name: uri, Src: res.GoSource})
-		resByURI[uri] = res
-	}
-	oldName, occs, ok := in.MultiRename(files, p.TextDocument.URI, off+1)
-	if !ok || oldName == "" {
+	// P5：多文档 rename 优先走 gxcore.Workspace 精确语义边——声明 + 同包
+	// 别的文件里的引用全部纳入，遮蔽由词法作用域引擎隔离（不做按名全局替换）。
+	// 负向符号（_/builtin/数字）在 gxcore 未解析，RenameTarget 返回 nil，
+	// 落回 rename 主流程的词法守卫报错；enum/std 等未命中时亦回退主流程。
+	rt := s.gxWorkspace().RenameTargetAt(p.TextDocument.URI, p.Position.Line, p.Position.Character)
+	if rt == nil || rt.Name == "" {
 		return WorkspaceEdit{}, false
 	}
 	changes := map[string][]TextEdit{}
-	for uri, list := range occs {
-		res := resByURI[uri]
-		for _, o := range list {
-			gx, ok := res.SourceMap.GoToGx(o.Line, o.Col)
-			if !ok {
-				continue
-			}
-			changes[uri] = append(changes[uri], TextEdit{Range: refRange(gx.Line-1, gx.Column-1, o.Len), NewText: newName})
+	appendEdit := func(start, end gxcore.FileLoc) {
+		if start.URI == "" {
+			return
 		}
+		changes[start.URI] = append(changes[start.URI], TextEdit{
+			Range: Range{
+				Start: Position{Line: start.Line, Character: start.Col},
+				End:   Position{Line: end.Line, Character: end.Col},
+			},
+			NewText: newName,
+		})
+	}
+	appendEdit(rt.DeclRange.Start, rt.DeclRange.End)
+	for _, r := range rt.RefRanges {
+		appendEdit(r.Start, r.End)
 	}
 	if len(changes) == 0 {
 		return WorkspaceEdit{}, false
