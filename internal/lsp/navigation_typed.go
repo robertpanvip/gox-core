@@ -12,12 +12,14 @@ import (
 	"sync"
 
 	"github.com/robertpanvip/gox-core/internal/gxquery"
+	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
+// navIdentByte 薄转发到共享标识符规则（阶段 4：消除第四套重复实现）。
 func navIdentByte(b byte) bool {
-	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80
+	return gxsymbol.IdentByte(b)
 }
 
 // isSelectorCall 判断光标字符（1 基 UTF-8 字节列 character）所在标识符是否为

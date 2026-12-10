@@ -7,6 +7,7 @@ package lsp
 import (
 	"strings"
 
+	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
@@ -59,9 +60,9 @@ func coreCompletionKind(c gxcore.CompletionItem) int {
 // 在 compiler 包，这里只做别名引用。
 const completeDummy = compiler.CompletionDummy
 
-// gxIdentChar 判定标识符字节（含 UTF-8 多字节首字节，兼容中文标识符场景）。
+// gxIdentChar 薄转发到共享标识符规则（阶段 4）。
 func gxIdentChar(b byte) bool {
-	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80
+	return gxsymbol.IdentByte(b)
 }
 
 // typedCompletion 在点号上下文返回成员候选（LSP 坐标 0 基）。

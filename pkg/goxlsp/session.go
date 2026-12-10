@@ -15,6 +15,7 @@ import (
 
 	"github.com/robertpanvip/gox-core/internal/check"
 	"github.com/robertpanvip/gox-core/internal/gxquery"
+	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
@@ -524,9 +525,9 @@ func (s *Session) isSelectorCall(line int, col int) bool {
 	return k < len(text) && text[k] == '('
 }
 
-// identByteOK 判断字节是否为标识符成员（与 typecheck 同口径的 ASCII 近似）。
+// identByteOK 薄转发到共享标识符规则（阶段 4）。
 func identByteOK(b byte) bool {
-	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80
+	return gxsymbol.IdentByte(b)
 }
 
 // typedCursorPos 把 .gx (line, col-1 指向光标前一字符) 映射到生成 Go 的字节偏移。
