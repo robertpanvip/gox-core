@@ -138,7 +138,7 @@ func (in *Importer) TypeInfo(src string, cursor int) (sig, where string, ok bool
 	if t == nil {
 		return "", "", false
 	}
-	sig = types.TypeString(t, q)
+	sig = FormatType(t, q)
 	if obj.Pkg().Path() != userPkgPath {
 		if pos := obj.Pos(); pos.IsValid() {
 			p := in.fset.Position(pos)

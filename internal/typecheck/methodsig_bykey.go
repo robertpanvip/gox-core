@@ -8,7 +8,10 @@ package typecheck
 // 替换硬编码空壳签名 `func (pkg.T) m()`——用户可见的类型文本统一由底座产出。
 //
 // 与 ImplementsByPath 同源：Lookup 虚拟 FS + 递归 importer + 会话内缓存，
-// wasm 可用。decided=false 表示包/类型/方法任一加载失败，调用方回退原文。
+// wasm 可用。decided=false 表示包/类型/方法加载失败或签名不可信，调用方回退原文。
+//
+// P1-1：新增 (*Importer).MethodSignatureByPath 供 gxcore 权威层复用类型图。
+// P1-2：方法签名含 invalid（未解析依赖）时 decided=false，不展示不可信签名。
 
 import (
 	"go/types"
@@ -17,14 +20,15 @@ import (
 
 // MethodSignatureByPath 返回 path 包中 typeName 类型的 methodName 方法签名文本。
 //
-// 同时查 T 与 *T 的方法集（指针接收者方法只在 *T 方法集）。返回签名文本为
-// go/types 标准形态（`func(...)` 或 `func(...) Result`），不含 receiver、不含
-// 包名限定——调用方按需要拼接展示前缀。
-//
-// 第二个返回值 decided=false 表示底座不可用（包/类型加载失败或方法不存在），
-// 调用方应回退到自己的兜底文本，保证零行为回归。
+// 这是便捷入口：每次新建 Importer 会话。需要跨查询复用类型图的调用方请持有
+// *Importer 并调用 (*Importer).MethodSignatureByPath。
 func MethodSignatureByPath(lookup Lookup, path, typeName, methodName string) (sig string, decided bool) {
-	in := NewImporter(lookup)
+	return NewImporter(lookup).MethodSignatureByPath(path, typeName, methodName)
+}
+
+// MethodSignatureByPath 在持有会话上查方法签名，复用 in 内已缓存的类型图。
+// 语义与包级 MethodSignatureByPath 完全一致（含 P1-2 可信度闸门）。
+func (in *Importer) MethodSignatureByPath(path, typeName, methodName string) (sig string, decided bool) {
 	ip, err := in.im.Import(path)
 	if err != nil || ip == nil {
 		return "", false
@@ -43,6 +47,10 @@ func MethodSignatureByPath(lookup Lookup, path, typeName, methodName string) (si
 	}
 	if m != nil {
 		if s, ok := m.Type().(*types.Signature); ok {
+			// P1-2：签名含未解析依赖时不展示，回退调用方原文。
+			if !signatureComplete(s) {
+				return "", false
+			}
 			return typeString(s), true
 		}
 	}
@@ -75,8 +83,9 @@ func lookupMethod(t types.Type, name string) *types.Func {
 	return nil
 }
 
-// typeString 生成稳定、无包名噪声的签名文本。 qualifier 对本包返回空串，
+// typeString 生成稳定、无包名噪声的签名文本。 qualifier 对 nil 返回空串，
 // 外部包返回包名末段——方法 hover 的参数类型多为内置/同包类型，读起来干净。
+// 统一走 FormatType：无同名包歧义时输出与历史一致；同名不同 path 时自动消歧。
 func typeString(s *types.Signature) string {
 	q := func(p *types.Package) string {
 		if p == nil {
@@ -84,7 +93,7 @@ func typeString(s *types.Signature) string {
 		}
 		return p.Name()
 	}
-	return types.TypeString(s, q)
+	return FormatType(s, q)
 }
 
 // upperFirst 保留给未来按首字母容错查方法名（当前方法名原样精确匹配）。

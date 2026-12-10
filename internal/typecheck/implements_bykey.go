@@ -10,6 +10,10 @@ package typecheck
 // 本函数按 import path + 类型名判定 implements，供「已知两个 typeKey」的调用方
 // （gxcore.Workspace.Implementations）使用——与 Implementations(src,cursor) 的光标入口
 // 互补：后者从源码光标发现接口，前者在两个已解析类型间做身份判定。
+//
+// P1-1：新增加基于持久 *Importer 的 (*Importer).ImplementsByPath，让 gxcore 权威层
+// 跨多次查询复用同一类型图（包级便捷函数仍可用，内部新建会话，行为不变）。
+// P1-2：接口/候选签名含 invalid 时 decided=false，不把不可信的 false 当权威。
 
 import (
 	"go/types"
@@ -21,13 +25,21 @@ import (
 // 包由 lookup 提供的虚拟 FS 解析（源码可来自 workspace 降级、磁盘 GOROOT 或 go:embed），
 // 依赖递归加载，跨调用缓存于新建的 Importer 会话。
 //
-// 第二个返回值 decided=false 表示权威层不可用（包/类型加载失败），调用方应回退轻量
-// 签名匹配，保证零行为回归。decided=true 时 ok 即权威结论。
+// 第二个返回值 decided=false 表示权威层不可用/不可信（包加载失败、类型缺失或
+// 目标签名含未解析依赖），调用方应回退轻量签名匹配，保证零行为回归。decided=true
+// 时 ok 即权威结论。
 //
 // 同时检查 T 与 *T：指针接收者方法只在 *T 方法集，与 gxcore 权威层语义一致。
+//
+// 这是便捷入口：每次新建 Importer 会话。需要跨查询复用类型图的调用方请持有
+// *Importer 并调用 (*Importer).ImplementsByPath。
 func ImplementsByPath(lookup Lookup, ifacePath, ifaceName, candPath, candName string) (ok, decided bool) {
-	in := NewImporter(lookup)
+	return NewImporter(lookup).ImplementsByPath(ifacePath, ifaceName, candPath, candName)
+}
 
+// ImplementsByPath 在持有会话上判定 implements，复用 in 内已缓存的类型图。
+// 语义与包级 ImplementsByPath 完全一致（含 P1-2 可信度闸门）。
+func (in *Importer) ImplementsByPath(ifacePath, ifaceName, candPath, candName string) (ok, decided bool) {
 	ip, err := in.im.Import(ifacePath)
 	if err != nil || ip == nil {
 		return false, false
@@ -50,11 +62,23 @@ func ImplementsByPath(lookup Lookup, ifacePath, ifaceName, candPath, candName st
 		return false, false
 	}
 	ct := types.Unalias(cObj.Type())
+
+	// P1-2 可信度闸门：接口签名含未解析依赖 → 不给权威结论（连 true 也不给，
+	// 因为缺失依赖可能让接口方法集变小而产生假阳性）。
+	if !interfaceComplete(iObj.Type()) {
+		return false, false
+	}
+
 	if types.Implements(ct, ifaceType) {
 		return true, true
 	}
 	if canPtr(ct) && types.Implements(types.NewPointer(ct), ifaceType) {
 		return true, true
+	}
+	// 结果为 false：只有候选方法集也良构时才敢下"不实现"的权威结论；候选签名
+	// 含 invalid 说明依赖可能没解析全，回退轻量图而不是误报 false。
+	if !methodsComplete(ct) {
+		return false, false
 	}
 	return false, true
 }

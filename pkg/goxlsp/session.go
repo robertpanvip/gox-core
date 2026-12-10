@@ -484,9 +484,12 @@ func (s *Session) SignatureJSON(line, col int) string {
 	return marshal(s.SignatureAt(line, s.inByteCol(line, col)))
 }
 
-// isSelectorCall 判断光标字节列（1 基）所在标识符左侧跳过空白后是否为 '.'，
-// 即方法调用形态。与桌面 lsp 同语义：只给方法调用补真实签名，普通函数/变量
-// 保持 gxcore 符号表原文，避免回归。列按 UTF-8 字节计（本包约定）。
+// isSelectorCall 判断光标字节列（1 基）所在标识符是否为方法调用形态
+// `recv.Method(`。与桌面 lsp 同语义：只给方法调用补真实签名，字段访问
+// （`user.Name`）、包常量（`http.StatusOK`）、普通函数/变量保持 gxcore 符号表
+// 原文，避免回归（code review P1）。列按 UTF-8 字节计（本包约定）。
+//
+// 左右两向都要满足：左侧跳空白为 '.'，右侧跳空白为 '('。
 func (s *Session) isSelectorCall(line int, col int) bool {
 	ls := s.lines()
 	if line < 0 || line >= len(ls) || col <= 0 || col > len(ls[line]) {
@@ -497,11 +500,23 @@ func (s *Session) isSelectorCall(line int, col int) bool {
 	for i > 0 && identByteOK(text[i-1]) {
 		i--
 	}
-	j := i - 1
+	start := i
+	end := i
+	for end < len(text) && identByteOK(text[end]) {
+		end++
+	}
+	j := start - 1
 	for j >= 0 && (text[j] == ' ' || text[j] == '\t') {
 		j--
 	}
-	return j >= 0 && text[j] == '.'
+	if j < 0 || text[j] != '.' {
+		return false
+	}
+	k := end
+	for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
+		k++
+	}
+	return k < len(text) && text[k] == '('
 }
 
 // identByteOK 判断字节是否为标识符成员（与 typecheck 同口径的 ASCII 近似）。

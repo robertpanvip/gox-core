@@ -245,10 +245,10 @@ func (in *Importer) Signature(src string, cursor int) (CallSig, bool) {
 			label += ", "
 		}
 		p := pl.At(i)
-		txt := types.TypeString(p.Type(), q)
+		txt := FormatType(p.Type(), q)
 		if sg.Variadic() && i == pl.Len()-1 {
 			if sl, is := p.Type().(*types.Slice); is {
-				txt = "..." + types.TypeString(sl.Elem(), q)
+				txt = "..." + FormatType(sl.Elem(), q)
 			}
 		}
 		if p.Name() != "" {
@@ -263,16 +263,16 @@ func (in *Importer) Signature(src string, cursor int) (CallSig, bool) {
 	case 1:
 		r := rl.At(0)
 		if r.Name() == "" {
-			label += " " + types.TypeString(r.Type(), q)
+			label += " " + FormatType(r.Type(), q)
 		} else {
-			label += " (" + r.Name() + " " + types.TypeString(r.Type(), q) + ")"
+			label += " (" + r.Name() + " " + FormatType(r.Type(), q) + ")"
 		}
 	case 0:
 	default:
 		parts := []string{}
 		for i := 0; i < rl.Len(); i++ {
 			r := rl.At(i)
-			txt := types.TypeString(r.Type(), q)
+			txt := FormatType(r.Type(), q)
 			if r.Name() != "" {
 				txt = r.Name() + " " + txt
 			}

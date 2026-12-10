@@ -23,14 +23,38 @@ import (
 )
 
 // typeAuthority 是 Workspace 的门面，懒缓存降级后的 Go 源码，并发安全。
+//
+// P1-1：除源码缓存外，还持有一个持久 Importer（go/types 类型图）。此前每次
+// AuthorityImplements/AuthorityMethodSignature 都经 gxLookup() 新建 Importer，
+// 源码缓存虽命中但类型图全部重建。现在类型图跨查询复用：
+//   - importer 内部会回调 gxLookup()，而 gxLookup() 持 mu 访问 goCache；为避免
+//     importer 调用期间与源码缓存互相持锁，用独立的 impMu 串行化 importer 访问
+//     （Importer 并发不安全），importer 调用期间不持 mu。
+//   - Workspace 是不可变快照：源码变更 = 重建 Workspace = 新建 typeAuthority =
+//     全新 Importer，旧类型图随旧快照一起释放，天然满足"变更即失效、跨工作区
+//     不共享"的缓存协议。
 type typeAuthority struct {
 	w       *Workspace
 	mu      sync.Mutex
 	goCache map[string][]typecheck.File // identity → 降级后的 Go 源文件（含失败否定的空切片）
+
+	impMu    sync.Mutex             // 串行化 importer 访问（Importer 并发不安全）
+	importer *typecheck.Importer    // 持久类型图，跨查询复用；nil 表示尚未创建
 }
 
 func newTypeAuthority(w *Workspace) *typeAuthority {
 	return &typeAuthority{w: w, goCache: map[string][]typecheck.File{}}
+}
+
+// withImporter 在 impMu 保护下用持久 Importer 执行 fn，确保 Importer 访问串行化。
+// 注意：importer 内部回调 gxLookup() 会取 mu，这里只持 impMu、不持 mu，故不死锁。
+func (a *typeAuthority) withImporter(fn func(*typecheck.Importer)) {
+	a.impMu.Lock()
+	defer a.impMu.Unlock()
+	if a.importer == nil {
+		a.importer = typecheck.NewImporter(a.gxLookup())
+	}
+	fn(a.importer)
 }
 
 // gxLookup 构造委托给 typecheck 底座所需的 Lookup：
@@ -39,8 +63,9 @@ func newTypeAuthority(w *Workspace) *typeAuthority {
 // typecheck.ImplementsByPath 给出 decided=false，调用方回退轻量图。
 //
 // 注意：GX 运行时注入包（signal/list/scene…）在工作区无源码，lookup 返回 false，
-// typecheck 的 types.Config.Error 回调会收集但不中断——类型声明仍进 scope，
-// implements 判定不受这些无关依赖影响（与委托前同语义）。
+// typecheck 的 types.Config.Error 回调会收集但不中断——类型声明仍进 scope；
+// 只要这些无关依赖没被卷进目标接口/候选的方法签名，implements 判定不受影响。
+// 若目标签名确实引用了未解析依赖，P1-2 的可信度闸门会给 decided=false 回退轻量图。
 func (a *typeAuthority) gxLookup() typecheck.Lookup {
 	return func(path string) ([]typecheck.File, bool) {
 		a.mu.Lock()
@@ -94,7 +119,11 @@ func (w *Workspace) AuthorityImplements(iface, cand typeKey) (bool, bool) {
 	if a == nil {
 		return false, false
 	}
-	return typecheck.ImplementsByPath(a.gxLookup(), iface.pkg, iface.name, cand.pkg, cand.name)
+	var ok, decided bool
+	a.withImporter(func(im *typecheck.Importer) {
+		ok, decided = im.ImplementsByPath(iface.pkg, iface.name, cand.pkg, cand.name)
+	})
+	return ok, decided
 }
 
 // authorityReady 供诊断/测试：权威层是否能成功加载给定 identity 的包。
@@ -114,5 +143,8 @@ func (w *Workspace) AuthorityMethodSignature(recv typeKey, method string) (sig s
 	if a == nil {
 		return "", false
 	}
-	return typecheck.MethodSignatureByPath(a.gxLookup(), recv.pkg, recv.name, method)
+	a.withImporter(func(im *typecheck.Importer) {
+		sig, decided = im.MethodSignatureByPath(recv.pkg, recv.name, method)
+	})
+	return sig, decided
 }
