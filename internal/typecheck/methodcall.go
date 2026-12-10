@@ -20,9 +20,10 @@ import (
 //
 // 判定规则（code review P2 精确化）：
 //   - MethodVal / MethodExpr：真正的方法调用 → true；
-//   - 不在 Selections 中的 selector（如 fmt.Println 包函数/常量）：包选择器，
-//     合法调用形态 → true；
-//   - FieldVal：结构体字段（cfg.Handler()，哪怕字段类型是 func）→ false。
+//   - 无 Selection 但 X 明确是包名（fmt.Println 等包成员调用）→ true；
+//   - FieldVal：结构体字段（cfg.Handler()，哪怕字段类型是 func）→ false；
+//   - 无 Selection 且 X 不是包名（unknown.Handler() 这类无法解析的 receiver）
+//     → false，绝不把"无法判定"当成"允许补签名"。
 //
 // 注意：解析/类型检查失败时无法定位 selector，返回 false 保守回退。
 func (in *Importer) IsMethodCallAt(src string, off int) bool {
@@ -30,7 +31,10 @@ func (in *Importer) IsMethodCallAt(src string, off int) bool {
 	if err != nil {
 		return false
 	}
-	info := &types.Info{Selections: make(map[*ast.SelectorExpr]*types.Selection)}
+	info := &types.Info{
+		Selections: make(map[*ast.SelectorExpr]*types.Selection),
+		Uses:       make(map[*ast.Ident]types.Object),
+	}
 	conf := types.Config{Importer: in.im, Error: func(error) {}}
 	_, _ = conf.Check("input", in.fset, []*ast.File{f}, info)
 
@@ -59,8 +63,14 @@ func (in *Importer) IsMethodCallAt(src string, off int) bool {
 		k := sel.Kind()
 		return k == types.MethodVal || k == types.MethodExpr
 	}
-	// 无 Selection：包选择器（fmt.Println 等）或无法判定 → 放行，避免误伤 std hover。
-	return true
+	// 无 Selection：仅当 X 明确是包名（fmt.Println 等包成员调用）才放行；
+	// receiver 无法解析（unknown.Handler()）时 Uses 里没有 PkgName，保守拒绝。
+	if id, ok := hit.X.(*ast.Ident); ok {
+		if _, isPkg := info.Uses[id].(*types.PkgName); isPkg {
+			return true
+		}
+	}
+	return false
 }
 
 // parserParseFile 转一层，便于未来接入 parser.ParseFile 的选项变化。

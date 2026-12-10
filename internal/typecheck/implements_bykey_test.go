@@ -116,3 +116,32 @@ func TestImplementsByPathPointerReceiver(t *testing.T) {
 		t.Fatalf("指针接收者应判为实现（检查 *T）：%v,%v", ok, decided)
 	}
 }
+
+// code review P1-2：候选类型的嵌入成员缺失导致方法集不完整时，不能给权威 false。
+// `type Impl struct{ missing.Base }` 中 Base 本应通过嵌入贡献 Run()，依赖缺失后
+// 该方法不进方法集——若只检查现有方法集会误判"完整"并给出假权威 false。
+func TestImplementsByPathEmbeddedMemberMissingUndecided(t *testing.T) {
+	pkgs := map[string]string{
+		"app": "package app\n\nimport \"example.com/missing\"\n" +
+			"type Worker interface { Run() }\n" +
+			"type Impl struct { missing.Base }\n",
+	}
+	ok, decided := ImplementsByPath(byPathLookup(pkgs), "app", "Worker", "app", "Impl")
+	if decided {
+		t.Fatalf("嵌入成员依赖缺失时不应给权威结论，得到 ok=%v decided=%v", ok, decided)
+	}
+}
+
+// 对照：嵌入成员完整且真的贡献了 Run()，应给出权威 true（不误伤正常嵌入）。
+func TestImplementsByPathEmbeddedMemberCompleteDecided(t *testing.T) {
+	pkgs := map[string]string{
+		"example.com/base": "package base\n\ntype Base struct{}\nfunc (Base) Run() {}\n",
+		"app": "package app\n\nimport \"example.com/base\"\n" +
+			"type Worker interface { Run() }\n" +
+			"type Impl struct { base.Base }\n",
+	}
+	ok, decided := ImplementsByPath(byPathLookup(pkgs), "app", "Worker", "app", "Impl")
+	if !decided || !ok {
+		t.Fatalf("完整嵌入成员应判为实现：%v,%v", ok, decided)
+	}
+}

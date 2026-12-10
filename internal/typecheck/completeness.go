@@ -15,11 +15,20 @@ package typecheck
 import "go/types"
 
 // signatureComplete 报告 sig 的参数与结果类型是否全部良构（不含 invalid）。
+// 独立入口：新建 seen；递归场景请用 signatureCompleteWithSeen 复用上层访问集合。
 func signatureComplete(s *types.Signature) bool {
+	return signatureCompleteWithSeen(s, map[types.Type]bool{})
+}
+
+// signatureCompleteWithSeen 与 signatureComplete 同语义，但复用调用方传入的
+// seen——这是 code review P1 的关键修复：此前每次进入签名都新建 seen，导致
+// `type Handler func(Handler)` 这类合法递归函数类型在
+// typeComplete→Underlying→signatureComplete→typeComplete 链路里永不截断，最终
+// 栈溢出。现在所有递归入口共享同一个 seen，自引用被正确识别为"已访问=良构"。
+func signatureCompleteWithSeen(s *types.Signature, seen map[types.Type]bool) bool {
 	if s == nil {
 		return false
 	}
-	seen := map[types.Type]bool{}
 	for i := 0; i < s.Params().Len(); i++ {
 		if !typeComplete(s.Params().At(i).Type(), seen) {
 			return false
@@ -73,12 +82,12 @@ func typeComplete(t types.Type, seen map[types.Type]bool) bool {
 		}
 		return typeComplete(x.Underlying(), seen)
 	case *types.Signature:
-		return signatureComplete(x)
+		return signatureCompleteWithSeen(x, seen)
 	case *types.Interface:
 		x.Complete() // 计算完整方法集（含嵌入展开）
 		for i := 0; i < x.NumMethods(); i++ {
 			s, ok := x.Method(i).Type().(*types.Signature)
-			if !ok || !signatureComplete(s) {
+			if !ok || !signatureCompleteWithSeen(s, seen) {
 				return false
 			}
 		}
@@ -124,10 +133,26 @@ func interfaceComplete(t types.Type) bool {
 	return typeComplete(iface, map[types.Type]bool{})
 }
 
-// methodsComplete 判定类型 t（含 *T 方法集）的方法签名是否全部良构。
+// methodsComplete 判定类型 t（含 *T 方法集）是否足以支撑权威的"不实现"结论。
 // 用于 implements=false 时排除"候选方法因依赖缺失被跳过/类型 invalid"的假否定。
 func methodsComplete(t types.Type) bool {
+	return methodsCompleteWithSeen(t, map[types.Type]bool{})
+}
+
+// methodsCompleteWithSeen 除检查现有方法集签名外，还检查底层结构中的嵌入成员
+// （code review P1-2）：只有匿名嵌入字段会贡献提升方法，若嵌入类型不完整
+// （如 `type Impl struct{ missing.Base }`，Base 本应提供 Run()），缺失的方法
+// 不会进入方法集，导致现有方法集检查误判为"完整"而给出假权威 false。
+// 因此：嵌入成员不完整 ⇒ 不可信（decided=false 回退）；普通命名字段不贡献
+// 方法、其依赖缺失不影响方法集，不检查，以保留局部判断能力。
+func methodsCompleteWithSeen(t types.Type, seen map[types.Type]bool) bool {
 	t = types.Unalias(t)
+	if t == nil {
+		return false
+	}
+	if !embeddedComplete(t, seen) {
+		return false
+	}
 	for _, recv := range []types.Type{t, types.NewPointer(t)} {
 		ms := types.NewMethodSet(recv)
 		for i := 0; i < ms.Len(); i++ {
@@ -136,9 +161,36 @@ func methodsComplete(t types.Type) bool {
 				continue
 			}
 			s, ok := f.Type().(*types.Signature)
-			if !ok || !signatureComplete(s) {
+			if !ok || !signatureCompleteWithSeen(s, seen) {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// embeddedComplete 检查类型 t 的底层结构中所有匿名嵌入字段是否完整。
+// 普通命名字段不贡献提升方法，跳过；嵌入字段（含指针嵌入）递归检查其类型。
+func embeddedComplete(t types.Type, seen map[types.Type]bool) bool {
+	t = types.Unalias(t)
+	if t == nil {
+		return false
+	}
+	if seen[t] {
+		return true
+	}
+	seen[t] = true
+	x, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return true
+	}
+	for i := 0; i < x.NumFields(); i++ {
+		f := x.Field(i)
+		if !f.Embedded() {
+			continue
+		}
+		if !typeComplete(f.Type(), seen) {
+			return false
 		}
 	}
 	return true

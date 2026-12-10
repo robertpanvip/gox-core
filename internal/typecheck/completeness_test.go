@@ -88,3 +88,22 @@ func TestTypeCompleteRecursiveStructNoHang(t *testing.T) {
 		t.Fatal("良构的递归类型应判定为完整")
 	}
 }
+
+// code review P1：递归函数类型 type Handler func(Handler) 曾在
+// typeComplete→Underlying→signatureComplete→typeComplete 链路里因每次新建 seen
+// 而无限递归、栈溢出。统一 seen 后应正确截断并返回完整。
+func TestTypeCompleteRecursiveFuncTypeNoOverflow(t *testing.T) {
+	src := "package foo\n" +
+		"type Handler func(Handler)\n" +
+		"type Callback func(Callback) Handler\n" +
+		"type Recursive struct { Next *Recursive; Fn Handler }\n"
+	for _, name := range []string{"Handler", "Callback", "Recursive"} {
+		tp := checkNamedType(t, src, name)
+		if !typeComplete(tp, map[types.Type]bool{}) {
+			t.Fatalf("良构的递归类型 %s 应判定为完整", name)
+		}
+		if !methodsComplete(tp) {
+			t.Fatalf("良构的递归类型 %s 方法集应完整", name)
+		}
+	}
+}

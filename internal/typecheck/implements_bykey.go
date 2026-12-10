@@ -76,16 +76,19 @@ func (in *Importer) ImplementsByPath(ifacePath, ifaceName, candPath, candName st
 		return false, false
 	}
 
+	// 候选侧可信度闸门（code review P1-2 补齐）：必须在给出任何权威结论之前检查。
+	// go/types 对 invalid 类型宽容——含缺失嵌入成员的类型（struct{ missing.Base }）
+	// 会让 types.Implements 返回假的 true，而缺失方法会造成假的 false；两者都不可信。
+	// 此前闸门只在 false 之后检查，true 分支直接放行，正是这类假阳性的来源。
+	if !methodsComplete(ct) {
+		return false, false
+	}
+
 	if types.Implements(ct, ifaceType) {
 		return true, true
 	}
 	if canPtr(ct) && types.Implements(types.NewPointer(ct), ifaceType) {
 		return true, true
-	}
-	// 结果为 false：只有候选方法集也良构时才敢下"不实现"的权威结论；候选签名
-	// 含 invalid 说明依赖可能没解析全，回退轻量图而不是误报 false。
-	if !methodsComplete(ct) {
-		return false, false
 	}
 	return false, true
 }
