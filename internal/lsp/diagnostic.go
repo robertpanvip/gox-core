@@ -62,6 +62,9 @@ func normalizeGoMessage(msg string) string {
 		if hits := reCannotUse.FindStringSubmatch(m); hits != nil {
 			return "类型不匹配：不能把 " + hits[1] + " 用作 " + hits[2]
 		}
+		if hits := reCannotUseUntyped.FindStringSubmatch(m); hits != nil {
+			return "类型不匹配：不能把 " + hits[1] + " 用作 " + hits[2]
+		}
 	}
 
 	return m
@@ -70,6 +73,13 @@ func normalizeGoMessage(msg string) string {
 // reCannotUse 匹配 Go 的 "cannot use X (variable of type T) as U value ..." 形态。
 // 捕获组：1=源类型 T，2=目标类型 U。
 var reCannotUse = regexp.MustCompile(`cannot use .*?\(variable of type ([^)]+)\) as (?:value of type )?([^ ]+) value`)
+
+// reCannotUseUntyped 匹配无类型常量的形态：
+//   "cannot use 42 (untyped int constant) as string value in variable declaration"
+//   "cannot use "x" (untyped string constant) as int value in ..."
+// 括号里是 "(untyped <type> constant)"，与 variable-of-type 形态不同。
+// 捕获组：1=源类型（如 int/string），2=目标类型。
+var reCannotUseUntyped = regexp.MustCompile(`cannot use .*?\(untyped ([^ ]+) constant\) as (?:value of type )?([^ ]+) value`)
 
 // gxDiagnosticsFromAnalysis 从降级产物的 Analysis 层提取 GX 原生诊断
 // （编译期 desugar 阶段产出，如 jsx-multi-root / jsx-return-if / infer-return-*）。

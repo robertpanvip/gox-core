@@ -63,12 +63,15 @@ func TestProjectDiagnostics_TypeErrorInDep(t *testing.T) {
 	}
 	found := false
 	for _, d := range utilDiags {
-		if d.Severity == 1 && strings.Contains(d.Message, "cannot use") {
+		// Go 类型错消息已归一化为 GX 术语（"类型不匹配：不能把 ... 用作 ..."），
+		// 不再断言英文原文 "cannot use"；断言归一化后的关键词与涉及的类型信息。
+		if d.Severity == 1 && strings.Contains(d.Message, "类型不匹配") &&
+			strings.Contains(d.Message, "int") && strings.Contains(d.Message, "string") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("util.gx 应含 cannot use 类型诊断，实际: %+v", utilDiags)
+		t.Fatalf("util.gx 应含归一化后的类型不匹配诊断，实际: %+v", utilDiags)
 	}
 	if diags, ok := published[strings.ToLower(mainURI)]; ok && len(diags) > 0 {
 		t.Fatalf("干净的 main.gx 不应有诊断: %+v", diags)

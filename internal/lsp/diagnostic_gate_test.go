@@ -139,6 +139,8 @@ func TestNormalizeGoMessage(t *testing.T) {
 		{"declared and not used: x", "变量 x 声明后未使用"},
 		{"x declared and not used", "变量 x 声明后未使用"},
 		{"cannot use x (variable of type int) as string value in assignment", "类型不匹配：不能把 int 用作 string"},
+		{"cannot use 42 (untyped int constant) as string value in variable declaration", "类型不匹配：不能把 int 用作 string"},
+		{`cannot use "x" (untyped string constant) as int value in assignment`, "类型不匹配：不能把 string 用作 int"},
 		{"expected ';', found scene", "语法问题：此处需要语句分隔，请检查 GX 语法"},
 		{"expected declaration, found signal", "语法问题：signal 不能用于此处声明，请检查 GX 语法"},
 		{"expected '}', found 'EOF'", "语法问题：缺少闭合的 }"},
