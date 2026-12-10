@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/robertpanvip/gox-core/internal/gxquery"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
@@ -119,12 +120,9 @@ func navCompile(gxSrc string, line, character int) (int, *compiler.Result, bool)
 	if err != nil || res == nil || res.GoSource == "" || res.InvalidGo || res.SourceMap == nil {
 		return 0, nil, false
 	}
-	gp, ok := res.SourceMap.GxToGo(line+1, character)
+	// GX→Go 光标映射走共享实现（阶段 3），与 WASM typedCursorPosRaw 同一算法。
+	o, ok := gxquery.GoOffset(res.SourceMap, res.GoSource, line, character, navIdentByte)
 	if !ok {
-		return 0, nil, false
-	}
-	o := typecheck.ByteOffset(res.GoSource, gp.Line, gp.Column)
-	if o < 0 || o >= len(res.GoSource) || !navIdentByte(res.GoSource[o]) {
 		return 0, nil, false
 	}
 	return o, res, true
@@ -187,20 +185,10 @@ func (s *Server) typedHover(gxSrc string, line, character int) (Hover, bool) {
 	if !ok || sig == "" {
 		return Hover{}, false
 	}
-	// 取完整标识符（左右都扩到边界）。旧实现只向左回退、右边界截在光标处，
-	// 光标落在名字中间时会显示半截符号（如 fmt.Println 显示成 **Prin**）。
-	start := off
-	for start > 0 && navIdentByte(goSrc[start-1]) {
-		start--
-	}
-	end := off + 1
-	for end < len(goSrc) && navIdentByte(goSrc[end]) {
-		end++
-	}
-	value := "**" + goSrc[start:end] + "** — `" + sig + "`"
-	if where != "" {
-		value += "\n\n_" + where + "_"
-	}
+	// 取完整标识符（左右都扩到边界）+ 组装 markdown，均由 gxquery 共享实现
+	// （阶段 3）：避免与 WASM 端各写一遍导致半截符号等分叉。
+	start, end := gxquery.IdentBounds(goSrc, off, navIdentByte)
+	value := gxquery.MethodHoverValue(goSrc[start:end], sig, where)
 	return Hover{Contents: MarkupContent{Kind: "markdown", Value: value}}, true
 }
 

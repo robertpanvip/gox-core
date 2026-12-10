@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/internal/check"
+	"github.com/robertpanvip/gox-core/internal/gxquery"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
@@ -548,12 +549,9 @@ func (s *Session) typedCursorPosRaw(line, col int) (int, bool) {
 	if line < 0 || line >= len(ls) || col <= 0 || col > len(ls[line]) || !identByteOK(ls[line][col-1]) {
 		return 0, false
 	}
-	gp, ok := s.smap.GxToGo(line+1, col)
+	// GX→Go 光标映射走共享实现（阶段 3），与桌面 navCompile 同一算法。
+	off, ok := gxquery.GoOffset(s.smap, s.goSrc, line, col, identByteOK)
 	if !ok {
-		return 0, false
-	}
-	off := goByteOffset(s.goSrc, gp.Line, gp.Column)
-	if off < 0 || off >= len(s.goSrc) || !identByteOK(s.goSrc[off]) {
 		return 0, false
 	}
 	return off, true
@@ -639,15 +637,10 @@ func (s *Session) typedHover(line, col int) (*Hover, bool) {
 	if !ok || sig == "" {
 		return nil, false
 	}
-	start := off
-	for start > 0 && identByteOK(s.goSrc[start-1]) {
-		start--
-	}
-	name := s.goSrc[start : off+1]
-	value := "**" + name + "** — `" + sig + "`"
-	if where != "" {
-		value += "\n\n_" + where + "_"
-	}
+	// 完整标识符边界 + markdown 组装走共享实现（阶段 3）；此前 WASM 只向左扩，
+	// 光标落名字中间会显示半截符号，与桌面端行为分叉，此处一并对齐。
+	start, end := gxquery.IdentBounds(s.goSrc, off, identByteOK)
+	value := gxquery.MethodHoverValue(s.goSrc[start:end], sig, where)
 	return &Hover{Contents: struct {
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
