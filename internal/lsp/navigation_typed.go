@@ -19,6 +19,27 @@ func navIdentByte(b byte) bool {
 	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80
 }
 
+// isSelectorCall 判断光标字符（1 基 UTF-8 字节列 character）所在标识符左侧
+// （跳过空白）是否为 '.'，即方法调用形态 `recv.Method(`。用于限定 hover 补
+// 真实签名的范围：只给方法调用补，普通函数/变量仍走 gxcore 符号表原文，
+// 避免 typedHover 对普通 Go 函数给出不完整的 `func` 文本造成回归。
+func isSelectorCall(lineText string, character int) bool {
+	if character <= 0 || character > len(lineText) {
+		return false
+	}
+	i := character - 1 // 光标所在字符（0 基）
+	// 左扩到标识符起点。
+	for i > 0 && navIdentByte(lineText[i-1]) {
+		i--
+	}
+	// 左侧跳过空白。
+	j := i - 1
+	for j >= 0 && (lineText[j] == ' ' || lineText[j] == '\t') {
+		j--
+	}
+	return j >= 0 && lineText[j] == '.'
+}
+
 // navImporter 惰性创建持久 Importer（与类型化补全共用 s.timp，std 类型图只建一次）。
 func (s *Server) navImporter() *typecheck.Importer {
 	if s.timp == nil {

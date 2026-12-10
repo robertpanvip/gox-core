@@ -105,3 +105,14 @@ func (w *Workspace) authorityReady(identity string) bool {
 	files, ok := w.authority.gxLookup()(identity)
 	return ok && len(files) > 0
 }
+
+// AuthorityMethodSignature 用统一 go/types 底座取方法的真实签名文本（含参数类型
+// 与返回类型），供方法调用 hover 替换硬编码空壳签名。decided=false 表示底座不可用，
+// 调用方回退到自己的兜底文本，保证零行为回归。
+func (w *Workspace) AuthorityMethodSignature(recv typeKey, method string) (sig string, decided bool) {
+	a := w.authority
+	if a == nil {
+		return "", false
+	}
+	return typecheck.MethodSignatureByPath(a.gxLookup(), recv.pkg, recv.name, method)
+}

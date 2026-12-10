@@ -654,6 +654,17 @@ func (s *Server) hover(body []byte) (any, *RPCError) {
 		if h := s.gxQuery(d).Hover(p.Position.Line, p.Position.Character); h != nil {
 			detail := h.TypeText
 			if detail == "" {
+				// gxcore 单文档符号表不带类型文本（方法调用尤其明显，Doc 只有
+				// 「函数 DoWork」）。仅对方法调用（`recv.Method`）用 go/types 底座
+				// 补真实签名（含参数/返回）；普通函数/变量保持原文，避免 typedHover
+				// 对 Go 函数给出不完整文本造成回归。底座不可用则照旧用 Doc 兜底。
+				lines := strings.Split(d.Text, "\n")
+				if p.Position.Line >= 0 && p.Position.Line < len(lines) &&
+					isSelectorCall(lines[p.Position.Line], p.Position.Character) {
+					if typed, ok := s.typedHover(d.Text, p.Position.Line, p.Position.Character); ok {
+						return typed, nil
+					}
+				}
 				detail = h.Doc
 			}
 			value := fmt.Sprintf("**%s** — %s\n\n`%s`", h.Name, h.Doc, detail)

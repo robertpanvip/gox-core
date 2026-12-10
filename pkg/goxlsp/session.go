@@ -175,6 +175,18 @@ func (s *Session) HoverAt(line, col int) *Hover {
 		if h := s.gxq.Hover(line, col); h != nil {
 			detail := h.TypeText
 			if detail == "" {
+				// gxcore 单文档符号表不带类型文本（方法调用尤其明显，Doc 只有
+				// 「函数 DoWork」）。仅对方法调用用 go/types 底座补真实签名：
+				// 先试 typedHover（embedstd 就绪），再试仅本地源码的签名查询
+				// （wasm 无 embedstd 时也能查本地方法）；都不行才用 Doc 兜底。
+				if s.isSelectorCall(line, col) {
+					if typed, ok := s.typedHover(line, col); ok {
+						return typed
+					}
+					if sig, ok := s.localHoverSig(line, col); ok {
+						return hoverMarkdown(fmt.Sprintf("**%s** — %s\n\n`%s`", h.Name, h.Doc, sig))
+					}
+				}
 				detail = h.Doc
 			}
 			return hoverMarkdown(fmt.Sprintf("**%s** — %s\n\n`%s`", h.Name, h.Doc, detail))
@@ -472,6 +484,26 @@ func (s *Session) SignatureJSON(line, col int) string {
 	return marshal(s.SignatureAt(line, s.inByteCol(line, col)))
 }
 
+// isSelectorCall 判断光标字节列（1 基）所在标识符左侧跳过空白后是否为 '.'，
+// 即方法调用形态。与桌面 lsp 同语义：只给方法调用补真实签名，普通函数/变量
+// 保持 gxcore 符号表原文，避免回归。列按 UTF-8 字节计（本包约定）。
+func (s *Session) isSelectorCall(line int, col int) bool {
+	ls := s.lines()
+	if line < 0 || line >= len(ls) || col <= 0 || col > len(ls[line]) {
+		return false
+	}
+	text := ls[line]
+	i := col - 1
+	for i > 0 && identByteOK(text[i-1]) {
+		i--
+	}
+	j := i - 1
+	for j >= 0 && (text[j] == ' ' || text[j] == '\t') {
+		j--
+	}
+	return j >= 0 && text[j] == '.'
+}
+
 // identByteOK 判断字节是否为标识符成员（与 typecheck 同口径的 ASCII 近似）。
 func identByteOK(b byte) bool {
 	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80
@@ -480,7 +512,17 @@ func identByteOK(b byte) bool {
 // typedCursorPos 把 .gx (line, col-1 指向光标前一字符) 映射到生成 Go 的字节偏移。
 // 要求光标前一字符是标识符成员（跳转/悬停语义：正在指着某个符号）。
 func (s *Session) typedCursorPos(line, col int) (int, bool) {
-	if s.timp == nil || s.goSrc == "" || s.smap == nil {
+	if s.timp == nil {
+		return 0, false
+	}
+	return s.typedCursorPosRaw(line, col)
+}
+
+// typedCursorPosRaw 只做坐标换算（gx → 生成 Go 字节偏移），不依赖 timp。
+// 供 hover 的本地签名兜底使用——即便 embedstd 未就绪（wasm 常见），
+// 本地类型的方法签名仍可从 goSrc 直接查。
+func (s *Session) typedCursorPosRaw(line, col int) (int, bool) {
+	if s.goSrc == "" || s.smap == nil {
 		return 0, false
 	}
 	ls := s.lines()
@@ -531,6 +573,26 @@ func (s *Session) DefinitionInfo(line, col int) *DefinitionResult {
 		return &DefinitionResult{Kind: "local", Range: &loc.Range}
 	}
 	return nil
+}
+
+// localHoverSig 在 embedstd 未就绪时，用当前降级 Go 源码直接查光标处符号的真实签名。
+// 本地类型/方法签名不需要 std 依赖图，临时建一个仅含当前包的 importer 即可；
+// 查不到返回 false，由调用方用 Doc 兜底。这样浏览器 wasm 无 embedstd 时，
+// 方法调用的 hover 也能显示 go/types 参数/返回类型，而不是空壳 "函数 X"。
+func (s *Session) localHoverSig(line, col int) (string, bool) {
+	off, ok := s.typedCursorPosRaw(line, col)
+	if !ok {
+		return "", false
+	}
+	localLookup := func(path string) ([]typecheck.File, bool) {
+		return []typecheck.File{{Name: "input.go", Src: s.goSrc}}, true
+	}
+	in := typecheck.NewImporter(localLookup)
+	sig, _, ok := in.TypeInfo(s.goSrc, off+1)
+	if !ok || sig == "" {
+		return "", false
+	}
+	return sig, true
 }
 
 // typedHover 类型层 hover：真实签名 + 声明位置提示；缺席则不动作。

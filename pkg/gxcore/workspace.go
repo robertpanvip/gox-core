@@ -506,9 +506,16 @@ func (w *Workspace) Hover(uri string, line, byteCol int) *HoverResult {
 	// 方法调用的类型信息走类型图：本地符号表可能按方法名误解析到同名函数。
 	if ct := w.resolveMethodCall(g, off); ct != nil {
 		mi := ct.info
+		// 展示前缀用包名末段（samepkg 语义），签名主体由 go/types 底座给出真实
+		// 参数/返回；底座失败（decided=false）回退空壳签名，零行为回归。
+		prefix := "func (" + pkgFromImportPath(mi.recv.pkg) + "." + mi.recv.name + ") " + mi.name
+		typeText := prefix + "()"
+		if sig, decided := w.AuthorityMethodSignature(mi.recv, mi.name); decided && sig != "" {
+			typeText = prefix + sig
+		}
 		return &HoverResult{
 			Name:     mi.name,
-			TypeText: "func (" + pkgFromImportPath(mi.recv.pkg) + "." + mi.recv.name + ") " + mi.name + "()",
+			TypeText: typeText,
 			Doc:      "方法 " + mi.name,
 			Role:     mi.role,
 		}
