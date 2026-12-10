@@ -120,6 +120,13 @@ func (q *Query) lineCol(off int) Loc {
 	return Loc{Line: li, Col: off - q.lineStart[li]}
 }
 
+// NamedNodeAtOffset 返回覆盖 GX 字节偏移 off 的最内层命名节点（NIdentExpr 优先）。
+// 供外部消费者（如 gxserver 的 std 类型层回退）在光标落在标识符内部时锚定节点——
+// 与 Definition/Hover 位置查询同一套命中规则，避免各端重写遍历。未命中返回 nil。
+func (q *Query) NamedNodeAtOffset(off int) *Node {
+	return q.nodeAt(off)
+}
+
 // nodeAt 返回覆盖 off 的最内层命名节点（NIdentExpr 优先），供位置查询锚定 NodeID。
 // 光标语义：off 落在 [Start, End] 闭区间内即命中（LSP character 常指向标识符内某处）。
 func (q *Query) nodeAt(off int) *Node {
