@@ -51,6 +51,91 @@ func TestConvertBodyPositionsNoDoc(t *testing.T) {
 	}
 }
 
+// TestConvertBodyPreservesNonPositionFields 守门：UTF-16→字节换算发生在含中文的行时，
+// 必须保留 body 里的所有非位置字段。此前用精简 envelope 重建整个 body，会静默丢弃
+// rename.newName / codeAction.context / completion.context，导致中文标识符重命名报
+// "empty newName"、基于诊断的 quickfix 全部失效（code review P1）。
+func TestConvertBodyPreservesNonPositionFields(t *testing.T) {
+	// 第 0 行含中文且光标落在中文之后 → 必然触发列换算。
+	lines := []string{`变量名 := 1; other := 2`}
+	linesForURI := func(uri string) []string {
+		if uri == "file:///d.gx" {
+			return lines
+		}
+		return nil
+	}
+	cases := []struct {
+		name  string
+		body  string
+		check func(t *testing.T, out map[string]any)
+	}{
+		{
+			name: "rename newName",
+			body: `{"textDocument":{"uri":"file:///d.gx"},"position":{"line":0,"character":3},"newName":"newX"}`,
+			check: func(t *testing.T, out map[string]any) {
+				if got, _ := out["newName"].(string); got != "newX" {
+					t.Errorf("rename.newName 丢失或被改: got %q", got)
+				}
+			},
+		},
+		{
+			name: "codeAction context",
+			body: `{"textDocument":{"uri":"file:///d.gx"},"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":3}},"context":{"diagnostics":[],"only":["quickfix"]}}`,
+			check: func(t *testing.T, out map[string]any) {
+				ctx, ok := out["context"].(map[string]any)
+				if !ok {
+					t.Fatalf("codeAction.context 丢失: out=%v", out)
+				}
+				if _, ok := ctx["diagnostics"]; !ok {
+					t.Error("context.diagnostics 丢失")
+				}
+				if _, ok := ctx["only"]; !ok {
+					t.Error("context.only 丢失")
+				}
+			},
+		},
+		{
+			name: "completion context",
+			body: `{"textDocument":{"uri":"file:///d.gx"},"position":{"line":0,"character":3},"context":{"triggerKind":2,"triggerCharacter":"."}}`,
+			check: func(t *testing.T, out map[string]any) {
+				ctx, ok := out["context"].(map[string]any)
+				if !ok {
+					t.Fatalf("completion.context 丢失: out=%v", out)
+				}
+				if ctx["triggerKind"] != float64(2) || ctx["triggerCharacter"] != "." {
+					t.Errorf("context 内容被改: %v", ctx)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := convertBodyPositionsToBytes([]byte(tc.body), linesForURI)
+			var obj map[string]any
+			if err := json.Unmarshal(out, &obj); err != nil {
+				t.Fatalf("换算后不是合法 JSON: %v / %s", err, out)
+			}
+			// 位置换算确实发生了（否则本测试无意义）。
+			pos, _ := obj["position"].(map[string]any)
+			rng, _ := obj["range"].(map[string]any)
+			if pos != nil {
+				if pos["character"] == float64(3) {
+					t.Fatal("中文行未触发列换算，测试前提不成立")
+				}
+			} else if rng != nil {
+				start, _ := rng["start"].(map[string]any)
+				if start != nil && start["character"] == float64(3) {
+					t.Fatal("中文行未触发列换算，测试前提不成立")
+				}
+			} else {
+				t.Fatal("position/range 丢失")
+			}
+			tc.check(t, obj)
+		})
+	}
+}
+
 func TestConvertDiagnosticsToUtf16(t *testing.T) {
 	lines := []string{`package main`, `func f() { x := "中文"; y? }`}
 	// 诊断字节列指向 y? 处（字节列较大），转 UTF-16 后应偏小。
@@ -105,6 +190,48 @@ func TestPullDiagnosticCharacterIsUtf16(t *testing.T) {
 	// 编译错误「? 只能跟在函数调用后」的字节列在 30+，UTF-16 应 < 30。
 	if char >= 30 {
 		t.Fatalf("诊断 character 应已转成 UTF-16 小列, got %d", char)
+	}
+}
+
+// TestConvertValueCharsCrossFileEdit 守门：响应侧 WorkspaceEdit.Changes 以 URI 为 key，
+// TextEdit 内无 uri 字段。跨文件 rename 时每个文件的编辑列必须用它**自己**的行做
+// 字节列→UTF-16 换算；此前 curURI 停留在请求文档，目标文件含中文时编辑列整体偏移。
+func TestConvertValueCharsCrossFileEdit(t *testing.T) {
+	reqDoc := "file:///a.gx"
+	otherDoc := "file:///b.gx"
+	aLines := []string{"abcdefghij"} // 纯 ASCII：字节列==UTF-16 列
+	bLines := []string{"中文xyz"}      // 中文在前：字节列 > UTF-16 列
+	linesForURI := func(uri string) []string {
+		switch uri {
+		case reqDoc:
+			return aLines
+		case otherDoc:
+			return bLines
+		}
+		return nil
+	}
+	// b.gx 的目标列是字节列 8（"中文xyz"：字节 0-2=中,3-5=文,6=x,7=y,8=z，列 8 落在 z 起点）。
+	// 正确换算应用 bLines：UTF-16 列 4（中+文+x+y 各 1 单元）。若误用 a.gx 的 ASCII 行则是 8。
+	result := WorkspaceEdit{Changes: map[string][]TextEdit{
+		otherDoc: {{Range: Range{
+			Start: Position{Line: 0, Character: 8},
+			End:   Position{Line: 0, Character: 8},
+		}, NewText: "renamed"}},
+		reqDoc: {{Range: Range{
+			Start: Position{Line: 0, Character: 3},
+			End:   Position{Line: 0, Character: 3},
+		}, NewText: "renamed"}},
+	}}
+	converted := convertValueCharsToUtf16(result, aLines, linesForURI)
+	changes := converted.(map[string]any)["changes"].(map[string]any)
+
+	gotOther := asInt(changes[otherDoc].([]any)[0].(map[string]any)["range"].(map[string]any)["start"].(map[string]any)["character"])
+	if gotOther != 4 {
+		t.Errorf("跨文件编辑列应用目标文件中文行换算: got %d, want 4", gotOther)
+	}
+	gotReq := asInt(changes[reqDoc].([]any)[0].(map[string]any)["range"].(map[string]any)["start"].(map[string]any)["character"])
+	if gotReq != 3 {
+		t.Errorf("请求文档 ASCII 行换算应保持 3: got %d", gotReq)
 	}
 }
 
