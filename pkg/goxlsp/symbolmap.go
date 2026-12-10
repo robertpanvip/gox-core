@@ -27,6 +27,7 @@ var (
 	reType   = regexp.MustCompile(`\bpub\s+type\s+([a-zA-Z_][\w]*)|^type\s+([a-zA-Z_][\w]*)`)
 	reEnum   = regexp.MustCompile(`^\s*(?:pub\s+)?enum\s+([a-zA-Z_][\w]*)(?:\s+(int|string))?`)
 	reVar    = regexp.MustCompile(`^\s*(?:pub\s+)?(?:var|const)\s+([a-zA-Z_][\w]*)`)
+	reLet    = regexp.MustCompile(`^\s*(?:pub\s+)?let\s+([a-zA-Z_][\w]*)`)
 	reAssign = regexp.MustCompile(`^\s*([a-zA-Z_][\w]*)\s*:=`)
 	reMember = regexp.MustCompile(`^\s*([a-zA-Z_][\w]*)`)
 	reSig    = regexp.MustCompile(`^\s*sig\s+([a-zA-Z_][\w]*)(\s+[\w\[\]]+)?\s*=`)
@@ -48,6 +49,18 @@ func lowerFirst(s string) string {
 	return strings.ToLower(s[:1]) + s[1:]
 }
 
+// isGoKeyword 与桌面 internal/lsp.isGoKeywordLocal 同语义：enum 成员过滤用。
+func isGoKeyword(s string) bool {
+	switch s {
+	case "break", "default", "func", "interface", "select", "case", "defer", "go",
+		"map", "struct", "chan", "else", "goto", "package", "switch", "const",
+		"fallthrough", "if", "range", "type", "continue", "for", "import",
+		"return", "var", "pub", "enum":
+		return true
+	}
+	return false
+}
+
 func inferType(expr string) string {
 	e := strings.TrimSpace(expr)
 	switch {
@@ -56,10 +69,12 @@ func inferType(expr string) string {
 	case strings.HasPrefix(e, `"`) || strings.HasPrefix(e, "`"):
 		return "string"
 	case strings.HasPrefix(e, "[]"):
+		// 用户可能打到一半（如 `x := []` 尚未输入 `{`）；推不出就返回空串，
+		// 与桌面端 inferLitType 同语义——返回 e 会把原始 "[]" 当类型显示。
 		if i := strings.IndexByte(e, '{'); i > 0 {
 			return e[:i]
 		}
-		return e
+		return ""
 	case strings.HasPrefix(e, "map["):
 		if i := strings.IndexByte(e, ']'); i > 0 {
 			return e[:i+1]
@@ -102,6 +117,11 @@ func BuildSymbolMap(src string) *SymbolMap {
 				continue
 			}
 			short := r[1]
+			// 与桌面端同语义：enum 成员若是 Go/GX 关键字则跳过，
+			// 否则 `type`/`func` 等会被误抽成枚举成员造成两端符号表分叉。
+			if isGoKeyword(short) {
+				continue
+			}
 			// 多行 enum 成员散落在声明行之后，声明行找不到 → 往后找真实所在行。
 			memberLine, memberCol := line, strings.Index(lines[line], short)
 			if memberCol < 0 {
@@ -203,6 +223,18 @@ func BuildSymbolMap(src string) *SymbolMap {
 		if r := reVar.FindStringSubmatch(trimmed); r != nil {
 			add(r[1], 13, i, col+strings.Index(trimmed, r[1]), "var", "变量 "+r[1])
 			continue
+		}
+		// let 声明（派生信号）：与桌面端同语义，缺了它 {doubled} 的补全/hover 落空。
+		if r := reLet.FindStringSubmatch(trimmed); r != nil {
+			typ := ""
+			if eq := strings.IndexByte(trimmed, '='); eq >= 0 {
+				typ = inferType(trimmed[eq+1:])
+			}
+			detail := "let"
+			if typ != "" {
+				detail = typ + " (推导)"
+			}
+			add(r[1], 13, i, col+strings.Index(trimmed, r[1]), detail, "let 变量 "+r[1])
 		}
 		if r := reAssign.FindStringSubmatch(trimmed); r != nil {
 			detail := ":="
