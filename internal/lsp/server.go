@@ -743,7 +743,7 @@ func (s *Server) completion(body []byte) (any, *RPCError) {
 	// enum 的展开别名（ColorRed / colorGreen / ParseColor）只登记在 byName，
 	// 不在 Symbols 列表里——规范 §2 承诺三种拼写都能命中同一符号，
 	// 补全候选也必须露出这些生成名，否则用户敲 `Colo` 看不到任何常量。
-	for name, syms := range sm.byName {
+	for name, syms := range sm.ByName() {
 		if seen[name] || len(syms) == 0 {
 			continue
 		}
