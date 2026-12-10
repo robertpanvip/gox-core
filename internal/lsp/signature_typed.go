@@ -6,12 +6,9 @@ package lsp
 
 import (
 	"encoding/json"
-	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 func (s *Server) signatureHelp(body []byte) (any, *RPCError) {
@@ -87,16 +84,14 @@ func (s *Server) typedSignature(gxSrc string, line, character int) (SignatureHel
 	if ch := ls[line][k-1]; ch != '(' && ch != ',' {
 		return SignatureHelp{}, false
 	}
-	res, err := compiler.Compile("input.gx", gxSrc)
+	res, err := queryCompileCache.compile(gxSrc)
 	if err != nil || res == nil || res.GoSource == "" || res.InvalidGo || res.SourceMap == nil {
 		return SignatureHelp{}, false
 	}
-	if s.timp == nil {
-		gr := runtime.GOROOT()
-		if gr == "" {
-			return SignatureHelp{}, false
-		}
-		s.timp = typecheck.NewImporter(typecheck.DiskLookup(filepath.Join(gr, "src"), runtime.GOOS, runtime.GOARCH))
+	// 统一走 typeImporter（阶段 2）。
+	imp := s.typeImporter()
+	if imp == nil {
+		return SignatureHelp{}, false
 	}
 	gp, ok := res.SourceMap.GxToGo(line+1, k)
 	if !ok {
@@ -109,7 +104,7 @@ func (s *Server) typedSignature(gxSrc string, line, character int) (SignatureHel
 	if ch := res.GoSource[off]; ch != '(' && ch != ',' {
 		return SignatureHelp{}, false
 	}
-	cs, ok := s.timp.Signature(res.GoSource, off+1)
+	cs, ok := imp.Signature(res.GoSource, off+1)
 	if !ok {
 		return SignatureHelp{}, false
 	}

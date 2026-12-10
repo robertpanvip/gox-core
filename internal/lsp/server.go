@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +28,10 @@ type Server struct {
 	docs    map[string]*document // uri -> 文档状态
 	checker *buildcheck.Checker
 	// timp 类型感知补全会话（点号上下文惰性创建，std 依赖图只建一次）
-	timp *typecheck.Importer
+	// 统一由 (*Server).typeImporter() 创建，timpOnce 保证并发安全；
+	// 历史三处（completion/navigation/signature）重复初始化已收敛到此。
+	timp     *typecheck.Importer
+	timpOnce sync.Once
 
 	// writeMu 串行化所有 JSON-RPC 写入：主循环写响应，诊断 worker 写通知。
 	writeMu sync.Mutex
@@ -73,6 +77,19 @@ type document struct {
 	SymbolsDirty bool
 	// GX 是 gxcore 统一核心的位置查询门面（P3），与 Symbols 同批失效。
 	GX *gxcore.Query
+}
+
+// typeImporter 是持久类型检查会话的**唯一创建入口**（阶段 2）。
+// 桌面端数据源为本机 GOROOT 磁盘视图；timpOnce 保证并发安全且只建一次。
+func (s *Server) typeImporter() *typecheck.Importer {
+	s.timpOnce.Do(func() {
+		gr := runtime.GOROOT()
+		if gr == "" {
+			return
+		}
+		s.timp = typecheck.NewImporter(typecheck.DiskLookup(filepath.Join(gr, "src"), runtime.GOOS, runtime.GOARCH))
+	})
+	return s.timp
 }
 
 // NewServer 创建 server；checker 可为 nil（将内部创建默认检查器）。

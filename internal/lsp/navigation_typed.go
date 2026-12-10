@@ -58,16 +58,51 @@ func isSelectorCall(lineText string, character int) bool {
 	return k < len(lineText) && lineText[k] == '('
 }
 
-// navImporter 惰性创建持久 Importer（与类型化补全共用 s.timp，std 类型图只建一次）。
+// navImporter 委托统一入口 (*Server).typeImporter（阶段 2：消除三处重复初始化）。
 func (s *Server) navImporter() *typecheck.Importer {
-	if s.timp == nil {
-		gr := runtime.GOROOT()
-		if gr == "" {
-			return nil
+	return s.typeImporter()
+}
+
+// queryCompileCache 是查询入口（completion/navigation/signature）共享的编译产物缓存。
+// compiler.Compile 对相同 GX 源码是纯函数，结果可安全跨请求共享；容量固定防止
+// 编辑过程中无限增长。诊断编译走独立路径，不经过此缓存。
+type compileCache struct {
+	mu   sync.Mutex
+	srcs []string                    // LRU 顺序，末尾最新
+	res  map[string]*compiler.Result // 只缓存成功产物
+}
+
+const compileCacheCap = 4
+
+var queryCompileCache = &compileCache{res: map[string]*compiler.Result{}}
+
+// compile 命中缓存直接返回，否则编译并缓存成功产物（编译在锁外并行）。
+func (c *compileCache) compile(src string) (*compiler.Result, error) {
+	c.mu.Lock()
+	if r := c.res[src]; r != nil {
+		for i, s := range c.srcs {
+			if s == src {
+				c.srcs = append(c.srcs[:i], c.srcs[i+1:]...)
+				break
+			}
 		}
-		s.timp = typecheck.NewImporter(typecheck.DiskLookup(filepath.Join(gr, "src"), runtime.GOOS, runtime.GOARCH))
+		c.srcs = append(c.srcs, src)
+		c.mu.Unlock()
+		return r, nil
 	}
-	return s.timp
+	c.mu.Unlock()
+	res, err := compiler.Compile("input.gx", src)
+	if err == nil && res != nil {
+		c.mu.Lock()
+		if len(c.srcs) >= compileCacheCap {
+			delete(c.res, c.srcs[0])
+			c.srcs = c.srcs[1:]
+		}
+		c.srcs = append(c.srcs, src)
+		c.res[src] = res
+		c.mu.Unlock()
+	}
+	return res, err
 }
 
 // navCompile 把 .gx 光标坐标（0 基行；character 指向光标之后）映射到生成 Go 中
@@ -80,7 +115,7 @@ func navCompile(gxSrc string, line, character int) (int, *compiler.Result, bool)
 	if line < 0 || line >= len(ls) || character > len(ls[line]) || !navIdentByte(ls[line][character-1]) {
 		return 0, nil, false
 	}
-	res, err := compiler.Compile("input.gx", gxSrc)
+	res, err := queryCompileCache.compile(gxSrc)
 	if err != nil || res == nil || res.GoSource == "" || res.InvalidGo || res.SourceMap == nil {
 		return 0, nil, false
 	}

@@ -506,3 +506,26 @@ func TestSetSourceEmptyClearsCache(t *testing.T) {
 		t.Fatalf("清空源码后 goSrc/smap 应清除，实际 goSrc=%q smap=%v", s.goSrc, s.smap)
 	}
 }
+
+// 跨文件复用整改阶段 2：localHoverSig 复用局部类型图，SetSource 失效。
+func TestLocalHoverSigReusesImporter(t *testing.T) {
+	src := "package main\n\ntype Speaker interface{ Speak() string }\n\ntype Dog struct{}\n\nfunc (d Dog) Speak() string { return \"w\" }\n\nfunc main() {\n\td := Dog{}\n\td.Speak()\n}\n"
+	s := New()
+	s.SetSource(src)
+	// 定位 d.Speak() 中的 Speak（第 10 行，列指向 Speak 内）。
+	s.localHoverSig(10, 4)
+	if s.localImp == nil {
+		t.Fatal("localHoverSig 应复用并填充 localImp")
+	}
+	imp := s.localImp
+	// 再次调用应复用同一实例。
+	s.localHoverSig(10, 4)
+	if s.localImp != imp {
+		t.Fatal("同一源码的连续 hover 应复用同一 localImp")
+	}
+	// 源码变更应失效重建。
+	s.SetSource(src + "\n")
+	if s.localImp != nil {
+		t.Fatal("SetSource 后 localImp 应失效为 nil")
+	}
+}

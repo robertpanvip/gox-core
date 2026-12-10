@@ -5,8 +5,6 @@ package lsp
 // ok=false 回退原 symbolmap/关键字路径——零行为回归。
 
 import (
-	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
@@ -101,7 +99,7 @@ func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem,
 	fixed := make([]string, len(ls))
 	copy(fixed, ls)
 	fixed[line] = ln[:dot+1] + completeDummy + ln[dot+1:]
-	res, err := compiler.Compile("input.gx", strings.Join(fixed, "\n"))
+	res, err := queryCompileCache.compile(strings.Join(fixed, "\n"))
 	if err != nil || res == nil {
 		return nil, false
 	}
@@ -117,17 +115,15 @@ func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem,
 				fixed[i2] = l2 + completeDummy
 			}
 		}
-		res, err = compiler.Compile("input.gx", strings.Join(fixed, "\n"))
+		res, err = queryCompileCache.compile(strings.Join(fixed, "\n"))
 		if err != nil || res == nil || res.InvalidGo || res.SourceMap == nil {
 			return nil, false
 		}
 	}
-	if s.timp == nil {
-		gr := runtime.GOROOT()
-		if gr == "" {
-			return nil, false
-		}
-		s.timp = typecheck.NewImporter(typecheck.DiskLookup(filepath.Join(gr, "src"), runtime.GOOS, runtime.GOARCH))
+	// 统一走 typeImporter（阶段 2：三处初始化收敛为一处，并发安全）。
+	imp := s.typeImporter()
+	if imp == nil {
+		return nil, false
 	}
 	// 映射点号本身（点号是 gx 与 go 共享字符，映射最稳），光标取其右一位。
 	gp, ok := res.SourceMap.GxToGo(line+1, dot+1)
@@ -138,7 +134,7 @@ func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem,
 	if off < 0 || off >= len(res.GoSource) || res.GoSource[off] != '.' {
 		return nil, false
 	}
-	cands := s.timp.Complete(res.GoSource, off+1)
+	cands := imp.Complete(res.GoSource, off+1)
 	if len(cands) == 0 {
 		return nil, false
 	}

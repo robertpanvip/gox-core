@@ -34,6 +34,9 @@ type Session struct {
 	// 最近一次编译的 Go 产物与映射，供类型感知补全做 gx→go 坐标换算
 	goSrc string
 	smap  *sourcemap.SourceMap
+	// localImp 是当前文档局部类型图（只含 goSrc 单文件），供 localHoverSig 复用，
+	// 避免每次 hover 都 NewImporter。源码变更时由 SetSource 置 nil 失效。
+	localImp *typecheck.Importer
 }
 
 // New 创建空会话。
@@ -44,6 +47,7 @@ func (s *Session) SetSource(src string) {
 	s.src = src
 	s.syms = nil
 	s.gxq = gxcore.NewQuery(src)
+	s.localImp = nil // 局部类型图随源码失效（阶段 2）
 	s.diagnostics()
 }
 
@@ -599,10 +603,16 @@ func (s *Session) localHoverSig(line, col int) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	localLookup := func(path string) ([]typecheck.File, bool) {
-		return []typecheck.File{{Name: "input.go", Src: s.goSrc}}, true
+	// 复用当前文档的局部类型图（阶段 2：不再每次 hover 新建 Importer）；
+	// SetSource 会置 nil 失效，确保 goSrc 变更后不读到旧类型图。
+	if s.localImp == nil {
+		localSrc := s.goSrc
+		localLookup := func(path string) ([]typecheck.File, bool) {
+			return []typecheck.File{{Name: "input.go", Src: localSrc}}, true
+		}
+		s.localImp = typecheck.NewImporter(localLookup)
 	}
-	in := typecheck.NewImporter(localLookup)
+	in := s.localImp
 	// 语义确认：排除函数类型字段调用等非方法 selector（P2）。
 	if !in.IsMethodCallAt(s.goSrc, off+1) {
 		return "", false
