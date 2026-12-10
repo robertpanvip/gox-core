@@ -52,6 +52,9 @@ func main() {
 	case "lsp-map":
 		err = cmdLspMap(args)
 	case "lsp":
+		// LSP 长驻进程：调高 GC 目标，降低编辑期高频编译的中止延迟；
+		// 用户显式设 GOGC 时不覆盖（只对 lsp 子命令生效，不影响 build/run 等）。
+		lsp.TuneGCForLSP()
 		err = lsp.NewServer(os.Stdin, os.Stdout, nil).Run()
 	case "test":
 		err = cmdSelfTest(args)

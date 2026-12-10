@@ -66,16 +66,22 @@ func (s *Server) navImporter() *typecheck.Importer {
 	return s.typeImporter()
 }
 
-// queryCompileCache 是查询入口（completion/navigation/signature）共享的编译产物缓存。
-// compiler.Compile 对相同 GX 源码是纯函数，结果可安全跨请求共享；容量固定防止
-// 编辑过程中无限增长。诊断编译走独立路径，不经过此缓存。
+// queryCompileCache 是编译产物共享缓存：查询入口（completion/navigation/
+// signature）与 didChange 快路径诊断（compileAndCheckFast）都走这里。
+// compiler.Compile 对相同 GX 源码是纯函数、Result 对下游只读，可安全跨路径
+// 共享——编辑器在 didChange 后紧接着的 hover/补全编译的是同一份源码，命中即
+// 省一次整篇转译。容量固定防止编辑过程中无限增长；深路径 go build 检查仍走
+// 独立路径（compileAndCheckCtx），不经过此缓存。
 type compileCache struct {
 	mu   sync.Mutex
 	srcs []string                    // LRU 顺序，末尾最新
 	res  map[string]*compiler.Result // 只缓存成功产物
 }
 
-const compileCacheCap = 4
+// compileCacheCap 从 4 提到 16：容量 4 时，一次编辑后的「快路径诊断 + hover +
+// completion + definition」交替就足以把条目全部挤出，命中率极低。16 覆盖一次
+// 编辑会话的多个稳定版本，且每个 Result 主要是 GoSource 文本，内存开销可控。
+const compileCacheCap = 16
 
 var queryCompileCache = &compileCache{res: map[string]*compiler.Result{}}
 

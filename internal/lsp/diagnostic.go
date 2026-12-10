@@ -75,8 +75,10 @@ func normalizeGoMessage(msg string) string {
 var reCannotUse = regexp.MustCompile(`cannot use .*?\(variable of type ([^)]+)\) as (?:value of type )?([^ ]+) value`)
 
 // reCannotUseUntyped 匹配无类型常量的形态：
-//   "cannot use 42 (untyped int constant) as string value in variable declaration"
-//   "cannot use "x" (untyped string constant) as int value in ..."
+//
+//	"cannot use 42 (untyped int constant) as string value in variable declaration"
+//	"cannot use "x" (untyped string constant) as int value in ..."
+//
 // 括号里是 "(untyped <type> constant)"，与 variable-of-type 形态不同。
 // 捕获组：1=源类型（如 int/string），2=目标类型。
 var reCannotUseUntyped = regexp.MustCompile(`cannot use .*?\(untyped ([^ ]+) constant\) as (?:value of type )?([^ ]+) value`)
@@ -172,8 +174,13 @@ func hasUnterminatedLiteral(res *compiler.Result) bool {
 
 // compileAndCheckFast 只做转译 + GX 语义/词法检查，不启动 go build。
 // 用于 didChange 的同步快路径：用户敲键后立刻看到诊断，昂贵的构建兜底异步补。
+//
+// 转译走 queryCompileCache 而非直接 Compile：编辑器在 didChange 后往往紧接着
+// hover/completion/definition，这些查询编译的是同一份源码。共享缓存让这份源码
+// 只转译一次（命中时省一次 ~80ms 的整篇转译）；查询缓存的 key 也是源码全文，
+// 签名一致。Result 对下游只读（SourceMap/Analysis/GoSource 从不改写），共享安全。
 func compileAndCheckFast(gxSrc string) ([]Diagnostic, *compiler.Result, error) {
-	res, err := compiler.Compile("input.gx", gxSrc)
+	res, err := queryCompileCache.compile(gxSrc)
 	if err != nil {
 		return compileErrorDiagnostics(err), nil, err
 	}
@@ -202,7 +209,7 @@ func compileAndCheckFast(gxSrc string) ([]Diagnostic, *compiler.Result, error) {
 //     → 只发布这些 GX 诊断，不叠 parse、不跑 go build；
 //   - GX 层无原生诊断（如 signal 被误当声明关键字，pipeline 注释里的边界场景）
 //     → 保留 go/parser 的 parse 诊断作兜底（消息经 toGxDiagnostics 归一化），
-//       否则用户会看到零诊断，掩盖「这里确实有错」的事实。
+//     否则用户会看到零诊断，掩盖「这里确实有错」的事实。
 func invalidGoDiagnostics(res *compiler.Result) []Diagnostic {
 	gxOwn := gxDiagnosticsFromAnalysis(res)
 	if len(gxOwn) > 0 {
