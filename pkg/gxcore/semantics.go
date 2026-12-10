@@ -129,6 +129,14 @@ func Analyze(ast *AST) *Semantics {
 			continue
 		}
 		bd := bindings.ResolveAt(n.Name, compiler.Pos{Offset: n.Start})
+		if bd == nil {
+			// 词法作用域解析 miss：字段访问 `recv.Field` 的 Field 不在任何词法作用域里
+			// （struct 字段住在接收者类型的作用域，不在源码作用域链上）。走 selector
+			// 解析：从 `.` 左侧接收者推断类型，再在该类型的字段表里查 Field。
+			// 这补齐 p.Name / Person{Name:...} 这类字段引用，让 hover/跳转按精确边命中
+			// FIELD_DECL（不按名字全局扫描——类型来自 receiver 的 binding）。
+			bd = resolveFieldBinding(ast, bindings, n)
+		}
 		role := roleOfExpr(n.Kind)
 		sym := Symbol{
 			NodeID: n.ID, Name: n.Name, Kind: SymReference, Role: role,
@@ -298,4 +306,65 @@ func roleOfExpr(k NodeKind) SymbolRole {
 	default:
 		return RoleVariable
 	}
+}
+
+// resolveFieldBinding 解析两种字段引用到其 struct 字段声明：
+//
+//  1. selector 形态 `recv.Field`（p.Name / p.Age）：从 `.` 左侧 receiver 的推断类型
+//     查字段——compiler.Bindings.SelAt 从 receiver binding 的类型定位 struct 作用域，
+//     不按名字全局扫描。
+//  2. 对象字面量键形态 `Type{Field: ...}`（Person{Name: ...}）：键与类型名是同一
+//     字面量容器下的兄弟锚点，取该类型名经 Bindings.FieldOf 查字段作用域。
+//
+// 背景：compiler.Bindings.ResolveAt 只查源码词法作用域链；struct 字段住在「类型
+// 作用域」里、不在词法链上，故 Field 在引用绑定循环里 ResolveAt 会 miss。这里补的
+// 精确边让 hover/跳转命中 FIELD_DECL。类型名/receiver 都来自 AST 局部锚点，非全局按名扫描。
+func resolveFieldBinding(ast *AST, b *compiler.Bindings, n *Node) *compiler.Binding {
+	src := ast.Src
+
+	// 形态 1：字段名左侧（跳过空白）是 '.'。
+	j := n.Start - 1
+	for j >= 0 && (src[j] == ' ' || src[j] == '\t') {
+		j--
+	}
+	if j >= 0 && src[j] == '.' {
+		// '.' 左侧 receiver 标识符首字节。
+		e := j - 1
+		for e >= 0 && (src[e] == ' ' || src[e] == '\t') {
+			e--
+		}
+		s := e
+		for s >= 0 && isIdentByte(src[s]) {
+			s--
+		}
+		s++ // 跳回 receiver 首字节
+		if s <= e {
+			return b.SelAt(n.Name, compiler.Pos{Offset: s}, compiler.Pos{Offset: n.Start})
+		}
+		return nil
+	}
+
+	// 形态 2：对象字面量键 `Type{Field: ...}`——同父容器下找类型名锚点。
+	// 字面量键节点的 parent 是承载 `Type{...}` 的复合节点；其兄弟 NIdentExpr 中，
+	// 能解析为 BkType 且名字被 structScopes 收录的那个即类型名。
+	if n.Parent < 0 || n.Parent >= len(ast.Nodes) {
+		return nil
+	}
+	parent := &ast.Nodes[n.Parent]
+	for _, ci := range parent.Children {
+		if ci < 0 || ci >= len(ast.Nodes) {
+			continue
+		}
+		c := &ast.Nodes[ci]
+		if c == n || c.Kind != NIdentExpr || c.Name == "" || c.Start >= n.Start {
+			continue // 跳过自身；类型名锚点在键之前
+		}
+		bd := b.ResolveAt(c.Name, compiler.Pos{Offset: c.Start})
+		if bd != nil && bd.Kind == compiler.BkType {
+			if f := b.FieldOf(c.Name, n.Name); f != nil {
+				return f
+			}
+		}
+	}
+	return nil
 }

@@ -1572,6 +1572,24 @@ func (b *Bindings) FuncIsVoid(name string) (isVoid, ok bool) {
 	return false, false
 }
 
+// FieldOf 返回具名 struct 类型 typeName 的字段 field 绑定；不存在返回 nil。
+// 供「类型名{字段: ...}」对象字面量的字段键解析：键不在词法作用域链上，
+// 只在其类型对应的 struct 作用域里。typeName 必须来自字面量自身的类型锚点
+// （调用方负责取精确类型名，不做按名全局扫描）。
+func (b *Bindings) FieldOf(typeName, field string) *Binding {
+	if typeName == "" || field == "" {
+		return nil
+	}
+	fs := b.structScopes[typeName]
+	if fs == nil {
+		return nil
+	}
+	for _, bd := range fs.Bindings[field] {
+		return bd
+	}
+	return nil
+}
+
 // AllBindings 返回全部绑定（调试/对拍用）。不要修改返回值。
 func (b *Bindings) AllBindings() []*Binding { return b.all }
 
