@@ -52,6 +52,13 @@ func (in *Importer) ImplementsByPath(ifacePath, ifaceName, candPath, candName st
 		}
 	}
 
+	// P1-1 完整性闸门：涉事包只要有一个是部分包（有文档降级失败被跳过），
+	// 方法集就不可信——缺失的方法不在类型图里，会伪装成"不存在"而误报权威
+	// false。此时不给结论，让调用方回退轻量图。
+	if !in.PackageComplete(ifacePath) || !in.PackageComplete(candPath) {
+		return false, false
+	}
+
 	iObj := lookupPathType(ip, ifaceName)
 	cObj := lookupPathType(cp, candName)
 	if iObj == nil || cObj == nil {

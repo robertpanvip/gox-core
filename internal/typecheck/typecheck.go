@@ -45,6 +45,12 @@ func dirExists(p string) bool {
 	return err == nil && st.IsDir()
 }
 
+// PackageCompleteness 返回给定 import path 的包源码是否完整。
+// 由调用方（如 gxcore 的 gxLookup）提供：只要该包有任一文档在降级时失败被跳过，
+// 就应返回 false——此时剩余文件构成的"部分包"不能产生权威类型结论。
+// nil 表示调用方未提供完整性信息，按"完整"处理（保持历史行为与零回归）。
+type PackageCompleteness func(path string) bool
+
 // Importer 是可复用的类型检查会话：依赖包（std/gox 闭包）的类型图只构建一次，
 // 跨多次用户代码修改持久缓存——playground 每次击键重检时，成本只剩用户文件本身。
 // 并发不安全：每个 LSP 会话独占一个实例。
@@ -53,10 +59,24 @@ type Importer struct {
 	im   *srcImporter
 }
 
-// NewImporter 创建持久类型检查会话。
+// NewImporter 创建持久类型检查会话（无完整性信息，按全部包完整处理）。
 func NewImporter(lookup Lookup) *Importer {
+	return NewImporterWithCompleteness(lookup, nil)
+}
+
+// NewImporterWithCompleteness 创建带包完整性回调的会话。completeness 可为 nil。
+func NewImporterWithCompleteness(lookup Lookup, completeness PackageCompleteness) *Importer {
 	fset := token.NewFileSet()
-	return &Importer{fset: fset, im: &srcImporter{fset: fset, lookup: lookup, pkgs: map[string]*types.Package{}}}
+	return &Importer{fset: fset, im: &srcImporter{
+		fset: fset, lookup: lookup, pkgs: map[string]*types.Package{},
+		completeness: completeness, pkgComplete: map[string]bool{},
+	}}
+}
+
+// PackageComplete 返回包 path 的源码完整性。只有已成功导入的包才有记录；
+// 未导入（含导入失败）的包视为不完整，避免对缺失类型下权威结论。
+func (in *Importer) PackageComplete(path string) bool {
+	return in.im.pkgCompleteValue(path)
 }
 
 // Check 对 src 执行 go/types 完整检查（语法合法性由调用方先行保证，语法诊断归
@@ -114,6 +134,23 @@ type srcImporter struct {
 	fset   *token.FileSet
 	lookup Lookup
 	pkgs   map[string]*types.Package
+
+	// completeness 记录每个包的源码完整性。partial 包（有文档降级失败被跳过）
+	// 的方法集不可信，不能据此给出权威 implements 结论。
+	completeness PackageCompleteness
+	pkgComplete  map[string]bool
+}
+
+// pkgCompleteValue 返回包完整性：优先查缓存记录；未记录时问 completeness 回调；
+// 二者皆无则默认 true（无完整性信息的历史调用方，零回归）。
+func (i *srcImporter) pkgCompleteValue(path string) bool {
+	if v, ok := i.pkgComplete[path]; ok {
+		return v
+	}
+	if i.completeness != nil {
+		return i.completeness(path)
+	}
+	return true
 }
 
 func (i *srcImporter) Import(path string) (*types.Package, error) {
@@ -129,21 +166,28 @@ func (i *srcImporter) Import(path string) (*types.Package, error) {
 	}
 	var asts []*ast.File
 	pkgName := ""
+	skipped := false // 本包有文件被跳过（解析失败/包名不符）→ 部分包
 	for _, fd := range files {
 		af, perr := parser.ParseFile(i.fset, path+"/"+fd.Name, fd.Src, parser.SkipObjectResolution)
 		if perr != nil || af.Name == nil {
+			skipped = true
 			continue
 		}
 		if pkgName == "" {
 			pkgName = af.Name.Name
 		} else if af.Name.Name != pkgName {
+			skipped = true
 			continue
 		}
 		asts = append(asts, af)
 	}
 	if len(asts) == 0 {
+		i.pkgComplete[path] = false
 		return nil, fmt.Errorf("could not import %s: no parsable Go files", path)
 	}
+	// 完整性 = 回调（如 GX 文档降级跳过）∧ 本包无文件被跳过。
+	complete := i.pkgCompleteValue(path) && !skipped
+	i.pkgComplete[path] = complete
 	pkg := types.NewPackage(path, pkgName)
 	i.pkgs[path] = pkg // 先占位，切断循环导入
 	conf := types.Config{Importer: i, Error: func(error) {}}

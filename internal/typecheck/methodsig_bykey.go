@@ -33,6 +33,10 @@ func (in *Importer) MethodSignatureByPath(path, typeName, methodName string) (si
 	if err != nil || ip == nil {
 		return "", false
 	}
+	// P1-1：部分包的方法集不完整，签名不可信（缺方法可能被误判为"方法不存在"）。
+	if !in.PackageComplete(path) {
+		return "", false
+	}
 	obj := lookupPathType(ip, typeName)
 	if obj == nil {
 		return "", false

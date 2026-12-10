@@ -142,6 +142,12 @@ func (s *Server) typedHover(gxSrc string, line, character int) (Hover, bool) {
 	if in == nil {
 		return Hover{}, false
 	}
+	// 语义确认：仅方法调用才补真实方法签名。字符串守卫 isSelectorCall 只能确认
+	// "左边 . 右边 ("，无法区分 cfg.Handler()（函数类型字段）这类伪方法调用。
+	// go/types Selections 判定 MethodVal/MethodExpr 才放行，FieldVal 交还符号表。
+	if !in.IsMethodCallAt(goSrc, off+1) {
+		return Hover{}, false
+	}
 	sig, where, ok := in.TypeInfo(goSrc, off+1)
 	if !ok || sig == "" {
 		return Hover{}, false

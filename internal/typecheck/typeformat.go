@@ -32,7 +32,8 @@ func FormatType(t types.Type, base types.Qualifier) string {
 			return s // 当前包/内建：维持调用方口径
 		}
 		if paths := conflicts[p.Name()]; paths != nil && len(paths) > 1 {
-			return disambiguatePath(p.Path())
+			// 基于所有冲突 path 动态找最短唯一后缀，保证不同 path 产出不同展示名。
+			return shortestUniqueSuffix(p.Path(), paths)
 		}
 		return s
 	}
@@ -47,6 +48,16 @@ func collectPkgNames(t types.Type, acc map[string]map[string]bool, seen map[type
 	}
 	seen[t] = true
 	switch x := t.(type) {
+	case *types.Alias:
+		// 别名自身所在的包参与冲突统计，并继续展开其目标类型。
+		if obj := x.Obj(); obj != nil && obj.Pkg() != nil {
+			p := obj.Pkg()
+			if acc[p.Name()] == nil {
+				acc[p.Name()] = map[string]bool{}
+			}
+			acc[p.Name()][p.Path()] = true
+		}
+		collectPkgNames(types.Unalias(x), acc, seen)
 	case *types.Named:
 		if p := x.Obj().Pkg(); p != nil {
 			if acc[p.Name()] == nil {
@@ -98,12 +109,41 @@ func collectPkgNames(t types.Type, acc map[string]map[string]bool, seen map[type
 	}
 }
 
-// disambiguatePath 取 import path 末两段做限定名（a/util、b/util），path 无 '/'
-// 时退化为末段。去掉 /v2 之类的语义化版本段，保持可读。
+// shortestUniqueSuffix 为 target 找最短的唯一后缀：从末段开始，逐步向左扩展，
+// 直到该后缀在所有 conflictPaths 中只标识 target 一个 path。
+//
+// 例：github.com/foo/util 与 gitlab.com/foo/util 末两段都是 foo/util（冲突），
+// 扩展到完整路径才唯一 → 分别输出 github.com/foo/util、gitlab.com/foo/util。
+// a/util 与 b/util 末两段即唯一 → 分别输出 a/util、b/util。
+// 保证任意两个不同 path 的展示名不相等（消歧的唯一性契约）。
+func shortestUniqueSuffix(target string, conflictPaths map[string]bool) string {
+	tp := strings.Split(strings.TrimSuffix(target, "/"), "/")
+	n := len(tp)
+	for k := 1; k <= n; k++ {
+		suffix := strings.Join(tp[n-k:], "/")
+		unique := true
+		for other := range conflictPaths {
+			if other == target {
+				continue
+			}
+			op := strings.Split(strings.TrimSuffix(other, "/"), "/")
+			if len(op) >= k && strings.Join(op[len(op)-k:], "/") == suffix {
+				unique = false
+				break
+			}
+		}
+		if unique {
+			return suffix
+		}
+	}
+	return target // 极端兜底：完整路径
+}
+
+// disambiguatePath 是 shortestUniqueSuffix 的单 path 版本（测试/兼容用）：
+// 取末两段，去掉 /v2 之类的语义化版本段以保持可读。
 func disambiguatePath(path string) string {
 	path = strings.TrimSuffix(path, "/")
 	parts := strings.Split(path, "/")
-	// 剥离尾部语义化版本段（/v2），使 example.com/lib/v2 → example.com/lib。
 	if n := len(parts); n >= 2 && len(parts[n-1]) >= 2 && parts[n-1][0] == 'v' && allDigits(parts[n-1][1:]) {
 		parts = parts[:n-1]
 	}

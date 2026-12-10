@@ -36,14 +36,15 @@ import (
 type typeAuthority struct {
 	w       *Workspace
 	mu      sync.Mutex
-	goCache map[string][]typecheck.File // identity → 降级后的 Go 源文件（含失败否定的空切片）
+	goCache   map[string][]typecheck.File // identity → 降级后的 Go 源文件（含失败否定的空切片）
+	goPartial map[string]bool             // identity → 该包有文档降级失败被跳过（部分包）
 
 	impMu    sync.Mutex             // 串行化 importer 访问（Importer 并发不安全）
 	importer *typecheck.Importer    // 持久类型图，跨查询复用；nil 表示尚未创建
 }
 
 func newTypeAuthority(w *Workspace) *typeAuthority {
-	return &typeAuthority{w: w, goCache: map[string][]typecheck.File{}}
+	return &typeAuthority{w: w, goCache: map[string][]typecheck.File{}, goPartial: map[string]bool{}}
 }
 
 // withImporter 在 impMu 保护下用持久 Importer 执行 fn，确保 Importer 访问串行化。
@@ -52,7 +53,14 @@ func (a *typeAuthority) withImporter(fn func(*typecheck.Importer)) {
 	a.impMu.Lock()
 	defer a.impMu.Unlock()
 	if a.importer == nil {
-		a.importer = typecheck.NewImporter(a.gxLookup())
+		// completeness 回调报告某包是否有文档在降级时被跳过。srcImporter.Import
+		// 在加载该包时会调用它并记入类型会话；只取 mu，不取 impMu，避免自锁。
+		completeness := func(path string) bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return !a.goPartial[path]
+		}
+		a.importer = typecheck.NewImporterWithCompleteness(a.gxLookup(), completeness)
 	}
 	fn(a.importer)
 }
@@ -83,15 +91,18 @@ func (a *typeAuthority) gxLookup() typecheck.Lookup {
 			return nil, false
 		}
 		files = make([]typecheck.File, 0, len(g.docs))
+		partial := false
 		for _, d := range g.docs {
 			res, err := compiler.Compile(d.URI, d.Src)
 			if err != nil || res == nil || res.InvalidGo {
+				partial = true // 任一文档降级失败 → 部分包，方法集不可信
 				continue
 			}
 			files = append(files, typecheck.File{Name: d.URI, Src: res.GoSource})
 		}
 		a.mu.Lock()
 		a.goCache[path] = files
+		a.goPartial[path] = partial
 		a.mu.Unlock()
 		return files, len(files) > 0
 	}

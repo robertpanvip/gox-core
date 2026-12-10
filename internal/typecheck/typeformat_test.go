@@ -68,3 +68,57 @@ func TestDisambiguatePathVersionSuffix(t *testing.T) {
 		t.Fatalf("无斜杠路径 = %q, want util", got)
 	}
 }
+
+func TestShortestUniqueSuffix(t *testing.T) {
+	cases := []struct {
+		name    string
+		target  string
+		paths   []string
+		want    string
+	}{
+		{
+			"末段即唯一", "a/util", []string{"a/util", "b/util"}, "a/util",
+		},
+		{
+			"末两段相同需全路径", "github.com/foo/util",
+			[]string{"github.com/foo/util", "gitlab.com/foo/util"}, "github.com/foo/util",
+		},
+		{
+			"三段才唯一", "github.com/foo/util",
+			[]string{"github.com/foo/util", "gitlab.com/foo/util", "bitbucket.org/foo/util"}, "github.com/foo/util",
+		},
+	}
+	for _, c := range cases {
+		set := map[string]bool{}
+		for _, p := range c.paths {
+			set[p] = true
+		}
+		got := shortestUniqueSuffix(c.target, set)
+		if got != c.want {
+			t.Errorf("[%s] shortestUniqueSuffix(%q) = %q, want %q", c.name, c.target, got, c.want)
+		}
+	}
+	// 唯一性契约：所有冲突 path 的展示名两两不同。
+	set := map[string]bool{"github.com/foo/util": true, "gitlab.com/foo/util": true}
+	seen := map[string]bool{}
+	for p := range set {
+		s := shortestUniqueSuffix(p, set)
+		if seen[s] {
+			t.Fatalf("消歧后展示名冲突：%q", s)
+		}
+		seen[s] = true
+	}
+}
+
+// 别名参与冲突统计：collectPkgNames 遇到 *types.Alias 应记录其目标包。
+func TestCollectPkgNamesAlias(t *testing.T) {
+	foo := types.NewPackage("a/foo", "foo")
+	aliasObj := types.NewTypeName(0, foo, "Alias", nil)
+	target := types.NewNamed(types.NewTypeName(0, foo, "T", nil), types.Typ[types.Int], nil)
+	alias := types.NewAlias(aliasObj, target)
+	acc := map[string]map[string]bool{}
+	collectPkgNames(alias, acc, map[types.Type]bool{})
+	if !acc["foo"]["a/foo"] {
+		t.Fatalf("别名目标包未计入冲突统计：%v", acc)
+	}
+}

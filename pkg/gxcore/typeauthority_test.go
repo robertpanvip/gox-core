@@ -146,3 +146,79 @@ func TestAuthorityFallbackOnInvalidGo(t *testing.T) {
 		t.Fatalf("正常源码实现应含 Impl，得到 %v", names)
 	}
 }
+
+// ---------- code review P1：同包部分文件降级失败 → 不给权威结论 ----------
+
+const taPartialWorker = "package foo\n\npub type Worker interface { pub run() }\npub type MyWorker int\n"
+const taPartialImpl = "package foo\n\n" +
+	// 多根 JSX 语句 → compiler.Compile 产出 InvalidGo，该文档被 gxLookup 跳过，
+	// 于是 MyWorker.run 方法不进类型图（方法位于另一个 GX 文件）。
+	"pub func impl() any { return <div></div><div></div> }\n"
+
+// TestAuthorityPartialPackageUndecided：候选方法在另一个降级失败的 GX 文件里。
+// 缺失的方法不能被当成"不存在"而给出权威 false；必须 decided=false 让调用方回退。
+func TestAuthorityPartialPackageUndecided(t *testing.T) {
+	w := NewWorkspace([]WSDoc{
+		{URI: "file:///ta_pw.gx", Src: taPartialWorker, ImportPath: "partial/foo"},
+		{URI: "file:///ta_pi.gx", Src: taPartialImpl, ImportPath: "partial/foo"},
+	})
+	idx := w.types["partial/foo"]
+	wk, ck := idx.types["Worker"].key, idx.types["MyWorker"].key
+	ok, decided := w.AuthorityImplements(wk, ck)
+	// 查询会触发 gxLookup；此时第二个降级失败的文档应已被标记为 partial。
+	if !w.authority.goPartial["partial/foo"] {
+		t.Fatal("期望 second 文档降级失败被标记为 partial")
+	}
+	if decided {
+		t.Fatalf("部分包不应给出权威结论，得到 ok=%v decided=%v", ok, decided)
+	}
+}
+
+// TestAuthorityPartialPackageMethodSig：部分包里查方法签名也应 decided=false。
+func TestAuthorityPartialPackageMethodSig(t *testing.T) {
+	w := NewWorkspace([]WSDoc{
+		{URI: "file:///ta_pw2.gx", Src: taPartialWorker, ImportPath: "partial/foo2"},
+		{URI: "file:///ta_pi2.gx", Src: taPartialImpl, ImportPath: "partial/foo2"},
+	})
+	idx := w.types["partial/foo2"]
+	if idx == nil {
+		t.Fatal("未找到类型索引")
+	}
+	ck := idx.types["MyWorker"].key
+	_, decided := w.AuthorityMethodSignature(ck, "run")
+	if decided {
+		t.Fatal("部分包查方法签名应 decided=false")
+	}
+}
+
+// TestAuthorityTypeGraphIsolationAcrossWorkspaces：两个 Workspace 的权威层类型图
+// 必须彼此隔离——重建 Workspace 后，修改源码不应读到旧类型图（快照失效协议）。
+func TestAuthorityTypeGraphIsolationAcrossWorkspaces(t *testing.T) {
+	// 第一版：Impl 有 run 方法（值接收者）。
+	srcV1 := "package foo\n\npub type Worker interface { pub run() }\n" +
+		"pub type Impl int\npub func (i Impl) run() {}\n"
+	w1 := NewWorkspace([]WSDoc{{URI: "file:///iso.gx", Src: srcV1}})
+	idx1 := w1.types[w1.groupFor("file:///iso.gx").identity]
+	wk1, ck1 := idx1.types["Worker"].key, idx1.types["Impl"].key
+	ok1, decided1 := w1.AuthorityImplements(wk1, ck1)
+	if !decided1 || !ok1 {
+		t.Fatalf("V1 应判为实现：%v,%v", ok1, decided1)
+	}
+
+	// 第二版：同名 Impl 删掉 run 方法，另建 Workspace。
+	srcV2 := "package foo\n\npub type Worker interface { pub run() }\n" +
+		"pub type Impl int\n"
+	w2 := NewWorkspace([]WSDoc{{URI: "file:///iso.gx", Src: srcV2}})
+	idx2 := w2.types[w2.groupFor("file:///iso.gx").identity]
+	wk2, ck2 := idx2.types["Worker"].key, idx2.types["Impl"].key
+	ok2, decided2 := w2.AuthorityImplements(wk2, ck2)
+	if !decided2 || ok2 {
+		t.Fatalf("V2 应判为不实现（且完整包给出权威 false）：%v,%v", ok2, decided2)
+	}
+
+	// 再查一次 V1：仍应读自己的类型图，不被 V2 污染。
+	ok1b, decided1b := w1.AuthorityImplements(wk1, ck1)
+	if !decided1b || !ok1b {
+		t.Fatalf("V1 重查应仍为实现：%v,%v", ok1b, decided1b)
+	}
+}

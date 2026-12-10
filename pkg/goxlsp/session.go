@@ -603,6 +603,10 @@ func (s *Session) localHoverSig(line, col int) (string, bool) {
 		return []typecheck.File{{Name: "input.go", Src: s.goSrc}}, true
 	}
 	in := typecheck.NewImporter(localLookup)
+	// 语义确认：排除函数类型字段调用等非方法 selector（P2）。
+	if !in.IsMethodCallAt(s.goSrc, off+1) {
+		return "", false
+	}
 	sig, _, ok := in.TypeInfo(s.goSrc, off+1)
 	if !ok || sig == "" {
 		return "", false
@@ -614,6 +618,11 @@ func (s *Session) localHoverSig(line, col int) (string, bool) {
 func (s *Session) typedHover(line, col int) (*Hover, bool) {
 	off, ok := s.typedCursorPos(line, col)
 	if !ok {
+		return nil, false
+	}
+	// 语义确认：只用 go/types Selections 放行真正的方法调用（MethodVal/MethodExpr），
+	// 排除 cfg.Handler() 这类函数类型字段（FieldVal）被字符串守卫误判。
+	if !s.timp.IsMethodCallAt(s.goSrc, off+1) {
 		return nil, false
 	}
 	sig, where, ok := s.timp.TypeInfo(s.goSrc, off+1)
