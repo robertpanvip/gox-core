@@ -280,12 +280,17 @@ func downgradeSignalFields(toks []Token, decls []signalFieldDecl) []Token {
 	if len(decls) == 0 {
 		return toks
 	}
-	out := append([]Token{}, toks...)
-	// 按下标降序替换，前面的替换不影响后面的下标。
-	for d := len(decls) - 1; d >= 0; d-- {
-		decl := decls[d]
+	// profile 显示此函数经 replaceRange 每轮全流拷贝，是继 transformLambdas
+	// 之后第二大分配热点。改为一次预分配 + 原地替换：
+	//   1) 先构造每个 decl 的替换 token（值拷贝自原始 toks），并累计净增长；
+	//   2) 分配一块容量足够的 buf，拷入原流；
+	//   3) 按下标降序原地替换（降序保证后续替换的下标不受影响）。
+	// repl 全部来自原始 toks 的值拷贝或新建 token，与 buf 无别名，原地写安全。
+	repls := make([][]Token, len(decls))
+	maxAdded := 0
+	for d, decl := range decls {
 		p := toks[decl.sigIdx].Pos
-		var repl []Token
+		repl := make([]Token, 0, 8)
 		repl = append(repl, tokIdent(decl.field, p), tokSpace(" ", p))
 		repl = append(repl, signalPkgToken(p), tokOp(".", p), tokIdent("Signal", p), tokOp("[", p))
 		// 类型 token 原样保留（保留原始 Pos 便于 sourcemap），去掉尾随空白。
@@ -296,9 +301,21 @@ func downgradeSignalFields(toks []Token, decls []signalFieldDecl) []Token {
 			repl = append(repl, toks[k])
 		}
 		repl = append(repl, tokOp("]", p))
-		out = replaceRange(out, decl.sigIdx, decl.typeTo, repl)
+		repls[d] = repl
+		// 容量按所有「净增长」之和预留：降序替换的中间长度峰值可能高于最终
+		// 长度（若某些 decl 净增、某些净减），只看净增总和会越界。
+		if added := len(repl) - (decl.typeTo - decl.sigIdx); added > 0 {
+			maxAdded += added
+		}
 	}
-	return out
+	n := len(toks)
+	out := make([]Token, n+maxAdded)
+	copy(out, toks)
+	for d := len(decls) - 1; d >= 0; d-- {
+		decl := decls[d]
+		n = replaceRangeInPlace(out, n, decl.sigIdx, decl.typeTo, repls[d])
+	}
+	return out[:n]
 }
 
 // ---------- 读写解包 ----------

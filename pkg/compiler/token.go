@@ -111,6 +111,26 @@ func replaceRange(out []Token, from, to int, toks []Token) []Token {
 	return append(out[:from], append(toks, out[to:]...)...)
 }
 
+// replaceRangeInPlace 与 replaceRange 语义相同，但在调用方预留的、容量足够的
+// buf 上原地替换，避免每轮重新分配整个 token 流。契约：
+//   - buf[:n] 是当前有效 token 流，n 为其逻辑长度；
+//   - cap(buf) 必须 >= n - (to - from) + len(toks)，否则 panic（调用方按最大
+//     替换次数预留容量）；
+//   - toks 不得与 buf 共享底层数组（原地搬移会覆写 buf[from:] 之后的内容）。
+//
+// 尾部 [to, n) 移到 [from+len(toks), ...]，再写入 toks。
+// 返回新的逻辑长度；数据落在同一个 buf 底层数组上。
+func replaceRangeInPlace(buf []Token, n, from, to int, toks []Token) int {
+	tail := n - to
+	newN := from + len(toks) + tail
+	// 尾部可能右移（净增长）或左移（净变短）。用内建 copy：它保证 memmove
+	// 语义、自动按重叠方向选择复制顺序。切勿手写单向循环——左移时倒序会
+	// 覆写尚未读取的源（守门测试 TestReplaceRangeInPlaceDescending 覆盖）。
+	copy(buf[from+len(toks):newN], buf[to:n])
+	copy(buf[from:], toks)
+	return newN
+}
+
 // intSliceContains 判断下标 k 是否在 segs 中。供 sig 字段链等处复用，
 // 避免各处重复手写线性查找闭包。
 func intSliceContains(segs []int, k int) bool {

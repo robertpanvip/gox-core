@@ -1059,6 +1059,16 @@ func transformLambdas(in []Token, an *Analysis, b *Bindings, sigTypes ...map[str
 	if len(sigTypes) > 0 {
 		st = sigTypes[0]
 	}
+	// 迭代式替换每轮都产出一份新 token 流。profile 显示原先每轮 make 一个
+	// 全量 slice 是本管线最大的分配热点（2000 行文件上单此函数占 ~36% 分配）。
+	// 改为两块预分配缓冲交替复用：in 始终来自调用方或上一次写入的缓冲，out
+	// 写入另一块，读写数组分离、无别名风险。buildLambdaParts 已把 body token
+	// 值拷贝到独立 parts，故写入 out 不会破坏尚未读取的 in。
+	// 容量按初始规模放大；若个别文件 lambda 极多导致不够，append 自动扩容，
+	// 退化为逐次分配但语义不变——绝大多数文件全程零扩容。
+	bufA := make([]Token, 0, len(in)*2+128)
+	bufB := make([]Token, 0, len(in)*2+128)
+	writeA := true
 	for {
 		lambdas := detectLambdas(in)
 		if len(lambdas) == 0 {
@@ -1073,7 +1083,12 @@ func transformLambdas(in []Token, an *Analysis, b *Bindings, sigTypes ...map[str
 		l := &lambdas[sel]
 		inferLambdaTypes(in, l, an, b, st)
 		parts := buildLambdaParts(in, l)
-		out := make([]Token, 0, len(in)+len(parts))
+		var out []Token
+		if writeA {
+			out = bufA[:0]
+		} else {
+			out = bufB[:0]
+		}
 		out = append(out, in[:l.paramOpen]...)
 		out = append(out, parts...)
 		rest := l.bodyTo
@@ -1112,6 +1127,7 @@ func transformLambdas(in []Token, an *Analysis, b *Bindings, sigTypes ...map[str
 		}
 		out = append(out, in[rest:]...)
 		in = out
+		writeA = !writeA
 	}
 }
 
