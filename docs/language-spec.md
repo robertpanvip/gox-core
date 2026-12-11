@@ -4,7 +4,7 @@ GoX（`.gx`）= Go 语法 + 十五项语法糖（pub / enum / JSX / 外部符号
 
 ## 书写约定（最重要）
 
-> **标识符按 Go 真实拼写书写；全大写缩写（如 `URL`、`StatusOK`）直接写大写、原样保留。声明用 `pub` 显式导出。**
+> **标识符按 Go 真实拼写书写；全大写缩写（如 `URL`、`StatusOK`）直接写大写、原样保留。声明用 `pub` 显式导出，大小写不再表示导出（默认 pubonly）：无 `pub` 的声明一律不导出，写成大写会被降级为 `p_` 前缀。**
 
 转译器对**小写形式**做机械还原（`upperFirst`），对**已大写的标识符原样保留**，全程不读取第三方包符号表、不做类型推导。因此用别人的 Go 代码时按真实拼写写即可（`http.NewRequest`、`r.URL`、`http.StatusOK`）；也兼容旧的小写写法（`newRequest`、`uRL`、`itoa`），由 `upperFirst` 还原。收益是零依赖、零歧义、行为完全可预测。
 
@@ -13,12 +13,15 @@ GoX（`.gx`）= Go 语法 + 十五项语法糖（pub / enum / JSX / 外部符号
 ## 1. pub 可见性
 
 - `pub` 作用于紧随的声明：`func` / `type` / `var` / `const` / `enum` / struct 字段 / interface 方法。
-- 声明处首字母大写；**引用处作用域感知还原**：自己的 pub 符号引用同步大写，局部变量与私有符号保持小写。
-- 已写大写的标识符不动（支持渐进迁移）。
+- **默认 pubonly：只有 `pub` 决定导出，大小写不再表示导出。** 加 `pub` 即导出，不加即私有。
+- 名字映射（emit 阶段，`caseMap`）：`pub foo` → `Foo`（提升导出）；无 `pub` 的大写 `Foo` → `p_Foo`（加前缀，仍私有）；无 `pub` 的小写 `foo` → `foo`（原样私有）。因此无 `pub` 的声明无论书写大小写都不导出。
+- 书写规范：只有组件函数名、枚举名、常量名、类型名用大写开头，其余（变量、字段含 sig、Props 字段）一律小写书写；可见性只由 `pub` 区分。组件库 `widgets/*.gx` 已全量按此迁移。
+- **引用处作用域感知还原**：自己的 pub 符号引用同步大写，局部变量与私有符号保持小写。
 
 ```gx
 pub func greet() {}   // func Greet() {}
 func helper() {}      // func helper() {}
+func CardProps() {}   // func p_CardProps() —— 无 pub 的大写会加 p_ 前缀，仍私有
 func main() { greet() } // func main() { Greet() }
 ```
 
@@ -60,7 +63,7 @@ var _ reader = file{}
 
 即 `pub` 时常量/Parse 全程导出；非 `pub` 时类型、常量、Parse **全部私有**（小写）。
 
-**大写规则**：带 `pub` 的枚举，类型名与成员首字母大写（`pub enum Color { Red }`），与 Go 导出风格一致；此时 `String()` 返回大写成员名（`"Red"`）。**私有枚举（`enum`，无 `pub`）必须保持小写声明**——Go 靠首字母大小写决定可见性，若写 `enum Status { pending }` 会生成导出的 `type Status` / `StatusPending`，失去私有语义；只有 `enum status` 才是真正私有的 `type status` / `statusPending`。私有 enum 的引用在 GX 源码里也写小写全名（如 `statusPending`、`parseStatus(...)`）。
+**大写规则**：带 `pub` 的枚举，类型名与成员首字母大写（`pub enum Color { Red }`），与 Go 导出风格一致；此时 `String()` 返回大写成员名（`"Red"`）。**私有枚举（`enum`，无 `pub`）不导出，与书写大小写无关**：默认 pubonly 下，无 `pub` 的枚举即使写成大写也会整体降级为 `p_` 前缀——`enum Status { Active, Fast }` 生成 `type p_Status` / `p_StatusActive` / `parseStatus`，均在 Go 中私有，不会意外导出。按书写规范私有枚举建议写小写（`enum status`），产物为 `type status` / `statusPending`；两种写法都私有，区别只在产物是否带 `p_`。私有 enum 的引用在 GX 源码里写全名（如 `statusActive` 或 `StatusActive`，编译器按同一映射改写）。
 
 ### 三种底层类型
 

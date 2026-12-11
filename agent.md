@@ -64,7 +64,7 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 
 1. **多词符号只小写首字母，其余照抄 Go 拼写**：`bindReactive` → `BindReactive`、`getOwner` → `GetOwner`（不能写 `bindreactive`，那会生成 `Bindreactive`，拼错）。
 2. **只写小写语法糖，禁止手写底层大写 API**：`Signal.computed` / `Signal.effect` / `Signal.createRoot` / `Signal.onCleanup` / `Signal.onMount` / `Signal.batch` / `Signal.getOwner` / `Signal.runWithOwner` 等一律以大写 `Signal` 前缀 + **小写成员名**书写，编译器末尾还原成大写符号。原因有三：`Signal` 是语法糖占位包名（ImportManager 解析为 `import Signal "<module>/runtime/signal"`）、**避免与 `sig` 声明关键字（`sig n = 0`）混淆**、且底层大写构造器（`Signal.New` / `Signal.Computed` / `Signal.Effect` / `Signal.NewWithEquals` 等）是编译器内部 API，源码直接调用会报编译错误。源信号用 `sig n = v`，派生用 `Signal.computed(...)`，副作用用 `Signal.effect(...)`——用户无需感知 sig 与普通变量的区别。不要写裸 `computed(...)`（裸标识符不会被还原）；也不要为了自定义相等策略去写 `Signal.newWithEquals`（不从此层暴露）。作为函数值传递时写小写即可（如 `view.bindReactive(Signal.effect)`）。生成产物统一是 `signal.XXX`（小写包名）。
-3. **导出/私有只由 `pub` 决定，与名字大小写无关**：加 `pub` 即导出（编译器首字母大写并登记到导出表），不加即私有、名字大小写原样保留——例如 `type cardProps` 和 `type CardProps`（无 `pub`）都是私有类型，不需要靠写小写来"表示私有"。跨文件导出表也只收 `pub` 符号。组件同理：`pub func Stat(...)` 导出，调用写 `<Stat/>`；JSX 里首字母大写 = 组件、小写 = 原生 HTML 标签，这是硬编码判定，不能把组件写成小写标签。
+3. **导出/私有只由 `pub` 决定，与名字大小写无关（默认 pubonly）**：加 `pub` 即导出（编译器首字母大写并登记到导出表），不加即私有。**大小写不再表示导出**：无 `pub` 的声明无论写成大写还是小写都不导出——写成大写的 `Foo`（无 `pub`）会在 emit 阶段统一降级为 `p_Foo`（小写原样 `foo→foo`，`pub foo→Foo`），因此 `type CardProps`（无 `pub`）生成的是私有的 `type p_CardProps`，不会意外导出。书写规范上，**只有组件函数名、枚举名、常量名、类型名用大写，其余（变量、字段含 sig、Props 字段）一律写小写**，可见性只靠 `pub` 区分（组件库已全量按此迁移）。跨文件导出表也只收 `pub` 符号。组件调用写 `<Stat/>`（组件名必须大写开头）；JSX 里首字母大写 = 组件、小写 = 原生 HTML 标签，这是硬编码判定，不能把组件写成小写标签。
 4. **裸标识符不碰**：内置函数等裸标识符一律不改，不要给它们加大小写。
 5. **回调用箭头函数**：`Signal.computed` / `Signal.effect` / `batch` / `onMount` / `onCleanup` / 集合回调（`map`/`filter`）等一律写箭头——单语句 `() => expr` / `x => expr`，多语句 `() => { stmt; stmt }`（花括号 body，生成 `func(){...}`），贴近 SolidJS/JS 习惯，别写 `func() T { return ... }`。编译器从 body 反推参数与返回类型，包括 `computed(() => count)` 单点 sig getter（裸写，从 sig 声明类型反查，不降级 `any`）；带参数的 `createRoot((o *Signal.owner) => { ... })` 保留显式类型标注。只有极少数需要显式多返回值的场合才用 `func` 字面量。
 6. **本地 GX 模块严格大小写，别套 Go 的裸写约定**：对本地 `.gx` 模块（import 命中项目内 `.gx`），符号/字段大小写必须与被导入方 `pub` 导出名一致，不能像外部 Go 包那样"随便写小写等还原"。写小写源名（如 `util.add`）可查表还原；写错大小写（如 `util.ADD`、`model.box{VALUE:9}`）由检查器报 `import-case` / `import-field-case`，产物原样保留不改赌。用 `gox build <entry.gx> -root <项目根>` 或 `gox check <entry.gx> -root <项目根>` 触发项目模式；详见 `examples/crossfile/`。
@@ -112,7 +112,7 @@ handle.run()
 | 语法糖 | GX 写法 | 要点 |
 |---|---|---|
 | pub 可见性 | `pub func greet()` / `pub type point` / `pub enum Color` | 声明处导出的开关；组件名也要大写开头如 `pub func Stat` |
-| enum 枚举 | `pub enum Color { Red, Green, Blue }`，用 `ColorRed` | 导出枚举类型名/成员首字母大写；私有 enum（无 pub）保持小写，否则意外导出 |
+| enum 枚举 | `pub enum Color { Red, Green, Blue }`，用 `ColorRed` | 导出枚举类型名/成员首字母大写；私有 enum（无 pub）即使写成大写也会降级为 `p_Status`/`p_StatusActive`/`parseStatus`，不会意外导出（但按书写规范私有 enum 建议小写） |
 | 外部符号还原 | `http.newRequest(...)`、`fmt.sprintf(...)` | 小写书写，机械还原 |
 | 集合链式 | `nums.map(fn).filter(fn).reduce(0, add)` | `[]T` 全局提升为 `list.List[T]`（Go 1.27 泛型方法） |
 | 模板字符串 | `` `hi ${name}` `` | 编译为字符串拼接 |
