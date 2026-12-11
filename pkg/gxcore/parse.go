@@ -46,6 +46,11 @@ func Parse(src string) *AST {
 	}
 	b.nodes = append(b.nodes, root)
 	b.parseDeclarations(0, 0, len(toks))
+	// 区间闭包：结构节点的区间必须包含其整棵子树。
+	// 个别 parser 分支（如 parseFunc 用 endOf(matchBraceFrom) 只算到 '{'）会让父节点
+	// end 小于子节点 end，破坏 PSI/PsiBuilder 要求的严格嵌套（START/END 栈式配对）。
+	// add 保证子节点下标 > 父节点，倒序一遍即可自底向上把子树区间并入父节点。
+	closeNodeRanges(b.nodes)
 	a := &AST{
 		Nodes: b.nodes, Src: src,
 		byID:    make(map[NodeID]int, len(b.nodes)),
@@ -57,6 +62,38 @@ func Parse(src string) *AST {
 		a.byStart[a.Nodes[i].Start] = i
 	}
 	return a
+}
+
+// closeNodeRanges 做区间闭包：保证每个父节点的区间包含其所有子树。
+//
+// 背景：结构 parser 的个别分支把父节点 end 算得过短（如 parseFunc 的
+// endOf(matchBraceFrom) 只到 '{'），导致父 end < 子 end，破坏 PsiBuilder 所需的
+// 严格嵌套。add 保证子节点下标恒 > 父节点，因此倒序遍历时子树的区间已闭包完成，
+// 只需把每个节点的区间并入其直接父节点即可，一遍 O(n) 收敛。
+//
+// 只调整区间端点，不碰 NodeID（ID 只由 parent/kind/name/ordinal 决定），故稳定 id 不变。
+func closeNodeRanges(nodes []Node) {
+	for i := len(nodes) - 1; i >= 0; i-- {
+		n := &nodes[i]
+		p := n.Parent
+		if p < 0 || p >= i {
+			continue
+		}
+		pn := &nodes[p]
+		// 并集：Start 取更小，End 取更大（byte 与 UTF-16 两套同步）
+		if n.Start < pn.Start {
+			pn.Start = n.Start
+		}
+		if n.End > pn.End {
+			pn.End = n.End
+		}
+		if n.StartUTF16 < pn.StartUTF16 {
+			pn.StartUTF16 = n.StartUTF16
+		}
+		if n.EndUTF16 > pn.EndUTF16 {
+			pn.EndUTF16 = n.EndUTF16
+		}
+	}
 }
 
 // isKeyword 判断 token 是否为标识符关键字。

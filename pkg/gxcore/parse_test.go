@@ -353,3 +353,28 @@ func TestParseRealExamples(t *testing.T) {
 		}
 	}
 }
+
+// TestNodeRangesClosed 守门：结构节点的区间必须包含其整棵子树。
+// 回归场景：parseFunc 曾用 endOf(matchBraceFrom) 只算到 '{'，导致 FUNCTION_DECL
+// 的 end 小于子节点 BLOCK 的 end，破坏 PsiBuilder 所需的严格嵌套。
+func TestNodeRangesClosed(t *testing.T) {
+	src := "package main\n\nfunc greet(name string) string {\n\treturn fmt.Sprintf(\"Hello\", name)\n}\n"
+	a := Parse(src)
+	for i := range a.Nodes {
+		n := &a.Nodes[i]
+		for _, ci := range n.Children {
+			if ci < 0 || ci >= len(a.Nodes) {
+				continue
+			}
+			c := &a.Nodes[ci]
+			if c.Start < n.Start || c.End > n.End {
+				t.Errorf("node %s [%d,%d) does not contain child %s [%d,%d)",
+					n.Kind, n.Start, n.End, c.Kind, c.Start, c.End)
+			}
+			if c.StartUTF16 < n.StartUTF16 || c.EndUTF16 > n.EndUTF16 {
+				t.Errorf("UTF16: node %s [%d,%d) does not contain child %s [%d,%d)",
+					n.Kind, n.StartUTF16, n.EndUTF16, c.Kind, c.StartUTF16, c.EndUTF16)
+			}
+		}
+	}
+}
