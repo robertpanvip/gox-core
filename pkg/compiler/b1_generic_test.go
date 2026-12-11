@@ -33,9 +33,9 @@ func List(props scene.Props) *scene.Instance {
 			goSrc := res.GoSource
 			// 元素类型必须是 Row，不是 rune；key/render 参数都用 Row。
 			for _, want := range []string{
-				"ForGetterOfSignalTyped[Row,int]",
-				"func(r Row) int { return r.id }",
-				"func(r func() Row)",
+				"ForGetterOfSignalTyped[p_Row,int]",
+				"func(r p_Row) int { return r.id }",
+				"func(r func() p_Row)",
 				"func() any{ return r().name }",
 			} {
 				if !strings.Contains(goSrc, want) {

@@ -89,7 +89,7 @@ func main() {
 `
 	got := compileOK(t, "sig6.gx", src)
 	containsAll(t, got,
-		`Box{count: 1}`,    // 复合字段键不改写
+		`p_Box{count: 1}`,    // 复合字段键不改写（类型 Box 无 pub 加 p_ 前缀）
 		`println(b.count)`, // selector 不改写
 		`return count`,     // 函数参数不改写（保持裸标识符）
 	)
@@ -652,7 +652,7 @@ func TestNoRawSignalAPIImportAliasLegalUses(t *testing.T) {
 	cases := []struct{ name, src, want string }{
 		{"alias-type-position", "package main\nimport sr \"github.com/robertpanvip/gox-core/runtime/signal\"\nfunc f(s sr.Signal[int]) int { return s() }\nfunc main() {}", "sr.Signal[int]"},
 		{"alias-lowercase-sugar", "package main\nimport Signal \"github.com/robertpanvip/gox-core/runtime/signal\"\nfunc main() { sig n = 1; c := Signal.computed(() => n); _ = c }", "Signal.Computed("},
-		{"shadow-by-local-var", "package main\ntype Holder struct{ New int }\nfunc main() { Signal := Holder{New: 1}; _ = Signal.New }", "Holder{New: 1}"},
+		{"shadow-by-local-var", "package main\ntype Holder struct{ New int }\nfunc main() { Signal := Holder{New: 1}; _ = Signal.New }", "p_Holder{p_New: 1}"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

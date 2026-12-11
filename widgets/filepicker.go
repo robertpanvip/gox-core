@@ -21,17 +21,17 @@ import (
 
 // FileOptions 是文件对话框参数。
  type FileOptions struct {
-	Title       string   // 对话框标题
-	Multiple    bool     // 是否多选
-	Directory   bool     // 选择目录而非文件
-	Filters     []string // 扩展名过滤，如 []string{".png", ".jpg"}
-	DefaultPath string   // 初始目录
+	 Title string   // 对话框标题
+	 Multiple bool     // 是否多选
+	 Directory bool     // 选择目录而非文件
+	 Filters []string // 扩展名过滤，如 []string{".png", ".jpg"}
+	 DefaultPath string   // 初始目录
 }
 
 // FileDialog 是原生文件对话框能力契约。各后端/装配层实现它并注册。
 // OpenFile 应在调用方 UI 线程上同步返回（原生对话框阻塞语义）。
  type FileDialog interface {
-	OpenFile(opts FileOptions) ([]string, error)
+	 OpenFile(opts FileOptions) ([]string, error)
 }
 
 var (
@@ -43,7 +43,7 @@ var (
 // headless / 测试 / 不支持对话框的后端走这里。
 type noopFileDialog struct{}
 
- func (noopFileDialog) OpenFile(FileOptions) ([]string, error) { return nil, nil }
+func (noopFileDialog)  OpenFile(FileOptions) ([]string, error) { return nil, nil }
 
 // RegisterFileDialog 注册全局文件对话框实现。传 nil 复位为 noop。
  func RegisterFileDialog(d FileDialog) {

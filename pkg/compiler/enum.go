@@ -47,6 +47,8 @@ type gxEnumRef struct {
 	typeName    string // 生成的 Go 类型名（pub 时大写），补全占位符改写用
 	members     map[string]bool
 	aliases     map[string]bool // 成员的别名拼写：ColorRed / colorRed（规范 §2 三拼写）
+	origName    string          // 源码书写名（如 Status），用于大小写两种引用的兼容
+	isLowered   bool            // 无 pub 且书写大写（pubonly 降级）
 }
 
 // CompletionDummy 是 LSP 点号补全的占位符前缀（typecheck.Complete 与
@@ -66,6 +68,10 @@ func transformEnum(in []Token, names map[string]string) []Token {
 	out := make([]Token, 0, len(in))
 	// gxName -> 常量前缀 + 成员名集合。供第二遍把 `enum名.成员名` 改写成裸常量。
 	reg := map[string]*gxEnumRef{}
+	// 无 pub 且书写为大写的 enum：书写名 -> p_ 前缀私有名。enum 类型名不在
+	// Bindings 中（scanEnum 只登记成员），pubonly 的 caseMap 覆盖不到，
+	// 故在 enum 子系统内自行改写裸类型引用（如 func f(s Status) → p_Status）。
+	lowerEnumNames := map[string]string{}
 	for i := 0; i < len(s.toks); i++ {
 		t := s.toks[i]
 		isPub := false
@@ -90,23 +96,68 @@ func transformEnum(in []Token, names map[string]string) []Token {
 		// 生成代码的常量名反推（constPrefix + upperFirst(member) 已知，
 		// 声明名取 genEnum 记录的 recordName 映射的 lower 键）。
 		if s.lastEnumDecl != nil {
+			decl := s.lastEnumDecl
 			ref := &gxEnumRef{
-				constPrefix: s.lastEnumDecl.constPrefix,
-				typeName:    s.lastEnumDecl.goTypeName,
-				members:     s.lastEnumDecl.memberSet,
+				constPrefix: decl.constPrefix,
+				typeName:    decl.goTypeName,
+				members:     decl.memberSet,
 				aliases:     map[string]bool{},
+				origName:    decl.name,
+				isLowered:   !isPub && isUpperStart(decl.name),
 			}
 			for m := range ref.members {
 				full := ref.constPrefix + upperFirst(m)
 				ref.aliases[full] = true
 				ref.aliases[lowerFirst(full)] = true
 			}
-			reg[s.lastEnumDecl.name] = ref
+			reg[decl.name] = ref
+			if ref.isLowered {
+				// 兼容两种书写：Status.Ok（大写写法）与 status.Ok（小写写法）
+				// 都归一到同一组成员常量（p_StatusXxx）。
+				reg[lowerFirst(decl.name)] = ref
+				lowerEnumNames[decl.name] = decl.goTypeName // Status → p_Status
+				// 裸成员引用改写：源码也可直接写拼接常量名 StatusActive
+				// （不经 Status.Active 点号形式），rewriteEnumMemberRefs 覆盖不到。
+				// 生成侧常量是 p_StatusActive，这里补 StatusActive → p_StatusActive 映射。
+				for m := range ref.members {
+					written := decl.name + upperFirst(m)
+					generated := ref.constPrefix + upperFirst(m)
+					if written != generated {
+						lowerEnumNames[written] = generated
+					}
+				}
+			}
 			s.lastEnumDecl = nil
 		}
 	}
 	out = rewriteEnumMemberRefs(out, reg)
+	out = lowerEnumTypeRefs(out, lowerEnumNames)
 	// strconv import 由 ReconcileImports 按实际使用情况统一注入。
+	return out
+}
+
+// lowerEnumTypeRefs 把「无 pub 且书写为大写的 enum」的裸类型名引用降为小写。
+// enum 声明已在 transformEnum 早期展开为小写的 type/const，源码里的裸类型名
+// （如 func f(s Status) 的 Status、var x Status）不会被 rewriteEnumMemberRefs
+// 处理（那是 enum名.成员 的点号形式），也不在 Bindings 里供 pubonly 降级，
+// 故必须在此单独处理。只降 Ident、跳过字符串/关键字，且只降白名单内的名字。
+func lowerEnumTypeRefs(toks []Token, names map[string]string) []Token {
+	if len(names) == 0 {
+		return toks
+	}
+	out := append([]Token{}, toks...)
+	for i := range out {
+		t := &out[i]
+		if t.Kind != Ident || t.Skip || !isUpperStart(t.Text) {
+			continue
+		}
+		if isGoKeyword(t.Text) {
+			continue
+		}
+		if low, ok := names[t.Text]; ok {
+			t.Text = low
+		}
+	}
 	return out
 }
 
@@ -199,15 +250,24 @@ func (s *stream) genEnum(enumIdx int, isPub bool) ([]Token, int, bool) {
 	closeIdx := s.findBraceClose(braceIdx)
 	members := s.collectMembers(braceIdx, closeIdx)
 
-	typeName := name
-	constPrefix := name // 私有 enum：常量前缀保持小写原名
+	// pubonly 语义（默认开启）：无 pub 大写声明加 p_ 前缀保留大小写（Foo→p_Foo），
+	// 无 pub 小写声明原样，pub 声明大写导出。enum 在管线早期展开、早于 pubonly 的
+	// token 改写，且 enum 类型名不在 Bindings 中，故 enum 必须在这里自行完成私有化。
+	baseName := name // 无 pub 小写：原样
+	if isPub {
+		baseName = upperFirst(name) // pub：导出大写
+	} else if isUpperStart(name) {
+		baseName = privatePrefix + name // 无 pub 大写：p_ 前缀保留大小写
+	}
+	typeName := baseName
+	constPrefix := baseName
 	parsePrefix := "parse"
 	if isPub {
-		typeName = upperFirst(name)
-		constPrefix = upperFirst(typeName)
 		parsePrefix = "Parse"
 		s.recordName(name, typeName) // 裸类型引用还原
 	}
+	// parse 函数名始终小写开头（私有辅助），由原始 enum 名的首字母大写拼接，
+	// 不受 p_ 前缀影响：Status → parseStatus，code → parseCode，Mode → ParseMode。
 	parseName := parsePrefix + upperFirst(name)
 
 	info := enumInfo{
@@ -216,8 +276,8 @@ func (s *stream) genEnum(enumIdx int, isPub bool) ([]Token, int, bool) {
 	}
 
 	code := genEnumCode(info, namesOf(members))
-	// 成员常量的裸引用还原：pub enum 时 colorGreen -> ColorGreen；
-	// 私有 enum 时 lowerFirst(cn)==cn，recordName 内部会跳过（lower==upper）。
+	// 成员常量的裸引用还原：pub enum 时 modeFast -> ModeFast；
+	// 私有 enum（p_ 前缀或小写）时 lowerFirst(cn)==cn，recordName 内部跳过。
 	for _, m := range members {
 		cn := constPrefix + upperFirst(m.name)
 		s.recordName(lowerFirst(cn), cn)

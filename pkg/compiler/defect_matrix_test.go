@@ -70,7 +70,7 @@ type matrixArtifactCase struct {
 func TestDefectMatrixArtifacts(t *testing.T) {
 	cases := []matrixArtifactCase{
 		{"B1-Get泛型", "package main\nfunc main(){ _ = <ul><For each={scene.Get[[]int](nil,\"rows\")}>{(r)=><li>{r}</li>}</For></ul> }\n", "scene.Get[[]int]"},
-		{"B11-零props组件", "package main\nfunc Counter(){}\nfunc main(){ _ = <Counter/> }\n", "Counter()"},
+		{"B11-零props组件", "package main\nfunc Counter(){}\nfunc main(){ _ = <Counter/> }\n", "p_Counter()"},
 	}
 	for _, c := range cases {
 		t.Run(c.item, func(t *testing.T) {

@@ -1,7 +1,7 @@
 package widgets
 
 import (
-	canvas "github.com/robertpanvip/gox-core/runtime/canvas"
+	"github.com/robertpanvip/gox-core/runtime/canvas"
 	gxicon "github.com/robertpanvip/gox-core/runtime/icon"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
@@ -61,7 +61,7 @@ pub func Select(props scene.Props) *scene.Instance {
 		st = NewPopoverState(false)
 	}
 
-	// trigger：显示当前选中 label。把 st 透传进去，箭头据此感知展开态做旋转动画。
+	// trigger：显示当前选中 label。
 	trigger := func() any { return selectTrigger(value, options(), ph, w, tone(), disabled(), st.IsOpen) }
 	// content：菜单列表。点击选项 → 回传 + 关闭。
 	content := func() any {
@@ -96,8 +96,7 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 	if disabled {
 		opacity = "0.5"
 	}
-	// 下拉箭头经 OpComp 插槽挂载；节点内 transform 随展开态旋转 180°，
-	// 并带 transition 让后端 animator 逐帧插值出平滑翻转动画。
+	// 下拉箭头随浮层展开态旋转 180 度，带 transform 过渡。
 	SelectChevron := func(scene.Props) *scene.Instance { return selectChevronNode(isOpen) }
 	return <div gx-role="select-trigger" width={width} bg={ThemeInputBg}
 		border={ThemeBorder} borderWidth={HairlineWidth}
@@ -110,13 +109,12 @@ func selectTrigger(value func() string, options []Option, placeholder, width, to
 }
 
 // selectChevronNode 下拉箭头（canvas 矢量节点）。transform 必须落在 canvas 节点
-// 自身——后端把 rotate 烘焙进该节点的绘制图元，父容器旋转不影响子节点。
-// 展开时绕中心旋转 180°（chevron-down → 视觉朝上），transition 让后端 animator
-// 按稳定 nid 跨帧插值出平滑翻转动画，收起时反向插回。
+// 本身而非外层包装，否则旋转会被 overflow 裁掉；展开态 180deg，收起态 0deg，
+// transition 让旋转有平滑动画。
 func selectChevronNode(isOpen func() bool) *scene.Instance {
 	ops, _ := gxicon.iconOps("chevron-down", "", gxicon.ParseOptions{
-		Size:        14,
-		Color:       ThemeMuted,
+		Size: 14,
+		Color: ThemeMuted,
 		StrokeWidth: 1.8,
 	})
 	transform := func() any {

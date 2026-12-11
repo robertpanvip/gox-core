@@ -64,6 +64,10 @@ type jsxSceneCtx struct {
 	// signalFields: struct sig 字段表（类型名 → sig 字段名集合）。
 	// item 逃逸检测用它区分：props 字段是 sig 字段时本身保鲜，无需回退值快照。
 	signalFields signalFieldTable
+	// structs: struct 字段表（类型名 → 字段结构），字段名已是 pub 提升后的
+	// Go 侧真实名字。JSX 生成对象字面量键名时据此取名，避免写名单数与
+	// pub 提升后的字段名不一致（sig 字段小写书写 + pub 提升的场景）。
+	structs map[string]*structInfo
 	// diags: GX 语义诊断回投口（第十一轮 P3-F）。each 集合是 map 等非列表类型时
 	// 追加明确诊断，避免生成 []map[...]/[]rune 这类误导性错误信息。nil 表示不收集。
 	diags *[]GXDiagnostic
@@ -276,17 +280,13 @@ func pureSignalRead(expr string, vt []Token, ctx *jsxSceneCtx) ([]Token, bool) {
 	return nil, false
 }
 
-// resolveStructFieldName 把 JSX 属性名映射到 struct 的实际 Go 字段名。
-// struct 字段名必须是合法 Go 标识符（如 MenuWidth / menuWidth / title），
-// 而 JSX 属性名允许 kebab-case（menu-width）。映射优先级：
+// matchStructFieldName 在一张字段表里把 JSX 属性名匹配到真实字段名。
+// 字段名必须是合法 Go 标识符（如 MenuWidth / menuWidth / Title），而 JSX
+// 属性名允许 kebab-case（menu-width）。映射优先级：
 //  1. 精确匹配——属性名恰是字段名（title → title）；
 //  2. 规范化匹配——去掉 '-'/'_' 并转小写后相等（menu-width → MenuWidth）；
 //  3. 都不命中——原样返回，交由 validateObjectLit / Go 编译器报错。
-func resolveStructFieldName(name, propsType string, ctx *jsxSceneCtx) string {
-	if ctx == nil || propsType == "" || ctx.signalFields.all == nil {
-		return name
-	}
-	fields := ctx.signalFields.all[propsType]
+func matchStructFieldName(name string, fields map[string]string) string {
 	if len(fields) == 0 {
 		return name
 	}
@@ -321,6 +321,31 @@ func resolveStructFieldName(name, propsType string, ctx *jsxSceneCtx) string {
 	return name
 }
 
+// resolveStructFieldName 把 JSX 属性名映射到 signalFields.all 表里的**书写名**。
+// signalFields 在 pub 提升之前建立，键是源码书写形式（如 title），供 sig 判定
+// 与类型查询使用——不要用它生成对象字面量键名（pub 提升后字段名可能不同）。
+func resolveStructFieldName(name, propsType string, ctx *jsxSceneCtx) string {
+	if ctx == nil || propsType == "" || ctx.signalFields.all == nil {
+		return name
+	}
+	return matchStructFieldName(name, ctx.signalFields.all[propsType])
+}
+
+// resolveGoFieldName 把 JSX 属性名映射到 struct 字段表里的 **Go 侧真实字段名**
+// （pub 提升后的名字，如 title → Title）。对象字面量键名必须用这个，才能与
+// transformPub 之后 collectStructTypes 收集到的字段名一致。
+// 查不到时回退到书写名，交由下游校验/Go 编译器报错。
+func resolveGoFieldName(name, propsType string, ctx *jsxSceneCtx) string {
+	if ctx == nil || propsType == "" || ctx.structs == nil {
+		return name
+	}
+	info := ctx.structs[propsType]
+	if info == nil || len(info.fields) == 0 {
+		return name
+	}
+	return matchStructFieldName(name, info.fields)
+}
+
 // compCallTyped 生成强类型契约组件调用：Card({ title: expr, ... })。
 // 例外：props 的 sig 字段走 signalFieldPropTokens 统一生成——sig 透传、
 // 字面量包 Signal.New、派生表达式包 Signal.Computed，语义与手写结构体赋值一致。
@@ -335,12 +360,16 @@ func compCallTyped(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	out = append(out, tokOp("(", p), tokOp("{", p))
 
 	for _, a := range n.attrs {
-		// JSX 属性名 → struct 实际字段名：kebab-case（menu-width）按规范化
-		// 匹配 struct 字段（MenuWidth / menuWidth），大小写精确匹配优先。
-		realName := resolveStructFieldName(a.name, propsType, ctx)
-		out = append(out, tokIdent(realName, a.pos), tokOp(":", p))
+		// JSX 属性名 → struct 实际字段名，两个名字必须分开：
+		//  - goName：Go 侧真实字段名（pub 提升后，如 title→Title），用作对象
+		//    字面量键名，须与 transformPub 后的 struct 定义一致；
+		//  - 书写名：signalFields 表在 pub 提升前建立，键是源码书写形式，
+		//    sig 判定/类型查询必须用它，否则 Signal.New/Computed 包装丢失。
+		goName := resolveGoFieldName(a.name, propsType, ctx)
+		writtenName := resolveStructFieldName(a.name, propsType, ctx)
+		out = append(out, tokIdent(goName, a.pos), tokOp(":", p))
 		sigAttr := a
-		sigAttr.name = realName
+		sigAttr.name = writtenName
 		if val, ok := signalFieldPropTokens(sigAttr, ctx, propsType); ok {
 			out = append(out, val...)
 		} else {
@@ -360,7 +389,7 @@ func compCallTyped(n *jsxNode, ctx *jsxSceneCtx) []Token {
 	}
 
 	if len(n.children) > 0 {
-		out = append(out, tokIdent(resolveStructFieldName("children", propsType, ctx), p), tokOp(":", p))
+		out = append(out, tokIdent(resolveGoFieldName("children", propsType, ctx), p), tokOp(":", p))
 		wrap := &jsxNode{name: "#frag", pos: p, children: n.children}
 		out = append(out, genSceneExpr(wrap, ctx)...)
 		out = append(out, tokOp(",", p))

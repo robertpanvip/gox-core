@@ -24,7 +24,7 @@ const (
 // ---------- 事件绑定辅助（与 BindInput 对称）----------
 
 // BindBool 把 func(bool) 包装成 Checkbox / Switch 的 onChange Handler。
-pub func bindBool(fn func(bool)) scene.Handler {
+pub func BindBool(fn func(bool)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		v := false
 		if ctx.Synthetic != nil {
@@ -37,7 +37,7 @@ pub func bindBool(fn func(bool)) scene.Handler {
 }
 
 // BindValue 把 func(string) 包装成 RadioGroup / Select / Segmented 的 onChange Handler。
-pub func bindValue(fn func(string)) scene.Handler {
+pub func BindValue(fn func(string)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		v := ""
 		if ctx.Synthetic != nil {
@@ -50,7 +50,7 @@ pub func bindValue(fn func(string)) scene.Handler {
 }
 
 // BindNumber 把 func(float64) 包装成 Slider 的 onChange Handler。
-pub func bindNumber(fn func(float64)) scene.Handler {
+pub func BindNumber(fn func(float64)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		var v float64
 		if ctx.Synthetic != nil {

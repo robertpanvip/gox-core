@@ -123,7 +123,7 @@ var inferenceCases = []inferenceCase{
 		`type Point struct { X int; Y int }`,
 		`func take(p Point) { println(p.X) }`,
 		`func main() { take({ X: 1, Y: 2 }) }`,
-	), []string{"Point{X: 1, Y: 2}", "take("}, nil},
+	), []string{"p_Point{p_X: 1, p_Y: 2}", "take("}, nil},
 
 	{"§10 对象解构逐字段展开", specSrc(
 		`package main`,
@@ -136,7 +136,7 @@ var inferenceCases = []inferenceCase{
 		`type Value = int | string`,
 		`func show(v int | string) string { if v is string { return v }; return "x" }`,
 		`func main() { println(show(1)) }`,
-	), []string{"type Value = any", "v any", "v.(string)"}, []string{"v int | string", "type Value = int | string"}},
+	), []string{"type p_Value = any", "v any", "v.(string)"}, []string{"v int | string", "type Value = int | string"}},
 
 	{"§11 sig 读写改写", specSrc(
 		`package main`,
@@ -164,7 +164,7 @@ var inferenceCases = []inferenceCase{
 		`func Button(p ButtonProps) any { return p }`,
 		`func view() any { return <Button label="Go" onClick={() => {}}/> }`,
 		`func main() { _ = view() }`,
-	), []string{"func() {", "OnClick:"}, []string{"() =>"}},
+	), []string{"func() {", "p_OnClick:"}, []string{"() =>"}},
 
 	{"§14 错误传播展开 + 零值", specSrc(
 		`package main`,

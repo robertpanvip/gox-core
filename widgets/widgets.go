@@ -42,24 +42,24 @@ import (
 // Theme* 保留原名称以兼容现有业务与测试；它们现在由 SetTheme 同步为当前
 // 明暗主题的令牌值，因此旧组件在浅色主题下也不会残留深色控件。
 // 更完整的 Apple 配色/圆角/阴影/材质标度见 apple_theme.go。
- var (
-	ThemeBg       = AppleWindowBg   // 页面底色
-	ThemeGrouped  = AppleGroupedBg  // 分组底
-	ThemePanel    = AppleElevated   // 卡片底
-	ThemeFill     = AppleFill       // 控件填充 / 次级底
-	ThemeSkeleton = AppleFill2      // 骨架屏占位块
-	ThemeBorder   = AppleSeparator  // 常规描边
-	ThemeBorder2  = AppleSeparator2 // 更亮描边 / 分隔线
-	ThemeHairline = AppleHairline   // 高光细描边（浮层）
-	ThemeMaterial = AppleMaterialThick // 半透明材质（浮层）
-	ThemeScrim    = AppleScrim      // 遮罩
-	ThemeText     = AppleLabel      // 主文字
-	ThemeMuted    = AppleLabel2     // 次要文字/占位符
-	ThemeFaint    = AppleLabel3     // 三级文字
-	ThemeOnAccent = "#ffffff"       // 强调色背景上的文字
-	ThemeAccent   = AppleBlue       // 主强调（系统蓝）
-	ThemeInputBg  = AppleInputBg    // 输入框底（光标靠同色隐藏）
-	CursorColor   = AppleBlue
+var (
+	 ThemeBg       = AppleWindowBg   // 页面底色
+	 ThemeGrouped  = AppleGroupedBg  // 分组底
+	 ThemePanel    = AppleElevated   // 卡片底
+	 ThemeFill     = AppleFill       // 控件填充 / 次级底
+	 ThemeSkeleton = AppleFill2      // 骨架屏占位块
+	 ThemeBorder   = AppleSeparator  // 常规描边
+	 ThemeBorder2  = AppleSeparator2 // 更亮描边 / 分隔线
+	 ThemeHairline = AppleHairline   // 高光细描边（浮层）
+	 ThemeMaterial = AppleMaterialThick // 半透明材质（浮层）
+	 ThemeScrim    = AppleScrim      // 遮罩
+	 ThemeText     = AppleLabel      // 主文字
+	 ThemeMuted    = AppleLabel2     // 次要文字/占位符
+	 ThemeFaint    = AppleLabel3     // 三级文字
+	 ThemeOnAccent = "#ffffff"       // 强调色背景上的文字
+	 ThemeAccent   = AppleBlue       // 主强调（系统蓝）
+	 ThemeInputBg  = AppleInputBg    // 输入框底（光标靠同色隐藏）
+	 CursorColor   = AppleBlue
 )
 
 var tones = map[string]string{
@@ -140,12 +140,12 @@ func defaultOnInput(_ scene.EventContext) {}
 //	height  像素高度（默认按内容，padding 撑开）
 //	onClick Handler 事件
  type ButtonProps struct {
-	Label Signal.Signal[string]
-	Variant Signal.Signal[string]
-	Width Signal.Signal[string]
-	Height Signal.Signal[string]
-	Icon Signal.Signal[string]
-	OnClick scene.Handler
+	 Label Signal.Signal[string]
+	 Variant Signal.Signal[string]
+	 Width Signal.Signal[string]
+	 Height Signal.Signal[string]
+	 Icon Signal.Signal[string]
+	 OnClick scene.Handler
 }
 
  func Button(props ButtonProps) *scene.Instance {
@@ -231,13 +231,13 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 // 里会被反复重建，随机 token 每重建一次就变、焦点会丢；id 跨重建不变。未传 id 时
 // 才按组件序号兜底生成（这种情形下的焦点稳定性由调用方负责）。
  type InputProps struct {
-	Id Signal.Signal[string]
-	Value Signal.Signal[string]
-	Placeholder Signal.Signal[string]
-	Width Signal.Signal[string] 
-	Tone Signal.Signal[string]
-	Icon Signal.Signal[string]
-	OnInput scene.Handler
+	 Id Signal.Signal[string]
+	 Value Signal.Signal[string]
+	 Placeholder Signal.Signal[string]
+	 Width Signal.Signal[string] 
+	 Tone Signal.Signal[string]
+	 Icon Signal.Signal[string]
+	 OnInput scene.Handler
 }
 
  func Input(props InputProps) *scene.Instance {
@@ -485,9 +485,9 @@ func dispatchText(n *scene.Node, next string) bool {
 
 // Badge 预制小徽章。props: label, tone, dot（是否前置圆点）。
  type BadgeProps struct {
-	Label Signal.Signal[string]
-	Tone Signal.Signal[string]
-	Dot Signal.Signal[bool]
+	 Label Signal.Signal[string]
+	 Tone Signal.Signal[string]
+	 Dot Signal.Signal[bool]
 }
 
  func Badge(props BadgeProps) *scene.Instance {
@@ -500,10 +500,10 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 
 // Progress 预制进度条。props: value(0-100), width, tone, label。
  type ProgressProps struct {
-	Value Signal.Signal[int]
-	Width Signal.Signal[string] 
-	Tone Signal.Signal[string]
-	Label Signal.Signal[string]
+	 Value Signal.Signal[int]
+	 Width Signal.Signal[string] 
+	 Tone Signal.Signal[string]
+	 Label Signal.Signal[string]
 }
 
  func Progress(props ProgressProps) *scene.Instance {
@@ -531,7 +531,7 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 
 // Divider 预制分隔线。props: width（默认 100% 由父撑开）。
  type DividerProps struct {
-	Width Signal.Signal[string]
+	 Width Signal.Signal[string]
 }
 
  func Divider(props DividerProps) *scene.Instance {

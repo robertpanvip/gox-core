@@ -30,110 +30,110 @@ import (
 // Theme 是一套设计令牌。字段与 apple_theme.go / widgets.go 的常量语义一致，
 // 值是具体颜色/尺寸字符串，直接作为 Props 传给后端。
 pub type Theme struct {
-	Name string // 主题名（"dark" / "light" / 自定义）
+	pub name string // 主题名（"dark" / "light" / 自定义）
 
 	// 背景与表面
-	Bg        string // 页面底色（window / content）
-	GroupedBg string // 分组底（比 Bg 更深一层）
-	Panel     string // 卡片/面板底（elevated）
-	PanelAlt  string // 次级面板/斑马纹
-	Skeleton  string // 骨架屏占位块（比次级填充略深，保证在卡片上可见）
-	InputBg   string // 输入框底
-	Border    string // 常规描边（opaque separator）
-	Border2   string // 更亮描边（separator）
-	Hairline  string // 高光细描边（半透明）
-	Material  string // 半透明材质（浮层）
-	Scrim     string // 遮罩
+	pub bg string // 页面底色（window / content）
+	pub groupedBg string // 分组底（比 Bg 更深一层）
+	pub panel string // 卡片/面板底（elevated）
+	pub panelAlt string // 次级面板/斑马纹
+	pub skeleton string // 骨架屏占位块（比次级填充略深，保证在卡片上可见）
+	pub inputBg string // 输入框底
+	pub border string // 常规描边（opaque separator）
+	pub border2 string // 更亮描边（separator）
+	pub hairline string // 高光细描边（半透明）
+	pub material string // 半透明材质（浮层）
+	pub scrim string // 遮罩
 
 	// 文字
-	Text     string // label
-	Muted    string // secondaryLabel
-	Faint    string // tertiaryLabel
-	OnAccent string // 强调色背景上的文字
+	pub text string // label
+	pub muted string // secondaryLabel
+	pub faint string // tertiaryLabel
+	pub onAccent string // 强调色背景上的文字
 
 	// 语义色
-	Accent  string
-	Success string
-	Warning string
-	Danger  string
-	Info    string
-	Purple  string
-	Pink    string
-	Teal    string
-	Indigo  string
-	Orange  string
+	pub accent string
+	pub success string
+	pub warning string
+	pub danger string
+	pub info string
+	pub purple string
+	pub pink string
+	pub teal string
+	pub indigo string
+	pub orange string
 
 	// Increased Contrast 变体：键为语义色名（accent/success/warning/danger/info/
 	// purple/pink/teal/indigo/yellow/mint），值取 HIG color 的 increased contrast 列。
 	// 高对比主题或 ≤17pt 彩色文字用 UseToken("<name>-ic") 读取；一般文字用 label 色。
-	IC map[string]string
+	pub iC map[string]string
 
 	// Motion 动效令牌：duration-quick/base/slow、spring-*-duration/bounce、
 	// ease-spring-* 与 ease-reduce-motion。动效不随明暗变化，两主题共享一份。
 	// 用 UseToken("duration-quick") / "ease-spring-smooth" 读取。
-	Motion map[string]string
+	pub motion map[string]string
 
 	// Glass Liquid Glass 材质令牌：glass-edge-*（受光边缘）、glass-sheen、
 	// glass-dark-line、surface-lit-tint(_l)。用 UseToken("glass-edge-top") 读取。
-	Glass map[string]string
+	pub glass map[string]string
 
 	// 圆角标度
-	RadiusXSmall  string
-	RadiusSmall   string
-	RadiusControl string
-	RadiusCard    string
-	RadiusPanel   string
-	RadiusModal   string
-	RadiusPill    string
+	pub radiusXSmall string
+	pub radiusSmall string
+	pub radiusControl string
+	pub radiusCard string
+	pub radiusPanel string
+	pub radiusModal string
+	pub radiusPill string
 
 	// 控件高度
-	ControlHeight      string
-	ControlHeightSmall string
-	ControlHeightLarge string
-	RowHeight          string
+	pub controlHeight string
+	pub controlHeightSmall string
+	pub controlHeightLarge string
+	pub rowHeight string
 
 	// 字号阶梯
-	FontLargeTitle  string
-	FontTitle1      string
-	FontTitle2      string
-	FontTitle3      string
-	FontHeadline    string
-	FontBody        string
-	FontCallout     string
-	FontSubheadline string
-	FontFootnote    string
+	pub fontLargeTitle string
+	pub fontTitle1 string
+	pub fontTitle2 string
+	pub fontTitle3 string
+	pub fontHeadline string
+	pub fontBody string
+	pub fontCallout string
+	pub fontSubheadline string
+	pub fontFootnote string
 
 	// 阴影标度
-	ShadowCard  string
-	ShadowFloat string
-	ShadowModal string
+	pub shadowCard string
+	pub shadowFloat string
+	pub shadowModal string
 
 	// 间距标度（8pt 阶梯全量：space1–space8）
-	Space1 string
-	Space2 string
-	Space3 string
-	Space4 string
-	Space5 string
-	Space6 string
-	Space8 string
+	pub space1 string
+	pub space2 string
+	pub space3 string
+	pub space4 string
+	pub space5 string
+	pub space6 string
+	pub space8 string
 
 	// 代码编辑器（Syntax）——语法高亮与编辑器底色，随明暗主题切换。
 	// 用 UseToken("syntax-keyword") 等读取；编辑器组件据此生成渐变色标。
-	SyntaxText        string // 普通代码文字
-	SyntaxKeyword     string // 关键字
-	SyntaxString      string // 字符串字面量
-	SyntaxNumber      string // 数字
-	SyntaxComment     string // 注释
-	SyntaxTag         string // JSX 标签名
-	SyntaxAttr        string // JSX 属性名
-	SyntaxPunct       string // 标点/括号
-	EditorBg          string // 编辑器底色
-	EditorGutter      string // 行号槽文字
-	EditorActive      string // 光标所在行底色
-	EditorCaret       string // 光标颜色
-	EditorSelect      string // 选区色块（8 位 hex 含 alpha，自绘矩形用）
-	EditorSelectSolid string // 选区不透明色（::selection 伪元素统一背景，三端共用）
-	EditorSelectFg    string // 选中文字前景（覆盖语法色，保证深蓝底上可读，三端共用）
+	pub syntaxText string // 普通代码文字
+	pub syntaxKeyword string // 关键字
+	pub syntaxString string // 字符串字面量
+	pub syntaxNumber string // 数字
+	pub syntaxComment string // 注释
+	pub syntaxTag string // JSX 标签名
+	pub syntaxAttr string // JSX 属性名
+	pub syntaxPunct string // 标点/括号
+	pub editorBg string // 编辑器底色
+	pub editorGutter string // 行号槽文字
+	pub editorActive string // 光标所在行底色
+	pub editorCaret string // 光标颜色
+	pub editorSelect string // 选区色块（8 位 hex 含 alpha，自绘矩形用）
+	pub editorSelectSolid string // 选区不透明色（::selection 伪元素统一背景，三端共用）
+	pub editorSelectFg string // 选中文字前景（覆盖语法色，保证深蓝底上可读，三端共用）
 }
 
 // DarkTheme 是 Apple macOS HIG 深色主题（系统色精确取值）。
@@ -218,19 +218,19 @@ var themeCtx = NewContext(DarkTheme)
 
 // ThemeContext 暴露主题句柄，供需要自定义主题通道时读取。
 // 常规场景直接用 UseTheme / SetTheme / ThemeProvider 即可。
-pub func themeContext() *Context[Theme] { return themeCtx }
+pub func ThemeContext() *Context[Theme] { return themeCtx }
 
 // UseTheme 返回读取当前主题的 getter。组件把它的字段作为动态属性插槽的
 // getter 使用，主题切换时自动重绘。
-pub func useTheme() func() Theme { return themeCtx.Use() }
+pub func UseTheme() func() Theme { return themeCtx.Use() }
 
 // CurrentTheme 立即读取当前主题（非响应式，供 handler 使用）。
-pub func currentTheme() Theme { return themeCtx.Value() }
+pub func CurrentTheme() Theme { return themeCtx.Value() }
 
 // SetTheme 切换主题，所有 UseTheme 消费者重绘。
 // 同时同步旧版 Theme*/tone 映射，让尚未改造为 dynAttr 的兼容组件
 // 在浅色主题下也不会残留深色控件；动态插槽仍由 themeCtx 驱动。
-pub func setTheme(t Theme) {
+pub func SetTheme(t Theme) {
 	syncLegacyThemeTokens(t)
 	themeCtx.Set(t)
 }
@@ -304,7 +304,7 @@ pub func ThemeProvider(props scene.Props) *scene.Instance {
 // UseToken 返回一个 getter，读取当前主题里指定语义令牌的颜色/尺寸值。
 // name 支持字段名（"accent"/"bg"/"radius-card"/"space-2" 等，大小写不敏感）。
 // 便于组件写 dynAttr("bg", slot) + UseToken("panel") 而不必解构整个 Theme。
-pub func useToken(name string) func() string {
+pub func UseToken(name string) func() string {
 	use := themeCtx.Use()
 	return func() string { return themeToken(use(), name) }
 }
@@ -532,7 +532,7 @@ func toneToken(t Theme, name string) string {
 
 // UseTone 返回一个 getter，读取当前主题下 tone 对应的颜色。
 // 组件用 dynAttr 插槽接它，主题切换时强调色自动重绘。
-pub func useTone(name string) func() string {
+pub func UseTone(name string) func() string {
 	use := themeCtx.Use()
 	return func() string { return toneToken(use(), name) }
 }

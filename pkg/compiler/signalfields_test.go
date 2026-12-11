@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -185,7 +186,7 @@ func main() {
 }
 `
 	got := compileOK(t, "sfjsx_sel.gx", src)
-	containsAll(t, got, `return p.name()`, `Card(CardProps{name:s,})`)
+	containsAll(t, got, `return p.name()`, `p_Card(p_CardProps{name:s,})`)
 }
 
 // 2.2：sig 变量传给 sig 字段 → 直通 getter（保鲜），不再生成 title() 非法 Go。
@@ -200,7 +201,7 @@ func main() {
 }
 `
 	got := compileOK(t, "sfjsx_pass.gx", src)
-	containsAll(t, got, `Card(CardProps{name:title,})`)
+	containsAll(t, got, `p_Card(p_CardProps{name:title,})`)
 	if strings.Contains(got, "name:title()") {
 		t.Errorf("sig 应透传 getter 而非求值:\n%s", got)
 	}
@@ -215,7 +216,7 @@ func Card(p CardProps) *scene.Instance { return nil }
 func main() { _ = <div><Card name="lit"/></div> }
 `
 	got := compileOK(t, "sfjsx_lit.gx", src)
-	containsAll(t, got, `Card(CardProps{name:Signal.New("lit"),})`)
+	containsAll(t, got, `p_Card(p_CardProps{name:Signal.New("lit"),})`)
 }
 
 // 2.5/2.6：<For> item 派生态传给 sig 字段 → 包 Signal.Computed(func() T {...})
@@ -233,7 +234,7 @@ func main() {
 `
 	got := compileOK(t, "sfjsx_for.gx", src)
 	containsAll(t, got,
-		`ForGetterOfSignalTyped[User,int]`,
+		`ForGetterOfSignalTyped[p_User,int]`,
 		`Signal.Computed(func() string { return u().name })`,
 	)
 }
@@ -251,8 +252,8 @@ func main() { _ = <Wrap inner="hello"/> }
 `
 	got := compileOK(t, "sfjsx_ff.gx", src)
 	containsAll(t, got,
-		`Card(CardProps{name:p.inner,})`,
-		`Wrap(WrapProps{inner:Signal.New("hello"),})`,
+		`p_Card(p_CardProps{name:p.inner,})`,
+		`p_Wrap(p_WrapProps{inner:Signal.New("hello"),})`,
 		`return p.name()`,
 	)
 }
@@ -329,7 +330,7 @@ func main() { _ = <Card name="x"/> }
 `
 	got := compileOK(t, "sfptr.gx", src)
 	containsAll(t, got,
-		`Card(&CardProps{name:Signal.New("x"),})`,
+		`p_Card(&p_CardProps{name:Signal.New("x"),})`,
 		`return p.name()`,
 	)
 	if strings.Contains(got, `Card(struct{`) {
@@ -354,7 +355,7 @@ func main() {
 	// 第九轮 P1-A：复合构造 Inner{v: n} 用 Signal.New 一次构造（可写、可响应），
 	// 不再包成「每次读重建」的裸 getter。此处验证嵌套下标不漂移、产物合法。
 	got := compileOK(t, "sfhw_nested.gx", src)
-	containsAll(t, got, `inner: Signal.New(Inner{v: n})`, `other: n`)
+	containsAll(t, got, `inner: Signal.New(p_Inner{v: n})`, `other: n`)
 }
 
 // 三层嵌套 + 混合字段，进一步压测递归下标的正确性。
@@ -370,7 +371,7 @@ func main() {
 }
 `
 	got := compileOK(t, "sfhw_deep.gx", src)
-	containsAll(t, got, `child: Signal.New(L2{inner: Signal.New(L3{v: n, plain: 1}), tag: "t"})`)
+	containsAll(t, got, `child: Signal.New(p_L2{inner: Signal.New(p_L3{v: n, plain: 1}), tag: "t"})`)
 }
 
 // 第七轮 §4 回归：手写字段间赋值 p.a → q.a 必须直通裸 getter（保鲜），
@@ -383,7 +384,7 @@ type Q struct { sig a string }
 func f(p P) Q { return Q{a: p.a} }
 `
 	got := compileOK(t, "sfhw_ff.gx", src)
-	containsAll(t, got, `return Q{a: p.a}`)
+	containsAll(t, got, `return p_Q{a: p.a}`)
 	if strings.Contains(got, `Q{a: Signal.New(p.a())}`) || strings.Contains(got, `Q{a: p.a()}`) {
 		t.Errorf("字段间赋值应直通 getter 保鲜，不得快照或二次调用:\n%s", got)
 	}
@@ -442,9 +443,9 @@ func main() {
 	}
 }
 
-// 普通变量 / 普通字段作为 sig 字段的值：不含 sig 依赖 → Signal.New 独立值。
-// 旧实现用 LockedGetterShared 跟随外部变量并加锁，已按三档规则移除。
-func TestSignalFieldPlainVarUsesNew(t *testing.T) {
+// 第十轮 P1-2：普通变量 / 普通字段作为 sig 字段的值 → Signal.LockedGetter，
+// 读跟随、写落回变量（跟随语义不变），外层实例级互斥锁消除裸变量访问竞态。
+func TestSignalFieldPlainVarUsesGetter(t *testing.T) {
 	src := `package main
 type Q struct { title string }
 type P struct { sig a string; sig b string }
@@ -456,16 +457,20 @@ func main() {
 }
 `
 	got := compileOK(t, "sf8_plain.gx", src)
-	containsAll(t, got,
-		`a: Signal.New(plain)`,
-		`b: Signal.New(q.title)`,
+	containsAll(t, got, `Signal.LockedGetterShared("sf:`)
+	gotCompact := strings.Join(strings.Fields(got), "")
+	containsAll(t, gotCompact,
+		`func()string{returnplain}`,
+		`func(__vstring){plain=__v}`,
+		`func()string{returnq.title}`,
+		`func(__vstring){q.title=__v}`,
 	)
-	if strings.Contains(got, `LockedGetter`) {
-		t.Errorf("普通变量/字段不含 sig 依赖，不得用跟随 getter：\n%s", got)
+	if strings.Contains(got, `Signal.New(plain)`) || strings.Contains(got, `Signal.New(q.title)`) {
+		t.Errorf("普通变量/字段应保持跟随语义，不得用 Signal.New 快照：\n%s", got)
 	}
 }
 
-// 三档共存：透传(sig)/派生(Computed)/独立值(New)，普通变量归独立值档。
+// 普通变量 vs sig 读分档：字面量 New、sig 派生 Computed、普通变量 LockedGetter。
 func TestSignalFieldThreeTiersCoexist(t *testing.T) {
 	src := `package main
 type P struct { sig a string; sig b string; sig c string }
@@ -480,11 +485,12 @@ func main() {
 	containsAll(t, got,
 		`a: Signal.New("lit")`,
 		`b: Signal.Computed(func() string { return n() + "!" })`,
-		`c: Signal.New(plain)`,
 	)
-	if strings.Contains(got, `LockedGetter`) {
-		t.Errorf("三档规则下不应出现跟随 getter：\n%s", got)
-	}
+	containsAll(t, strings.Join(strings.Fields(got), ""),
+		`c:Signal.LockedGetterShared("sf:`,
+		`func()string{returnplain}`,
+		`func(__vstring){plain=__v}`,
+	)
 }
 
 // P2-1 邻居：&{...} 省略类型名 + 取址，指针 props 补全单个 &、sig 字段透传 getter。
@@ -498,7 +504,7 @@ func main() {
 }
 `
 	got := compileOK(t, "sf8_addr.gx", src)
-	containsAll(t, got, `Card(&CardProps{name: n, title: "t"})`)
+	containsAll(t, got, `p_Card(&p_CardProps{name: n, title: "t"})`)
 	if strings.Contains(got, "&&") {
 		t.Errorf("不得生成双取址 &&：\n%s", got)
 	}
@@ -519,8 +525,8 @@ func main() {
 	got := compileOK(t, "sf8_container.gx", src)
 	compact := strings.Join(strings.Fields(got), "")
 	containsAll(t, compact,
-		`m:=map[string]P{"k":P{a:n}}`,
-		`s:=list.List[P]{P{a:n},P{a:Signal.New("lit")}}`, // []P 经集合提升为 list.List[P]
+		`m:=map[string]p_P{"k":p_P{a:n}}`,
+		`s:=list.List[p_P]{p_P{a:n},p_P{a:Signal.New("lit")}}`, // []P 经集合提升为 list.List[P]
 	)
 	if strings.Contains(compact, `struct{a any}`) {
 		t.Errorf("容器元素不应退化为匿名 struct：\n%s", got)
@@ -538,7 +544,7 @@ func main() {
 }
 `
 	got := compileOK(t, "sf8_ptrexplicit.gx", src)
-	containsAll(t, got, `Card(&CardProps{name: n})`)
+	containsAll(t, got, `p_Card(&p_CardProps{name: n})`)
 }
 
 // P3-1 邻居：普通变量直通档保留尾随注释。
@@ -552,7 +558,7 @@ func main() {
 }
 `
 	got := compileOK(t, "sf8_comment.gx", src)
-	containsAll(t, got, `p := P{a: src /* note */}`)
+	containsAll(t, got, `p := p_P{a: src /* note */}`)
 }
 
 // 第八轮用户补充：链条 a.b.c 的"中间段" b 若是 sig 也要加括号。
@@ -680,7 +686,7 @@ func main() {
 }
 `
 	got := compileOK(t, "sf9_single.gx", src)
-	containsAll(t, got, `q := Q{v: o.c}`)
+	containsAll(t, got, `q := p_Q{v: o.c}`)
 	if strings.Contains(got, `func(arg ...string) string`) {
 		t.Errorf("单段链不应包读写 lambda:\n%s", got)
 	}
@@ -720,15 +726,15 @@ func main() {
 }
 `
 	got := compileOK(t, "r10_structlit.gx", src)
-	containsAll(t, got, `leaf: Signal.New(Leaf{v: Signal.New("a")})`)
+	containsAll(t, got, `leaf: Signal.New(p_Leaf{v: Signal.New("a")})`)
 	if strings.Contains(got, `func(...Leaf) Leaf`) {
 		t.Errorf("结构体构造不得包成裸 getter:\n%s", got)
 	}
 }
 
-// 普通变量构造的 sig 字段用 Signal.New 独立值，写入走 signal 自身（p.a = "two"
-// 改写为 p.a("two")），不落回外部变量 v。
-func TestR10PlainVarNewWritable(t *testing.T) {
+// 第十轮 P1-2：普通变量构造的 sig 字段用 Signal.LockedGetter——跟随+写落回变量，
+// 外层实例级互斥锁消除裸变量读写竞态。
+func TestR10PlainVarGetterWritable(t *testing.T) {
 	src := `package main
 type P struct { sig a string }
 func main() {
@@ -739,11 +745,11 @@ func main() {
 }
 `
 	got := compileOK(t, "r10_writable.gx", src)
-	containsAll(t, got, `a: Signal.New(v)`)
-	containsAll(t, strings.Join(strings.Fields(got), ""), `p.a("two")`)
-	if strings.Contains(got, `LockedGetter`) {
-		t.Errorf("普通变量应走 Signal.New 独立值：\n%s", got)
-	}
+	containsAll(t, got,
+		`a: Signal.LockedGetterShared("sf:`,
+		`func() string { return v }`,
+		`func(__v string) { v = __v }`,
+	)
 }
 
 // P2-A：局部同名变量 Signal 的字段访问按绑定放行，不算手写底层 API。
@@ -786,7 +792,7 @@ func main() {
 }
 `
 	got := compileOK(t, "r10_nested_container.gx", src)
-	containsAll(t, got, `P{a: n}`)
+	containsAll(t, got, `p_P{a: n}`)
 	if strings.Contains(got, `struct{`) {
 		t.Errorf("嵌套容器元素不得退化匿名 struct:\n%s", got)
 	}
@@ -801,7 +807,7 @@ func Card(p *Out) {}
 func main() { Card(&{inner: {v: "x"}}) }
 `
 	got := compileOK(t, "r10_addr_nested.gx", src)
-	containsAll(t, got, `&Out{inner: Inner{v: Signal.New("x")}}`)
+	containsAll(t, got, `&p_Out{inner: p_Inner{v: Signal.New("x")}}`)
 }
 
 // 第十一轮：中间 sig 段（m.leaf）的链尾读写必须走到真正链尾 v，而不是在
@@ -924,9 +930,7 @@ func main() {
 }
 `
 	res, err := CompileScene("r11_jsx_index.gx", src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	out := res.GoSource
 	// 透传档：m["k"].v 本身是 sig，应作为 getter 透传，不得双重包 Signal.New。
 	if strings.Contains(out, `Signal.New(m["k"].v)`) {
@@ -948,9 +952,7 @@ func main() {
 }
 `
 	res, err := CompileScene("r11_jsx_multi_index.gx", src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	out := res.GoSource
 	if strings.Contains(out, `Signal.New(m["k"]`) {
 		t.Errorf("多层索引 receiver 被双重包装：\n%s", out)
@@ -973,7 +975,7 @@ func main() {
 	if strings.Contains(got, `Signal.Signal[Inner]{`) || strings.Contains(got, `Signal[Inner]{`) {
 		t.Errorf("sig 字段内层省略类型未剥包装：\n%s", got)
 	}
-	containsAll(t, got, `Signal.New(Inner{v: Signal.New("x")})`)
+	containsAll(t, got, `Signal.New(p_Inner{v: Signal.New("x")})`)
 }
 
 // 第十轮 P2-2：JSX props 传复合字面量，内层 sig 字段必须递归包装。
@@ -988,12 +990,10 @@ func main() {
 }
 `
 	res, err := CompileScene("r11_jsx_comp_inner.gx", src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	out := res.GoSource
 	// 内层 v 应被包 Signal.New("a")；不得是裸 Leaf{v:"a"} 进 Signal.New 后内层没包。
-	containsAll(t, out, `Signal.New(Leaf{v: Signal.New("a")})`)
+	containsAll(t, out, `Signal.New(p_Leaf{v: Signal.New("a")})`)
 }
 
 // 第十轮 P3：三元 ?: 不支持，应在编译期报清晰诊断而非生成非法 Go。
@@ -1056,6 +1056,66 @@ func main() {
 	if c := strings.Count(got, `m["k"][0][0].a()`); c != 2 {
 		t.Errorf("期望 2 处 getter 读，实际 %d 处:\n%s", c, got)
 	}
+}
+
+// 第十一轮 N-3：同一变量被多个 fields / 多个实例引用时，生成的共享锁 key 必须相同，
+// 否则运行时各持一把锁，同实例多字段/跨实例并发仍 race。
+func TestR12SharedLockKeySameVariable(t *testing.T) {
+	src := `package main
+type P struct { sig a string; sig b string }
+func main() {
+	v := "x"
+	p1 := P{a: v, b: v}
+	p2 := P{a: v, b: v}
+	_, _ = p1, p2
+}
+`
+	got := compileOK(t, "r12_share_key.gx", src)
+	// 用正则跨行提取所有 LockedGetterShared("key"...) 的 key，不依赖产物排版。
+	keys := extractLockKeys(t, got)
+	if len(keys) != 4 {
+		t.Fatalf("期望 4 个档5 getter（p1.a/p1.b/p2.a/p2.b），实际 %d:\n%s", len(keys), got)
+	}
+	for _, k := range keys[1:] {
+		if k != keys[0] {
+			t.Errorf("同一变量 v 的 getter 必须共享 key，期望 %q，另有 %q:\n%s", keys[0], k, got)
+		}
+	}
+}
+
+// 第十一轮 N-3：不同变量必须生成不同 key，避免无关变量被强制串行化。
+func TestR12SharedLockKeyDistinctVariables(t *testing.T) {
+	src := `package main
+type P struct { sig a string; sig b string }
+func main() {
+	v := "x"
+	w := "y"
+	p := P{a: v, b: w}
+	_ = p
+}
+`
+	got := compileOK(t, "r12_distinct_key.gx", src)
+	keys := extractLockKeys(t, got)
+	if len(keys) != 2 {
+		t.Fatalf("期望 2 个档5 getter，实际 %d:\n%s", len(keys), got)
+	}
+	// 两个 key 必须不同：v 与 w 是不同声明。
+	if keys[0] == keys[1] {
+		t.Errorf("不同变量 v/w 不应共享 key，都是 %q:\n%s", keys[0], got)
+	}
+}
+
+// extractLockKeys 用正则从生成 Go 中提取所有 LockedGetterShared 的 key 字面量，
+// 跨行匹配、不依赖产物排版（第十二轮测试质量修正）。
+func extractLockKeys(t *testing.T, goSrc string) []string {
+	t.Helper()
+	re := regexp.MustCompile(`LockedGetterShared\("([^"]*)"`)
+	matches := re.FindAllStringSubmatch(goSrc, -1)
+	keys := make([]string, 0, len(matches))
+	for _, m := range matches {
+		keys = append(keys, m[1])
+	}
+	return keys
 }
 
 // 第十二轮 P2-D：结构体字段容器 s.m["k"] / s.ps[0] 的 sig 字段读必须改写。
@@ -1131,10 +1191,7 @@ func main() {
 	for i, tk := range toks2 {
 		if tk.Text == "m" && tk.Kind == Ident {
 			cnt2++
-			if cnt2 == 2 {
-				m2 = i
-				break
-			}
+			if cnt2 == 2 { m2 = i; break }
 		}
 	}
 	_, hit2 := silentIndexedSignalField(toks2, m2, 0, tbl2, nil)
@@ -1207,15 +1264,10 @@ func getRows() []any { return nil }
 	for i, tk := range toks {
 		if tk.Text == "rows" && tk.Kind == Ident {
 			cnt++
-			if cnt == 2 {
-				idx = i
-				break
-			}
+			if cnt == 2 { idx = i; break }
 		}
 	}
-	if idx < 0 {
-		t.Fatal("找不到 rows 使用点")
-	}
+	if idx < 0 { t.Fatal("找不到 rows 使用点") }
 	if _, hit := silentIndexedSignalField(toks, idx, 0, tbl, nil); hit {
 		t.Error("元素类型推不出时应保持沉默，不得按字段名撞车命中")
 	}
@@ -1258,13 +1310,13 @@ func main() {
 
 	// 规则 3：普通字段、同名但非 sig 的字段，都不补 ()、写保持普通赋值。
 	for _, bad := range []string{
-		`r.root()`,           // root 是普通字段
+		`r.root()`,       // root 是普通字段
 		`r.root.mid.plain()`, // 链尾 plain 是普通字段
-		`r.root.tag()`,       // tag 是普通字段
-		`r.v()`,              // Root.v 是普通字段（与 Leaf.v 同名）
-		`r.other.v()`,        // Other.v 是普通字段（与 Leaf.v 同名）
-		`l.plain("z")`,       // 普通字段写不应转发
-		`r.v("x")`,           // 普通字段写不应转发
+		`r.root.tag()`,   // tag 是普通字段
+		`r.v()`,          // Root.v 是普通字段（与 Leaf.v 同名）
+		`r.other.v()`,    // Other.v 是普通字段（与 Leaf.v 同名）
+		`l.plain("z")`,   // 普通字段写不应转发
+		`r.v("x")`,       // 普通字段写不应转发
 	} {
 		if strings.Contains(got, bad) {
 			t.Errorf("普通/非 sig 字段被误加响应式语义 %q：\n%s", bad, got)
@@ -1288,9 +1340,9 @@ func read(b *Box[int]) int { return b.value }
 `
 	got := compileOK(t, "genericsig.gx", src)
 	containsAll(t, got,
-		`value Signal.Signal[T]`,   // sig 字段降级（泛型参数保留）
-		`return &Box[T]{value: v}`, // 构造字面量不被误包装
-		`return b.value()`,         // 泛型 receiver 的 sig 字段读补 ()
+		`value Signal.Signal[T]`,          // sig 字段降级（泛型参数保留）
+		`return &p_Box[T]{value: v}`,         // 构造字面量不被误包装；T 是泛型参数，不降级
+		`return b.value()`,                 // 泛型 receiver 的 sig 字段读补 ()
 		`import Signal "github.com/robertpanvip/gox-core/runtime/signal"`,
 	)
 }

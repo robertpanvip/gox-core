@@ -253,7 +253,8 @@ func f() {
     _ = x
 }
 `
-	hasDiag(t, checkGx(t, src), "union-assign", "P")
+	// pubonly 默认开启：无 pub 类型 P 降级为 p，诊断文案跟随产物名。
+	hasDiag(t, checkGx(t, src), "union-assign", "p_P 不能赋给变量 x")
 }
 
 // 联合成员本身含该 struct 时，复合字面量是兼容赋值，不应误报。

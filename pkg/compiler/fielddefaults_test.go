@@ -26,7 +26,7 @@ func main() {
 	}
 	out := res.GoSource
 	// 普通默认字段只有 1 个（<=5 阈值），回退调用点内联，不生成函数。
-	if !strings.Contains(out, `Card(CardProps{title:Signal.New("Hi"),width:"200",padding:Signal.New("16"),})`) {
+	if !strings.Contains(out, `p_Card(p_CardProps{title:Signal.New("Hi"),width:"200",padding:Signal.New("16"),})`) {
 		t.Fatalf("缺失字段应在调用点内联默认值，got:\n%s", out)
 	}
 	if strings.Contains(out, "genDCardProps") {
@@ -62,7 +62,7 @@ func main() {
 		t.Errorf("显式字段不应被默认值覆盖, got:\n%s", out)
 	}
 	// 字段数 2（<=5 阈值）走内联：显式 label 保留，缺失 width 内联默认值。
-	if !strings.Contains(out, `Btn(BtnProps{label:"Go",width:"100",})`) {
+	if !strings.Contains(out, `p_Btn(p_BtnProps{label:"Go",width:"100",})`) {
 		t.Errorf("应内联默认值并保留显式 label, got:\n%s", out)
 	}
 	if strings.Contains(out, "genDBtnProps") {
@@ -169,9 +169,9 @@ func main() {
 	// 六个普通默认字段（>5 阈值）才生成函数；按序 bit0..5（name 是 sig 不占 mask）；
 	// 全缺失 mask=0，仅 b 显式 mask=2，a(空串)+c 显式 mask=1|4=5。
 	for _, want := range []string{
-		"genDP(P{name:Signal.New(\"n\"),},0)",
-		"genDP(P{name:Signal.New(\"n\"),b:\"X\",},2)",
-		"genDP(P{name:Signal.New(\"n\"),a:\"\",c:\"Z\",},5)",
+		"genDP(p_P{name:Signal.New(\"n\"),},0)",
+		"genDP(p_P{name:Signal.New(\"n\"),b:\"X\",},2)",
+		"genDP(p_P{name:Signal.New(\"n\"),a:\"\",c:\"Z\",},5)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("应含调用点 %q, got:\n%s", want, out)
@@ -242,7 +242,7 @@ func TestApplyDefaultsFieldThreshold(t *testing.T) {
 		}
 		if hasFunc {
 			// 函数路径：调用点应是 genDP(P{...},0)，无内联默认值。
-			if !strings.Contains(out, "genDP(P{},0)") {
+			if !strings.Contains(out, "genDP(p_P{},0)") {
 				t.Errorf("n=%d: 函数路径调用点应有 mask=0, got:\n%s", c.n, out)
 			}
 		} else {
@@ -316,10 +316,10 @@ func main() {
 	// 具名字面量：显式字段按声明顺序置位；空字面量 mask=0；
 	// 裸字面量仍走原逻辑，形态一致，不重复包裹。
 	for _, want := range []string{
-		"genDStyle(Style{a:\"1\"},1)",
-		"genDStyle(Style{b:\"X\",d:\"Y\"},10)", // bit1|bit3 = 2|8 = 10
-		"genDStyle(Style{},0)",
-		"genDStyle(Style{c:\"Z\"},4)",
+		"genDStyle(p_Style{a:\"1\"},1)",
+		"genDStyle(p_Style{b:\"X\",d:\"Y\"},10)", // bit1|bit3 = 2|8 = 10
+		"genDStyle(p_Style{},0)",
+		"genDStyle(p_Style{c:\"Z\"},4)",
 	} {
 		if !strings.Contains(compact, want) {
 			t.Errorf("应含调用点 %q, got:\n%s", want, out)
@@ -358,7 +358,7 @@ func main() {
 	}
 	assertValidGo(t, res)
 	out := res.GoSource
-	if !strings.Contains(stripWS(out), "genDStyle(Style{a:\"1\"},1)") {
+	if !strings.Contains(stripWS(out), "genDStyle(p_Style{a:\"1\"},1)") {
 		t.Errorf("赋值位置具名字面量也应包 genD, got:\n%s", out)
 	}
 }
@@ -387,6 +387,8 @@ func main() {
 	emitted, _ := emit(out, "sel.gx")
 	compact := stripWS(emitted)
 	// 正向：本地 Style{} 处于 '=' 之后，不是 selector，应被包裹一次。
+	// 注意：此处直接调用底层 emit（非完整管线），不经过 pubonly 的 caseMap，
+	// 故产物保留源码书写名 Style，不降级为小写。
 	if !strings.Contains(compact, "genDStyle(Style{},0)") {
 		t.Errorf("本地 Style{} 应被包裹, got:\n%s", emitted)
 	}
@@ -418,7 +420,7 @@ func main() {
 	}
 	assertValidGo(t, res)
 	out := res.GoSource
-	if !strings.Contains(stripWS(out), "C(&genDStyle(Style{a:\"1\"},1))") {
+	if !strings.Contains(stripWS(out), "p_C(&genDStyle(p_Style{a:\"1\"},1))") {
 		t.Errorf("指针期望类型应包成 &genDStyle(...), got:\n%s", out)
 	}
 }
@@ -451,7 +453,7 @@ func main() {
 	if !strings.Contains(compact, `name:Signal.New("n")`) {
 		t.Errorf("sig 字段应内联 Signal.New, got:\n%s", out)
 	}
-	if !strings.Contains(compact, "genDStyle(Style{name:Signal.New(\"n\"),a:\"1\"},1)") {
+	if !strings.Contains(compact, "genDStyle(p_Style{name:Signal.New(\"n\"),a:\"1\"},1)") {
 		t.Errorf("具名字面量应按 mask 包 genD（sig 不占 mask 位）, got:\n%s", out)
 	}
 }

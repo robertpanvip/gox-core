@@ -191,7 +191,7 @@ const (
 // timeSegmentTrigger 一个段触发器：点击时把 openSeg 设为该段(+1)或关闭(0)。
 // 视觉对齐 macOS NSDatePicker：输入底 + 细描边 + 常规字重数字 + 控件高度，
 // 当前打开的段用强调色描边强调；不像按钮那样用粗重填充块和放大粗体。
-func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string, openSeg Signal.Signal[int], uid string) *scene.Instance {
+func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string, openSeg Signal.Signal[int], anchorID string) *scene.Instance {
 	isOpen := func() bool { return openSeg() == int(seg)+1 }
 	textColor := tkText()
 	onClick := func(scene.EventContext) {
@@ -209,26 +209,19 @@ func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string,
 		}
 		return ThemeBorder
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"time-segment",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-anchor-id",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"gx-time-segment",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:6,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:8,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:9,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:13,}, func() any{ return uid }, func() any{ return fmt.Sprintf("%d", seg) }, func() any{ return width }, func() any{ return ControlHeight }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeInputBg }, func() any{ return borderColor() }, func() any{ return onClick }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return text() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"time-segment",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-anchor-id",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"gx-time-segment",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:6,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:8,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:9,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:13,}, func() any{ return anchorID }, func() any{ return fmt.Sprintf("%d", seg) }, func() any{ return width }, func() any{ return ControlHeight }, func() any{ return HairlineWidth }, func() any{ return RadiusControl }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeInputBg }, func() any{ return borderColor() }, func() any{ return onClick }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return text() })
 }
 
 // timePickerMenu 根据 openSeg 生成选项浮层。selector = openSeg（0 关闭）。
-//
-// 每个打开的分支都包一层全屏 scrim（gx-role=scrim, onClick→关闭），与 Select/Popover
-// 的「点外部关闭」契约一致。旧实现只挂 gx-role=popover 菜单而无 scrim，点菜单外
-// 任何地方都不关闭（用户反馈「下拉框弹出后点其他地方没消失」）。scrim 与菜单同挂
-// 在 #frag 下：scrim 承接全画布点击，菜单项因面积小、浮层优先级高而优先命中，
-// 选中仍走 emit 回传（与 SelectOption 同构）。
+// 菜单走标准浮层协议：gx-role=popover + gx-anchor 指向段触发器，展开时脱流不推动
+// 布局；外层再包一层全屏 scrim（onClick 关闭），承接点外部关闭。
 func timePickerMenu(openSeg Signal.Signal[int], uid string, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *scene.Branch {
 	closeOnScrim := func(scene.EventContext) { openSeg(0) }
 	// menuWithScrim 把选项菜单 + 全屏 scrim 包进一个 #frag 分支。
 	menuWithScrim := func(menu *scene.Instance) *scene.Instance {
 		return scene.Render(scene.Template{Ops: []scene.Op{
 			el("#frag"),
-			el("div"),
-			attr("gx-role", "scrim"),
-			event("onClick", 0),
-			closeEl(),
+			el("div"), attr("gx-role", "scrim"), event("onClick", 0), closeEl(),
 			dynChild(1),
 			closeEl(),
 		}, N: 2},
@@ -254,45 +247,72 @@ func timeSegmentAnchorID(uid string, seg timeSegment) string {
 	return fmt.Sprintf("%s-seg-%d", uid, int(seg))
 }
 
-// timeOptionsMenu 某个段的数字选项网格：用 For 列出该段全部取值，点击 → emit。
-const timeOptionCols = 4 // 每行选项数（固定列网格，浮层 absolute 下不依赖 flex-wrap）
+// timeOptionCols 每行选项数（固定列网格，浮层 absolute 下不依赖 flex-wrap）。
+const timeOptionCols = 4
 
+// timeOptionsMenu 某个段的数字选项浮层：popover 角色 + 锚点定位，点击 → emit。
+// 显式按行分组为 4 列网格（而非 flex-wrap），规避 absolute 浮层下 wrap 子项
+// 坐标累加的边界问题。
 func timeOptionsMenu(seg timeSegment, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width, anchorID string) *scene.Instance {
 	values := segmentValues(seg, hour12)
-	// 显式按行分组：每 timeOptionCols 个一行。浮层用 absolute 定位，后端对
-	// absolute + flex-wrap 的平铺子项坐标累加存在边界问题；改成普通 row 容器
-	// 的确定性网格，规避 wrap，同时保持 4 列整齐布局。
 	rowCount := (len(values) + timeOptionCols - 1) / timeOptionCols
 	rows := make([]int, rowCount)
-	for i := range rows { rows[i] = i }
-	// 菜单根：popover 浮层 + column，width 固定。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"popover",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-anchor",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"bottom-start",Key:"gx-placement",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"gx-offset",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"box-shadow",Slot:6,},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:7,},scene.Op{Code:scene.OpFor,Slot:8,},scene.Op{Code:scene.OpClose,},},N:9,}, func() any{ return anchorID }, func() any{ return ThemeMaterial }, func() any{ return RadiusCard }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeHairline }, func() any{ return HairlineWidth }, func() any{ return ShadowFloat }, func() any{ return menuWidth(width) }, scene.ForGetterOfSignalTyped[int,int](func() []int { return rows },func(r int) int { return r },func(r func() int) *scene.Instance { return timeOptionRow(seg, r(), values, emit, tone) }))
+	for i := range rows {
+		rows[i] = i
+	}
+	return scene.Render(scene.Template{Ops: []scene.Op{
+		el("div"),
+		attr("gx-role", "popover"),
+		attr("gx-anchor", anchorID),
+		attr("gx-placement", "bottom-start"),
+		attr("gx-offset", "6"),
+		dynAttr("bg", 0),
+		dynAttr("border-radius", 1), attr("corner-style", "continuous"),
+		dynAttr("border", 2),
+		dynAttr("border-width", 3),
+		dynAttr("box-shadow", 4),
+		attr("padding", "4"),
+		attr("flex-direction", "column"),
+		dynAttr("width", 5),
+		scene.Op{Code: scene.OpFor, Slot: 6},
+		closeEl(),
+	}, N: 7},
+		func() any { return ThemeMaterial }, func() any { return RadiusCard },
+		func() any { return ThemeHairline }, func() any { return HairlineWidth },
+		func() any { return ShadowFloat }, func() any { return menuWidth(width) },
+		scene.ForGetterOfSignal[int](
+			func() []int { return rows },
+			func(r int) any { return r },
+			func(r func() int) *scene.Instance { return timeOptionRow(seg, r(), values, emit, tone) },
+		),
+	)
 }
 
 // timeOptionRow 一行 4 个选项的普通 row 容器（相对定位，坐标累加稳定）。
 func timeOptionRow(seg timeSegment, row int, values []int, emit func(scene.EventContext, timeSegment, int), tone string) *scene.Instance {
 	rowOps := []scene.Op{el("div"), attr("gx-role", "row"), attr("flex-direction", "row")}
-	slots := make([]func() any, timeOptionCols)
 	for j := 0; j < timeOptionCols; j++ {
 		rowOps = append(rowOps, dynChild(j))
+	}
+	rowOps = append(rowOps, closeEl())
+	slots := make([]func() any, timeOptionCols)
+	for j := 0; j < timeOptionCols; j++ {
 		jj := j
 		slots[j] = func() any {
 			idx := row*timeOptionCols + jj
-			if idx >= len(values) { return staticEmpty() }
+			if idx >= len(values) {
+				return staticEmpty()
+			}
 			return timeOptionItem(seg, values[idx], emit, tone)
 		}
 	}
-	rowOps = append(rowOps, closeEl())
 	return scene.Render(scene.Template{Ops: rowOps, N: timeOptionCols}, slots...)
 }
 
 // staticEmpty 空白占位单元（保持网格列对齐）。
 func staticEmpty() *scene.Instance {
 	return scene.Render(scene.Template{Ops: []scene.Op{
-		el("div"),
-		attr("width", "40"),
-		attr("padding", "6"),
-		closeEl(),
+		el("div"), attr("width", "40"), attr("padding", "6"), closeEl(),
 	}})
 }
 

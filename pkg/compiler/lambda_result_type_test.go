@@ -36,10 +36,10 @@ func main() {
 `
 	got := compileOK(t, "lamfield.gx", src)
 	containsAll(t, got,
-		`func(p Person) int {return p.Age}`,
-		`func(p Person) string {return p.Name}`,
+		`func(p p_Person) int {return p.p_Age}`,
+		`func(p p_Person) string {return p.p_Name}`,
 	)
-	assertNotContains(t, got, `func(p Person) any`, "struct 字段访问不应降级 any")
+	assertNotContains(t, got, `func(p p_Person) any`, "struct 字段访问不应降级 any")
 }
 
 func TestLambdaResultDeclaredVar(t *testing.T) {
@@ -130,8 +130,8 @@ func main() {
 `
 	got := compileOK(t, "lammethod.gx", src)
 	containsAll(t, got,
-		`func(p P) int {return p.Val()}`,
-		`func(p P) string {return p.Label()}`,
+		`func(p p_P) int {return p.p_Val()}`,
+		`func(p p_P) string {return p.p_Label()}`,
 	)
-	assertNotContains(t, got, `func(p P) any`, "方法调用应按方法签名推断返回类型，不应降级 any")
+	assertNotContains(t, got, `func(p p) any`, "方法调用应按方法签名推断返回类型，不应降级 any")
 }

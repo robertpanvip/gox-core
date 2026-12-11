@@ -154,7 +154,7 @@ func main() {
 }
 `
 	got := compileOK(t, "union_misc.gx", src)
-	containsAll(t, got, "type Num = any", "value any")
+	containsAll(t, got, "type p_Num = any", "value any")
 }
 
 // ---------- sourcemap：any token 位置取联合起点 ----------
@@ -328,7 +328,7 @@ func main() {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.GoSource, "type Result[T any] = any") {
+	if !strings.Contains(res.GoSource, "type p_Result[T any] = any") {
 		t.Errorf("泛型类型别名的联合应擦除为 any:\n%s", res.GoSource)
 	}
 	if strings.Contains(res.GoSource, "| error") || strings.Contains(res.GoSource, "T |") {

@@ -33,11 +33,11 @@ import (
 
 // TableColumn 定义一个表格列。
  type TableColumn struct {
-	Key      string // 业务键（排序回传此值）
-	Title    string // 表头显示文本
-	Width    string // 列宽（像素字符串，可空）
-	Align    string // left/center/right（默认 left）
-	Sortable bool   // 是否可点击排序
+	 Key string // 业务键（排序回传此值）
+	 Title string // 表头显示文本
+	 Width string // 列宽（像素字符串，可空）
+	 Align string // left/center/right（默认 left）
+	 Sortable bool   // 是否可点击排序
 }
 
 // Table 构造一个表格实例。

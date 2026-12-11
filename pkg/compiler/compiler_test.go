@@ -312,9 +312,10 @@ func main() { _ = <Foo title="hi"/> }
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 组件名 Foo 应作为标识符（可调用的函数）出现，而不是被引号包成字符串标签。
-	if !strings.Contains(res.GoSource, "Foo(scene.Props{") {
-		t.Fatalf("组件应生成 Foo(scene.Props{...}):\n%s", res.GoSource)
+	// 组件名 Foo 无 pub，降级为 foo；应作为标识符（可调用的函数）出现，
+	// 而不是被引号包成字符串标签。
+	if !strings.Contains(res.GoSource, "p_Foo(scene.Props{") {
+		t.Fatalf("组件应生成 p_Foo(scene.Props{...}):\n%s", res.GoSource)
 	}
 	// 原生标签仍应是字符串字面量（OpElem 的 Arg）。
 	native, _ := CompileSource(`package main
@@ -634,8 +635,8 @@ func main() { f(); println(foo) }
 }
 
 func TestSelectorNotProtectedByLocalParam(t *testing.T) {
-	// 回归 L-7：局部参数名 name 不应保护 selector 右侧 o.name，
-	// 它是外部 struct 字段，应还原为大写 Name。
+	// 回归 L-7：局部参数名 name 不应保护 selector 右侧 o.name。
+	// pubonly 默认开启后，struct{ Name int } 无 pub 降级为 name，产物为 o.name。
 	src := `package main
 func f(name int) { println(name) }
 func main() {
@@ -645,5 +646,5 @@ func main() {
 }
 `
 	got := compileOK(t, "selectorlocal.gx", src)
-	containsAll(t, got, `o.Name`)
+	containsAll(t, got, `o.p_Name`)
 }

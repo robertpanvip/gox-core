@@ -23,11 +23,11 @@ func main() {
 		t.Fatal(err)
 	}
 	goSrc := res.GoSource
-	if !strings.Contains(goSrc, "ForGetterOfSignal[Cell]") {
-		t.Errorf("内层 For 元素类型应为 Cell, got:\n%s", goSrc)
+	if !strings.Contains(goSrc, "ForGetterOfSignal[p_Cell]") {
+		t.Errorf("内层 For 元素类型应为 p_Cell, got:\n%s", goSrc)
 	}
-	if !strings.Contains(goSrc, "func() []Cell { return r.cells }") {
-		t.Errorf("内层 each getter 应为 []Cell, got:\n%s", goSrc)
+	if !strings.Contains(goSrc, "func() []p_Cell { return r.cells }") {
+		t.Errorf("内层 each getter 应为 []p_Cell, got:\n%s", goSrc)
 	}
 	if strings.Contains(goSrc, "ForGetterOfSignal[any]") || strings.Contains(goSrc, "ForGetterOf[any]") {
 		t.Errorf("内层 For 不应退化为 any, got:\n%s", goSrc)
@@ -51,14 +51,14 @@ func main() {
 	}
 	goSrc := res.GoSource
 	for _, want := range []string{
-		"ForGetterOfSignal[Row]",
-		"func() []Row { return rows() }",
+		"ForGetterOfSignal[p_Row]",
+		"func() []p_Row { return rows() }",
 	} {
 		if !strings.Contains(goSrc, want) {
 			t.Errorf("产物应包含 %q, got:\n%s", want, goSrc)
 		}
 	}
-	if strings.Contains(goSrc, "func() []Row { return rows }") {
+	if strings.Contains(goSrc, "func() []p_Row { return rows }") {
 		t.Errorf("getter 变量未调用，应生成 rows(), got:\n%s", goSrc)
 	}
 }
@@ -74,10 +74,10 @@ func main() { _ = <Counter/> }
 		t.Fatal(err)
 	}
 	goSrc := res.GoSource
-	if !strings.Contains(goSrc, "_ = Counter()") {
-		t.Errorf("零参数组件调用点应生成 _ = Counter(), got:\n%s", goSrc)
+	if !strings.Contains(goSrc, "_ = p_Counter()") {
+		t.Errorf("零参数组件调用点应生成 _ = p_Counter(), got:\n%s", goSrc)
 	}
-	if strings.Contains(goSrc, "Counter(scene.Props{})") {
+	if strings.Contains(goSrc, "p_Counter(scene.Props{})") {
 		t.Errorf("零参数组件不应生成空 Props 实参, got:\n%s", goSrc)
 	}
 }

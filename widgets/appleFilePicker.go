@@ -52,18 +52,18 @@ import (
 
 // pickerEntry 是文件列表的一行（读盘投影，非响应式）。
 type pickerEntry struct {
-	Name  string
-	Path  string
-	IsDir bool
-	Size  string
-	Mod   string
+	 Name string
+	 Path string
+	 IsDir bool
+	 Size string
+	 Mod string
 }
 
 // pickerFavorite 是侧边栏收藏项。
 type pickerFavorite struct {
-	Icon  string
-	Label string
-	Path  string
+	 Icon string
+	 Label string
+	 Path string
 }
 
 // AppleFilePickerState 持有文件选择器的响应式状态与导航历史。
@@ -84,7 +84,7 @@ type pickerFavorite struct {
 }
 
 // Multiple 报告当前是否多选模式（对齐 FileOptions.Multiple）。
- func (s *AppleFilePickerState) Multiple() bool { return s.opts.Multiple }
+func (s *AppleFilePickerState)  Multiple() bool { return s.opts.Multiple }
 
 // NewAppleFilePickerState 创建状态。root 为空时用当前用户主目录。
  func NewAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerState {
@@ -105,7 +105,9 @@ type pickerFavorite struct {
 	// 后置赋值会变成对 nil Signal 的调用而 panic。
 	s := &AppleFilePickerState{
 		isOpen:       Signal.New(false),
-		dir:          Signal.New(abs),
+		dir:          Signal.LockedGetterShared("sf:abs:4068",func() string { return abs },
+func(__v string) { abs = __v },
+),
 		query:        Signal.New(""),
 		selected:     Signal.New(""),
 		selectedPaths: Signal.New([]string{}),
@@ -121,15 +123,15 @@ type pickerFavorite struct {
 
 // ---- 响应式 getter（在 getter 中读 sig 字段建立依赖）----
 
- func (s *AppleFilePickerState) Open() bool            { return s.isOpen() }
- func (s *AppleFilePickerState) Dir() string           { return s.dir() }
- func (s *AppleFilePickerState) Query() string         { return s.query() }
- func (s *AppleFilePickerState) Selected() string      { return s.selected() }
- func (s *AppleFilePickerState) ScrollTop() float64    { return s.scrollTop() }
+func (s *AppleFilePickerState)  Open() bool            { return s.isOpen() }
+func (s *AppleFilePickerState)  Dir() string           { return s.dir() }
+func (s *AppleFilePickerState)  Query() string         { return s.query() }
+func (s *AppleFilePickerState)  Selected() string      { return s.selected() }
+func (s *AppleFilePickerState)  ScrollTop() float64    { return s.scrollTop() }
 
 // SelectedPaths 返回确认时应回传的路径列表（对齐 FilePicker 的 []string 契约）。
 // 单选模式返回 0 或 1 项；多选模式返回完整选中集。
- func (s *AppleFilePickerState) SelectedPaths() []string {
+func (s *AppleFilePickerState)  SelectedPaths() []string {
 	if !s.opts.Multiple {
 		if s.selected() == "" {
 			return []string{}
@@ -140,30 +142,30 @@ type pickerFavorite struct {
 }
 
 // IsSelected 报告路径是否被选中（行高亮用；单选看 selected，多选看集合）。
- func (s *AppleFilePickerState) IsSelected(path string) bool {
+func (s *AppleFilePickerState)  IsSelected(target string) bool {
 	if !s.opts.Multiple {
-		return s.selected() == path
+		return s.selected() == target
 	}
 	for i := 0; i < len(s.selectedPaths()); i = i + 1 {
-		if s.selectedPaths()[i] == path {
+		if s.selectedPaths()[i] == target {
 			return true
 		}
 	}
 	return false
 }
- func (s *AppleFilePickerState) Entries() []pickerEntry {
+func (s *AppleFilePickerState)  Entries() []pickerEntry {
 	_ = s.rev()
 	return s.entries
 }
- func (s *AppleFilePickerState) CanBack() bool    { return s.histPos > 0 }
- func (s *AppleFilePickerState) CanForward() bool { return s.histPos < len(s.history)-1 }
+func (s *AppleFilePickerState)  CanBack() bool    { return s.histPos > 0 }
+func (s *AppleFilePickerState)  CanForward() bool { return s.histPos < len(s.history)-1 }
 
 // ---- 写操作（事件回调中调用）----
 
- func (s *AppleFilePickerState) Show() { Signal.Batch(func() { s.isOpen( true )}) }
- func (s *AppleFilePickerState) Close() { Signal.Batch(func() { s.isOpen( false )}) }
+func (s *AppleFilePickerState)  Show() { Signal.Batch(func() { s.isOpen( true )}) }
+func (s *AppleFilePickerState)  Close() { Signal.Batch(func() { s.isOpen( false )}) }
 
- func (s *AppleFilePickerState) SetQuery(q string) {
+func (s *AppleFilePickerState)  SetQuery(q string) {
 	s.query( q)
 	s.scan()
 	Signal.Batch(func() { s.rev( s.rev() + 1); s.scrollTop( 0 )})
@@ -171,51 +173,51 @@ type pickerFavorite struct {
 
 // SetSelected 设置主选中项。单选模式即唯一结果；多选模式为"普通单击替换选择"，
 // 同时把集合收缩为仅此项，并把它设为 Shift 范围锚点。
- func (s *AppleFilePickerState) SetSelected(path string) {
+func (s *AppleFilePickerState)  SetSelected(target string) {
 	if !s.opts.Multiple {
-		Signal.Batch(func() { s.selected( path )})
+		Signal.Batch(func() { s.selected( target )})
 		return
 	}
 	next := []string{}
-	if path != "" {
-		next = append(next, path)
+	if target != "" {
+		next = append(next, target)
 	}
 	Signal.Batch(func() {
-		s.selected( path)
+		s.selected( target)
 		s.selectedPaths( next)
 	})
 }
 
 // ToggleSelected 在多选模式下切换某项（⌘/Ctrl 单击）；单选模式退化为 SetSelected。
- func (s *AppleFilePickerState) ToggleSelected(path string) {
+func (s *AppleFilePickerState)  ToggleSelected(target string) {
 	if !s.opts.Multiple {
-		s.SetSelected(path)
+		s.SetSelected(target)
 		return
 	}
 	next := []string{}
 	found := false
 	for i := 0; i < len(s.selectedPaths()); i = i + 1 {
 		p := s.selectedPaths()[i]
-		if p == path {
+		if p == target {
 			found = true
 		} else {
 			next = append(next, p)
 		}
 	}
 	if !found {
-		next = append(next, path)
+		next = append(next, target)
 	}
 	Signal.Batch(func() {
 		s.selectedPaths( next)
-		s.selected( path)
+		s.selected( target)
 	})
 }
 
 // SelectRange 在多选模式下选择从锚点（selected）到 path 的连续区间（Shift 单击）；
 // 区间按当前entries顺序，合并进已有集合。单选模式退化为 SetSelected。
- func (s *AppleFilePickerState) SelectRange(path string) {
+func (s *AppleFilePickerState)  SelectRange(target string) {
 	if !s.opts.Multiple {
-		s.SetSelected(path)
+		s.SetSelected(target)
 		return
 	}
 	anchor := s.selected()
@@ -224,7 +226,7 @@ type pickerFavorite struct {
 		if s.entries[i].Path == anchor {
 			a = i
 		}
-		if s.entries[i].Path == path {
+		if s.entries[i].Path == target {
 			b = i
 		}
 	}
@@ -264,13 +266,13 @@ type pickerFavorite struct {
 	Signal.Batch(func() { s.selectedPaths( next )})
 }
 
- func (s *AppleFilePickerState) SetScrollTop(v float64) {
+func (s *AppleFilePickerState)  SetScrollTop(v float64) {
 	Signal.Batch(func() { s.scrollTop( v )})
 }
 
 // Navigate 进入目录并记入历史（截断前进分支）。
- func (s *AppleFilePickerState) Navigate(path string) {
-	abs, err := filepath.Abs(path)
+func (s *AppleFilePickerState)  Navigate(target string) {
+	abs, err := filepath.Abs(target)
 	if err != nil || abs == "" {
 		return
 	}
@@ -290,7 +292,7 @@ type pickerFavorite struct {
 	Signal.Batch(func() { s.rev( s.rev() + 1); s.selected( ""); s.selectedPaths( []string{}); s.scrollTop( 0 )})
 }
 
- func (s *AppleFilePickerState) Back() {
+func (s *AppleFilePickerState)  Back() {
 	if s.histPos <= 0 {
 		return
 	}
@@ -298,7 +300,7 @@ type pickerFavorite struct {
 	s.applyHist()
 }
 
- func (s *AppleFilePickerState) Forward() {
+func (s *AppleFilePickerState)  Forward() {
 	if s.histPos >= len(s.history)-1 {
 		return
 	}
@@ -575,7 +577,7 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 func fpSidebar(st *AppleFilePickerState) *scene.Instance {
 	favs := fpFavorites()
 	subtleOf := tkMuted()
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-sidebar",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"180",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-right",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-right-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpChildText,Arg:"收藏",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontFootnote }, func() any{ return subtleOf() }, scene.ForGetterOfSignalTyped[pickerFavorite,string](func() []pickerFavorite { return favs },func(f pickerFavorite) string { return f.Path },func(f func() pickerFavorite) *scene.Instance { return fpFavoriteRow(f(), st) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-sidebar",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"180",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-right",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-right-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpChildText,Arg:"收藏",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontFootnote }, func() any{ return subtleOf() }, scene.ForGetterOfSignal[pickerFavorite](func() []pickerFavorite { return favs },func(f pickerFavorite) any { return f.Path },func(f func() pickerFavorite) *scene.Instance { return fpFavoriteRow(f(), st) }))
 }
 
 func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
@@ -678,7 +680,7 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 
 func fpFileList(st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
 	scrollTop := func() string { return strconv.FormatFloat(st.ScrollTop(), 'f', 0, 64) }
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-list",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpFor,Slot:3,},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return ThemeBg }, func() any{ return scrollTop() }, func() any{ return fpColumnHeader() }, scene.ForGetterOfSignalTyped[pickerEntry,string](func() []pickerEntry { return st.Entries() },func(e pickerEntry) string { return e.Path },func(e func() pickerEntry) *scene.Instance { return fpRow(e(), st, confirm) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-list",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpFor,Slot:3,},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return ThemeBg }, func() any{ return scrollTop() }, func() any{ return fpColumnHeader() }, scene.ForGetterOfSignal[pickerEntry](func() []pickerEntry { return st.Entries() },func(e pickerEntry) any { return e.Path },func(e func() pickerEntry) *scene.Instance { return fpRow(e(), st, confirm) }))
 }
 
 func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)) *scene.Instance {
@@ -812,21 +814,7 @@ func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)
 	}
 	// window 形态常开（窗口打开即可见），不受 isOpen 门控；modal 形态沿用开关。
 	panelVisible := func() bool { return isWindow() || st.Open() }
-	// 淡入淡出：modal 形态从条件卸载改为常驻 + opacity/pointer-events 切换
-	// （后端 Animator 只对已存在节点做 transition，新挂载节点无 from 值可插值）。
-	// window 形态 panelVisible 恒 true，opacity 恒 1、不受影响。
-	panelOpacity := func() string {
-		if panelVisible() {
-			return "1"
-		}
-		return "0"
-	}
-	panelPointer := func() string {
-		if panelVisible() {
-			return "auto"
-		}
-		return "none"
-	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"apple-filepicker",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpOptAttr,Key:"align-items",Slot:0,},scene.Op{Code:scene.OpOptAttr,Key:"justify-content",Slot:1,},scene.Op{Code:scene.OpBranch,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:3,},scene.Op{Code:scene.OpOptAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpOptAttr,Key:"flex-grow",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:6,},scene.Op{Code:scene.OpOptAttr,Key:"border-radius",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:8,},scene.Op{Code:scene.OpOptAttr,Key:"border",Slot:9,},scene.Op{Code:scene.OpOptAttr,Key:"border-width",Slot:10,},scene.Op{Code:scene.OpOptAttr,Key:"box-shadow",Slot:11,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"pointer-events",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"opacity 180ms ease",Key:"transition",},scene.Op{Code:scene.OpDynChild,Slot:14,},scene.Op{Code:scene.OpDynChild,Slot:15,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynChild,Slot:16,},scene.Op{Code:scene.OpDynChild,Slot:17,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:18,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:19,}, func() any{ return rootAlign() }, func() any{ return rootJustify() }, scene.BranchGetter(func() int{if !isWindow() { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"pointer-events",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"opacity 180ms ease",Key:"transition",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return ThemeScrim }, func() any{ return onScrim }, func() any{ return panelOpacity() }, func() any{ return panelPointer() }) }), func() any{ return panelWidth() }, func() any{ return panelHeight() }, func() any{ return panelGrow() }, func() any{ return ThemeBg }, func() any{ return panelRadius() }, func() any{ return CornerStyleContinuous }, func() any{ return panelBorder() }, func() any{ return panelBorderWidth() }, func() any{ return panelShadow() }, func() any{ return panelOpacity() }, func() any{ return panelPointer() }, func() any{ return fpTitleBar(st, t, cancel) }, func() any{ return fpToolbar(st) }, func() any{ return fpSidebar(st) }, func() any{ return fpFileList(st, confirm) }, func() any{ return fpFooter(st, confirm, cancel) })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"apple-filepicker",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpOptAttr,Key:"align-items",Slot:0,},scene.Op{Code:scene.OpOptAttr,Key:"justify-content",Slot:1,},scene.Op{Code:scene.OpBranch,Slot:2,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return rootAlign() }, func() any{ return rootJustify() }, scene.BranchGetter(func() int{if panelVisible() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpBranch,Slot:0,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpOptAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpOptAttr,Key:"flex-grow",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpOptAttr,Key:"border-radius",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:6,},scene.Op{Code:scene.OpOptAttr,Key:"border",Slot:7,},scene.Op{Code:scene.OpOptAttr,Key:"border-width",Slot:8,},scene.Op{Code:scene.OpOptAttr,Key:"box-shadow",Slot:9,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpDynChild,Slot:11,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpDynChild,Slot:13,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:14,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:15,}, scene.BranchGetter(func() int{if !isWindow() { return 0 }
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:2,}, func() any{ return ThemeScrim }, func() any{ return onScrim }) }), func() any{ return panelWidth() }, func() any{ return panelHeight() }, func() any{ return panelGrow() }, func() any{ return ThemeBg }, func() any{ return panelRadius() }, func() any{ return CornerStyleContinuous }, func() any{ return panelBorder() }, func() any{ return panelBorderWidth() }, func() any{ return panelShadow() }, func() any{ return fpTitleBar(st, t, cancel) }, func() any{ return fpToolbar(st) }, func() any{ return fpSidebar(st) }, func() any{ return fpFileList(st, confirm) }, func() any{ return fpFooter(st, confirm, cancel) }) }))
 }

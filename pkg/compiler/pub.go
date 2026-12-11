@@ -48,6 +48,9 @@ func (s *stream) upper(i int) {
 		orig := s.toks[i].Text
 		up := upperFirst(orig)
 		s.toks[i].Text = up
+		if orig != up {
+			s.toks[i].NoLower = true // pub 提升的大写：pubonly emit 禁止降级
+		}
 		s.recordName(orig, up)
 		// 回填绑定的导出镜像（单一权威数据来源）。Pos.Offset 是跨 transform
 		// 稳定的身份锚点，声明 token 的大写不移动其位置，故 DeclAt 通常可命中。
@@ -301,6 +304,9 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 			if t.IsGen && isLocalValueShadow(b, t.Text) {
 				continue
 			}
+		}
+		if t.Text != up {
+			t.NoLower = true // 小写引用被 pub 还原为大写：pubonly emit 禁止降级
 		}
 		t.Text = up
 	}

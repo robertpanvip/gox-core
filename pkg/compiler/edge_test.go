@@ -39,7 +39,7 @@ pub func f() {
 	// 以下均不应被误伤
 	assertNotContains(t, got, "list.List[3]int", "数组 [3]int 不应被提升")
 	assertNotContains(t, got, "xs.List[", "索引中的 [0] 不应被当作切片类型")
-	containsAll(t, got, "xs[0]", "xs[1:2]", "map[string]int", "Box[int]{v: 3}")
+	containsAll(t, got, "xs[0]", "xs[1:2]", "map[string]int", "p_Box[int]{v: 3}")
 }
 
 func TestSlicePromotionNestedAndPointer(t *testing.T) {
@@ -150,8 +150,9 @@ pub func (p Point) distance() int { return p.x }
 func main() { p := Point{x: 1}; _ = p.distance() }
 `
 	got := compileOK(t, "pubmethod.gx", src)
-	// pub 方法：接收者跳过，方法名大写
-	containsAll(t, got, "func (p Point) Distance() int")
+	// pubonly 默认开启：接收者类型 Point 无 pub 降级为 point；
+	// 方法名 distance 带 pub 提升为大写 Distance。
+	containsAll(t, got, "func (p p_Point) Distance() int")
 	// 调用处还原
 	containsAll(t, got, "p.Distance()")
 }
@@ -269,7 +270,7 @@ pub func f(c *Config) string {
 }
 `
 	got := compileOK(t, "privfield.gx", src)
-	containsAll(t, got, "type Config struct", "host string")
+	containsAll(t, got, "type p_Config struct", "host string")
 	// c.host 是自己的私有字段，必须保持小写
 	containsAll(t, got, "return c.host")
 	assertNotContains(t, got, "return c.Host", "自己的私有字段不应被大写")
@@ -335,8 +336,8 @@ func f() {
 }
 `
 	got := compileOK(t, "loclit.gx", src)
-	containsAll(t, got, "Point{x: 1, y: 2}", "Box{v: 3}", "p.x")
-	assertNotContains(t, got, "Point{X: 1", "本包私有字段不应大写")
+	containsAll(t, got, "p_Point{x: 1, y: 2}", "p_Box{v: 3}", "p.x")
+	assertNotContains(t, got, "p_Point{X: 1", "本包私有字段不应大写")
 }
 
 func TestExternalCompositeGenericTypeFields(t *testing.T) {
@@ -369,6 +370,7 @@ func f() {
 }
 `
 	got := compileOK(t, "compmix.gx", src)
-	containsAll(t, got, "lib.Box{Value: 3, Opt: Pair{k: 4}}")
-	containsAll(t, got, "map[string]int{alpha: 1, beta: 2}", "Pair{k: 1, v: 2}")
+	// lib.Box / Value / Opt 是外部符号保持大写；Pair 是本文件无 pub 类型降级为 pair。
+	containsAll(t, got, "lib.Box{Value: 3, Opt: p_Pair{k: 4}}")
+	containsAll(t, got, "map[string]int{alpha: 1, beta: 2}", "p_Pair{k: 1, v: 2}")
 }

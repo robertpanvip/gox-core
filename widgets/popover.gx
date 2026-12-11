@@ -44,18 +44,18 @@ pub type PopoverState struct {
 	sig open bool
 }
 
-pub func newPopoverState(initial bool) *PopoverState {
+pub func NewPopoverState(initial bool) *PopoverState {
 	sig open = initial
 	return &PopoverState{open: open}
 }
 
-pub func (s *PopoverState) open()             { s.open = true }
-pub func (s *PopoverState) close()            { s.open = false }
-pub func (s *PopoverState) toggle()           { s.open = !s.open }
-pub func (s *PopoverState) set(v bool)        { s.open = v }
-pub func (s *PopoverState) isOpen() bool      { return s.open }
+func (s *PopoverState) pub Open()             { s.open = true }
+func (s *PopoverState) pub Close()            { s.open = false }
+func (s *PopoverState) pub Toggle()           { s.open = !s.open }
+func (s *PopoverState) pub Set(v bool)        { s.open = v }
+func (s *PopoverState) pub IsOpen() bool      { return s.open }
 // Getter 返回可用于 JSX 插值的 bool getter。
-pub func (s *PopoverState) getter() func() bool { return func() bool { return s.open } }
+func (s *PopoverState) pub Getter() func() bool { return func() bool { return s.open } }
 
 // Popover 构造一个浮层组件实例。
 // Props:
@@ -132,42 +132,24 @@ pub func Popover(props scene.Props) *scene.Instance {
 		return "6"
 	}
 
-	// 淡入淡出：浮层从"条件卸载（OpBranch）"改为"常驻 + opacity/pointer-events 切换"。
-	// 后端 Animator 只对已存在节点的属性变化做 transition，新挂载节点无 from 值可插值，
-	// 所以条件卸载时浮层必然瞬间出现/消失（生硬）。常驻后 opacity 由 0→1 走过渡即可淡入。
-	// 浮层由 gx-role 识别为 overlay 脱离 flex 流、单独定位，常驻不撑开 anchor；
-	// 隐藏时 pointer-events=none 让透明浮层/遮罩不拦截点击（三端均支持）。
-	floatOpacity := func() string {
-		if isOpen() {
-			return "1"
-		}
-		return "0"
-	}
-	floatPointer := func() string {
-		if isOpen() {
-			return "auto"
-		}
-		return "none"
-	}
 	// 根透明包装 + trigger 包装层：onClick 绑在这一层而非 trigger 子树内部，
 	// 任何命中 trigger 子节点的点击都能冒泡至此（对齐 Tooltip 的 hover 包装）。
+	// 浮层开关用 JSX if（生成 OpBranch），语义对齐原 newBranch。
 	// 遮罩点击关闭（noScrim 模式跳过——顶部菜单条场景用全局点击收起，
 	// 不挡住相邻顶级菜单的点击切换，桌面语义）。
 	return <div gx-role="anchor" gx-anchor-id={uid} flexDirection="column">
 		<div onClick={onTriggerClick}><PopoverTrigger/></div>
-		if !noScrim() {
-			<div gx-role="scrim" onClick={onScrimClick}
-				opacity={floatOpacity()} pointer-events={floatPointer()}
-				transition="opacity 160ms ease"/>
-		}
-		<div gx-role="popover" gx-anchor={uid} gx-placement={floatPlacement()}
+		if isOpen() {
+			if !noScrim() {
+				<div gx-role="scrim" onClick={onScrimClick}/>
+			}
+			<div gx-role="popover" gx-anchor={uid} gx-placement={floatPlacement()}
 			gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusCard}
 			corner-style={CornerStyleContinuous}
 			border={ThemeHairline} borderWidth={HairlineWidth}
-			boxShadow={ShadowFloat} flexDirection="column" padding="6" width?={width()}
-			opacity={floatOpacity()} pointer-events={floatPointer()}
-			transition="opacity 160ms ease">
-			<div><PopoverContent/></div>
-		</div>
+				boxShadow={ShadowFloat} flexDirection="column" padding="6" width?={width()}>
+				<div><PopoverContent/></div>
+			</div>
+		}
 	</div>
 }

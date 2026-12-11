@@ -30,110 +30,110 @@ import (
 // Theme 是一套设计令牌。字段与 apple_theme.go / widgets.go 的常量语义一致，
 // 值是具体颜色/尺寸字符串，直接作为 Props 传给后端。
  type Theme struct {
-	Name string // 主题名（"dark" / "light" / 自定义）
+	 Name string // 主题名（"dark" / "light" / 自定义）
 
 	// 背景与表面
-	Bg        string // 页面底色（window / content）
-	GroupedBg string // 分组底（比 Bg 更深一层）
-	Panel     string // 卡片/面板底（elevated）
-	PanelAlt  string // 次级面板/斑马纹
-	Skeleton  string // 骨架屏占位块（比次级填充略深，保证在卡片上可见）
-	InputBg   string // 输入框底
-	Border    string // 常规描边（opaque separator）
-	Border2   string // 更亮描边（separator）
-	Hairline  string // 高光细描边（半透明）
-	Material  string // 半透明材质（浮层）
-	Scrim     string // 遮罩
+	 Bg string // 页面底色（window / content）
+	 GroupedBg string // 分组底（比 Bg 更深一层）
+	 Panel string // 卡片/面板底（elevated）
+	 PanelAlt string // 次级面板/斑马纹
+	 Skeleton string // 骨架屏占位块（比次级填充略深，保证在卡片上可见）
+	 InputBg string // 输入框底
+	 Border string // 常规描边（opaque separator）
+	 Border2 string // 更亮描边（separator）
+	 Hairline string // 高光细描边（半透明）
+	 Material string // 半透明材质（浮层）
+	 Scrim string // 遮罩
 
 	// 文字
-	Text     string // label
-	Muted    string // secondaryLabel
-	Faint    string // tertiaryLabel
-	OnAccent string // 强调色背景上的文字
+	 Text string // label
+	 Muted string // secondaryLabel
+	 Faint string // tertiaryLabel
+	 OnAccent string // 强调色背景上的文字
 
 	// 语义色
-	Accent  string
-	Success string
-	Warning string
-	Danger  string
-	Info    string
-	Purple  string
-	Pink    string
-	Teal    string
-	Indigo  string
-	Orange  string
+	 Accent string
+	 Success string
+	 Warning string
+	 Danger string
+	 Info string
+	 Purple string
+	 Pink string
+	 Teal string
+	 Indigo string
+	 Orange string
 
 	// Increased Contrast 变体：键为语义色名（accent/success/warning/danger/info/
 	// purple/pink/teal/indigo/yellow/mint），值取 HIG color 的 increased contrast 列。
 	// 高对比主题或 ≤17pt 彩色文字用 UseToken("<name>-ic") 读取；一般文字用 label 色。
-	IC map[string]string
+	 IC map[string]string
 
 	// Motion 动效令牌：duration-quick/base/slow、spring-*-duration/bounce、
 	// ease-spring-* 与 ease-reduce-motion。动效不随明暗变化，两主题共享一份。
 	// 用 UseToken("duration-quick") / "ease-spring-smooth" 读取。
-	Motion map[string]string
+	 Motion map[string]string
 
 	// Glass Liquid Glass 材质令牌：glass-edge-*（受光边缘）、glass-sheen、
 	// glass-dark-line、surface-lit-tint(_l)。用 UseToken("glass-edge-top") 读取。
-	Glass map[string]string
+	 Glass map[string]string
 
 	// 圆角标度
-	RadiusXSmall  string
-	RadiusSmall   string
-	RadiusControl string
-	RadiusCard    string
-	RadiusPanel   string
-	RadiusModal   string
-	RadiusPill    string
+	 RadiusXSmall string
+	 RadiusSmall string
+	 RadiusControl string
+	 RadiusCard string
+	 RadiusPanel string
+	 RadiusModal string
+	 RadiusPill string
 
 	// 控件高度
-	ControlHeight      string
-	ControlHeightSmall string
-	ControlHeightLarge string
-	RowHeight          string
+	 ControlHeight string
+	 ControlHeightSmall string
+	 ControlHeightLarge string
+	 RowHeight string
 
 	// 字号阶梯
-	FontLargeTitle  string
-	FontTitle1      string
-	FontTitle2      string
-	FontTitle3      string
-	FontHeadline    string
-	FontBody        string
-	FontCallout     string
-	FontSubheadline string
-	FontFootnote    string
+	 FontLargeTitle string
+	 FontTitle1 string
+	 FontTitle2 string
+	 FontTitle3 string
+	 FontHeadline string
+	 FontBody string
+	 FontCallout string
+	 FontSubheadline string
+	 FontFootnote string
 
 	// 阴影标度
-	ShadowCard  string
-	ShadowFloat string
-	ShadowModal string
+	 ShadowCard string
+	 ShadowFloat string
+	 ShadowModal string
 
 	// 间距标度（8pt 阶梯全量：space1–space8）
-	Space1 string
-	Space2 string
-	Space3 string
-	Space4 string
-	Space5 string
-	Space6 string
-	Space8 string
+	 Space1 string
+	 Space2 string
+	 Space3 string
+	 Space4 string
+	 Space5 string
+	 Space6 string
+	 Space8 string
 
 	// 代码编辑器（Syntax）——语法高亮与编辑器底色，随明暗主题切换。
 	// 用 UseToken("syntax-keyword") 等读取；编辑器组件据此生成渐变色标。
-	SyntaxText        string // 普通代码文字
-	SyntaxKeyword     string // 关键字
-	SyntaxString      string // 字符串字面量
-	SyntaxNumber      string // 数字
-	SyntaxComment     string // 注释
-	SyntaxTag         string // JSX 标签名
-	SyntaxAttr        string // JSX 属性名
-	SyntaxPunct       string // 标点/括号
-	EditorBg          string // 编辑器底色
-	EditorGutter      string // 行号槽文字
-	EditorActive      string // 光标所在行底色
-	EditorCaret       string // 光标颜色
-	EditorSelect      string // 选区色块（8 位 hex 含 alpha，自绘矩形用）
-	EditorSelectSolid string // 选区不透明色（::selection 伪元素统一背景，三端共用）
-	EditorSelectFg    string // 选中文字前景（覆盖语法色，保证深蓝底上可读，三端共用）
+	 SyntaxText string // 普通代码文字
+	 SyntaxKeyword string // 关键字
+	 SyntaxString string // 字符串字面量
+	 SyntaxNumber string // 数字
+	 SyntaxComment string // 注释
+	 SyntaxTag string // JSX 标签名
+	 SyntaxAttr string // JSX 属性名
+	 SyntaxPunct string // 标点/括号
+	 EditorBg string // 编辑器底色
+	 EditorGutter string // 行号槽文字
+	 EditorActive string // 光标所在行底色
+	 EditorCaret string // 光标颜色
+	 EditorSelect string // 选区色块（8 位 hex 含 alpha，自绘矩形用）
+	 EditorSelectSolid string // 选区不透明色（::selection 伪元素统一背景，三端共用）
+	 EditorSelectFg string // 选中文字前景（覆盖语法色，保证深蓝底上可读，三端共用）
 }
 
 // DarkTheme 是 Apple macOS HIG 深色主题（系统色精确取值）。

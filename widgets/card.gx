@@ -14,14 +14,14 @@ package widgets
 import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
 pub type CardProps struct {
-	sig Title string
-	sig Width string
-	Padding string = "16"
-	sig Tone string
-	Children *scene.Instance
+	pub sig title string
+	pub sig width string
+	pub padding string = "16"
+	pub sig tone string
+	pub children *scene.Instance
 }
 
-pub func card(props CardProps) *scene.Instance {
+pub func Card(props CardProps) *scene.Instance {
 	// 标题行 + 内容区。标题为空时仍保留空 span 占位，维持稳定的插槽结构。
 	return <div
      gx-role="card"
@@ -31,12 +31,12 @@ pub func card(props CardProps) *scene.Instance {
      borderRadius={RadiusCard}
      corner-style={CornerStyleContinuous}
      boxShadow={ShadowCard}
-     padding={props.Padding}
+     padding={props.padding}
      flexDirection="column"
      gap="8"
-     width={props.Width}
+     width={props.width}
  >
-     <span color={toneColor(props.Tone)} fontSize="12" weight="bold">{props.Title}</span>
-     <span>{props.Children}</span>
+     <span color={toneColor(props.tone)} fontSize="12" weight="bold">{props.title}</span>
+     <span>{props.children}</span>
  </div>
 }

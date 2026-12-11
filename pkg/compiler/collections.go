@@ -263,6 +263,13 @@ func collectListVars(toks []Token) map[string]bool {
 // 复杂接收者（如 strings.Fields(x).map(f)）暂不处理——保持原样，不劣化。
 func wrapChainReceivers(in []Token, listVars map[string]bool) []Token {
 	chainSet := upperChainMethodSet // 从 chainMethods 派生，新增方法不再漏同步
+	// import 包名不能当作集合接收者：strings.Join / slices.Contains 这类标准库
+	// 调用的接收者是包名而非集合变量；当方法名恰好在 chainSet 内（如 Join），
+	// 旧逻辑会误转成 list.Of(strings).Join(...)。收集实际包名并排除。
+	importPkgs := map[string]bool{}
+	for _, sp := range collectImportSpecs(in) {
+		importPkgs[sp.pkg] = true
+	}
 	// 先标记需要包装的位置（接收者标识符下标 → 方法调用右括号下标）
 	type wrap struct{ recv, close int }
 	var wraps []wrap
@@ -294,7 +301,7 @@ func wrapChainReceivers(in []Token, listVars map[string]bool) []Token {
 		if before >= 0 && in[before].Text == "." {
 			continue
 		}
-		if isGoKeyword(in[recv].Text) || in[recv].Text == "list" || in[recv].Text == "scene" {
+		if isGoKeyword(in[recv].Text) || in[recv].Text == "list" || in[recv].Text == "scene" || importPkgs[in[recv].Text] {
 			continue
 		}
 		// 已是 List 的变量（来自提升的 []T 字面量/参数）无需包装

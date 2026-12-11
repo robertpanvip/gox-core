@@ -43,6 +43,11 @@ func ScanPackageContracts(sources map[string]string) *PackageContracts {
 		// 与本文件管线一致：collectStructTypes 前先降级 sig 字段，否则
 		// `sig label string` 会被 parseStructField 误读成字段名为 "sig"。
 		toks = downgradeSignalFields(toks, decls)
+		// 与本文件管线一致：collectStructTypes 前先跑 pub 提升，使 structs
+		// 表里的字段名是 Go 侧真实名字（如 `pub sig title` → Title）。调用方
+		// 的 JSX 对象字面量键名据此生成，必须与提升后的字段名一致。
+		// sig 表在上面（提升前）已建好，保留书写名供 sig 判定使用。
+		toks = transformPub(toks, map[string]string{})
 		structs := collectStructTypes(toks)
 		comps := collectCompContracts(toks, structs)
 		attachFieldDefaults(structs, defs)

@@ -14,14 +14,14 @@ import (
 //	tone     info/success/warning/danger（决定左侧色条与图标色）
 //	width    宽度
 pub type AlertProps struct {
-	sig Title string
-	sig Message string
-	sig Tone string
-	sig Width string
+	pub sig title string
+	pub sig message string
+	pub sig tone string
+	pub sig width string
 }
 
 pub func Alert(props AlertProps) *scene.Instance {
-	toneName := props.Tone
+	toneName := props.tone
 	accent := toneColor(toneName)
 	// 语义图标：Alert 用预制矢量图标替代纯色条旁的信息层级。
 	iconName := alertIconName(toneName)
@@ -29,12 +29,12 @@ pub func Alert(props AlertProps) *scene.Instance {
 	AlertIcon := func(scene.Props) *scene.Instance { return iconNode(iconName, 16, toneName) }
 	return <div gx-role="alert" bg={ThemePanel} borderRadius={RadiusCard}
 		corner-style={CornerStyleContinuous}
-		padding="12" flexDirection="column" gap="6" width?={props.Width}>
+		padding="12" flexDirection="column" gap="6" width?={props.width}>
 		<div flexDirection="row" alignItems="center" gap="8">
 			<AlertIcon/>
-			<span fontSize={FontHeadline} weight="bold" color={accent}>{props.Title}</span>
+			<span fontSize={FontHeadline} weight="bold" color={accent}>{props.title}</span>
 		</div>
-		<span fontSize={FontBody} color={ThemeMuted}>{props.Message}</span>
+		<span fontSize={FontBody} color={ThemeMuted}>{props.message}</span>
 	</div>
 }
 
@@ -58,15 +58,15 @@ func alertIconName(tone string) string {
 // 系统解析为 canvas 矢量节点；留空默认 "folder"。这是组件库用上自有图标系统的
 // 一部分——不再用 "◻" 之类的字体字符凑数。
 pub type EmptyStateProps struct {
-	sig Icon string
-	sig Title string
-	sig Description string
-	sig Width string
+	pub sig icon string
+	pub sig title string
+	pub sig description string
+	pub sig width string
 }
 
 pub func EmptyState(props EmptyStateProps) *scene.Instance {
 	iconName := func() string {
-		name := props.Icon
+		name := props.icon
 		if name == "" {
 			name = "folder"
 		}
@@ -75,10 +75,10 @@ pub func EmptyState(props EmptyStateProps) *scene.Instance {
 	// OpComp 插槽，语义对齐原 opComp（EmptyIcon）。
 	EmptyIcon := func(scene.Props) *scene.Instance { return iconNode(iconName(), 40, "muted") }
 	return <div gx-role="empty" flexDirection="column" alignItems="center"
-		justifyContent="center" gap="8" padding="28" width?={props.Width}>
+		justifyContent="center" gap="8" padding="28" width?={props.width}>
 		<EmptyIcon/>
-		<span fontSize={FontTitle2} weight="bold" color={ThemeText}>{props.Title}</span>
-		<span fontSize={FontBody} color={ThemeMuted}>{props.Description}</span>
+		<span fontSize={FontTitle2} weight="bold" color={ThemeText}>{props.title}</span>
+		<span fontSize={FontBody} color={ThemeMuted}>{props.description}</span>
 	</div>
 }
 
@@ -88,19 +88,19 @@ pub func EmptyState(props EmptyStateProps) *scene.Instance {
 // 略深，保证在卡片底上清晰可见又不过分抢眼；通过 dynAttr 接 UseToken getter，
 // 主题切换时自动重绘。tone 显式传入时优先用调用方颜色。
 pub type SkeletonProps struct {
-	sig Tone string
-	sig Width string
-	sig Height string = "14"
-	sig Radius string = RadiusXSmall
+	pub sig tone string
+	pub sig width string
+	pub sig height string = "14"
+	pub sig radius string = RadiusXSmall
 }
 
 pub func Skeleton(props SkeletonProps) *scene.Instance {
 	fallback := tkSkeleton()
 	bg := func() string {
-		if c := props.Tone; c != "" {
+		if c := props.tone; c != "" {
 			return resolveColor(c)
 		}
 		return fallback()
 	}
-	return <div gx-role="skeleton" bg={bg()} width?={props.Width} height={props.Height} borderRadius={props.Radius}/>
+	return <div gx-role="skeleton" bg={bg()} width?={props.width} height={props.height} borderRadius={props.radius}/>
 }

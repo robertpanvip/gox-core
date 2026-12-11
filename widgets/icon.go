@@ -23,11 +23,11 @@ import (
 
 // IconOptions 是图标尺寸/颜色/描边的解析结果，供通用组件与具名组件共用。
  type IconOptions struct {
-	Size      float64
-	Color     string
-	StrokeW   float64
-	HasSVG    bool
-	SVG       string
+	 Size float64
+	 Color string
+	 StrokeW float64
+	 HasSVG bool
+	 SVG string
 }
 
 // parseIconProps 统一从 props 解析 size/color/tone/stroke-width。

@@ -10,9 +10,9 @@ import (
 // Option 是 Select / RadioGroup / Segmented / Tabs 等"选项型"组件的统一条目。
 // Value 是选中后回传的业务值，Label 是显示文本（为空时回退显示 Value）。
  type Option struct {
-	Label    string
-	Value    string
-	Disabled bool
+	 Label string
+	 Value string
+	 Disabled bool
 }
 
 // optionsFrom 读取一个"选项列表"属性，兼容多种书写形态：

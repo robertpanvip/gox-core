@@ -40,24 +40,24 @@ import (
 // Theme* 保留原名称以兼容现有业务与测试；它们现在由 SetTheme 同步为当前
 // 明暗主题的令牌值，因此旧组件在浅色主题下也不会残留深色控件。
 // 更完整的 Apple 配色/圆角/阴影/材质标度见 apple_theme.go。
-pub var (
-	ThemeBg       = AppleWindowBg   // 页面底色
-	ThemeGrouped  = AppleGroupedBg  // 分组底
-	ThemePanel    = AppleElevated   // 卡片底
-	ThemeFill     = AppleFill       // 控件填充 / 次级底
-	ThemeSkeleton = AppleFill2      // 骨架屏占位块
-	ThemeBorder   = AppleSeparator  // 常规描边
-	ThemeBorder2  = AppleSeparator2 // 更亮描边 / 分隔线
-	ThemeHairline = AppleHairline   // 高光细描边（浮层）
-	ThemeMaterial = AppleMaterialThick // 半透明材质（浮层）
-	ThemeScrim    = AppleScrim      // 遮罩
-	ThemeText     = AppleLabel      // 主文字
-	ThemeMuted    = AppleLabel2     // 次要文字/占位符
-	ThemeFaint    = AppleLabel3     // 三级文字
-	ThemeOnAccent = "#ffffff"       // 强调色背景上的文字
-	ThemeAccent   = AppleBlue       // 主强调（系统蓝）
-	ThemeInputBg  = AppleInputBg    // 输入框底（光标靠同色隐藏）
-	CursorColor   = AppleBlue
+var (
+	pub ThemeBg       = AppleWindowBg   // 页面底色
+	pub ThemeGrouped  = AppleGroupedBg  // 分组底
+	pub ThemePanel    = AppleElevated   // 卡片底
+	pub ThemeFill     = AppleFill       // 控件填充 / 次级底
+	pub ThemeSkeleton = AppleFill2      // 骨架屏占位块
+	pub ThemeBorder   = AppleSeparator  // 常规描边
+	pub ThemeBorder2  = AppleSeparator2 // 更亮描边 / 分隔线
+	pub ThemeHairline = AppleHairline   // 高光细描边（浮层）
+	pub ThemeMaterial = AppleMaterialThick // 半透明材质（浮层）
+	pub ThemeScrim    = AppleScrim      // 遮罩
+	pub ThemeText     = AppleLabel      // 主文字
+	pub ThemeMuted    = AppleLabel2     // 次要文字/占位符
+	pub ThemeFaint    = AppleLabel3     // 三级文字
+	pub ThemeOnAccent = "#ffffff"       // 强调色背景上的文字
+	pub ThemeAccent   = AppleBlue       // 主强调（系统蓝）
+	pub ThemeInputBg  = AppleInputBg    // 输入框底（光标靠同色隐藏）
+	pub CursorColor   = AppleBlue
 )
 
 var tones = map[string]string{
@@ -138,12 +138,12 @@ func defaultOnInput(_ scene.EventContext) {}
 //	height  像素高度（默认按内容，padding 撑开）
 //	onClick Handler 事件
 pub type ButtonProps struct {
-	sig Label string
-	sig Variant string
-	sig Width string
-	sig Height string
-	sig Icon string
-	OnClick scene.Handler
+	pub sig label string
+	pub sig variant string
+	pub sig width string
+	pub sig height string
+	pub sig icon string
+	pub onClick scene.Handler
 }
 
 pub func Button(props ButtonProps) *scene.Instance {
@@ -157,7 +157,7 @@ pub func Button(props ButtonProps) *scene.Instance {
 	borderOf := tkBorder()
 
 	bgGetter := func() any {
-		switch props.Variant {
+		switch props.variant {
 		case "primary":
 			return accentOf()
 		case "danger":
@@ -169,7 +169,7 @@ pub func Button(props ButtonProps) *scene.Instance {
 		}
 	}
 	colorGetter := func() any {
-		switch props.Variant {
+		switch props.variant {
 		case "primary", "danger":
 			return onAccentOf() // 实色底配白字
 		default:
@@ -177,7 +177,7 @@ pub func Button(props ButtonProps) *scene.Instance {
 		}
 	}
 	borderGetter := func() any {
-		switch props.Variant {
+		switch props.variant {
 		case "primary":
 			return accentOf()
 		case "danger":
@@ -192,15 +192,15 @@ pub func Button(props ButtonProps) *scene.Instance {
 	// 实色按钮（primary/danger）图标用白，其它用正文色。
 	ButtonIcon := func(scene.Props) *scene.Instance {
 		tone := "text"
-		if v := props.Variant; v == "primary" || v == "danger" {
+		if v := props.variant; v == "primary" || v == "danger" {
 			tone = "onaccent"
 		}
-		return iconNode(props.Icon, 15, tone)
+		return iconNode(props.icon, 15, tone)
 	}
-	hasIcon := props.Icon != ""
+	hasIcon := props.icon != ""
 	// height：默认 ControlHeight；显式 height 覆盖（对齐原「先写默认、再条件 append」）。
 	heightVal := func() string {
-		if h := props.Height; h != "" {
+		if h := props.height; h != "" {
 			return h
 		}
 		return ControlHeight
@@ -212,16 +212,16 @@ pub func Button(props ButtonProps) *scene.Instance {
 	return <button padding="7" borderRadius={RadiusSmall} corner-style="continuous"
 		borderWidth={HairlineWidth} fontSize={FontBody} weight="bold"
 		flexDirection="row" gap="5" alignItems="center" justifyContent="center"
-		height={heightVal()} cursor="pointer" width?={props.Width}
+		height={heightVal()} cursor="pointer" width?={props.width}
 		bg={bgGetter()} color={colorGetter()} border={borderGetter()}
 		transition="bg 160ms ease, border 160ms ease"
 		style={{hover: {bg: pseudoStateColor(bgGetter(), false), border: pseudoStateColor(bgGetter(), false)},
 			active: {bg: pseudoStateColor(bgGetter(), true), border: pseudoStateColor(bgGetter(), true)}}}
-		onClick={props.OnClick}>
+		onClick={props.onClick}>
 		if hasIcon {
 			<ButtonIcon/>
 		}
-		{props.Label}
+		{props.label}
 	</button>
 }
 
@@ -241,32 +241,32 @@ pub func Button(props ButtonProps) *scene.Instance {
 // 里会被反复重建，随机 token 每重建一次就变、焦点会丢；id 跨重建不变。未传 id 时
 // 才按组件序号兜底生成（这种情形下的焦点稳定性由调用方负责）。
 pub type InputProps struct {
-	sig Id string
-	sig Value string
-	sig Placeholder string
-	sig Width string = "240"
-	sig Tone string
-	sig Icon string
-	OnInput scene.Handler
+	pub sig id string
+	pub sig value string
+	pub sig placeholder string
+	pub sig width string = "240"
+	pub sig tone string
+	pub sig icon string
+	pub onInput scene.Handler
 }
 
 pub func Input(props InputProps) *scene.Instance {
-	focusID := props.Id
+	focusID := props.id
 	if focusID == "" {
 		focusID = "input-" + strconv.formatUint(inputSeq.Add(1), 10)
 	}
-	w := props.Width
+	w := props.width
 	if w == "" {
 		w = "240"
 	}
 	// 全部主题 getter：跟随明暗切换。
-	accentOf := tkTone(props.Tone)
+	accentOf := tkTone(props.tone)
 	inputBgOf := tkInput()
 	borderOf := tkBorder()
 	textOf := tkText()
 	mutedOf := tkMuted()
 
-	hasIcon := props.Icon != ""
+	hasIcon := props.icon != ""
 
 	focused := func() bool { return focusToken == focusID }
 	preedit := func() string {
@@ -283,7 +283,7 @@ pub func Input(props InputProps) *scene.Instance {
 		return borderOf()
 	}
 	textColor := func() string {
-		if props.Value != "" {
+		if props.value != "" {
 			return textOf()
 		}
 		return mutedOf()
@@ -294,18 +294,18 @@ pub func Input(props InputProps) *scene.Instance {
 		}
 		return inputBgOf()
 	}
-	onInputHandler := props.OnInput
+	onInputHandler := props.onInput
 	if onInputHandler == nil {
 		onInputHandler = scene.Handler(defaultOnInput)
 	}
 	// 可选前置矢量图标（如 search），随主题用 muted 色（OpComp 插槽）。
-	InputIcon := func(scene.Props) *scene.Instance { return iconNode(props.Icon, 15, "muted") }
+	InputIcon := func(scene.Props) *scene.Instance { return iconNode(props.icon, 15, "muted") }
 
 	// 审计修复：overflow=hidden 是 Input 默认行为——超长文字裁剪在框内。
 	// 三段式光标：before / caret-mid / after + 首尾 caret 兼容旧位置语义。
 	inPreedit := func() bool { return focused() && preeditText != "" }
-	col := func() int { return effectiveCaret(props.Value) }
-	colLen := func() int { return len([]rune(props.Value)) }
+	col := func() int { return effectiveCaret(props.value) }
+	colLen := func() int { return len([]rune(props.value)) }
 	caretWidthStart := func() string {
 		if focused() && col() == 0 && !inPreedit() {
 			return "2"
@@ -328,20 +328,20 @@ pub func Input(props InputProps) *scene.Instance {
 		if inPreedit() {
 			return ""
 		}
-		return props.Placeholder
+		return props.placeholder
 	}
 	beforeText := func() string {
-		b, _ := caretSplitText(props.Value, "")
+		b, _ := caretSplitText(props.value, "")
 		return b
 	}
 	afterText := func() string {
-		_, a := caretSplitText(props.Value, placeholderOf())
+		_, a := caretSplitText(props.value, placeholderOf())
 		return a
 	}
 	return <input gx-input-id={focusID} borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
 		borderWidth={HairlineWidth} padding="6" height={ControlHeight}
 		flexDirection="row" alignItems="center" width={w} overflow="hidden"
-		bg={inputBgOf()} border={border()} value={props.Value} gx-input-icon={props.Icon} onInput={onInputHandler}>
+		bg={inputBgOf()} border={border()} value={props.value} gx-input-icon={props.icon} onInput={onInputHandler}>
 		if hasIcon {
 			<InputIcon/>
 		}
@@ -359,7 +359,7 @@ pub func Input(props InputProps) *scene.Instance {
 // 新文本从 EventContext.Synthetic.Data["text"] 取出后回调 fn——业务侧写：
 //
 //	<widgets.input value={text} onInput={widgets.bindInput(func(s string) { text = s })}/>
-pub func bindInput(fn func(string)) scene.Handler {
+pub func BindInput(fn func(string)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		s := ""
 		if ctx.Synthetic != nil {
@@ -372,7 +372,7 @@ pub func bindInput(fn func(string)) scene.Handler {
 }
 
 // IsInput 报告节点是否是预制输入框（带焦点 id 标记）。
-pub func isInput(n *scene.Node) bool {
+pub func IsInput(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}
@@ -382,7 +382,7 @@ pub func isInput(n *scene.Node) bool {
 
 // Focus 把节点设为当前焦点输入框；非输入框则清空焦点。
 // 写焦点 id 会触发订阅了边框/光标 getter 的 effect 重绘。
-pub func focus(n *scene.Node) {
+pub func Focus(n *scene.Node) {
 	if !IsInput(n) {
 		focusToken = ""
 		preeditText = "" // 失焦即结束组字，避免残留串被下一个输入框读到
@@ -398,15 +398,15 @@ pub func focus(n *scene.Node) {
 }
 
 // Blur 清空焦点并结束组字。
-pub func blur() { focusToken = ""; preeditText = ""; caretPinned = false }
+pub func Blur() { focusToken = ""; preeditText = ""; caretPinned = false }
 
 // Focused 返回当前是否有聚焦输入框。
-pub func focused() bool { return focusToken != "" }
+pub func Focused() bool { return focusToken != "" }
 
 // FocusedInputIn 从当前帧场景树里找回焦点输入框节点。
 // 用稳定的 gx-input-id 而非裸指针定位，嵌在动态插槽里的组件被重建后仍能命中；
 // GUI 层每次按键时调用它。
-pub func focusedInputIn(root *scene.Node) *scene.Node {
+pub func FocusedInputIn(root *scene.Node) *scene.Node {
 	id := focusToken
 	if id == "" {
 		return nil
@@ -470,7 +470,7 @@ func dispatchText(n *scene.Node, next string) bool {
 // 真正上屏时由 IME commit 调用 ClearPreedit 清掉预览，再经 InputChar 逐个 rune 落库。
 // text 为空串等价于 ClearPreedit（输入法取消组字 / unmark）。
 // 返回是否命中了焦点输入框（无焦点或 n 非输入框时不生效）。
-pub func inputPreedit(n *scene.Node, text string) bool {
+pub func InputPreedit(n *scene.Node, text string) bool {
 	if !IsInput(n) || !Focused() {
 		return false
 	}
@@ -479,10 +479,10 @@ pub func inputPreedit(n *scene.Node, text string) bool {
 }
 
 // ClearPreedit 清空组字态。IME 上屏、取消组字或失焦时调用。
-pub func clearPreedit() { preeditText = "" }
+pub func ClearPreedit() { preeditText = "" }
 
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
-pub func inputChar(n *scene.Node, ch rune) bool {
+pub func InputChar(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -490,7 +490,7 @@ pub func inputChar(n *scene.Node, ch rune) bool {
 }
 
 // InputBackspace 删除焦点输入框末尾一个字符（按 rune），返回是否处理。
-pub func inputBackspace(n *scene.Node) bool {
+pub func InputBackspace(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -508,46 +508,46 @@ pub func inputBackspace(n *scene.Node) bool {
 
 // Badge 预制小徽章。props: label, tone, dot（是否前置圆点）。
 pub type BadgeProps struct {
-	sig Label string
-	sig Tone string
-	sig Dot bool
+	pub sig label string
+	pub sig tone string
+	pub sig dot bool
 }
 
 pub func Badge(props BadgeProps) *scene.Instance {
-	toneOf := tkTone(props.Tone)
+	toneOf := tkTone(props.tone)
 	panelOf := tkPanel()
 
 	return <span borderRadius={RadiusPill}
 		padding="5" fontSize={FontFootnote} weight="bold"
 		flexDirection="row" alignItems="center" gap="5"
 		bg={panelOf()} color={toneOf()}>
-		if props.Dot {
+		if props.dot {
 			<span width="7" height="7" borderRadius="4" bg={toneOf()}/>
 		}
-		{props.Label}
+		{props.label}
 	</span>
 }
 
 // Progress 预制进度条。props: value(0-100), width, tone, label。
 pub type ProgressProps struct {
-	sig Value int
-	sig Width string = "300"
-	sig Tone string
-	sig Label string
+	pub sig value int
+	pub sig width string = "300"
+	pub sig tone string
+	pub sig label string
 }
 
 pub func Progress(props ProgressProps) *scene.Instance {
-	w := props.Width
+	w := props.width
 	if w == "" {
 		w = "300"
 	}
 	trackW, _ := strconv.atoi(w)
-	accentOf := tkTone(props.Tone)
+	accentOf := tkTone(props.tone)
 	mutedOf := tkMuted()
 	trackOf := tkInput()
 
 	fillWidth := func() string {
-		v := props.Value
+		v := props.value
 		if v < 0 {
 			v = 0
 		}
@@ -557,7 +557,7 @@ pub func Progress(props ProgressProps) *scene.Instance {
 		return strconv.itoa(trackW * v / 100)
 	}
 	return <div flexDirection="column" gap="6" width={w}>
-		<span fontSize={FontCallout} weight="bold" color={mutedOf()}>{props.Label}</span>
+		<span fontSize={FontCallout} weight="bold" color={mutedOf()}>{props.label}</span>
 		<div borderRadius={RadiusPill} height="6" bg={trackOf()}>
 			<div height="6" borderRadius={RadiusPill}
 				bg={accentOf()} width={fillWidth()}/>
@@ -567,12 +567,12 @@ pub func Progress(props ProgressProps) *scene.Instance {
 
 // Divider 预制分隔线。props: width（默认 100% 由父撑开）。
 pub type DividerProps struct {
-	sig Width string
+	pub sig width string
 }
 
 pub func Divider(props DividerProps) *scene.Instance {
 	borderOf := tkBorder()
-	return <div height="1" bg={borderOf()} width?={props.Width}/>
+	return <div height="1" bg={borderOf()} width?={props.width}/>
 }
 
 // Row 预制横向 flex 容器。props: gap, align, justify, children。
@@ -653,7 +653,7 @@ func propToStyleString(v any) (string, bool) {
 // SetInputMetrics 注入 FontBody 下窄/宽字符的平均 advance（px）。
 // 装配层在启动时调用一次（实测值来自后端文本测量），使点击命中与实际渲染
 // 字形宽度一致；不调用则用默认值（≈Consolas 13px / CJK 13px）。
-pub func setInputMetrics(narrow, wide float64) {
+pub func SetInputMetrics(narrow, wide float64) {
 	if narrow > 0 {
 		inputNarrowW = narrow
 	}
@@ -663,17 +663,17 @@ pub func setInputMetrics(narrow, wide float64) {
 }
 
 // CaretColumn 返回当前光标列（rune 索引）。
-pub func caretColumn() int { return caretCol }
+pub func CaretColumn() int { return caretCol }
 
 // SetCaretColumn 设置光标列（显式定位），自动 clamp 到 [0, len(text)]。
-pub func setCaretColumn(text string, col int) {
+pub func SetCaretColumn(text string, col int) {
 	caretCol = clampCaret(text, col)
 	caretPinned = true
 }
 
 // UnpinCaret 解除显式定位，让光标回到「跟随文本末尾」的默认语义。
 // 装配层在整体替换文本（setInputText：粘贴整段/剪切）后调用。
-pub func unpinCaret() { caretPinned = false }
+pub func UnpinCaret() { caretPinned = false }
 
 // caretCell 返回单个 rune 占用的「格数」：CJK/全角 2 格，其余 1 格。
 // 与 widgets/editor.go 的 runeCells 同口径；这里独立实现避免 editor 的内部
@@ -759,7 +759,7 @@ func effectiveCaret(text string) int {
 //     换算得到；GPUI 后端同理传其布局盒换算值。
 //
 // 返回是否命中输入框。光标列按当前字符宽度实测/估算换算，并 clamp 到文本长度。
-pub func focusAt(n *scene.Node, localX float64) bool {
+pub func FocusAt(n *scene.Node, localX float64) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -772,7 +772,7 @@ pub func focusAt(n *scene.Node, localX float64) bool {
 
 // InputCharAt 在当前光标列插入一个可打印字符，光标后移一位。
 // 空光标列（0）等价于头部插入；末尾列等价于原有的尾部追加。
-pub func inputCharAt(n *scene.Node, ch rune) bool {
+pub func InputCharAt(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -789,7 +789,7 @@ pub func inputCharAt(n *scene.Node, ch rune) bool {
 
 // InputBackspaceAt 删除光标左侧一个字符（按 rune），光标左移一位。
 // 列 0 时无动作（与原生单行输入框一致）。
-pub func inputBackspaceAt(n *scene.Node) bool {
+pub func InputBackspaceAt(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -808,7 +808,7 @@ pub func inputBackspaceAt(n *scene.Node) bool {
 }
 
 // InputDeleteAt 删除光标右侧一个字符（Delete 键），光标列不变。
-pub func inputDeleteAt(n *scene.Node) bool {
+pub func InputDeleteAt(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -822,7 +822,7 @@ pub func inputDeleteAt(n *scene.Node) bool {
 }
 
 // InputPasteAt 在光标列插入任意文本（Ctrl+V），光标移到插入串末尾。
-pub func inputPasteAt(n *scene.Node, text string) bool {
+pub func InputPasteAt(n *scene.Node, text string) bool {
 	if !IsInput(n) || text == "" {
 		return false
 	}
@@ -859,7 +859,7 @@ func caretOffset(value string) float64 {
 
 // InputHasIcon 报告输入框是否带前置矢量图标（Icon props 非空）。
 // 装配层用它把点击 x 换算成「文本起点」局部坐标时扣除图标宽度。
-pub func inputHasIcon(n *scene.Node) bool {
+pub func InputHasIcon(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}

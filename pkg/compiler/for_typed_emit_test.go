@@ -27,7 +27,7 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.GoSource, "scene.ForGetterOfSignalTyped[User,int]") {
+	if !strings.Contains(res.GoSource, "scene.ForGetterOfSignalTyped[p_User,int]") {
 		t.Fatalf("应发射零装箱快路径，got:\n%s", res.GoSource)
 	}
 
@@ -67,7 +67,7 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.GoSource, "scene.ForGetterOfSignal[Cell]") {
+	if !strings.Contains(res.GoSource, "scene.ForGetterOfSignal[p_Cell]") {
 		t.Fatalf("不可比较元素应回退旧路径，got:\n%s", res.GoSource)
 	}
 	if strings.Contains(res.GoSource, "ForGetterOfSignalTyped") {
@@ -88,7 +88,7 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.GoSource, "scene.ForGetterOfSignal[User]") {
+	if !strings.Contains(res.GoSource, "scene.ForGetterOfSignal[p_User]") {
 		t.Fatalf("省略 key 应回退旧路径，got:\n%s", res.GoSource)
 	}
 	if strings.Contains(res.GoSource, "ForGetterOfSignalTyped") {

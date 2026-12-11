@@ -56,7 +56,7 @@ var capCases = []capCase{
 	), 3, 8, "ColorRed", ""},
 	{"§9: struct 字段补全", "completion", specSrc(
 		`package main`, `type P struct { Name string; Age int }`, `func main() {`, `    p := P{}`, `    p.`, `}`,
-	), 4, 6, "Name", ""},
+	), 4, 6, "p_Name", ""},
 	{"§5: 集合链式方法补全", "completion", specSrc(
 		`package main`, `func main() {`, `    xs := []int{1, 2}`, `    xs.`, `}`,
 	), 3, 7, "Map", ""},

@@ -16,11 +16,11 @@ import Signal "github.com/robertpanvip/gox-core/runtime/signal"
 import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
  type CardProps struct {
-	Title Signal.Signal[string]
-	Width Signal.Signal[string]
-	Padding string 
-	Tone Signal.Signal[string]
-	Children *scene.Instance
+	 Title Signal.Signal[string]
+	 Width Signal.Signal[string]
+	 Padding string 
+	 Tone Signal.Signal[string]
+	 Children *scene.Instance
 }
 
  func Card(props CardProps) *scene.Instance {

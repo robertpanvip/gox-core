@@ -28,7 +28,7 @@ func main() {
 }
 `
 	got := compileOK(t, "obj2.gx", src)
-	containsAll(t, got, `var p Point = Point{ name: "x", age: 1 }`)
+	containsAll(t, got, `var p p_Point = p_Point{ name: "x", age: 1 }`)
 	if strings.Contains(got, `var p Point = struct`) {
 		t.Errorf("有期望类型时不应生成匿名 struct 类型名:\n%s", got)
 	}
@@ -46,7 +46,7 @@ func main() {
 }
 `
 	got := compileOK(t, "obj3.gx", src)
-	containsAll(t, got, `f(Point{ name: "x", age: 1 })`)
+	containsAll(t, got, `f(p_Point{ name: "x", age: 1 })`)
 }
 
 func TestObjectLitAssignExpected(t *testing.T) {
@@ -62,7 +62,7 @@ func main() {
 }
 `
 	got := compileOK(t, "obj4.gx", src)
-	containsAll(t, got, `p = Point{ name: "x", age: 1 }`)
+	containsAll(t, got, `p = p_Point{ name: "x", age: 1 }`)
 }
 
 func TestObjectLitReturnExpected(t *testing.T) {
@@ -77,7 +77,7 @@ func make() Point {
 func main() { _ = make() }
 `
 	got := compileOK(t, "obj5.gx", src)
-	containsAll(t, got, `return Point{ name: "x", age: 1 }`)
+	containsAll(t, got, `return p_Point{ name: "x", age: 1 }`)
 }
 
 func TestObjectLitNested(t *testing.T) {
@@ -169,7 +169,7 @@ func main() {
 }
 `
 	got := compileOK(t, "obj10.gx", src)
-	containsAll(t, got, `if true {`, `Point{ name: "x" }`)
+	containsAll(t, got, `if true {`, `p_Point{ name: "x" }`)
 	if strings.Contains(got, "struct{ name string; }") && strings.Count(got, "struct{") > 1 {
 		t.Errorf("不应误改写 struct 声明:\n%s", got)
 	}
@@ -232,7 +232,7 @@ func main() {
 	p := { inner: makeInner(), n: 1 }
 	_ = p
 }
-`, `struct{ inner Inner; n int }{ inner: makeInner(), n: 1 }`},
+`, `struct{ inner p_Inner; n int }{ inner: makeInner(), n: 1 }`},
 		{"forward", `package main
 func main() {
 	p := { inner: makeInner() }
@@ -240,12 +240,12 @@ func main() {
 }
 type Inner struct { v int }
 func makeInner() Inner { return Inner{v: 1} }
-`, `struct{ inner Inner }{ inner: makeInner() }`},
+`, `struct{ inner p_Inner }{ inner: makeInner() }`},
 		{"pointer", `package main
 type Inner struct { v int }
 func mk() *Inner { return &Inner{v: 1} }
 func main() { p := { inner: mk() }; _ = p }
-`, `struct{ inner *Inner }{ inner: mk() }`},
+`, `struct{ inner *p_Inner }{ inner: mk() }`},
 		{"primitive", `package main
 func getAge() int { return 20 }
 func main() { p := { age: getAge() }; _ = p }
@@ -254,7 +254,7 @@ func main() { p := { age: getAge() }; _ = p }
 func mk() Inner { return Inner{} }
 type Inner struct { v int }
 func main() { p := { wrap: { inner: mk() } }; _ = p }
-`, `struct{ wrap struct{ inner Inner } }{ wrap: struct{ inner Inner }{ inner: mk() } }`},
+`, `struct{ wrap struct{ inner p_Inner } }{ wrap: struct{ inner p_Inner }{ inner: mk() } }`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -284,7 +284,7 @@ func main() {
 }
 `
 	got := compileOK(t, "objcall_expected.gx", src)
-	containsAll(t, got, `var o Outer = Outer{ inner: makeInner(), age: getAge() }`)
+	containsAll(t, got, `var o p_Outer = p_Outer{ inner: makeInner(), age: getAge() }`)
 
 	bad := `package main
 type Inner struct { v int }

@@ -131,6 +131,15 @@ func parseStructField(toks []Token, start, end int) (string, string) {
 	if first < 0 || toks[first].Kind != Ident {
 		return "", ""
 	}
+	// struct 字段可带 pub 修饰符（`pub Field Type`）：字段名是其后的标识符。
+	// 某些调用点传入的是 transformPub 之前的 token 流，pub 尚未被消费；跳过它，
+	// 否则会把 "pub" 误当成字段名（表现为对象字面量报「未知字段」）。
+	if toks[first].Text == "pub" {
+		first = nextSigIn(toks, first+1, end)
+		if first < 0 || toks[first].Kind != Ident {
+			return "", ""
+		}
+	}
 	second := nextSigIn(toks, first+1, end)
 	if second < 0 || !isTypeStartTok(toks[second]) {
 		return "", ""

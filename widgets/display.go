@@ -17,11 +17,11 @@ import (
 //	weight normal/bold（默认 normal）
 //	align  left/center/right
  type TextProps struct {
-	Value Signal.Signal[string]
-	Tone Signal.Signal[string]
-	Size Signal.Signal[string] 
-	Weight Signal.Signal[string] 
-	Align Signal.Signal[string]
+	 Value Signal.Signal[string]
+	 Tone Signal.Signal[string]
+	 Size Signal.Signal[string] 
+	 Weight Signal.Signal[string] 
+	 Align Signal.Signal[string]
 }
 
  func Text(props TextProps) *scene.Instance {
@@ -64,9 +64,9 @@ func resolveColor(tone string) string {
 
 // Heading 预制标题。props: value, level(1/2/3), tone。
  type HeadingProps struct {
-	Value Signal.Signal[string]
-	Level Signal.Signal[int]
-	Tone Signal.Signal[string]
+	 Value Signal.Signal[string]
+	 Level Signal.Signal[int]
+	 Tone Signal.Signal[string]
 }
 
  func Heading(props HeadingProps) *scene.Instance {
@@ -128,11 +128,11 @@ func resolveColor(tone string) string {
 //	tone    主数值/变化量颜色
 //	width   宽度
  type StatProps struct {
-	Value Signal.Signal[string]
-	Label Signal.Signal[string]
-	Delta Signal.Signal[string]
-	Tone Signal.Signal[string]
-	Width Signal.Signal[string]
+	 Value Signal.Signal[string]
+	 Label Signal.Signal[string]
+	 Delta Signal.Signal[string]
+	 Tone Signal.Signal[string]
+	 Width Signal.Signal[string]
 }
 
  func Stat(props StatProps) *scene.Instance {
@@ -176,9 +176,9 @@ func resolveColor(tone string) string {
 //
 //	label string, tone 颜色, outline bool（描边风格）
  type TagProps struct {
-	Label Signal.Signal[string]
-	Tone Signal.Signal[string]
-	Outline Signal.Signal[bool]
+	 Label Signal.Signal[string]
+	 Tone Signal.Signal[string]
+	 Outline Signal.Signal[bool]
 }
 
  func Tag(props TagProps) *scene.Instance {

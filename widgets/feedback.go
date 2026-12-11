@@ -16,10 +16,10 @@ import (
 //	tone     info/success/warning/danger（决定左侧色条与图标色）
 //	width    宽度
  type AlertProps struct {
-	Title Signal.Signal[string]
-	Message Signal.Signal[string]
-	Tone Signal.Signal[string]
-	Width Signal.Signal[string]
+	 Title Signal.Signal[string]
+	 Message Signal.Signal[string]
+	 Tone Signal.Signal[string]
+	 Width Signal.Signal[string]
 }
 
  func Alert(props AlertProps) *scene.Instance {
@@ -52,10 +52,10 @@ func alertIconName(tone string) string {
 // 系统解析为 canvas 矢量节点；留空默认 "folder"。这是组件库用上自有图标系统的
 // 一部分——不再用 "◻" 之类的字体字符凑数。
  type EmptyStateProps struct {
-	Icon Signal.Signal[string]
-	Title Signal.Signal[string]
-	Description Signal.Signal[string]
-	Width Signal.Signal[string]
+	 Icon Signal.Signal[string]
+	 Title Signal.Signal[string]
+	 Description Signal.Signal[string]
+	 Width Signal.Signal[string]
 }
 
  func EmptyState(props EmptyStateProps) *scene.Instance {
@@ -77,10 +77,10 @@ func alertIconName(tone string) string {
 // 略深，保证在卡片底上清晰可见又不过分抢眼；通过 dynAttr 接 UseToken getter，
 // 主题切换时自动重绘。tone 显式传入时优先用调用方颜色。
  type SkeletonProps struct {
-	Tone Signal.Signal[string]
-	Width Signal.Signal[string]
-	Height Signal.Signal[string] 
-	Radius Signal.Signal[string] 
+	 Tone Signal.Signal[string]
+	 Width Signal.Signal[string]
+	 Height Signal.Signal[string] 
+	 Radius Signal.Signal[string] 
 }
 
  func Skeleton(props SkeletonProps) *scene.Instance {

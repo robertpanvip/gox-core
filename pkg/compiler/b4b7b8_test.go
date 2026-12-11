@@ -47,8 +47,8 @@ func TestStructSignalFieldShorthand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.GoSource, "p := P{v}") {
-		t.Errorf("单字段 sig 简写应传 getter 本身 P{v}, got:\n%s", res.GoSource)
+	if !strings.Contains(res.GoSource, "p := p_P{v}") {
+		t.Errorf("单字段 sig 简写应传 getter 本身 p_P{v}, got:\n%s", res.GoSource)
 	}
 	if strings.Contains(res.GoSource, "P{v()}") {
 		t.Errorf("不应把 sig getter 读成值 P{v()}, got:\n%s", res.GoSource)

@@ -52,18 +52,18 @@ import (
 
 // pickerEntry 是文件列表的一行（读盘投影，非响应式）。
 type pickerEntry struct {
-	Name  string
-	Path  string
-	IsDir bool
-	Size  string
-	Mod   string
+	pub name string
+	pub path string
+	pub isDir bool
+	pub size string
+	pub mod string
 }
 
 // pickerFavorite 是侧边栏收藏项。
 type pickerFavorite struct {
-	Icon  string
-	Label string
-	Path  string
+	pub icon string
+	pub label string
+	pub path string
 }
 
 // AppleFilePickerState 持有文件选择器的响应式状态与导航历史。
@@ -84,10 +84,10 @@ pub type AppleFilePickerState struct {
 }
 
 // Multiple 报告当前是否多选模式（对齐 FileOptions.Multiple）。
-pub func (s *AppleFilePickerState) multiple() bool { return s.opts.Multiple }
+func (s *AppleFilePickerState) pub Multiple() bool { return s.opts.Multiple }
 
 // NewAppleFilePickerState 创建状态。root 为空时用当前用户主目录。
-pub func newAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerState {
+pub func NewAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerState {
 	start := root
 	if start == "" {
 		home, err := os.UserHomeDir()
@@ -121,15 +121,15 @@ pub func newAppleFilePickerState(root string, opts FileOptions) *AppleFilePicker
 
 // ---- 响应式 getter（在 getter 中读 sig 字段建立依赖）----
 
-pub func (s *AppleFilePickerState) open() bool            { return s.isOpen }
-pub func (s *AppleFilePickerState) dir() string           { return s.dir }
-pub func (s *AppleFilePickerState) query() string         { return s.query }
-pub func (s *AppleFilePickerState) selected() string      { return s.selected }
-pub func (s *AppleFilePickerState) scrollTop() float64    { return s.scrollTop }
+func (s *AppleFilePickerState) pub Open() bool            { return s.isOpen }
+func (s *AppleFilePickerState) pub Dir() string           { return s.dir }
+func (s *AppleFilePickerState) pub Query() string         { return s.query }
+func (s *AppleFilePickerState) pub Selected() string      { return s.selected }
+func (s *AppleFilePickerState) pub ScrollTop() float64    { return s.scrollTop }
 
 // SelectedPaths 返回确认时应回传的路径列表（对齐 FilePicker 的 []string 契约）。
 // 单选模式返回 0 或 1 项；多选模式返回完整选中集。
-pub func (s *AppleFilePickerState) selectedPaths() []string {
+func (s *AppleFilePickerState) pub SelectedPaths() []string {
 	if !s.opts.Multiple {
 		if s.selected == "" {
 			return []string{}
@@ -140,30 +140,30 @@ pub func (s *AppleFilePickerState) selectedPaths() []string {
 }
 
 // IsSelected 报告路径是否被选中（行高亮用；单选看 selected，多选看集合）。
-pub func (s *AppleFilePickerState) isSelected(path string) bool {
+func (s *AppleFilePickerState) pub IsSelected(target string) bool {
 	if !s.opts.Multiple {
-		return s.selected == path
+		return s.selected == target
 	}
 	for i := 0; i < len(s.selectedPaths); i = i + 1 {
-		if s.selectedPaths[i] == path {
+		if s.selectedPaths[i] == target {
 			return true
 		}
 	}
 	return false
 }
-pub func (s *AppleFilePickerState) entries() []pickerEntry {
+func (s *AppleFilePickerState) pub Entries() []pickerEntry {
 	_ = s.rev
 	return s.entries
 }
-pub func (s *AppleFilePickerState) canBack() bool    { return s.histPos > 0 }
-pub func (s *AppleFilePickerState) canForward() bool { return s.histPos < len(s.history)-1 }
+func (s *AppleFilePickerState) pub CanBack() bool    { return s.histPos > 0 }
+func (s *AppleFilePickerState) pub CanForward() bool { return s.histPos < len(s.history)-1 }
 
 // ---- 写操作（事件回调中调用）----
 
-pub func (s *AppleFilePickerState) show() { Signal.batch(() => { s.isOpen = true }) }
-pub func (s *AppleFilePickerState) close() { Signal.batch(() => { s.isOpen = false }) }
+func (s *AppleFilePickerState) pub Show() { Signal.batch(() => { s.isOpen = true }) }
+func (s *AppleFilePickerState) pub Close() { Signal.batch(() => { s.isOpen = false }) }
 
-pub func (s *AppleFilePickerState) setQuery(q string) {
+func (s *AppleFilePickerState) pub SetQuery(q string) {
 	s.query = q
 	s.scan()
 	Signal.batch(() => { s.rev = s.rev + 1; s.scrollTop = 0 })
@@ -171,51 +171,51 @@ pub func (s *AppleFilePickerState) setQuery(q string) {
 
 // SetSelected 设置主选中项。单选模式即唯一结果；多选模式为"普通单击替换选择"，
 // 同时把集合收缩为仅此项，并把它设为 Shift 范围锚点。
-pub func (s *AppleFilePickerState) setSelected(path string) {
+func (s *AppleFilePickerState) pub SetSelected(target string) {
 	if !s.opts.Multiple {
-		Signal.batch(() => { s.selected = path })
+		Signal.batch(() => { s.selected = target })
 		return
 	}
 	next := []string{}
-	if path != "" {
-		next = append(next, path)
+	if target != "" {
+		next = append(next, target)
 	}
 	Signal.batch(() => {
-		s.selected = path
+		s.selected = target
 		s.selectedPaths = next
 	})
 }
 
 // ToggleSelected 在多选模式下切换某项（⌘/Ctrl 单击）；单选模式退化为 SetSelected。
-pub func (s *AppleFilePickerState) toggleSelected(path string) {
+func (s *AppleFilePickerState) pub ToggleSelected(target string) {
 	if !s.opts.Multiple {
-		s.SetSelected(path)
+		s.SetSelected(target)
 		return
 	}
 	next := []string{}
 	found := false
 	for i := 0; i < len(s.selectedPaths); i = i + 1 {
 		p := s.selectedPaths[i]
-		if p == path {
+		if p == target {
 			found = true
 		} else {
 			next = append(next, p)
 		}
 	}
 	if !found {
-		next = append(next, path)
+		next = append(next, target)
 	}
 	Signal.batch(() => {
 		s.selectedPaths = next
-		s.selected = path
+		s.selected = target
 	})
 }
 
 // SelectRange 在多选模式下选择从锚点（selected）到 path 的连续区间（Shift 单击）；
 // 区间按当前entries顺序，合并进已有集合。单选模式退化为 SetSelected。
-pub func (s *AppleFilePickerState) selectRange(path string) {
+func (s *AppleFilePickerState) pub SelectRange(target string) {
 	if !s.opts.Multiple {
-		s.SetSelected(path)
+		s.SetSelected(target)
 		return
 	}
 	anchor := s.selected
@@ -224,7 +224,7 @@ pub func (s *AppleFilePickerState) selectRange(path string) {
 		if s.entries[i].Path == anchor {
 			a = i
 		}
-		if s.entries[i].Path == path {
+		if s.entries[i].Path == target {
 			b = i
 		}
 	}
@@ -264,13 +264,13 @@ pub func (s *AppleFilePickerState) selectRange(path string) {
 	Signal.batch(() => { s.selectedPaths = next })
 }
 
-pub func (s *AppleFilePickerState) setScrollTop(v float64) {
+func (s *AppleFilePickerState) pub SetScrollTop(v float64) {
 	Signal.batch(() => { s.scrollTop = v })
 }
 
 // Navigate 进入目录并记入历史（截断前进分支）。
-pub func (s *AppleFilePickerState) navigate(path string) {
-	abs, err := filepath.Abs(path)
+func (s *AppleFilePickerState) pub Navigate(target string) {
+	abs, err := filepath.Abs(target)
 	if err != nil || abs == "" {
 		return
 	}
@@ -290,7 +290,7 @@ pub func (s *AppleFilePickerState) navigate(path string) {
 	Signal.batch(() => { s.rev = s.rev + 1; s.selected = ""; s.selectedPaths = []string{}; s.scrollTop = 0 })
 }
 
-pub func (s *AppleFilePickerState) back() {
+func (s *AppleFilePickerState) pub Back() {
 	if s.histPos <= 0 {
 		return
 	}
@@ -298,7 +298,7 @@ pub func (s *AppleFilePickerState) back() {
 	s.applyHist()
 }
 
-pub func (s *AppleFilePickerState) forward() {
+func (s *AppleFilePickerState) pub Forward() {
 	if s.histPos >= len(s.history)-1 {
 		return
 	}
@@ -481,10 +481,10 @@ func fpFavorites() []pickerFavorite {
 		return []pickerFavorite{}
 	}
 	return []pickerFavorite{
-		{Icon: "house", Label: "主目录", Path: home},
-		{Icon: "folder", Label: "桌面", Path: filepath.Join(home, "Desktop")},
-		{Icon: "folder", Label: "文稿", Path: filepath.Join(home, "Documents")},
-		{Icon: "download", Label: "下载", Path: filepath.Join(home, "Downloads")},
+		{icon: "house", label: "主目录", path: home},
+		{icon: "folder", label: "桌面", path: filepath.Join(home, "Desktop")},
+		{icon: "folder", label: "文稿", path: filepath.Join(home, "Documents")},
+		{icon: "download", label: "下载", path: filepath.Join(home, "Downloads")},
 	}
 }
 
@@ -899,43 +899,26 @@ pub func AppleFilePicker(props scene.Props) *scene.Instance {
 	}
 	// window 形态常开（窗口打开即可见），不受 isOpen 门控；modal 形态沿用开关。
 	panelVisible := func() bool { return isWindow() || st.Open() }
-	// 淡入淡出：modal 形态从条件卸载改为常驻 + opacity/pointer-events 切换
-	// （后端 Animator 只对已存在节点做 transition，新挂载节点无 from 值可插值）。
-	// window 形态 panelVisible 恒 true，opacity 恒 1、不受影响。
-	panelOpacity := func() string {
-		if panelVisible() {
-			return "1"
-		}
-		return "0"
-	}
-	panelPointer := func() string {
-		if panelVisible() {
-			return "auto"
-		}
-		return "none"
-	}
 	return <div gx-role="apple-filepicker" flexGrow="1"
 		flexDirection="column" alignItems?={rootAlign()} justifyContent?={rootJustify()}>
-		if !isWindow() {
-			<div gx-role="scrim" bg={ThemeScrim} onClick={onScrim}
-				opacity={panelOpacity()} pointer-events={panelPointer()}
-				transition="opacity 180ms ease"/>
-		}
-		<div gx-role="modal" width?={panelWidth()} height?={panelHeight()}
-			flexGrow?={panelGrow()} bg={ThemeBg}
-			borderRadius?={panelRadius()} corner-style={CornerStyleContinuous}
-			border?={panelBorder()}
-			borderWidth?={panelBorderWidth()} boxShadow?={panelShadow()}
-			overflow="hidden" flexDirection="column"
-			opacity={panelOpacity()} pointer-events={panelPointer()}
-			transition="opacity 180ms ease">
-			{fpTitleBar(st, t, cancel)}
-			{fpToolbar(st)}
-			<div flexGrow="1" flexDirection="row" overflow="hidden">
-				{fpSidebar(st)}
-				{fpFileList(st, confirm)}
+		if panelVisible() {
+			if !isWindow() {
+				<div gx-role="scrim" bg={ThemeScrim} onClick={onScrim}/>
+			}
+			<div gx-role="modal" width?={panelWidth()} height?={panelHeight()}
+				flexGrow?={panelGrow()} bg={ThemeBg}
+				borderRadius?={panelRadius()} corner-style={CornerStyleContinuous}
+				border?={panelBorder()}
+				borderWidth?={panelBorderWidth()} boxShadow?={panelShadow()}
+				overflow="hidden" flexDirection="column">
+				{fpTitleBar(st, t, cancel)}
+				{fpToolbar(st)}
+				<div flexGrow="1" flexDirection="row" overflow="hidden">
+					{fpSidebar(st)}
+					{fpFileList(st, confirm)}
+				</div>
+				{fpFooter(st, confirm, cancel)}
 			</div>
-			{fpFooter(st, confirm, cancel)}
-		</div>
+		}
 	</div>
 }

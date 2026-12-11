@@ -88,7 +88,7 @@ pub func Page() *scene.Instance {
 	if err != nil {
 		t.Fatalf("a.gx compile: %v", err)
 	}
-	if !strings.Contains(aRes.GoSource, "func genDPopoverProps(a PopoverProps, assigned uint64) PopoverProps") {
+	if !strings.Contains(aRes.GoSource, "func genDPopoverProps(a p_PopoverProps, assigned uint64) p_PopoverProps") {
 		t.Errorf("定义文件应生成 applyDefaults 函数, got:\n%s", aRes.GoSource)
 	}
 	if !strings.Contains(aRes.GoSource, `a.width = "240"`) {
@@ -102,4 +102,74 @@ func keysOf(m map[string]*structInfo) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// TestPubSigLowerFieldJSXKey 验证 `pub sig title`（小写书写 + pub 提升）的组件，
+// JSX 调用 <Card title="hi"/> 生成的对象字面量键名须为提升后的 Title，
+// 与 struct 字段定义一致；sig 值仍正确包 Signal.New。
+func TestPubSigLowerFieldJSXKey(t *testing.T) {
+	src := `package demo
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type CardProps struct {
+    pub sig title string
+}
+pub func Card(props CardProps) *scene.Instance {
+    return <div>{props.title}</div>
+}
+pub func Page() *scene.Instance {
+    return <Card title="hi"/>
+}
+`
+	got, err := Compile("demo.gx", src)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if got.InvalidGo {
+		t.Fatalf("InvalidGo, diags=%v", got.Analysis.Diagnostics())
+	}
+	// 键名必须是提升后的 Title，而非书写名 title（否则 Go 编译报未知字段）。
+	if !strings.Contains(got.GoSource, "CardProps{Title:") {
+		t.Errorf("JSX 键名应为提升后的 Title，got:\n%s", got.GoSource)
+	}
+	if strings.Contains(got.GoSource, "{title:") {
+		t.Errorf("JSX 键名不应为书写名 title，got:\n%s", got.GoSource)
+	}
+	// sig 字段值仍须正确包装。
+	if !strings.Contains(got.GoSource, `Signal.New("hi")`) {
+		t.Errorf("sig 字段应包 Signal.New，got:\n%s", got.GoSource)
+	}
+}
+
+// TestPubSigLowerFieldCrossFileJSXKey 验证跨文件场景：A 文件定义 pub sig 小写
+// 字段的组件，B 文件用 PackageContracts 调用时，键名同样须提升到 Title。
+func TestPubSigLowerFieldCrossFileJSXKey(t *testing.T) {
+	srcA := `package widgets
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type CardProps struct {
+    pub sig title string
+}
+pub func Card(props CardProps) *scene.Instance {
+    return <div>{props.title}</div>
+}
+`
+	srcB := `package demo
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+pub func Page() *scene.Instance {
+    return <Card title="hi"/>
+}
+`
+	contracts := ScanPackageContracts(map[string]string{"card.gx": srcA})
+	got, err := CompileWithContracts("page.gx", srcB, "", contracts)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if got.InvalidGo {
+		t.Fatalf("InvalidGo, diags=%v", got.Analysis.Diagnostics())
+	}
+	if !strings.Contains(got.GoSource, "CardProps{Title:") {
+		t.Errorf("跨文件 JSX 键名应为提升后的 Title，got:\n%s", got.GoSource)
+	}
+	if strings.Contains(got.GoSource, "{title:") {
+		t.Errorf("跨文件 JSX 键名不应为书写名 title，got:\n%s", got.GoSource)
+	}
 }

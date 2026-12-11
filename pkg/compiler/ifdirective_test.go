@@ -30,7 +30,7 @@ func main() {
 		"if failed()", "return 1",
 		"return 2", // else 兜底索引
 		`Arg:"Loading"`, `Arg:"Error"`, `Arg:"Content"`,
-		"Loading(scene.Props{})", "Error(scene.Props{})", "Content(scene.Props{})",
+		"p_Loading(scene.Props{})", "p_Error(scene.Props{})", "p_Content(scene.Props{})",
 	)
 	// 关键约束：if/else-if/else 不得作为普通 Props 传给组件。
 	for _, forbidden := range []string{`"if":`, `"else-if":`, `"else":`} {
@@ -53,7 +53,7 @@ func main() {
 	containsAll(t, got,
 		"scene.OpBranch", "scene.BranchGetter",
 		"if ok()", "return 0", "return -1",
-		"Badge(scene.Props{})",
+		"p_Badge(scene.Props{})",
 	)
 }
 

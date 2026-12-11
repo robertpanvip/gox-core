@@ -432,6 +432,24 @@ func (a *Analysis) NamedType(name string) (Type, bool) {
 		return Type{}, false
 	}
 	t, ok := a.namedTypes[name]
+	if !ok {
+		// pubonly 默认开启后，无 pub 大写别名（type MyU = int|string）在 emit
+		// 阶段改写为 p_MyU（p_ 前缀保留大小写），AST 检查器读到的是 p_MyU，
+		// 而本表按书写名 MyU 建键。这里做名字回退：
+		//   p_MyU → MyU（剥离 p_ 前缀）
+		//   myU   → MyU（首字母大小写回退，兼容早期降小写形态）
+		// 避免 check 层把 case 别名误判为未覆盖联合成员。
+		candidates := []string{}
+		if strings.HasPrefix(name, privatePrefix) {
+			candidates = append(candidates, strings.TrimPrefix(name, privatePrefix))
+		}
+		candidates = append(candidates, upperFirst(name))
+		for _, c := range candidates {
+			if t, ok = a.namedTypes[c]; ok {
+				break
+			}
+		}
+	}
 	return t, ok && t.String() != "unknown"
 }
 

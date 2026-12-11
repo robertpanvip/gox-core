@@ -69,11 +69,17 @@ func (p Pos) valid() bool { return p.Line > 0 }
 
 // Token 是词法单元。Skip 供各转换层标记「删除」；Origin 供生成 token 标注来源。
 type Token struct {
-	Kind  Kind
-	Text  string
-	Pos   Pos
-	Skip  bool
-	IsGen bool // 由转换层生成（sourcemap 仍按 Pos 映射）
+	Kind    Kind
+	Text    string
+	Pos     Pos
+	Skip    bool
+	IsGen   bool // 由转换层生成（sourcemap 仍按 Pos 映射）
+	NoLower bool // 大写来自 pub 提升（声明/引用还原），pubonly emit 阶段禁止降级
+
+	// 为何需要 NoLower：管线中途 pub 声明 foo 会被提升成 Foo、其引用经 restoreRefs
+	// 也改写为 Foo；此时原始书写名已丢失，emit 若只按文本查 caseMap，会把 pub 提升的
+	// Foo 与「无 pub 大写声明 Foo」混为一谈而误降。提升处打标记后，emit 按标记跳过，
+	// 使两者文本同为 Foo 仍能正确分流（依据符号 IsPub，而非文本猜测）。
 }
 
 func (t Token) is(text string) bool { return t.Kind == Ident && t.Text == text }

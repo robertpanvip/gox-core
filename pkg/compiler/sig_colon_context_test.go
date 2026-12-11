@@ -54,19 +54,19 @@ func TestSigColonContextReadWrite(t *testing.T) {
 		{
 			name: "struct字面量字段键与sig同名不误补",
 			src:  "package main\ntype P struct { x int }\nsig x = 9\nfunc f() P { return P{x: 1} }\n",
-			want: []string{"P{x: 1}"},
-			not:  []string{"P{x():"},
+			want: []string{"p_P{x: 1}"},
+			not:  []string{"p_P{x():"},
 		},
 		{
 			name: "struct字面量键与值都是sig同名",
 			src:  "package main\ntype P struct { x int }\nsig x = 9\nfunc f() P { return P{x: x} }\n",
-			want: []string{"P{x: x()}"},
+			want: []string{"p_P{x: x()}"},
 		},
 		{
 			name: "结构体sig字段初始化不误补键",
 			src:  "package main\ntype P struct { sig x int }\nsig x = 9\nfunc f() P { return P{x: 1} }\n",
-			want: []string{"P{x: Signal.New(1)}"},
-			not:  []string{"P{x():"},
+			want: []string{"p_P{x: Signal.New(1)}"},
+			not:  []string{"p_P{x():"},
 		},
 		// 以下为「普通函数」里的 sig 读写守护：这些场景本已正确，纳入测试防止回归。
 		{
@@ -82,7 +82,7 @@ func TestSigColonContextReadWrite(t *testing.T) {
 		{
 			name: "struct普通字段初始化用sig变量",
 			src:  "package main\ntype P struct { x int }\nsig n = 1\nfunc f() P { return P{x: n} }\n",
-			want: []string{"P{x: n()}"},
+			want: []string{"p_P{x: n()}"},
 		},
 		{
 			name: "sig字段普通函数读写",

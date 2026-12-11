@@ -258,7 +258,7 @@ func compileWithModeContracts(file, src, module string, imports map[string]Impor
 	for compName, propsType := range comps {
 		bindings.SetFuncFirstParam(compName, propsType)
 	}
-	ctx := &jsxSceneCtx{sigs: sigs, comps: comps, sigTypes: sigTypes, bindings: bindings, signalFields: signalFields, diags: &analysis.diags}
+	ctx := &jsxSceneCtx{sigs: sigs, comps: comps, sigTypes: sigTypes, bindings: bindings, signalFields: signalFields, structs: structs, diags: &analysis.diags}
 	toks = transformJSXScene(toks, ctx)
 	// JSX 插值里的显式 sig 调用（{count()}）在插值词法化后由 rewriteJSXInterpSignals
 	// 记录到 ctx，与主 token 流的 checkNoExplicitSigCall 同源，统一在此报错。
@@ -290,7 +290,9 @@ func compileWithModeContracts(file, src, module string, imports map[string]Impor
 	if err != nil {
 		return nil, err
 	}
-	goSrc, sm := emit(toks, file)
+	// pubonly 大小写改写：buildCaseMap 生成书写名→最终 Go 名的映射（无 pub 大写
+	// 降小写；撞名时冲突双方加 p_ 前缀保留大小写区分），emit 统一应用。
+	goSrc, sm := emitWithCase(toks, file, buildCaseMap(bindings, pubSigFields(signalDecls)))
 	res := &Result{File: file, GoSource: goSrc, SourceMap: sm, Analysis: analysis}
 	// Bug 05：致命诊断（如 B9 多根 / return-if、B6 事件箭头赋值）在 emit 后仍
 	// 留下非法 Go。但这些错误走诊断化路径（err==nil）以便 LSP 展示，若下游
@@ -314,12 +316,39 @@ func CompileSource(src string) (*Result, error) { return Compile("input.gx", src
 
 // emit 把 token 流拼成源码，同时记录「输出 token 起点 → 输入位置」的映射。
 func emit(toks []Token, file string) (string, *sourcemap.SourceMap) {
+	return emitWithCase(toks, file, nil)
+}
+
+// emitWithCase 在 emit 的同时应用 pubonly 大小写映射：把本文件「无 pub 大写
+// 声明」的标识符在输出文本里降为小写。
+//
+// 之所以放在 emit 而非 token 流阶段：管线内的 JSX 契约、applyDefaults、
+// lambda 推断、跨包引用等都以 GX 书写名（大写）为 key 建表/匹配，中途降级
+// 会破坏这些逻辑。emit 是最后一步，所有 transform 已完成，此时只改输出文本，
+// 不影响任何内部决策，也天然覆盖 transform 生成的 IsGen token。
+//
+// 安全边界：只替换 Ident token 且文本在 caseMap 里；selector 右侧（前一个
+// 有效 token 是 '.'，即 pkg.Field / obj.Field 外部符号或字段）不替换。
+func emitWithCase(toks []Token, file string, caseMap map[string]string) (string, *sourcemap.SourceMap) {
 	var b strings.Builder
 	line, col := 1, 1
 	var raw []sourcemap.RawMapping
-	for _, t := range toks {
+	for idx, t := range toks {
 		if t.Skip || t.Text == "" {
 			continue
+		}
+		text := t.Text
+		if len(caseMap) > 0 && t.Kind == Ident && !t.NoLower {
+			// 只靠 caseMap 白名单判定：它只含本文件「无 pub 大写声明」的名字。
+			// 外部符号（fmt.Println / http.StatusOK）与 import 别名都不在表内，
+			// 天然不降级；本文件的字段/方法 selector（p.X / b.Open）在表内，
+			// 会被正确降级，与声明保持一致。
+			// NoLower 标记由 pub 提升处（声明 upper / 引用 restoreRefs / enum）
+			// 打下，表示该大写来自 pub 语义而非无 pub 大写声明——即使文本与某个
+			// caseMap key 相同（pub foo → Foo 与无 pub Foo 共存），也不得降级。
+			if low, ok := caseMap[text]; ok {
+				text = low
+			}
 		}
 		if t.Kind != Space && t.Kind != Newline && t.Pos.valid() {
 			raw = append(raw, sourcemap.RawMapping{
@@ -329,8 +358,8 @@ func emit(toks []Token, file string) (string, *sourcemap.SourceMap) {
 		// Go 编译器的列号是 UTF-8 字节列，因此这里按字节递增 col，
 		// 与 lexer 的 l.col（同样按字节）保持一致；否则含中文/emoji 的
 		// 行会产生 sourcemap 列偏移，导致 buildcheck 诊断回投错位。
-		for i := 0; i < len(t.Text); i++ {
-			c := t.Text[i]
+		for i := 0; i < len(text); i++ {
+			c := text[i]
 			b.WriteByte(c)
 			if c == '\n' {
 				line++
@@ -339,6 +368,7 @@ func emit(toks []Token, file string) (string, *sourcemap.SourceMap) {
 				col++
 			}
 		}
+		_ = idx
 	}
 	return b.String(), sourcemap.Build(file, raw)
 }
@@ -430,7 +460,7 @@ func CompileStage(src, stage string) (string, error) {
 		}
 		// all 分支内 toks 被 := 重新声明（见上方 stripDefaults），必须在此作用域内
 		// 直接 emit 并返回，否则外层 emit 拿到的是未改写的原始 token。
-		out, _ := emit(toks, "<stage>")
+		out, _ := emitWithCase(toks, "<stage>", buildCaseMap(bindings, nil))
 		return out, nil
 	default:
 		return "", fmt.Errorf("unknown stage %q (want lex/union/typeguard/enum/jsx/jsxscene/pub/collections/external/all)", stage)

@@ -15,21 +15,21 @@ import (
 //	weight normal/bold（默认 normal）
 //	align  left/center/right
 pub type TextProps struct {
-	sig Value string
-	sig Tone string
-	sig Size string = "14"
-	sig Weight string = "normal"
-	sig Align string
+	pub sig value string
+	pub sig tone string
+	pub sig size string = "14"
+	pub sig weight string = "normal"
+	pub sig align string
 }
 
 pub func Text(props TextProps) *scene.Instance {
 	textColor := func() string {
-		if c := resolveColor(props.Tone); c != "" {
+		if c := resolveColor(props.tone); c != "" {
 			return c
 		}
 		return ThemeText
 	}
-	return <span fontSize={props.Size} weight={props.Weight} color={textColor()} textAlign?={props.Align}>{props.Value}</span>
+	return <span fontSize={props.size} weight={props.weight} color={textColor()} textAlign?={props.align}>{props.value}</span>
 }
 
 // resolveColor 把 tone 名解析为颜色；已是 #rrggbb/#rrggbbaa 的原样返回。
@@ -62,14 +62,14 @@ func resolveColor(tone string) string {
 
 // Heading 预制标题。props: value, level(1/2/3), tone。
 pub type HeadingProps struct {
-	sig Value string
-	sig Level int
-	sig Tone string
+	pub sig value string
+	pub sig level int
+	pub sig tone string
 }
 
 pub func Heading(props HeadingProps) *scene.Instance {
 	sz := "18"
-	switch props.Level {
+	switch props.level {
 	case 1:
 		sz = "26"
 	case 2:
@@ -78,12 +78,12 @@ pub func Heading(props HeadingProps) *scene.Instance {
 		sz = "16"
 	}
 	textColor := func() string {
-		if c := resolveColor(props.Tone); c != "" {
+		if c := resolveColor(props.tone); c != "" {
 			return c
 		}
 		return ThemeText
 	}
-	return <span fontSize={sz} weight="bold" color={textColor()}>{props.Value}</span>
+	return <span fontSize={sz} weight="bold" color={textColor()}>{props.value}</span>
 }
 
 // Avatar 预制头像（首字母圆形色块）。props:
@@ -129,23 +129,23 @@ pub func Avatar(props scene.Props) *scene.Instance {
 //	tone    主数值/变化量颜色
 //	width   宽度
 pub type StatProps struct {
-	sig Value string
-	sig Label string
-	sig Delta string
-	sig Tone string
-	sig Width string
+	pub sig value string
+	pub sig label string
+	pub sig delta string
+	pub sig tone string
+	pub sig width string
 }
 
 pub func Stat(props StatProps) *scene.Instance {
-	accent := toneColor(props.Tone)
-	hasDelta := props.Delta != ""
+	accent := toneColor(props.tone)
+	hasDelta := props.delta != ""
 	ops := []scene.Op{
 		el("div"), attr("gx-role", "stat"),
 		attr("bg", ThemePanel), attr("border", ThemeBorder), attr("border-width", HairlineWidth),
 		attr("border-radius", RadiusCard), attr("box-shadow", ShadowCard), attr("padding", "14"),
 		attr("flex-direction", "column"), attr("gap", "4"),
 	}
-	if w := props.Width; w != "" {
+	if w := props.width; w != "" {
 		ops = append(ops, attr("width", w))
 	}
 	ops = append(ops,
@@ -162,12 +162,12 @@ pub func Stat(props StatProps) *scene.Instance {
 	ops = append(ops, closeEl())
 
 	getters := []func() any{
-		func() any { return props.Label },
-		func() any { return props.Value },
+		func() any { return props.label },
+		func() any { return props.value },
 	}
 	n := 2
 	if hasDelta {
-		getters = append(getters, func() any { return props.Delta })
+		getters = append(getters, func() any { return props.delta })
 		n = 3
 	}
 	return scene.render(scene.Template{Ops: ops, N: n}, getters...)
@@ -177,27 +177,27 @@ pub func Stat(props StatProps) *scene.Instance {
 //
 //	label string, tone 颜色, outline bool（描边风格）
 pub type TagProps struct {
-	sig Label string
-	sig Tone string
-	sig Outline bool
+	pub sig label string
+	pub sig tone string
+	pub sig outline bool
 }
 
 pub func Tag(props TagProps) *scene.Instance {
 	bg := func() string {
-		if props.Outline {
+		if props.outline {
 			return ThemeInputBg
 		}
-		return toneColor(props.Tone)
+		return toneColor(props.tone)
 	}
 	color := func() string {
-		if props.Outline {
-			return toneColor(props.Tone)
+		if props.outline {
+			return toneColor(props.tone)
 		}
 		return ThemeOnAccent
 	}
 	return <span gx-role="tag" borderRadius="6" corner-style={CornerStyleContinuous} padding="4"
 		fontSize="12" weight="bold" bg={bg()} color={color()}
-		border={toneColor(props.Tone)} borderWidth={HairlineWidth}>{props.Label}</span>
+		border={toneColor(props.tone)} borderWidth={HairlineWidth}>{props.label}</span>
 }
 
 // Spinner 预制加载指示器。props: size(直径,默认 24), tone。

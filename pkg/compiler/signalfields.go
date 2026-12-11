@@ -77,6 +77,20 @@ type signalFieldDecl struct {
 	nameIdx  int    // 字段名 token 下标
 	typeFrom int    // 类型起始下标
 	typeTo   int    // 类型结束下标（开区间）
+	pubType  bool   // 所属 struct 是 pub type：sig 字段名须豁免 pubonly 的 p_ 降级
+}
+
+// pubSigFields 返回「pub type 内 sig 字段名」集合。这类字段无法在源码写 pub
+// （GX 语法不支持 `pub sig x`），但语义上随 pub 类型导出；pubonly 的 caseMap
+// 必须豁免它们，否则 XxxProps 的 sig 字段会变成 p_X 破坏 Go 侧 API。
+func pubSigFields(decls []signalFieldDecl) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range decls {
+		if d.pubType {
+			out[d.field] = true
+		}
+	}
+	return out
 }
 
 // skipTypeParams 跳过类型名之后可选的泛型参数列表 `[T any, U comparable]`，
@@ -123,8 +137,22 @@ func collectSignalFieldDecls(toks []Token) []signalFieldDecl {
 		if close <= open {
 			continue
 		}
+		// `pub type X struct` 的 sig 字段无法写 `pub sig x`（语法不支持），
+		// 但语义上随 pub 类型导出。记录类型 pub 状态，供 caseMap 豁免字段名。
+		isPubType := false
+		if p := prevSig(toks, i-1); p >= 0 && toks[p].is("pub") {
+			isPubType = true
+		}
 		for _, seg := range splitStructFields(toks, open+1, close) {
 			first := nextSigIn(toks, seg[0], seg[1])
+			if first < 0 {
+				continue
+			}
+			// `pub sig field T`：pub 修饰的是 sig 字段本身，跳过 pub 定位 sig。
+			// pub token 物理保留在 sig 之前，降级后由 pub 机制提升字段名大小写。
+			if toks[first].is("pub") {
+				first = nextSigIn(toks, first+1, seg[1])
+			}
 			if first < 0 || !toks[first].is("sig") {
 				continue
 			}
@@ -148,6 +176,7 @@ func collectSignalFieldDecls(toks []Token) []signalFieldDecl {
 				nameIdx:  nameIdx,
 				typeFrom: typeFrom,
 				typeTo:   typeTo,
+				pubType:  isPubType,
 			})
 		}
 	}

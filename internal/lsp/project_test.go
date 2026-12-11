@@ -35,7 +35,9 @@ func TestProjectDiagnostics_TypeErrorInDep(t *testing.T) {
 	root := t.TempDir()
 	writeProjectFile(t, root, "go.mod", "module demo\n\ngo 1.27\n")
 	writeProjectFile(t, root, "main.gx", "package main\n\nimport \"demo/util\"\n\nfunc main() {\n\tprintln(util.Add(1, 2))\n}\n")
-	writeProjectFile(t, root, "util/util.gx", "package util\n\nfunc Add(a, b int) int {\n\tvar s string = 123\n\treturn a + b + len(s)\n}\n")
+	// pubonly 默认开启：跨包调用的 Add 必须 pub 才能保持大写导出，
+	// 否则降级为 add 会让 main.gx 的 util.Add 引用找不到。
+	writeProjectFile(t, root, "util/util.gx", "package util\n\npub func Add(a, b int) int {\n\tvar s string = 123\n\treturn a + b + len(s)\n}\n")
 
 	checker := buildcheck.New(8)
 	checker.SetToolchain("go", "GOTOOLCHAIN=go1.27.4")

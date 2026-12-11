@@ -28,7 +28,7 @@ func main() {
 	}
 	out := res.GoSource
 	containsAll(t, out,
-		`C(CProps{title:Signal.New("hi"),count:Signal.New(0),})`,
+		`p_C(p_CProps{title:Signal.New("hi"),count:Signal.New(0),})`,
 	)
 	if strings.Contains(out, "C({})") || strings.Contains(out, ",{})") {
 		t.Errorf("不应残留裸空字面量实参：\n%s", out)
@@ -55,7 +55,7 @@ func main() {
 	out := res.GoSource
 	// 2 个普通默认字段（<=5 阈值）走调用点内联，不生成函数。
 	containsAll(t, out,
-		`C(CProps{width:"200",label:"x",})`,
+		`p_C(p_CProps{width:"200",label:"x",})`,
 	)
 	if strings.Contains(out, "genDCProps") || strings.Contains(out, "C({})") {
 		t.Errorf("应内联默认值且不残留裸字面量/函数：\n%s", out)
@@ -82,7 +82,7 @@ func main() {
 	out := res.GoSource
 	// 1 个普通默认字段（<=5 阈值）走内联：sig 内联 Signal.New，普通字段内联默认值。
 	containsAll(t, out,
-		`C(CProps{title:Signal.New("hi"),width:"200",})`,
+		`p_C(p_CProps{title:Signal.New("hi"),width:"200",})`,
 	)
 	if strings.Contains(out, "genDCProps") {
 		t.Errorf("字段数 <=5 不应生成 applyDefaults 函数：\n%s", out)
@@ -114,11 +114,11 @@ func main() {
 	out := res.GoSource
 	// 合法空字面量原样保留；不得被降级成匿名 struct 或裸 {}。
 	containsAll(t, out,
-		`useT(T{})`,
+		`useT(p_T{})`,
 		`useMap(map[string]int{})`,
 		`useProps(scene.Props{})`,
-		`&T{}`,
-		`[]T{}`,
+		`&p_T{}`,
+		`[]p_T{}`,
 	)
 	for _, bad := range []string{`useT(struct{}{})`, `useT({})`, `useMap({})`, `useProps({})`} {
 		if strings.Contains(out, bad) {

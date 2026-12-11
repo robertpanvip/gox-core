@@ -62,23 +62,23 @@ pub type ModalState struct {
 	sig open bool
 }
 
-pub func newModalState(initial bool) *ModalState {
+pub func NewModalState(initial bool) *ModalState {
 	sig open = initial
 	return &ModalState{open: open}
 }
 
-pub func (s *ModalState) open()        { s.open = true }
-pub func (s *ModalState) close()       { s.open = false }
-pub func (s *ModalState) toggle()      { s.open = !s.open }
-pub func (s *ModalState) set(v bool)   { s.open = v }
-pub func (s *ModalState) isOpen() bool { return s.open }
-pub func (s *ModalState) getter() func() bool {
+func (s *ModalState) pub Open()        { s.open = true }
+func (s *ModalState) pub Close()       { s.open = false }
+func (s *ModalState) pub Toggle()      { s.open = !s.open }
+func (s *ModalState) pub Set(v bool)   { s.open = v }
+func (s *ModalState) pub IsOpen() bool { return s.open }
+func (s *ModalState) pub Getter() func() bool {
 	return func() bool { return s.open }
 }
 
 // ModalHandleKey 供 GUI 层在键盘回调里调用：ESC/Escape 关闭模态框。
 // 返回是否消费了该按键（true 表示模态框当前打开且被 ESC 关闭）。
-pub func modalHandleKey(s *ModalState, key string) bool {
+pub func ModalHandleKey(s *ModalState, key string) bool {
 	if s == nil || !s.IsOpen() {
 		return false
 	}
@@ -189,47 +189,29 @@ pub func Modal(props scene.Props) *scene.Instance {
 		return "0"
 	}
 
-	// 淡入淡出：浮层从条件卸载改为常驻 + opacity/pointer-events 切换（后端
-	// Animator 只对已存在节点做 transition，新挂载节点无 from 值可插值）。
-	// scrim/modal 由 gx-role 识别为 overlay 脱离 flex 流，常驻不撑开容器；
-	// 隐藏时 pointer-events=none 让透明遮罩/面板不拦截点击。
-	floatOpacity := func() string {
-		if isOpen() {
-			return "1"
-		}
-		return "0"
-	}
-	floatPointer := func() string {
-		if isOpen() {
-			return "auto"
-		}
-		return "none"
-	}
 	return <div gx-modal-id={uid} flexDirection="column" flexGrow={panelGrow()}>
-		if !isWindow() {
-			<div gx-role="scrim" bg={scrim} onClick={onScrimClick}
-				opacity={floatOpacity()} pointer-events={floatPointer()}
-				transition="opacity 180ms ease"/>
-		}
-		<div gx-role="modal" width?={panelWidth()} flexGrow?={panelGrow()}
-			bg={ThemeMaterial}
-			borderRadius?={panelRadius()} corner-style={CornerStyleContinuous} border?={borderOf()}
-			borderWidth?={borderWidthOf()} boxShadow?={panelShadow()}
-			padding={Space6} flexDirection="column" gap={Space4}
-			opacity={floatOpacity()} pointer-events={floatPointer()}
-			transition="opacity 180ms ease">
-			<div flexDirection="row" alignItems="center" justifyContent="space-between">
-				<span fontSize={FontTitle2} weight="bold"
-					color={ThemeText}>{titleText()}</span>
-				<button gx-role="modal-close" width="26" height={ControlHeightSmall}
-					borderRadius={RadiusPill} bg={ThemeFill} color={ThemeMuted}
-					fontSize={FontBody} alignItems="center" justifyContent="center"
-					onClick={onCloseClick} opacity={closeOpacity()}>×</button>
+		if isOpen() {
+			if !isWindow() {
+				<div gx-role="scrim" bg={scrim} onClick={onScrimClick}/>
+			}
+			<div gx-role="modal" width?={panelWidth()} flexGrow?={panelGrow()}
+				bg={ThemeMaterial}
+				borderRadius?={panelRadius()} corner-style={CornerStyleContinuous} border?={borderOf()}
+				borderWidth?={borderWidthOf()} boxShadow?={panelShadow()}
+				padding={Space6} flexDirection="column" gap={Space4}>
+				<div flexDirection="row" alignItems="center" justifyContent="space-between">
+					<span fontSize={FontTitle2} weight="bold"
+						color={ThemeText}>{titleText()}</span>
+					<button gx-role="modal-close" width="26" height={ControlHeightSmall}
+						borderRadius={RadiusPill} bg={ThemeFill} color={ThemeMuted}
+						fontSize={FontBody} alignItems="center" justifyContent="center"
+						onClick={onCloseClick} opacity={closeOpacity()}>×</button>
+				</div>
+				<div flexDirection="column">{contentGet()}</div>
+				<div flexDirection="row" justifyContent="flex-end"
+					gap={Space2}>{actionsGet()}</div>
 			</div>
-			<div flexDirection="column">{contentGet()}</div>
-			<div flexDirection="row" justifyContent="flex-end"
-				gap={Space2}>{actionsGet()}</div>
-		</div>
+		}
 	</div>
 }
 
@@ -254,26 +236,12 @@ pub func Portal(props scene.Props) *scene.Instance {
 		return openGet()
 	}
 
-	// 淡入淡出：portal 从条件卸载改为常驻 + opacity/pointer-events 切换。
-	// gx-role=portal 脱离 flex 流、子树用 absolute 自主定位，常驻不影响布局；
-	// 隐藏时 pointer-events=none 让透明传送门不拦截点击。
-	portalOpacity := func() string {
-		if isOpen() {
-			return "1"
-		}
-		return "0"
-	}
-	portalPointer := func() string {
-		if isOpen() {
-			return "auto"
-		}
-		return "none"
-	}
 	// portal 子树铺满画布作为定位上下文：子树用 absolute + inset 相对它定位。
 	return <div gx-portal-id={uid} flexDirection="column">
-		<div gx-role="portal" position="absolute" top="0" left="0"
-			right="0" bottom="0" opacity={portalOpacity()}
-			pointer-events={portalPointer()} transition="opacity 160ms ease">{children()}</div>
+		if isOpen() {
+			<div gx-role="portal" position="absolute" top="0" left="0"
+				right="0" bottom="0">{children()}</div>
+		}
 	</div>
 }
 
