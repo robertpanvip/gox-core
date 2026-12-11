@@ -23,25 +23,25 @@ import (
 // 缓冲按 maxLines 环形裁剪（默认 500 行），长时间输出不会无限膨胀。
 // 多实例隔离：每个 TerminalState 互不共享，可在同一 App 内并存多个。
 
-type TerminalState struct {
+ type TerminalState struct {
 	text Signal.Signal[string]
 	onOutput func(string)
 	maxLines int
 }
 
 // NewTerminal 创建一个终端实例。
-func NewTerminal() *TerminalState {
+ func NewTerminal() *TerminalState {
 	return &TerminalState{maxLines: 500, text: Signal.New("")}
 }
 
 // OnOutput 注册输出钩子（非响应式：注册发生在建树前，不参与渲染）。
 // fn 收到的文本与 Print 写入的内容一致（含换行），nil 解除钩子。
-func (s *TerminalState) OnOutput(fn func(string)) {
+ func (s *TerminalState) OnOutput(fn func(string)) {
 	s.onOutput = fn
 }
 
 // Print 追加文本（不自动换行）。触发面板刷新与输出钩子。
-func (s *TerminalState) Print(text string) {
+ func (s *TerminalState) Print(text string) {
 	if text == "" {
 		return
 	}
@@ -53,33 +53,33 @@ func (s *TerminalState) Print(text string) {
 }
 
 // Println 追加一行。
-func (s *TerminalState) Println(text string) {
+ func (s *TerminalState) Println(text string) {
 	s.Print(text + "\n")
 }
 
 // Printf 按 fmt 语义格式化后追加：%v/%d/%s/%t 按 %v 规则展开（fmt.Sprintf）。
-func (s *TerminalState) Printf(format string, args ...any) {
+ func (s *TerminalState) Printf(format string, args ...any) {
 	s.Print(fmt.Sprintf(format, args...))
 }
 
 // RunMark 写一条分隔行，标记一段输出的起点（如每次 Run）。
-func (s *TerminalState) RunMark(label string) {
+ func (s *TerminalState) RunMark(label string) {
 	s.Print("── " + label + " ──\n")
 }
 
 // Clear 清屏。
-func (s *TerminalState) Clear() {
+ func (s *TerminalState) Clear() {
 	s.text( "")
 }
 
 // Text 返回当前缓冲全文（测试/导出用）。
-func (s *TerminalState) Text() string {
+ func (s *TerminalState) Text() string {
 	return s.text()
 }
 
 // LineCount 返回当前内容行数（标题栏展示）：非空内容至少 1 行，
 // 末尾不带换行的残行也计入。
-func (s *TerminalState) LineCount() int {
+ func (s *TerminalState) LineCount() int {
 	t := s.text()
 	if t == "" {
 		return 0
@@ -132,13 +132,13 @@ func indexNthNewline(s string, nth int) int {
 //	height string          内容区高度（CSS 值，默认 "160"）
 //	title  string          标题（默认 "Console"）
 //	collapsed bool         初始收起（只显示标题栏）
-type TerminalProps struct {
+ type TerminalProps struct {
 	State Signal.Signal[*TerminalState]
 	Height Signal.Signal[string] 
 	Title Signal.Signal[string] 
 }
 
-func Terminal(props TerminalProps) *scene.Instance {
+ func Terminal(props TerminalProps) *scene.Instance {
 	h := props.Height()
 	if h == "" {
 		h = "160"

@@ -144,7 +144,7 @@ pub func TimePicker(props scene.Props) *scene.Instance {
 	for _, seg := range segments {
 		s := seg
 		segNodes = append(segNodes, func() any {
-			return timeSegmentTrigger(s, func() string { return segText(s) }, w, accent, openSeg, uid)
+			return timeSegmentTrigger(s, func() string { return segText(s) }, w, accent, openSeg, timeSegmentAnchorID(uid, s))
 		})
 	}
 
@@ -178,7 +178,7 @@ pub func TimePicker(props scene.Props) *scene.Instance {
 
 	// 菜单 Branch 必须是稳定对象（getter 每次返回同一指针），否则 signal 变化时
 	// SetPart 会把新 Branch 当新值处理，无法驱动 selector 刷新。
-	menu := timePickerMenu(openSeg, onChange, emit, hour12(), withSeconds(), tone(), w)
+	menu := timePickerMenu(openSeg, uid, emit, hour12(), withSeconds(), tone(), w)
 	getters := make([]func() any, 0, nSlots)
 	getters = append(getters, segNodes...)
 	getters = append(getters, func() any { return menu })
@@ -209,7 +209,7 @@ func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string,
 		}
 		return ThemeBorder
 	}
-	return <div gx-role="time-segment" gx-time-segment={fmt.sprintf("%d", seg)}
+	return <div gx-role="time-segment" gx-anchor-id={uid} gx-time-segment={fmt.sprintf("%d", seg)}
 		width={width} height={ControlHeight}
 		borderWidth={HairlineWidth} borderRadius={RadiusControl} corner-style={CornerStyleContinuous}
 		alignItems="center" justifyContent="center"
@@ -219,30 +219,93 @@ func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string,
 }
 
 // timePickerMenu 根据 openSeg 生成选项浮层。selector = openSeg（0 关闭）。
-func timePickerMenu(openSeg Signal.Signal[int], onChange func() scene.Handler, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *scene.Branch {
+//
+// 每个打开的分支都包一层全屏 scrim（gx-role=scrim, onClick→关闭），与 Select/Popover
+// 的「点外部关闭」契约一致。旧实现只挂 gx-role=popover 菜单而无 scrim，点菜单外
+// 任何地方都不关闭（用户反馈「下拉框弹出后点其他地方没消失」）。scrim 与菜单同挂
+// 在 #frag 下：scrim 承接全画布点击，菜单项因面积小、浮层优先级高而优先命中，
+// 选中仍走 emit 回传（与 SelectOption 同构）。
+func timePickerMenu(openSeg Signal.Signal[int], uid string, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *scene.Branch {
+	closeOnScrim := func(scene.EventContext) { openSeg(0) }
+	// menuWithScrim 把选项菜单 + 全屏 scrim 包进一个 #frag 分支。
+	menuWithScrim := func(menu *scene.Instance) *scene.Instance {
+		return scene.render(scene.Template{Ops: []scene.Op{
+			el("#frag"),
+			el("div"),
+			attr("gx-role", "scrim"),
+			event("onClick", 0),
+			closeEl(),
+			dynChild(1),
+			closeEl(),
+		}, N: 2},
+			func() any { return closeOnScrim },
+			func() any { return menu },
+		)
+	}
 	return scene.newBranch(
 		func() int { return openSeg() },
 		// [0] 关闭
 		func() *scene.Instance { return nil },
 		// [1] 时
-		func() *scene.Instance { return timeOptionsMenu(segHour, emit, hour12, withSeconds, tone, width) },
+		func() *scene.Instance { return menuWithScrim(timeOptionsMenu(segHour, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segHour))) },
 		// [2] 分
-		func() *scene.Instance { return timeOptionsMenu(segMinute, emit, hour12, withSeconds, tone, width) },
+		func() *scene.Instance { return menuWithScrim(timeOptionsMenu(segMinute, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segMinute))) },
 		// [3] 秒
-		func() *scene.Instance { return timeOptionsMenu(segSecond, emit, hour12, withSeconds, tone, width) },
+		func() *scene.Instance { return menuWithScrim(timeOptionsMenu(segSecond, emit, hour12, withSeconds, tone, width, timeSegmentAnchorID(uid, segSecond))) },
 	)
 }
 
+// timeSegmentAnchorID 返回某段触发器的锚点 id，供浮层 gx-anchor 反向引用。
+func timeSegmentAnchorID(uid string, seg timeSegment) string {
+	return fmt.sprintf("%s-seg-%d", uid, int(seg))
+}
+
 // timeOptionsMenu 某个段的数字选项网格：用 For 列出该段全部取值，点击 → emit。
-func timeOptionsMenu(seg timeSegment, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *scene.Instance {
+const timeOptionCols = 4 // 每行选项数（固定列网格，浮层 absolute 下不依赖 flex-wrap）
+
+func timeOptionsMenu(seg timeSegment, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width, anchorID string) *scene.Instance {
 	values := segmentValues(seg, hour12)
-	return <div gx-role="timepicker-menu" gx-placement="bottom-start"
+	// 显式按行分组：每 timeOptionCols 个一行。浮层用 absolute 定位，后端对
+	// absolute + flex-wrap 的平铺子项坐标累加存在边界问题；改成普通 row 容器
+	// 的确定性网格，规避 wrap，同时保持 4 列整齐布局。
+	rowCount := (len(values) + timeOptionCols - 1) / timeOptionCols
+	rows := make([]int, rowCount)
+	for i := range rows { rows[i] = i }
+	// 菜单根：popover 浮层 + column，width 固定。
+	return <div gx-role="popover" gx-anchor={anchorID} gx-placement="bottom-start" gx-offset="6"
 		bg={ThemeMaterial} borderRadius={RadiusCard} corner-style={CornerStyleContinuous}
 		border={ThemeHairline} borderWidth={HairlineWidth}
-		boxShadow={ShadowFloat} padding="4" flexWrap="wrap"
+		boxShadow={ShadowFloat} padding="4" flexDirection="column"
 		width={menuWidth(width)}>
-		<For each={values} key={(n int) => n}>{(n int) => timeOptionItem(seg, n(), emit, tone)}</For>
+		<For each={rows} key={(r int) => r}>{(r int) => timeOptionRow(seg, r(), values, emit, tone)}</For>
 	</div>
+}
+
+// timeOptionRow 一行 4 个选项的普通 row 容器（相对定位，坐标累加稳定）。
+func timeOptionRow(seg timeSegment, row int, values []int, emit func(scene.EventContext, timeSegment, int), tone string) *scene.Instance {
+	rowOps := []scene.Op{el("div"), attr("gx-role", "row"), attr("flex-direction", "row")}
+	slots := make([]func() any, timeOptionCols)
+	for j := 0; j < timeOptionCols; j++ {
+		rowOps = append(rowOps, dynChild(j))
+		jj := j
+		slots[j] = func() any {
+			idx := row*timeOptionCols + jj
+			if idx >= len(values) { return staticEmpty() }
+			return timeOptionItem(seg, values[idx], emit, tone)
+		}
+	}
+	rowOps = append(rowOps, closeEl())
+	return scene.render(scene.Template{Ops: rowOps, N: timeOptionCols}, slots...)
+}
+
+// staticEmpty 空白占位单元（保持网格列对齐）。
+func staticEmpty() *scene.Instance {
+	return scene.render(scene.Template{Ops: []scene.Op{
+		el("div"),
+		attr("width", "40"),
+		attr("padding", "6"),
+		closeEl(),
+	}})
 }
 
 func menuWidth(segW string) string {

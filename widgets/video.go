@@ -46,7 +46,7 @@ import (
 //	    "object-fit": "contain", "autoplay": true, "loop": true,
 //	    "playback-id": 1, // 点击播放时 +1，暂停可置 0 或改 src
 //	})
-func Video(props scene.Props) *scene.Instance {
+ func Video(props scene.Props) *scene.Instance {
 	ops := []scene.Op{
 		el(gxvideo.Kind),
 	}

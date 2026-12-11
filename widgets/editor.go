@@ -37,7 +37,7 @@ const (
 
 // EditorState 是一个编辑器实例的全部可变状态。每个实例互不共享，
 // 可在同一 App 内并存多个，或被不同 App 分别持有（多 App 隔离）。
-type EditorState struct {
+ type EditorState struct {
     sourceCode Signal.Signal[string]
     doc           *Rope.Rope        // 文本权威：持久 Rope 根，编辑走 O(log N)；sourceCode 是它的字符串派生
     textDirty     bool              // sourceCode 落后于 doc：Text() 首次读取时惰性 O(N) 序列化一次
@@ -69,13 +69,13 @@ type EditorState struct {
 }
 
 // NewEditorState 创建一个编辑器实例。source 为空时用默认示例源码。
-func NewEditorState(source string) *EditorState {
+ func NewEditorState(source string) *EditorState {
     if source == "" { source = editorDefaultSource }
     vers := make([]int, 24)
     doc := Rope.Of(source) // 只构造一次：LineCount 与文本权威共用同一棵根
     lc := doc.LineCount()
     st := &EditorState{
-        sourceCode:    Signal.LockedGetterShared("sf:source:3451",func() string { return source },
+        sourceCode:    Signal.LockedGetterShared("sf:source:3578",func() string { return source },
 func(__v string) { source = __v },
 ),
         doc:           doc, // 单次构造：LineCount 与文本权威共用同一棵根
@@ -84,7 +84,7 @@ func(__v string) { source = __v },
         selAnchorLine: Signal.New(0),
         selAnchorCol:  Signal.New(0),
         focused:       Signal.New(false),
-        lineCount:     Signal.LockedGetterShared("sf:lc:3658",func() int { return lc },
+        lineCount:     Signal.LockedGetterShared("sf:lc:3785",func() int { return lc },
 func(__v int) { lc = __v },
 ),
         scrollTop:     Signal.New(0.0),
@@ -228,7 +228,7 @@ func (s *EditorState) cellPx(r rune) float64 {
 }
 
 // PrefixWidth 返回一行前 col 个 rune 的像素宽度（caret 水平偏移来源）。
-func (s *EditorState) PrefixWidth(str string, col int) float64 {
+ func (s *EditorState) PrefixWidth(str string, col int) float64 {
     rs := []rune(str)
     acc := 0.0
     if col > len(rs) { col = len(rs) }
@@ -237,7 +237,7 @@ func (s *EditorState) PrefixWidth(str string, col int) float64 {
 }
 
 // PickColumn 是 PrefixWidth 的逆运算：给定行内 x 像素，返回最近 rune 边界的列。
-func (s *EditorState) PickColumn(idx int, x float64) int {
+ func (s *EditorState) PickColumn(idx int, x float64) int {
     rs := []rune(s.lineText(idx))
     acc := 0.0
     for i := 0; i < len(rs); i = i + 1 {
@@ -413,7 +413,7 @@ func ropeDeleteForward(r *Rope.Rope, ln int, col int) (*Rope.Rope, int) {
 // ---- 选区引擎（Selection engine）----
 // 选区 = anchor 到 head（光标）的闭左开右区间；锚点与光标重合即无选区。
 
-func (s *EditorState) HasSelection() bool {
+ func (s *EditorState) HasSelection() bool {
     return s.selAnchorLine() != s.cursorLine() || s.selAnchorCol() != s.cursorCol()
 }
 
@@ -467,7 +467,7 @@ func (s *EditorState) restore(st editSnapshot) {
 }
 
 // Undo 撤销上一步编辑；无历史时什么也不做。
-func (s *EditorState) Undo() {
+ func (s *EditorState) Undo() {
     if len(s.undoStack) == 0 { return }
     n := len(s.undoStack); st := s.undoStack[n-1]; s.undoStack = s.undoStack[:n-1]
     s.redoStack = append(s.redoStack, s.snapshot())
@@ -475,7 +475,7 @@ func (s *EditorState) Undo() {
 }
 
 // Redo 重做一步；无重做历史时什么也不做。
-func (s *EditorState) Redo() {
+ func (s *EditorState) Redo() {
     if len(s.redoStack) == 0 { return }
     n := len(s.redoStack); st := s.redoStack[n-1]; s.redoStack = s.redoStack[:n-1]
     s.undoStack = append(s.undoStack, s.snapshot())
@@ -509,27 +509,29 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
 // 这样组字每敲一键都不会污染文档与撤销历史。
 
 // SetPreedit 更新组字串；text 为空等价于 ClearPreedit。
-func (s *EditorState) SetPreedit(text string) { s.preedit(text) }
+ func (s *EditorState) SetPreedit(text string) {
+    s.preedit( text)
+}
 
 // ClearPreedit 清空组字态（IME 取消组字 / 失焦 / 正式编辑前调用）。
-func (s *EditorState) ClearPreedit() { s.preedit("") }
+ func (s *EditorState) ClearPreedit() { s.preedit( "" )}
 
 // HasPreedit 报告当前是否有未上屏的组字串。
-func (s *EditorState) HasPreedit() bool { return s.preedit() != "" }
+ func (s *EditorState) HasPreedit() bool { return s.preedit() != "" }
 
 // PreeditText 返回当前组字串。
-func (s *EditorState) PreeditText() string { return s.preedit() }
+ func (s *EditorState) PreeditText() string { return s.preedit() }
 
 // CommitPreedit 把组字串作为正式文本上屏并清空预览。
 // 走 Insert 统一落库（undo/选区/光标推进语义一致）。无组字时是 no-op。
-func (s *EditorState) CommitPreedit() {
+ func (s *EditorState) CommitPreedit() {
     text := s.preedit()
     if text == "" { return }
-    s.preedit("")
+    s.preedit( "")
     s.Insert(text)
 }
 
-func (s *EditorState) Insert(v string) {
+ func (s *EditorState) Insert(v string) {
     s.ClearPreedit() // 正式编辑即结束组字，避免预览残留
     s.pushUndo()
     r := s.doc; ln := s.cursorLine(); col := s.cursorCol()
@@ -546,7 +548,7 @@ func (s *EditorState) Insert(v string) {
     })
 }
 
-func (s *EditorState) Backspace() {
+ func (s *EditorState) Backspace() {
     s.ClearPreedit()
     s.pushUndo()
     if s.HasSelection() { s.deleteSelectionInner(); return }
@@ -558,7 +560,7 @@ func (s *EditorState) Backspace() {
     })
 }
 
-func (s *EditorState) Newline() {
+ func (s *EditorState) Newline() {
     s.ClearPreedit()
     s.pushUndo()
     r := s.doc; ln := s.cursorLine(); col := s.cursorCol()
@@ -586,7 +588,7 @@ func (s *EditorState) moveCursorRel(dln int, dcol int) {
 }
 
 // Move 方向移动：有选区时先折叠再移动（左/上收到选区起点，右/下放到终点）。
-func (s *EditorState) Move(dln int, dcol int) {
+ func (s *EditorState) Move(dln int, dcol int) {
     Signal.Batch(func() {
         if s.HasSelection() {
             fl, fc := s.selFrom(); tl, tc := s.selTo()
@@ -601,7 +603,7 @@ func (s *EditorState) Move(dln int, dcol int) {
 }
 
 // MoveEx 带 Shift 的方向移动：锚点不动扩展选区。
-func (s *EditorState) MoveEx(dln int, dcol int, shift bool) {
+ func (s *EditorState) MoveEx(dln int, dcol int, shift bool) {
     if !shift { s.Move(dln, dcol); return }
     Signal.Batch(func() {
         if !s.HasSelection() {
@@ -613,7 +615,7 @@ func (s *EditorState) MoveEx(dln int, dcol int, shift bool) {
 }
 
 // SetText 整体替换文本（切换示例用）。
-func (s *EditorState) SetText(v string) {
+ func (s *EditorState) SetText(v string) {
     s.pushUndo()
     Signal.Batch(func() {
         s.setSource(v)
@@ -626,7 +628,7 @@ func (s *EditorState) SetText(v string) {
 }
 
 // Home 一次性把光标归位。
-func (s *EditorState) Home() {
+ func (s *EditorState) Home() {
     Signal.Batch(func() {
         s.cursorLine( 0); s.cursorCol( 0); s.selAnchorLine( 0); s.selAnchorCol( 0)
         s.scrollTopVal = 0; s.scrollTop( 0)
@@ -644,7 +646,7 @@ func (s *EditorState) clampLineCol(ln int, col int) (int, int) {
 }
 
 // SetCursor 把光标定位到指定行/列，并折叠选区。
-func (s *EditorState) SetCursor(ln int, col int) {
+ func (s *EditorState) SetCursor(ln int, col int) {
     Signal.Batch(func() {
         l, c := s.clampLineCol(ln, col)
         s.cursorLine( l); s.cursorCol( c); s.selAnchorLine( l); s.selAnchorCol( c); s.focused( true)
@@ -678,7 +680,7 @@ func firstNonSpace(rs []rune) int {
 }
 
 // ClearSelection 折叠选区到光标处。
-func (s *EditorState) ClearSelection() {
+ func (s *EditorState) ClearSelection() {
     Signal.Batch(func() {
         s.selAnchorLine( s.cursorLine())
         s.selAnchorCol( s.cursorCol())
@@ -686,7 +688,7 @@ func (s *EditorState) ClearSelection() {
 }
 
 // SetSelect 拖拽/程序式定位：锚点与光标同时落到 (ln, col)。
-func (s *EditorState) SetSelect(ln int, col int) {
+ func (s *EditorState) SetSelect(ln int, col int) {
     Signal.Batch(func() {
         l, c := s.clampLineCol(ln, col)
         s.cursorLine( l); s.cursorCol( c); s.selAnchorLine( l); s.selAnchorCol( c); s.focused( true)
@@ -694,7 +696,7 @@ func (s *EditorState) SetSelect(ln int, col int) {
 }
 
 // ExtendTo 拖拽移动 / Shift+点击：只移动光标，锚点保持原位。
-func (s *EditorState) ExtendTo(ln int, col int) {
+ func (s *EditorState) ExtendTo(ln int, col int) {
     Signal.Batch(func() {
         l, c := s.clampLineCol(ln, col)
         s.cursorLine( l); s.cursorCol( c); s.focused( true)
@@ -702,7 +704,7 @@ func (s *EditorState) ExtendTo(ln int, col int) {
 }
 
 // MoveWord Ctrl/Alt+方向：按词移动光标；shift 时保留锚点扩展选区。
-func (s *EditorState) MoveWord(dir int, shift bool) {
+ func (s *EditorState) MoveWord(dir int, shift bool) {
     Signal.Batch(func() {
         if !shift {
             if s.HasSelection() {
@@ -737,7 +739,7 @@ func (s *EditorState) MoveWord(dir int, shift bool) {
 }
 
 // KeyHome Home 键：光标到首非空白、再到纯行首（两段式）；shift 扩展选区。
-func (s *EditorState) KeyHome(shift bool) {
+ func (s *EditorState) KeyHome(shift bool) {
     Signal.Batch(func() {
         if shift && !s.HasSelection() {
             s.selAnchorLine( s.cursorLine())
@@ -756,7 +758,7 @@ func (s *EditorState) KeyHome(shift bool) {
 }
 
 // KeyEnd End 键：光标到行尾；shift 扩展选区。
-func (s *EditorState) KeyEnd(shift bool) {
+ func (s *EditorState) KeyEnd(shift bool) {
     Signal.Batch(func() {
         if shift && !s.HasSelection() {
             s.selAnchorLine( s.cursorLine())
@@ -771,7 +773,7 @@ func (s *EditorState) KeyEnd(shift bool) {
 }
 
 // DeleteForward Delete 键：有选区删选区，否则删光标后字符（行尾则并入下行）。
-func (s *EditorState) DeleteForward() {
+ func (s *EditorState) DeleteForward() {
     s.pushUndo()
     if s.HasSelection() { s.deleteSelectionInner(); return }
     ln := s.cursorLine(); col := s.cursorCol()
@@ -783,7 +785,7 @@ func (s *EditorState) DeleteForward() {
 }
 
 // SelectAll 全选。
-func (s *EditorState) SelectAll() {
+ func (s *EditorState) SelectAll() {
     Signal.Batch(func() {
         lc := s.doc.LineCount()
         last := lc - 1
@@ -794,7 +796,7 @@ func (s *EditorState) SelectAll() {
 }
 
 // SelectWord 双击选词：锚点落词首、光标落词尾。
-func (s *EditorState) SelectWord(ln int, col int) {
+ func (s *EditorState) SelectWord(ln int, col int) {
     Signal.Batch(func() {
         l, c := s.clampLineCol(ln, col)
         s.cursorLine( l)
@@ -805,7 +807,7 @@ func (s *EditorState) SelectWord(ln int, col int) {
 }
 
 // SelectLine 三击选行：选中本行含行尾换行符（末行只选行内容）。
-func (s *EditorState) SelectLine(ln int) {
+ func (s *EditorState) SelectLine(ln int) {
     Signal.Batch(func() {
         lc := s.doc.LineCount()
         l := ln
@@ -819,7 +821,7 @@ func (s *EditorState) SelectLine(ln int) {
 
 // SelectedText 返回选中文本（Ctrl+C / Ctrl+X 用）；无选区返回空串。
 // 直接用 Rope 的 rune 偏移切片，避免按下标 splitLines 全文（O(log N + 选中长度)）。
-func (s *EditorState) SelectedText() string {
+ func (s *EditorState) SelectedText() string {
     if !s.HasSelection() { return "" }
     fl, fc := s.selFrom(); tl, tc := s.selTo()
     lc := s.doc.LineCount()
@@ -831,7 +833,7 @@ func (s *EditorState) SelectedText() string {
 }
 
 // DeleteSelection 删除当前选区（Ctrl+X 的"剪"半边）。
-func (s *EditorState) DeleteSelection() {
+ func (s *EditorState) DeleteSelection() {
     if !s.HasSelection() { return }
     s.pushUndo(); s.deleteSelectionInner()
 }
@@ -839,7 +841,7 @@ func (s *EditorState) DeleteSelection() {
 // Paste 粘贴（可含 \n 的多行文本）：有选区先删，再整体插入。
 // Rope 的 Insert 原生接受含 '\n' 的文本，新光标 = 插入起点偏移 + 插入 rune 数，
 // 经 OffsetToLineCol 换算成 (行,列)——与原 string 版逐字节等价，且 O(log N)。
-func (s *EditorState) Paste(v string) {
+ func (s *EditorState) Paste(v string) {
     if v == "" { return }
     s.pushUndo()
     r := s.doc; ln := s.cursorLine(); col := s.cursorCol()
@@ -858,23 +860,23 @@ func (s *EditorState) Paste(v string) {
 }
 
 // Focus / Blur 焦点状态。
-func (s *EditorState) Focus()  { Signal.Batch(func() { s.focused( true )}) }
-func (s *EditorState) Blur()   { Signal.Batch(func() { s.focused( false )}) }
-func (s *EditorState) Settle() { Signal.Batch(func() { s.caretSettled( true )}) }
-func (s *EditorState) Idle()   { Signal.Batch(func() { s.caretSettled( false )}) }
+ func (s *EditorState) Focus()  { Signal.Batch(func() { s.focused( true )}) }
+ func (s *EditorState) Blur()   { Signal.Batch(func() { s.focused( false )}) }
+ func (s *EditorState) Settle() { Signal.Batch(func() { s.caretSettled( true )}) }
+ func (s *EditorState) Idle()   { Signal.Batch(func() { s.caretSettled( false )}) }
 
 // SetCharWidth / SetWideWidth 由装配层在启动时用 canvas 实测注入。
-func (s *EditorState) SetCharWidth(w float64)  { Signal.Batch(func() { s.charWidth( w )}) }
-func (s *EditorState) SetWideWidth(w float64) { Signal.Batch(func() { s.wideWidth( w )}) }
+ func (s *EditorState) SetCharWidth(w float64)  { Signal.Batch(func() { s.charWidth( w )}) }
+ func (s *EditorState) SetWideWidth(w float64) { Signal.Batch(func() { s.wideWidth( w )}) }
 
 // Line / Col / Text 读取当前光标与源码（非响应式，供 handler 一次性读取）。
-func (s *EditorState) Line() int { return s.cursorLine() }
-func (s *EditorState) Col() int  { return s.cursorCol() }
+ func (s *EditorState) Line() int { return s.cursorLine() }
+ func (s *EditorState) Col() int  { return s.cursorCol() }
 
 // Text 返回整篇文本。sourceCode 是 doc 的惰性字符串投影：编辑只写 doc（O(log N)），
 // 标 textDirty；只有真正有人读全文时（导出/诊断/测试）才 O(N) 序列化一次，
 // 并在连续读取间复用。视图渲染从不走这里——它按行读 lineTextCache。
-func (s *EditorState) Text() string {
+ func (s *EditorState) Text() string {
     if s.textDirty {
         Signal.Batch(func() { s.sourceCode( s.doc.String() )})
         s.textDirty = false
@@ -889,7 +891,6 @@ func (s *EditorState) caretLeft() float64 {
     base := 56 + s.PrefixWidth(s.lineText(s.cursorLine()), s.cursorCol())
     return base + s.preeditWidth()
 }
-func (s *EditorState) caretTop() float64  { return 6 + float64(s.cursorLine()*editorRowHeight) }
 
 // preeditWidth 当前组字串的像素宽度（光标后移量 / overlay 宽度）。
 func (s *EditorState) preeditWidth() float64 {
@@ -906,6 +907,7 @@ func (s *EditorState) preeditOpacity() string {
     if s.preedit() == "" { return "0" }
     return "1"
 }
+func (s *EditorState) caretTop() float64  { return 6 + float64(s.cursorLine()*editorRowHeight) }
 
 // caretTopVisible 把光标的文档坐标减去当前滚动偏移，得到视口内的屏幕坐标。
 // 虚拟滚动下容器把子树上移了 scrollTop，绝对定位的 caret 必须同步补偿。
@@ -918,9 +920,9 @@ func (s *EditorState) caretTopVisible() float64 { return s.caretTop() - s.scroll
 // 代码块就开始滚动"。
 // ScrollTop 返回当前受控滚动偏移（px）。供 GUI E2E 快照读取——用命中行号
 // 反推滚动会被光标跟随干扰，直接读偏移才能稳定断言滚轮确实改变了视图。
-func (s *EditorState) ScrollTop() float64 { return s.scrollTopVal }
+ func (s *EditorState) ScrollTop() float64 { return s.scrollTopVal }
 
-func (s *EditorState) SetScrollTop(v float64) {
+ func (s *EditorState) SetScrollTop(v float64) {
     if v < 0 { v = 0 }
     maxScroll := float64(s.lineCount() * editorRowHeight) - float64(s.viewH())
     if maxScroll < 0 { maxScroll = 0 }
@@ -946,7 +948,7 @@ func (s *EditorState) clampScrollToContent() {
 // SetViewportHeight 设置编辑器视口高度（px）。外层容器高 = 视口 + 上下 padding 12。
 // 默认 editorViewportHeight(470)。宿主（如 IDE 三区布局）可在运行时随布局信号调整，
 // 建树期订阅 viewH，增量帧会随高度变化重排。
-func (s *EditorState) SetViewportHeight(h int) {
+ func (s *EditorState) SetViewportHeight(h int) {
     if h < editorRowHeight { h = editorRowHeight }
     Signal.Batch(func() { s.viewH( h )})
     // 视口变高会缩小 maxScroll（内容高 - 视口高）。若原 scrollTop 越过新底部，
@@ -957,15 +959,15 @@ func (s *EditorState) SetViewportHeight(h int) {
 }
 
 // ViewportHeight 读回当前视口高度（宿主布局对齐用）。
-func (s *EditorState) ViewportHeight() int { return s.viewH() }
+ func (s *EditorState) ViewportHeight() int { return s.viewH() }
 
 // ScrollBy 相对滚动（滚轮事件用：delta 为行数像素，向下为正）。
-func (s *EditorState) ScrollBy(delta float64) {
+ func (s *EditorState) ScrollBy(delta float64) {
     s.SetScrollTop(s.scrollTopVal + delta)
 }
 
 // ScrollLines 按行数滚动（滚轮一行一行的语义）。
-func (s *EditorState) ScrollLines(lines float64) {
+ func (s *EditorState) ScrollLines(lines float64) {
     s.ScrollBy(lines * editorRowHeight)
 }
 
@@ -1376,7 +1378,7 @@ func (s *EditorState) selectionView(idx int) *scene.Instance {
 // 走显式 height 模式（零回流）；场景树里只存在可见行 + overscan，节点数与文档
 // 行数解耦——几千行文档也只建约 20 个行节点。scrollTop 受控于 EditorState，
 // 光标移出视口时由 ensureCursorVisible 自动滚动跟随。
-func Editor(st *EditorState) *scene.Instance {
+ func Editor(st *EditorState) *scene.Instance {
     if st == nil { st = NewEditorState("") }
     st.palette = newEditorPalette()
     list := VirtualList(scene.Props{
@@ -1395,7 +1397,7 @@ func Editor(st *EditorState) *scene.Instance {
 }
 
 // Status 返回编辑器状态栏文本（行列 + 行数），供 playground 头部展示。
-func (s *EditorState) Status() string {
+ func (s *EditorState) Status() string {
     v := "Ln " + strconv.Itoa(s.cursorLine()+1) + ", Col " + strconv.Itoa(s.cursorCol()+1) +
          "  |  " + strconv.Itoa(s.lineCount()) + " lines"
     if s.HasSelection() { v = v + "  |  " + strconv.Itoa(runeLen(s.SelectedText())) + " selected" }
@@ -1403,7 +1405,7 @@ func (s *EditorState) Status() string {
 }
 
 // DebugInfo 返回内部响应式状态快照，供 E2E 诊断内部值与 UI 显示的差异。
-func (s *EditorState) DebugInfo() string {
+ func (s *EditorState) DebugInfo() string {
     return "lineCount=" + strconv.Itoa(s.lineCount()) +
         " docLines=" + strconv.Itoa(s.doc.LineCount()) +
         " cacheLen=" + strconv.Itoa(len(s.lineTextCache)) +
@@ -1414,7 +1416,7 @@ func (s *EditorState) DebugInfo() string {
 }
 
 // LineText 导出给装配层诊断/集成用：读第 idx 行第 slot 个 token 文本。
-func (s *EditorState) LineText(idx int, slot int) string {
+ func (s *EditorState) LineText(idx int, slot int) string {
     _ = s.rowVersion(idx)
     if idx < 0 || idx >= len(s.tokenCache) { return "" }
     s.ensureLineParsed(idx)

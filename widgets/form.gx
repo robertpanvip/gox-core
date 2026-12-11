@@ -143,9 +143,10 @@ pub func Checkbox(props scene.Props) *scene.Instance {
 		onClick={onClick}
 	>
 		<div width={box} height={box} borderRadius="4" borderWidth="1.5" position="relative"
-			bg={boxBg()} border={boxBorder()}>
-			<span position="absolute" top="-2" left="1" fontSize="12" weight="bold"
-				color={onAccentOf()} opacity={markOpacity()}>✓</span>
+			flexDirection="row" alignItems="center" justifyContent="center"
+			bg={boxBg()} border={boxBorder()} transition="bg 160ms ease, border 160ms ease">
+			<span fontSize="14" weight="bold"
+				color={onAccentOf()} opacity={markOpacity()} transition="opacity 140ms ease">✓</span>
 		</div>
 		<span fontSize={FontBody} color={textOf()}>{label()}</span>
 	</div>
@@ -267,8 +268,8 @@ func radioItem(o Option, value func() string, tone string, onChange scene.Handle
 
 	return <div gx-role="radio" flexDirection="row" alignItems="center" gap="8" onClick={onClick}>
 		<div width="16" height="16" borderRadius="8" borderWidth="1.5"
-			alignItems="center" justifyContent="center" border={ringBorder()}>
-			<div width="8" height="8" borderRadius="4" bg={dotBg()}/>
+			alignItems="center" justifyContent="center" border={ringBorder()} transition="border 160ms ease">
+			<div width="8" height="8" borderRadius="4" bg={dotBg()} transition="bg 160ms ease"/>
 		</div>
 		<span fontSize={FontBody} color={labelColor()}>{optionLabel(o)}</span>
 	</div>
@@ -342,7 +343,8 @@ pub func Slider(props scene.Props) *scene.Instance {
 			<div position="absolute" top={fmtNum(8)} width={fmtNum(width)} height={fmtNum(trackH)}
 				borderRadius={fmtNum(trackH / 2)} bg={trackOf()}/>
 			<div position="absolute" top={fmtNum(8)} height={fmtNum(trackH)}
-				borderRadius={fmtNum(trackH / 2)} bg={toneOf()} width={fmtNum(pct() * width)}/>
+				borderRadius={fmtNum(trackH / 2)} bg={toneOf()} width={fmtNum(pct() * width)}
+				transition="width 120ms linear"/>
 			<div position="absolute" top={fmtNum(3)} width={fmtNum(thumb)} height={fmtNum(thumb)}
 				borderRadius={fmtNum(thumb / 2)} bg={thumbColor}
 				boxShadow="0 1px 3px 0 rgba(0,0,0,0.35)" transition="left 120ms linear"

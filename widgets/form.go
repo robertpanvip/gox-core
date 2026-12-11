@@ -24,7 +24,7 @@ const (
 // ---------- 事件绑定辅助（与 BindInput 对称）----------
 
 // BindBool 把 func(bool) 包装成 Checkbox / Switch 的 onChange Handler。
-func BindBool(fn func(bool)) scene.Handler {
+ func BindBool(fn func(bool)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		v := false
 		if ctx.Synthetic != nil {
@@ -37,7 +37,7 @@ func BindBool(fn func(bool)) scene.Handler {
 }
 
 // BindValue 把 func(string) 包装成 RadioGroup / Select / Segmented 的 onChange Handler。
-func BindValue(fn func(string)) scene.Handler {
+ func BindValue(fn func(string)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		v := ""
 		if ctx.Synthetic != nil {
@@ -50,7 +50,7 @@ func BindValue(fn func(string)) scene.Handler {
 }
 
 // BindNumber 把 func(float64) 包装成 Slider 的 onChange Handler。
-func BindNumber(fn func(float64)) scene.Handler {
+ func BindNumber(fn func(float64)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		var v float64
 		if ctx.Synthetic != nil {
@@ -101,7 +101,7 @@ func emitNumber(h scene.Handler, ctx scene.EventContext, v float64) {
 //	label    string           右侧文字（可选）
 //	tone     强调色（默认 primary）
 //	size     方框边长（默认 18）
-func Checkbox(props scene.Props) *scene.Instance {
+ func Checkbox(props scene.Props) *scene.Instance {
 	checked := scene.Get[bool](props, "checked")
 	label := scene.Get[string](props, "label")
 	tone := scene.Get[string](props, "tone")
@@ -141,7 +141,7 @@ func Checkbox(props scene.Props) *scene.Instance {
 // ---------- Switch ----------
 
 // Switch 开关。props: checked, onChange(BindBool), label, tone, width(轨道宽,默认44)。
-func Switch(props scene.Props) *scene.Instance {
+ func Switch(props scene.Props) *scene.Instance {
 	checked := scene.Get[bool](props, "checked")
 	label := scene.Get[string](props, "label")
 	tone := scene.Get[string](props, "tone")
@@ -187,7 +187,7 @@ func Switch(props scene.Props) *scene.Instance {
 //	direction  "row"/"column"  排列方向（默认 column）
 //	tone       强调色
 //	gap        间距（默认 10）
-func RadioGroup(props scene.Props) *scene.Instance {
+ func RadioGroup(props scene.Props) *scene.Instance {
 	value := scene.Get[string](props, "value")
 	options := optionsFrom(props, "options")
 	onChange := scene.Get[scene.Handler](props, "onChange")
@@ -258,7 +258,7 @@ func radioItem(o Option, value func() string, tone string, onChange scene.Handle
 //
 // 交互用"分段命中条"：轨道上覆盖若干等宽透明区段，点击某段即把值落到该段，
 // 不依赖点击坐标换算，跨后端稳定。视觉层由填充条 + 滑块给出。
-func Slider(props scene.Props) *scene.Instance {
+ func Slider(props scene.Props) *scene.Instance {
 	value := scene.Get[float64](props, "value")
 	onChange := scene.Get[scene.Handler](props, "onChange")
 	tone := scene.Get[string](props, "tone")
@@ -305,7 +305,7 @@ func Slider(props scene.Props) *scene.Instance {
 	valueText := func() string { return fmt.Sprintf("%s  %s", label(), fmtNum(curValue())) }
 
 	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"slider",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpBranch,Slot:1,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"relative",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:8,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:11,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"width 120ms linear",Key:"transition",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:15,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:16,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:17,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:18,},scene.Op{Code:scene.OpAttr,Arg:"0 1px 3px 0 rgba(0,0,0,0.35)",Key:"box-shadow",},scene.Op{Code:scene.OpAttr,Arg:"left 120ms linear",Key:"transition",},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:19,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:20,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:21,}, func() any{ return fmtNum(width) }, scene.BranchGetter(func() int{if label() != "" { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return FontCallout }, func() any{ return mutedOf() }, func() any{ return valueText() }) }), func() any{ return fmtNum(width) }, func() any{ return fmtNum(trackH + 16) }, func() any{ return fmtNum(8) }, func() any{ return fmtNum(width) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return trackOf() }, func() any{ return fmtNum(8) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return toneOf() }, func() any{ return fmtNum(pct() * width) }, func() any{ return fmtNum(3) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb / 2) }, func() any{ return thumbColor }, func() any{ return fmtNum(pct() * (width - thumb)) }, scene.ForGetterOfSignal[int](func() []int { return segIdx },func(i int) any { return i },func(i func() int) *scene.Instance { return sliderHitSegment(i(), segW, trackH, clamp(lo+float64(i())*step, lo, hi), onChange()) }))
+return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return FontCallout }, func() any{ return mutedOf() }, func() any{ return valueText() }) }), func() any{ return fmtNum(width) }, func() any{ return fmtNum(trackH + 16) }, func() any{ return fmtNum(8) }, func() any{ return fmtNum(width) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return trackOf() }, func() any{ return fmtNum(8) }, func() any{ return fmtNum(trackH) }, func() any{ return fmtNum(trackH / 2) }, func() any{ return toneOf() }, func() any{ return fmtNum(pct() * width) }, func() any{ return fmtNum(3) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb) }, func() any{ return fmtNum(thumb / 2) }, func() any{ return thumbColor }, func() any{ return fmtNum(pct() * (width - thumb)) }, scene.ForGetterOfSignalTyped[int,int](func() []int { return segIdx },func(i int) int { return i },func(i func() int) *scene.Instance { return sliderHitSegment(i(), segW, trackH, clamp(lo+float64(i())*step, lo, hi), onChange()) }))
 }
 
 func sliderHitSegment(i int, segW, trackH, target float64, onChange scene.Handler) *scene.Instance {

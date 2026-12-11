@@ -22,7 +22,7 @@ import (
 //   - width/height: 显示尺寸
 //   - object-fit: "fill"(默认) / "contain" / "cover"
 //   - border-radius: 圆角裁剪
-func Img(props scene.Props) *scene.Instance {
+ func Img(props scene.Props) *scene.Instance {
 	ops := []scene.Op{
 		el("img"),
 	}
@@ -46,7 +46,7 @@ func Img(props scene.Props) *scene.Instance {
 //	        {Kind: canvas.OpCircle, CX: 100, CY: 50, R: 30, Fill: "#38bdf8"},
 //	    },
 //	})
-func Canvas(props scene.Props) *scene.Instance {
+ func Canvas(props scene.Props) *scene.Instance {
 	ops := []scene.Op{el("canvas")}
 	for _, k := range []string{"width", "height", "bg", "border-radius", "opacity"} {
 		if v := scene.Get[string](props, k)(); v != "" {

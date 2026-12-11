@@ -55,7 +55,7 @@ var debugLastWindow = ""
 // virtua 的 shouldKeep 判定用 offset 差自动表达的等价形式。jump 通过 on-scroll
 // 写回外部 scrollTop 并清零（virtua 的 _flushJump），避免回顶时残留偏移。
 // 未提供 on-scroll 时退化为内部累积，回顶可能有少量偏差——文档已如实说明。
-func VirtualList(props scene.Props) *scene.Instance {
+ func VirtualList(props scene.Props) *scene.Instance {
 	countGet := scene.Get[int](props, "count")
 	scrollGet := scene.Get[float64](props, "scroll-top")
 
@@ -275,7 +275,7 @@ func VirtualList(props scene.Props) *scene.Instance {
 
 	// 外层：固定视口高度 + overflow:scroll；scroll-top 用 effectiveScroll（含锚定补偿）。
 	// spacer：高度 = 可见首项之前的累计高度（自动测量下随实测收敛）。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return fmt.Sprintf("%g", viewportHeight) }, func() any{ return vpWidth }, func() any{ return vpBg }, func() any{ return scrollTop() }, func() any{ return spacerHeight() }, scene.ForGetterOfSignal[int](func() []int { return visibleIndices() },func(i int) any { return i },func(i func() int) *scene.Instance { return render(i()) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return fmt.Sprintf("%g", viewportHeight) }, func() any{ return vpWidth }, func() any{ return vpBg }, func() any{ return scrollTop() }, func() any{ return spacerHeight() }, scene.ForGetterOfSignalTyped[int,int](func() []int { return visibleIndices() },func(i int) int { return i },func(i func() int) *scene.Instance { return render(i()) }))
 }
 
 // measureSnap 与 scene.measureEpsilon 对齐：小于此高度的回填变化视为无变化。

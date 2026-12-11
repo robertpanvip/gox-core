@@ -15,14 +15,14 @@ import (
 //	message  string  正文
 //	tone     info/success/warning/danger（决定左侧色条与图标色）
 //	width    宽度
-type AlertProps struct {
+ type AlertProps struct {
 	Title Signal.Signal[string]
 	Message Signal.Signal[string]
 	Tone Signal.Signal[string]
 	Width Signal.Signal[string]
 }
 
-func Alert(props AlertProps) *scene.Instance {
+ func Alert(props AlertProps) *scene.Instance {
 	toneName := props.Tone()
 	accent := toneColor(toneName)
 	// 语义图标：Alert 用预制矢量图标替代纯色条旁的信息层级。
@@ -51,14 +51,14 @@ func alertIconName(tone string) string {
 // icon 是内置矢量图标名（如 "folder" / "doc" / "tray"，支持别名），经预制图标
 // 系统解析为 canvas 矢量节点；留空默认 "folder"。这是组件库用上自有图标系统的
 // 一部分——不再用 "◻" 之类的字体字符凑数。
-type EmptyStateProps struct {
+ type EmptyStateProps struct {
 	Icon Signal.Signal[string]
 	Title Signal.Signal[string]
 	Description Signal.Signal[string]
 	Width Signal.Signal[string]
 }
 
-func EmptyState(props EmptyStateProps) *scene.Instance {
+ func EmptyState(props EmptyStateProps) *scene.Instance {
 	iconName := func() string {
 		name := props.Icon()
 		if name == "" {
@@ -76,14 +76,14 @@ func EmptyState(props EmptyStateProps) *scene.Instance {
 // 骨架色用专用令牌 ThemeSkeleton（浅色 #d8d8dd / 深色 #48484a），比次级填充
 // 略深，保证在卡片底上清晰可见又不过分抢眼；通过 dynAttr 接 UseToken getter，
 // 主题切换时自动重绘。tone 显式传入时优先用调用方颜色。
-type SkeletonProps struct {
+ type SkeletonProps struct {
 	Tone Signal.Signal[string]
 	Width Signal.Signal[string]
 	Height Signal.Signal[string] 
 	Radius Signal.Signal[string] 
 }
 
-func Skeleton(props SkeletonProps) *scene.Instance {
+ func Skeleton(props SkeletonProps) *scene.Instance {
 	fallback := tkSkeleton()
 	bg := func() string {
 		if c := props.Tone(); c != "" {

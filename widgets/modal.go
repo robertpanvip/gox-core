@@ -60,27 +60,27 @@ import (
 var modalSeq atomic.Uint64
 
 // ModalState 是 Modal 的开关状态，内部持有 bool sig 字段。
-type ModalState struct {
+ type ModalState struct {
 	open Signal.Signal[bool]
 }
 
-func NewModalState(initial bool) *ModalState {
+ func NewModalState(initial bool) *ModalState {
 	var open = Signal.New(initial)
 	return &ModalState{open: open}
 }
 
-func (s *ModalState) Open()        { s.open( true )}
-func (s *ModalState) Close()       { s.open( false )}
-func (s *ModalState) Toggle()      { s.open( !s.open() )}
-func (s *ModalState) Set(v bool)   { s.open( v )}
-func (s *ModalState) IsOpen() bool { return s.open() }
-func (s *ModalState) Getter() func() bool {
+ func (s *ModalState) Open()        { s.open( true )}
+ func (s *ModalState) Close()       { s.open( false )}
+ func (s *ModalState) Toggle()      { s.open( !s.open() )}
+ func (s *ModalState) Set(v bool)   { s.open( v )}
+ func (s *ModalState) IsOpen() bool { return s.open() }
+ func (s *ModalState) Getter() func() bool {
 	return func() bool { return s.open() }
 }
 
 // ModalHandleKey 供 GUI 层在键盘回调里调用：ESC/Escape 关闭模态框。
 // 返回是否消费了该按键（true 表示模态框当前打开且被 ESC 关闭）。
-func ModalHandleKey(s *ModalState, key string) bool {
+ func ModalHandleKey(s *ModalState, key string) bool {
 	if s == nil || !s.IsOpen() {
 		return false
 	}
@@ -105,7 +105,7 @@ func ModalHandleKey(s *ModalState, key string) bool {
 //	maskClosable   bool（点遮罩关闭，默认 false——Apple 模态通常需显式操作）
 //	scrim          string（遮罩色，默认 ThemeScrim）
 //	type           string（"modal" 窗内遮罩 / "window" 独立新窗口内容根，默认 "modal"）
-func Modal(props scene.Props) *scene.Instance {
+ func Modal(props scene.Props) *scene.Instance {
 	// 唯一 id 写入根 attr：既便于外部引用，也让模板编译缓存按实例区分骨架，
 	// 避免同结构模板（如 Portal）共用 slot 骨架导致的动态插槽绑定错位。
 	uid := modalSeqName("modal")
@@ -220,7 +220,7 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 //
 // 注意：Portal 根节点本身透明（无 bg），尺寸由子树撑开；调用方如需铺满，
 // 给子树节点设置 position:absolute + top/right/bottom/left=0。
-func Portal(props scene.Props) *scene.Instance {
+ func Portal(props scene.Props) *scene.Instance {
 	uid := modalSeqName("portal")
 	openGet := boolGet(props, "open", false)
 	children := scene.Child(props)

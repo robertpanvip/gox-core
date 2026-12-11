@@ -30,7 +30,7 @@ import (
 var tooltipSeq atomic.Uint64
 
 // Tooltip 构造一个悬浮提示组件实例。
-func Tooltip(props scene.Props) *scene.Instance {
+ func Tooltip(props scene.Props) *scene.Instance {
 	uid := "tooltip-" + strconv.FormatUint(tooltipSeq.Add(1), 10)
 
 	stateGet := scene.Get[*PopoverState](props, "state")

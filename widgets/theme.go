@@ -29,7 +29,7 @@ import (
 
 // Theme 是一套设计令牌。字段与 apple_theme.go / widgets.go 的常量语义一致，
 // 值是具体颜色/尺寸字符串，直接作为 Props 传给后端。
-type Theme struct {
+ type Theme struct {
 	Name string // 主题名（"dark" / "light" / 自定义）
 
 	// 背景与表面
@@ -137,7 +137,7 @@ type Theme struct {
 }
 
 // DarkTheme 是 Apple macOS HIG 深色主题（系统色精确取值）。
-var DarkTheme = Theme{
+ var DarkTheme = Theme{
 	Name: "dark",
 	Bg:   AppleWindowBg, GroupedBg: AppleGroupedBg, Panel: AppleElevated, PanelAlt: AppleFill,
 	Skeleton: AppleFill2,
@@ -152,8 +152,8 @@ var DarkTheme = Theme{
 		"info": DarkCyanIC, "purple": DarkPurpleIC, "pink": DarkPinkIC, "teal": DarkTealIC,
 		"indigo": DarkIndigoIC, "yellow": DarkYellowIC, "mint": DarkMintIC, "cyan": DarkCyanIC,
 	},
-	Motion:       appleMotionTokens,
-	Glass:        appleGlassTokens,
+	Motion: appleMotionTokens,
+	Glass:  appleGlassTokens,
 	RadiusXSmall: RadiusXSmall, RadiusSmall: RadiusSmall, RadiusControl: RadiusControl,
 	RadiusCard: RadiusCard, RadiusPanel: RadiusPanel, RadiusModal: RadiusModal, RadiusPill: RadiusPill,
 	ControlHeight: ControlHeight, ControlHeightSmall: ControlHeightSmall,
@@ -175,7 +175,7 @@ var DarkTheme = Theme{
 }
 
 // LightTheme 是 Apple macOS HIG 浅色主题（系统色精确取值）。
-var LightTheme = Theme{
+ var LightTheme = Theme{
 	Name: "light",
 	Bg:   "#eeede9", GroupedBg: "#e3e2de", Panel: "#eeede9", PanelAlt: "#e3e2de",
 	Skeleton: "#d8d8dd",
@@ -191,8 +191,8 @@ var LightTheme = Theme{
 		"info": LightCyanIC, "purple": LightPurpleIC, "pink": LightPinkIC, "teal": LightTealIC,
 		"indigo": LightIndigoIC, "yellow": LightYellowIC, "mint": LightMintIC, "cyan": LightCyanIC,
 	},
-	Motion:       appleMotionTokens,
-	Glass:        appleGlassTokens,
+	Motion: appleMotionTokens,
+	Glass:  appleGlassTokens,
 	RadiusXSmall: RadiusXSmall, RadiusSmall: RadiusSmall, RadiusControl: RadiusControl,
 	RadiusCard: RadiusCard, RadiusPanel: RadiusPanel, RadiusModal: RadiusModal, RadiusPill: RadiusPill,
 	ControlHeight: ControlHeight, ControlHeightSmall: ControlHeightSmall,
@@ -218,19 +218,19 @@ var themeCtx = NewContext(DarkTheme)
 
 // ThemeContext 暴露主题句柄，供需要自定义主题通道时读取。
 // 常规场景直接用 UseTheme / SetTheme / ThemeProvider 即可。
-func ThemeContext() *Context[Theme] { return themeCtx }
+ func ThemeContext() *Context[Theme] { return themeCtx }
 
 // UseTheme 返回读取当前主题的 getter。组件把它的字段作为动态属性插槽的
 // getter 使用，主题切换时自动重绘。
-func UseTheme() func() Theme { return themeCtx.Use() }
+ func UseTheme() func() Theme { return themeCtx.Use() }
 
 // CurrentTheme 立即读取当前主题（非响应式，供 handler 使用）。
-func CurrentTheme() Theme { return themeCtx.Value() }
+ func CurrentTheme() Theme { return themeCtx.Value() }
 
 // SetTheme 切换主题，所有 UseTheme 消费者重绘。
 // 同时同步旧版 Theme*/tone 映射，让尚未改造为 dynAttr 的兼容组件
 // 在浅色主题下也不会残留深色控件；动态插槽仍由 themeCtx 驱动。
-func SetTheme(t Theme) {
+ func SetTheme(t Theme) {
 	syncLegacyThemeTokens(t)
 	themeCtx.Set(t)
 }
@@ -297,14 +297,14 @@ func syncLegacyThemeTokens(t Theme) {
 // func() any getter（getter 形式随上游 signal 响应式切换）。
 // 语义与 Context.Provider 一致：只作用于自己的子树，嵌套时内层就近覆盖，兄弟
 // 区域互不影响；没有 Provider 的地方回落到 SetTheme 设置的全局默认主题。
-func ThemeProvider(props scene.Props) *scene.Instance {
+ func ThemeProvider(props scene.Props) *scene.Instance {
 	return themeCtx.Provider(props)
 }
 
 // UseToken 返回一个 getter，读取当前主题里指定语义令牌的颜色/尺寸值。
 // name 支持字段名（"accent"/"bg"/"radius-card"/"space-2" 等，大小写不敏感）。
 // 便于组件写 dynAttr("bg", slot) + UseToken("panel") 而不必解构整个 Theme。
-func UseToken(name string) func() string {
+ func UseToken(name string) func() string {
 	use := themeCtx.Use()
 	return func() string { return themeToken(use(), name) }
 }
@@ -532,7 +532,7 @@ func toneToken(t Theme, name string) string {
 
 // UseTone 返回一个 getter，读取当前主题下 tone 对应的颜色。
 // 组件用 dynAttr 插槽接它，主题切换时强调色自动重绘。
-func UseTone(name string) func() string {
+ func UseTone(name string) func() string {
 	use := themeCtx.Use()
 	return func() string { return toneToken(use(), name) }
 }

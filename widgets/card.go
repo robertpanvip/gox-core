@@ -15,7 +15,7 @@ import Signal "github.com/robertpanvip/gox-core/runtime/signal"
 //	children 子节点（scene.Child）
 import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
-type CardProps struct {
+ type CardProps struct {
 	Title Signal.Signal[string]
 	Width Signal.Signal[string]
 	Padding string 

@@ -20,7 +20,7 @@ import (
 )
 
 // FileOptions 是文件对话框参数。
-type FileOptions struct {
+ type FileOptions struct {
 	Title       string   // 对话框标题
 	Multiple    bool     // 是否多选
 	Directory   bool     // 选择目录而非文件
@@ -30,7 +30,7 @@ type FileOptions struct {
 
 // FileDialog 是原生文件对话框能力契约。各后端/装配层实现它并注册。
 // OpenFile 应在调用方 UI 线程上同步返回（原生对话框阻塞语义）。
-type FileDialog interface {
+ type FileDialog interface {
 	OpenFile(opts FileOptions) ([]string, error)
 }
 
@@ -43,10 +43,10 @@ var (
 // headless / 测试 / 不支持对话框的后端走这里。
 type noopFileDialog struct{}
 
-func (noopFileDialog) OpenFile(FileOptions) ([]string, error) { return nil, nil }
+ func (noopFileDialog) OpenFile(FileOptions) ([]string, error) { return nil, nil }
 
 // RegisterFileDialog 注册全局文件对话框实现。传 nil 复位为 noop。
-func RegisterFileDialog(d FileDialog) {
+ func RegisterFileDialog(d FileDialog) {
 	fileDialogMu.Lock()
 	if d == nil {
 		fileDialog = noopFileDialog{}
@@ -57,7 +57,7 @@ func RegisterFileDialog(d FileDialog) {
 }
 
 // OpenFile 调用当前注册的实现（供组件与业务直接使用）。
-func OpenFile(opts FileOptions) ([]string, error) {
+ func OpenFile(opts FileOptions) ([]string, error) {
 	fileDialogMu.RLock()
 	d := fileDialog
 	fileDialogMu.RUnlock()
@@ -66,7 +66,7 @@ func OpenFile(opts FileOptions) ([]string, error) {
 
 // BindPick 把 func([]string) 包装成 FilePicker 的 onPick Handler。
 // 选中路径从 ctx.Synthetic.Data["paths"] 取出（与 BindValue 同机制）。
-func BindPick(fn func([]string)) scene.Handler {
+ func BindPick(fn func([]string)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		var paths []string
 		if ctx.Synthetic != nil {
@@ -90,7 +90,7 @@ func BindPick(fn func([]string)) scene.Handler {
 //
 // 交互：点击 → 调 FileDialog.OpenFile → 有结果 emit paths 给 onPick，否则 onCancel。
 // 组件本身无状态；对话框实现由装配层注册。
-func FilePicker(props scene.Props) *scene.Instance {
+ func FilePicker(props scene.Props) *scene.Instance {
 	label := scene.Get[string](props, "label")
 	width := scene.Get[string](props, "width")
 	accent := toneColor(scene.Get[string](props, "tone")())

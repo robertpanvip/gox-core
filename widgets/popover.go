@@ -42,22 +42,22 @@ var popoverSeq atomic.Uint64
 
 // PopoverState 是 Popover 的开关状态，内部持有一个 bool sig 字段。
 // 业务持有它即可在任意位置打开/关闭浮层（如选中菜单项后关闭）。
-type PopoverState struct {
+ type PopoverState struct {
 	open Signal.Signal[bool]
 }
 
-func NewPopoverState(initial bool) *PopoverState {
+ func NewPopoverState(initial bool) *PopoverState {
 	var open = Signal.New(initial)
 	return &PopoverState{open: open}
 }
 
-func (s *PopoverState) Open()             { s.open( true )}
-func (s *PopoverState) Close()            { s.open( false )}
-func (s *PopoverState) Toggle()           { s.open( !s.open() )}
-func (s *PopoverState) Set(v bool)        { s.open( v )}
-func (s *PopoverState) IsOpen() bool      { return s.open() }
+ func (s *PopoverState) Open()             { s.open( true )}
+ func (s *PopoverState) Close()            { s.open( false )}
+ func (s *PopoverState) Toggle()           { s.open( !s.open() )}
+ func (s *PopoverState) Set(v bool)        { s.open( v )}
+ func (s *PopoverState) IsOpen() bool      { return s.open() }
 // Getter 返回可用于 JSX 插值的 bool getter。
-func (s *PopoverState) Getter() func() bool { return func() bool { return s.open() } }
+ func (s *PopoverState) Getter() func() bool { return func() bool { return s.open() } }
 
 // Popover 构造一个浮层组件实例。
 // Props:
@@ -69,7 +69,7 @@ func (s *PopoverState) Getter() func() bool { return func() bool { return s.open
 //   - placement    string（bottom-start / bottom / top-start ...）
 //   - offset       string（像素，缺省 "6"）
 //   - width        string（浮层宽度，缺省按内容）
-func Popover(props scene.Props) *scene.Instance {
+ func Popover(props scene.Props) *scene.Instance {
 	uid := "popover-" + strconv.FormatUint(popoverSeq.Add(1), 10)
 
 	stateGet := scene.Get[*PopoverState](props, "state")

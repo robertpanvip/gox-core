@@ -59,7 +59,7 @@ func normalizeErrors(v any) map[string]string {
 }
 
 // BindSubmit 把 func() 包装成 Form 的 onSubmit Handler。
-func BindSubmit(fn func()) scene.Handler {
+ func BindSubmit(fn func()) scene.Handler {
 	return scene.Handler(func(scene.EventContext) { fn() })
 }
 
@@ -72,7 +72,7 @@ func BindSubmit(fn func()) scene.Handler {
 //	submit-label string  提交按钮文字（默认 "提交"；为空串则不渲染提交按钮）
 //	width     string     宽度
 //	gap       string     字段间距（默认 "12"）
-func Form(props scene.Props) *scene.Instance {
+ func Form(props scene.Props) *scene.Instance {
 	uid := "form-" + strconv.FormatUint(formSeq.Add(1), 10)
 
 	childrenGet := scene.Get[any](props, "children")
@@ -152,7 +152,7 @@ func errorSummaryText(errs map[string]string) string {
 //	children func() any 控件子树（*Instance）
 //	width    string
 //	hint     string     辅助说明（可选）
-func FormItem(props scene.Props) *scene.Instance {
+ func FormItem(props scene.Props) *scene.Instance {
 	label := scene.Get[string](props, "label")
 	name := scene.Get[string](props, "name")
 	required := boolGet(props, "required", false)

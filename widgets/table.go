@@ -32,7 +32,7 @@ import (
 )
 
 // TableColumn 定义一个表格列。
-type TableColumn struct {
+ type TableColumn struct {
 	Key      string // 业务键（排序回传此值）
 	Title    string // 表头显示文本
 	Width    string // 列宽（像素字符串，可空）
@@ -41,7 +41,7 @@ type TableColumn struct {
 }
 
 // Table 构造一个表格实例。
-func Table(props scene.Props) *scene.Instance {
+ func Table(props scene.Props) *scene.Instance {
 	cols := tableColumns(props)
 	rowsGet := scene.Get[any](props, "rows")
 	scrollGet := scene.Get[float64](props, "scroll-top")
@@ -103,7 +103,7 @@ func Table(props scene.Props) *scene.Instance {
 				emitValue(h, ctx, strconv.Itoa(index))
 			}
 		}
-		return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table-row",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-row-index",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:5,},scene.Op{Code:scene.OpFor,Slot:6,},scene.Op{Code:scene.OpClose,},},N:7,}, func() any{ return strconv.Itoa(index) }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return stripeBg() }, func() any{ return onRowClick }, scene.ForGetterOfSignal[int](func() []int { return items },func(ci int) any { return ci },func(ci func() int) *scene.Instance { return tableCell(cellText(row, ci()), cols[ci()], ci()) }))
+		return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table-row",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-row-index",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:5,},scene.Op{Code:scene.OpFor,Slot:6,},scene.Op{Code:scene.OpClose,},},N:7,}, func() any{ return strconv.Itoa(index) }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return stripeBg() }, func() any{ return onRowClick }, scene.ForGetterOfSignalTyped[int,int](func() []int { return items },func(ci int) int { return ci },func(ci func() int) *scene.Instance { return tableCell(cellText(row, ci()), cols[ci()], ci()) }))
 	}
 
 	list := VirtualList(scene.Props{
@@ -124,7 +124,7 @@ func Table(props scene.Props) *scene.Instance {
 	// macOS NSTableView：整表是一张带圆角与细描边的平面，overflow=hidden
 	// 让表头底与斑马纹都被圆角裁切，避免在四角溢出方角。不套阴影，
 	// 外层 group 已提供卡片层次。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"continuous",Key:"corner-style",},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:4,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table-head",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:8,},scene.Op{Code:scene.OpFor,Slot:9,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpComp,Arg:"TableBody",Slot:10,},scene.Op{Code:scene.OpClose,},},N:11,}, func() any{ return ThemePanel }, func() any{ return RadiusCard }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return width() }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeFill }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, scene.ForGetterOfSignal[int](func() []int { return headItems },func(ci int) any { return ci },func(ci func() int) *scene.Instance { return tableHeadCell(cols[ci()], onSort()) }), func() any{ return TableBody(scene.Props{}) })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:5,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table-head",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:9,},scene.Op{Code:scene.OpFor,Slot:10,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpComp,Arg:"TableBody",Slot:11,},scene.Op{Code:scene.OpClose,},},N:12,}, func() any{ return ThemePanel }, func() any{ return RadiusCard }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, func() any{ return width() }, func() any{ return fmt.Sprintf("%g", rowHeight) }, func() any{ return ThemeFill }, func() any{ return ThemeBorder2 }, func() any{ return HairlineWidth }, scene.ForGetterOfSignalTyped[int,int](func() []int { return headItems },func(ci int) int { return ci },func(ci func() int) *scene.Instance { return tableHeadCell(cols[ci()], onSort()) }), func() any{ return TableBody(scene.Props{}) })
 }
 
 // tableColumns 读取列定义，兼容 []TableColumn / func() []TableColumn / func() any。

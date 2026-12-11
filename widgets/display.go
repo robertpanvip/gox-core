@@ -16,7 +16,7 @@ import (
 //	size   字号（默认 14）
 //	weight normal/bold（默认 normal）
 //	align  left/center/right
-type TextProps struct {
+ type TextProps struct {
 	Value Signal.Signal[string]
 	Tone Signal.Signal[string]
 	Size Signal.Signal[string] 
@@ -24,7 +24,7 @@ type TextProps struct {
 	Align Signal.Signal[string]
 }
 
-func Text(props TextProps) *scene.Instance {
+ func Text(props TextProps) *scene.Instance {
 	textColor := func() string {
 		if c := resolveColor(props.Tone()); c != "" {
 			return c
@@ -63,13 +63,13 @@ func resolveColor(tone string) string {
 }
 
 // Heading 预制标题。props: value, level(1/2/3), tone。
-type HeadingProps struct {
+ type HeadingProps struct {
 	Value Signal.Signal[string]
 	Level Signal.Signal[int]
 	Tone Signal.Signal[string]
 }
 
-func Heading(props HeadingProps) *scene.Instance {
+ func Heading(props HeadingProps) *scene.Instance {
 	sz := "18"
 	switch props.Level() {
 	case 1:
@@ -94,7 +94,7 @@ func Heading(props HeadingProps) *scene.Instance {
 //	name    string  用于取首字母
 //	tone    背景强调色
 //	size    直径（默认 40）
-func Avatar(props scene.Props) *scene.Instance {
+ func Avatar(props scene.Props) *scene.Instance {
 	text := scene.Get[string](props, "text")
 	name := scene.Get[string](props, "name")
 	tone := scene.Get[string](props, "tone")
@@ -127,7 +127,7 @@ func Avatar(props scene.Props) *scene.Instance {
 //	delta   string  变化量（如 "+12.5%"）
 //	tone    主数值/变化量颜色
 //	width   宽度
-type StatProps struct {
+ type StatProps struct {
 	Value Signal.Signal[string]
 	Label Signal.Signal[string]
 	Delta Signal.Signal[string]
@@ -135,7 +135,7 @@ type StatProps struct {
 	Width Signal.Signal[string]
 }
 
-func Stat(props StatProps) *scene.Instance {
+ func Stat(props StatProps) *scene.Instance {
 	accent := toneColor(props.Tone())
 	hasDelta := props.Delta() != ""
 	ops := []scene.Op{
@@ -175,13 +175,13 @@ func Stat(props StatProps) *scene.Instance {
 // Tag 预制标签（彩色小 chip，与 Badge 不同：Tag 带实色背景）。props:
 //
 //	label string, tone 颜色, outline bool（描边风格）
-type TagProps struct {
+ type TagProps struct {
 	Label Signal.Signal[string]
 	Tone Signal.Signal[string]
 	Outline Signal.Signal[bool]
 }
 
-func Tag(props TagProps) *scene.Instance {
+ func Tag(props TagProps) *scene.Instance {
 	bg := func() string {
 		if props.Outline() {
 			return ThemeInputBg
@@ -202,7 +202,7 @@ func Tag(props TagProps) *scene.Instance {
 // 用预制矢量 reload 图标（环形箭头）表达"加载中"，替代原先的 ◌ 字符——
 // 字符在不同字体下会渲染成奇怪的小图形，矢量图标跨后端一致且清晰。
 // 外层不再画圆环描边，避免矢量图标与描边叠成两个圆圈。
-func Spinner(props scene.Props) *scene.Instance {
+ func Spinner(props scene.Props) *scene.Instance {
 	tone := scene.Get[string](props, "tone")
 	size := propFloat(props, "size", 24)
 	toneName := tone()
