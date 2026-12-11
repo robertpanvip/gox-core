@@ -22,7 +22,7 @@ import (
 )
 
 // IconOptions 是图标尺寸/颜色/描边的解析结果，供通用组件与具名组件共用。
-type IconOptions struct {
+pub type IconOptions struct {
 	Size      float64
 	Color     string
 	StrokeW   float64
@@ -91,7 +91,7 @@ func iconSVGNode(name, src string, o IconOptions) *scene.Instance {
 //	widgets.Icon(scene.Props{"src": "<svg ...>", "size": 20, "color": "#fff"})
 //
 // 想用强类型具名组件（如 <IconHouse/>）见 iconSet.gx。
-func Icon(props scene.Props) *scene.Instance {
+pub func Icon(props scene.Props) *scene.Instance {
 	name := scene.get[string](props, "name")()
 	src := scene.get[string](props, "src")()
 	return iconSVGNode(name, src, parseIconProps(props))

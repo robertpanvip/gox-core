@@ -38,7 +38,7 @@ import (
 //	    "src": "https://example.com/big.zip", "dest": "/tmp/big.zip",
 //	    "threads": 8, "start": true,
 //	})
-func Downloader(props scene.Props) *scene.Instance {
+pub func Downloader(props scene.Props) *scene.Instance {
 	ops := []scene.Op{
 		el(gxdownload.Kind),
 	}

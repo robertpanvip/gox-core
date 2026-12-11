@@ -32,7 +32,7 @@ import (
 )
 
 // TableColumn 定义一个表格列。
-type TableColumn struct {
+pub type TableColumn struct {
 	Key      string // 业务键（排序回传此值）
 	Title    string // 表头显示文本
 	Width    string // 列宽（像素字符串，可空）
@@ -41,7 +41,7 @@ type TableColumn struct {
 }
 
 // Table 构造一个表格实例。
-func Table(props scene.Props) *scene.Instance {
+pub func Table(props scene.Props) *scene.Instance {
 	cols := tableColumns(props)
 	rowsGet := scene.get[any](props, "rows")
 	scrollGet := scene.get[float64](props, "scroll-top")

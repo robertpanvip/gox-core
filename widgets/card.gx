@@ -13,7 +13,7 @@ package widgets
 //	children 子节点（scene.Child）
 import scene "github.com/robertpanvip/gox-core/runtime/scene"
 
-type CardProps struct {
+pub type CardProps struct {
 	sig Title string
 	sig Width string
 	Padding string = "16"
@@ -21,7 +21,7 @@ type CardProps struct {
 	Children *scene.Instance
 }
 
-pub func Card(props CardProps) *scene.Instance {
+pub func card(props CardProps) *scene.Instance {
 	// 标题行 + 内容区。标题为空时仍保留空 span 占位，维持稳定的插槽结构。
 	return <div
      gx-role="card"

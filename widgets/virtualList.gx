@@ -55,7 +55,7 @@ var debugLastWindow = ""
 // virtua 的 shouldKeep 判定用 offset 差自动表达的等价形式。jump 通过 on-scroll
 // 写回外部 scrollTop 并清零（virtua 的 _flushJump），避免回顶时残留偏移。
 // 未提供 on-scroll 时退化为内部累积，回顶可能有少量偏差——文档已如实说明。
-func VirtualList(props scene.Props) *scene.Instance {
+pub func VirtualList(props scene.Props) *scene.Instance {
 	countGet := scene.get[int](props, "count")
 	scrollGet := scene.get[float64](props, "scroll-top")
 

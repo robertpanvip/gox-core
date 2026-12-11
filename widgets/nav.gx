@@ -19,7 +19,7 @@ import (
 //
 // panels 存在时用 OpBranch 按激活索引切换内容子树；未提供时 Tabs 只渲染标签栏，
 // 业务自行在别处根据 value 决定内容。
-func Tabs(props scene.Props) *scene.Instance {
+pub func Tabs(props scene.Props) *scene.Instance {
 	value := scene.get[string](props, "value")
 	tabs := optionsFrom(props, "tabs")
 	onChange := scene.get[scene.Handler](props, "onChange")
@@ -168,7 +168,7 @@ func clampInt(v, lo, hi int) int {
 
 // Segmented 分段控件（偏设置切换的紧凑标签栏，语义与 Tabs 相同但无 panels）。
 // props: value, options(alias: segments), onChange(BindValue), tone, width。
-func Segmented(props scene.Props) *scene.Instance {
+pub func Segmented(props scene.Props) *scene.Instance {
 	// 支持 "options" 与 "segments" 两种键。
 	optsProps := props
 	if _, ok := props["options"]; !ok {

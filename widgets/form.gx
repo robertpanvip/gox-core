@@ -24,7 +24,7 @@ const (
 // ---------- 事件绑定辅助（与 BindInput 对称）----------
 
 // BindBool 把 func(bool) 包装成 Checkbox / Switch 的 onChange Handler。
-func BindBool(fn func(bool)) scene.Handler {
+pub func bindBool(fn func(bool)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		v := false
 		if ctx.Synthetic != nil {
@@ -37,7 +37,7 @@ func BindBool(fn func(bool)) scene.Handler {
 }
 
 // BindValue 把 func(string) 包装成 RadioGroup / Select / Segmented 的 onChange Handler。
-func BindValue(fn func(string)) scene.Handler {
+pub func bindValue(fn func(string)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		v := ""
 		if ctx.Synthetic != nil {
@@ -50,7 +50,7 @@ func BindValue(fn func(string)) scene.Handler {
 }
 
 // BindNumber 把 func(float64) 包装成 Slider 的 onChange Handler。
-func BindNumber(fn func(float64)) scene.Handler {
+pub func bindNumber(fn func(float64)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		var v float64
 		if ctx.Synthetic != nil {
@@ -101,7 +101,7 @@ func emitNumber(h scene.Handler, ctx scene.EventContext, v float64) {
 //	label    string           右侧文字（可选）
 //	tone     强调色（默认 primary）
 //	size     方框边长（默认 18）
-func Checkbox(props scene.Props) *scene.Instance {
+pub func Checkbox(props scene.Props) *scene.Instance {
 	checked := scene.get[bool](props, "checked")
 	label := scene.get[string](props, "label")
 	tone := scene.get[string](props, "tone")
@@ -154,7 +154,7 @@ func Checkbox(props scene.Props) *scene.Instance {
 // ---------- Switch ----------
 
 // Switch 开关。props: checked, onChange(BindBool), label, tone, width(轨道宽,默认44)。
-func Switch(props scene.Props) *scene.Instance {
+pub func Switch(props scene.Props) *scene.Instance {
 	checked := scene.get[bool](props, "checked")
 	label := scene.get[string](props, "label")
 	tone := scene.get[string](props, "tone")
@@ -209,7 +209,7 @@ func Switch(props scene.Props) *scene.Instance {
 //	direction  "row"/"column"  排列方向（默认 column）
 //	tone       强调色
 //	gap        间距（默认 10）
-func RadioGroup(props scene.Props) *scene.Instance {
+pub func RadioGroup(props scene.Props) *scene.Instance {
 	value := scene.get[string](props, "value")
 	options := optionsFrom(props, "options")
 	onChange := scene.get[scene.Handler](props, "onChange")
@@ -288,7 +288,7 @@ func radioItem(o Option, value func() string, tone string, onChange scene.Handle
 //
 // 交互用"分段命中条"：轨道上覆盖若干等宽透明区段，点击某段即把值落到该段，
 // 不依赖点击坐标换算，跨后端稳定。视觉层由填充条 + 滑块给出。
-func Slider(props scene.Props) *scene.Instance {
+pub func Slider(props scene.Props) *scene.Instance {
 	value := scene.get[float64](props, "value")
 	onChange := scene.get[scene.Handler](props, "onChange")
 	tone := scene.get[string](props, "tone")

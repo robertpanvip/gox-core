@@ -38,7 +38,7 @@ const (
 )
 
 // TimePicker 构造一个时间选择器实例。
-func TimePicker(props scene.Props) *scene.Instance {
+pub func TimePicker(props scene.Props) *scene.Instance {
 	uid := "timepicker-" + strconv.formatUint(timePickerSeq.Add(1), 10)
 
 	value := stringGet(props, "value")

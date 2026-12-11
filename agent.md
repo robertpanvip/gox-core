@@ -39,6 +39,27 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 | `model.box{value: 9}`（model 是本地 GX 模块） | `model.Box{Value: 9}` | **GX 字段**：查被导入方 `pub` 字段限定名导出表；写错大小写报 `import-field-case` 诊断 |
 | `web.NewBackend()` / `app.HeadlessBackend()` | 原样 | **建议：构造函数写大写开头**（见 §1「建议」小节）；普通函数/方法名仍写小写还原 |
 
+### 命名规范：符号种类决定大小写（全项目 / 组件库强制）
+
+> **名字首字母大小写由「符号种类」决定，与「是否导出」无关；导出一律用 `pub`。**
+> 这是本项目书写 `.gx` 的硬约定，组件库 `widgets/` 尤其要遵守。
+
+| 符号种类 | 源码书写 | 导出 | 例子 |
+|---|---|---|---|
+| 结构体 / 接口 | 首字母大写 | `pub type` | `pub type panel struct{ … }` → `type Panel` |
+| 枚举（类型名 + 成员常量） | 首字母大写 | `pub enum` | `pub enum Color { Red }` → `ColorRed` |
+| 组件（返回 `*scene.Instance` 的函数） | 首字母大写 | `pub func` | `pub func Stat(…)` → `<Stat/>` |
+| 常量 `const` | **允许保持大写** | `pub const` | `pub const MaxSize = 100` |
+| 函数 / 方法 / 普通变量 | 一律小写开头 | `pub` 前缀 | `pub func greet()` → `Greet()`；`pub func (c T) open()` → `Open()` |
+
+硬约束：
+
+1. **函数、方法、普通变量一律小写开头**书写，导出靠 `pub`，不允许用大写开头代替 `pub`。编译器对小写形式做 `upperFirst` 还原。
+2. **结构体、接口、枚举、组件必须大写开头**（组件首字母大写是 JSX 硬判定，也契合 Go 导出风格）。
+3. **导出常量可以保持大写，但仍必须加 `pub`**——大写本身不进 GX 导出表，跨模块引用按 `pub` 精确还原；私有常量一律小写、不加 `pub`。
+4. 私有符号一律小写、不加 `pub`（私有 enum 尤其不能写大写类型名，否则意外导出）。
+5. 此约定与上面「大小写按 import 来源分流」不冲突：来源分流管的是**引用外部/本地符号**如何书写，本规范管的是**本文件声明**如何命名。
+
 **边界与例外**（务必遵守，否则会写出无法编译的示例）：
 
 1. **多词符号只小写首字母，其余照抄 Go 拼写**：`bindReactive` → `BindReactive`、`getOwner` → `GetOwner`（不能写 `bindreactive`，那会生成 `Bindreactive`，拼错）。

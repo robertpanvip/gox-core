@@ -36,7 +36,7 @@ import (
 //	widgets.Audio(scene.Props{
 //	    "src": "song.mp3", "autoplay": true, "loop": true, "volume": 0.8,
 //	})
-func Audio(props scene.Props) *scene.Instance {
+pub func Audio(props scene.Props) *scene.Instance {
 	ops := []scene.Op{
 		el(gxaudio.Kind),
 	}
