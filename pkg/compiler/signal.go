@@ -425,12 +425,12 @@ func rewriteSignals(toks []Token, ast *SignalAST, b *Bindings) []Token {
 				eq := nextSig(toks, j+1)
 				if eq < 0 || toks[eq].Text != "=" {
 					// 无初值：降级为 var name any（合法 Go），不吞后续语句。
-					out = append(out, tokIdent("var", t.Pos), tokSpace(" ", t.Pos), tokIdent(toks[j].Text, t.Pos),
+					out = append(out, tokIdent("var", t.Pos), tokSpace(" ", t.Pos), tokIdent(toks[j].Text, toks[j].Pos),
 						tokSpace(" ", t.Pos), tokIdent("any", t.Pos))
 					i = j
 					continue
 				}
-				out = append(out, tokIdent("var", t.Pos), tokSpace(" ", t.Pos), tokIdent(toks[j].Text, t.Pos))
+				out = append(out, tokIdent("var", t.Pos), tokSpace(" ", t.Pos), tokIdent(toks[j].Text, toks[j].Pos))
 				// 找 `=` 与表达式边界
 				end := signalExprEnd(toks, eq+1)
 				out = append(out, tokSpace(" ", t.Pos), tokOp("=", t.Pos), tokSpace(" ", t.Pos))

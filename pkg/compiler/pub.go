@@ -197,6 +197,58 @@ func isLocalValueShadow(b *Bindings, name string) bool {
 	return false
 }
 
+// isPrivateFieldRef 判断 out[idx] 处的「小写原名」是否其实是「私有 struct 字段引用」，
+// 而非对同名 pub 符号的引用。撞名场景（`pub func (s *T) dir()` 与私有字段 `dir`
+// 共存）下，编译器靠大小写区分：产物里方法导出为 Dir、字段仍小写 dir，二者不冲突；
+// 但源码里两处都写小写 dir，restoreRefs 必须按上下文把「字段引用」排除在还原之外。
+//
+// 覆盖两种上下文：
+//  1. selector 右侧 `s.dir` / `s.dir()`：用 Bindings.SelAt 按 receiver 推断类型
+//     解析 selector，命中 BkField（且该字段非 pub）即为私有字段；
+//  2. 复合字面量 key `&T{dir: v}` / `T{dir: v}`：下一个有效 token 是 ':'，
+//     且 Bindings 中存在同名的私有 BkField 声明时视为字段 key。
+//
+// 只认「非 pub 的字段绑定」——pub 字段本身会被 restoreRefs 还原成导出名，不属于
+// 这里的保护对象；宁可少保护也不能误放行，避免把真正的方法引用卡住。
+func isPrivateFieldRef(out []Token, idx int, b *Bindings) bool {
+	if b == nil {
+		return false
+	}
+	name := out[idx].Text
+
+	// 上下文 1：selector 右侧。前一个有效 token 是 '.'。
+	if dot := prevSig(out, idx-1); dot >= 0 && out[dot].Text == "." {
+		// 1a. 简单 receiver `s.dir`：用 SelAt 按 receiver 推断类型解析字段。
+		if recv := prevSig(out, dot-1); recv >= 0 && out[recv].Kind == Ident {
+			if bd := b.SelAt(name, out[recv].Pos, out[idx].Pos); bd != nil &&
+				bd.Kind == BkField && !bd.IsPub {
+				return true
+			}
+		}
+		// 1b. 链式 receiver `s.palette.text`：SelAt 只认简单标识符 receiver，
+		// 链尾字段名解析不到。此时若该名字存在「私有 BkField 声明」且与某个 pub
+		// 符号撞名，保守按字段访问处理（保持小写）。这正是撞名 getter 的场景：
+		// 字符 `text` 既是私有字段又与 pub 方法 text() 同名，链式访问的链尾只可能
+		// 是字段（方法调用链尾一般显式带 ()，且方法名此时已大写）。
+		for _, bd := range b.AllBindings() {
+			if bd.Name == name && bd.Kind == BkField && !bd.IsPub {
+				return true
+			}
+		}
+	}
+
+	// 上下文 2：复合字面量字段 key `name:`。仅当该名字确实是某个 struct 的
+	// 私有字段声明时才保护——避免把 map 字面量 key / label 等误判。
+	if nxt := nextSig(out, idx+1); nxt >= 0 && out[nxt].Text == ":" {
+		for _, bd := range b.AllBindings() {
+			if bd.Name == name && bd.Kind == BkField && !bd.IsPub {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 	if len(names) == 0 && (b == nil || len(b.exportNames) == 0) {
 		return in
@@ -208,6 +260,10 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 			continue
 		}
 		if isGoKeyword(t.Text) || t.Text == "pub" || t.Text == "enum" {
+			continue
+		}
+		// 私有字段引用（撞名场景）：保持小写，不还原为同名 pub 导出名。
+		if isPrivateFieldRef(out, i, b) {
 			continue
 		}
 		// 有 Binder 时完全用它的一次扫描结果：原始 token 流上扫全所有 pub 符号，

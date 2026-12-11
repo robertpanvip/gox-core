@@ -1389,6 +1389,12 @@ func structFieldIdxs(toks []Token, open, close int) []int {
 		if t.is("pub") {
 			continue
 		}
+		// sig 是 Signal 字段声明关键字，同样不是字段名：`sig dir string` 的真
+		// 字段名是 dir。不跳过会把 sig 误登记成字段，导致 SelAt 查不到真实字段
+		// （撞名 getter 场景下会把 s.dir 误判为方法引用——见 restoreRefs 保护）。
+		if t.is("sig") {
+			continue
+		}
 		if expect && t.Kind == Ident && !isGoKeyword(t.Text) {
 			out = append(out, i)
 			expect = false
@@ -1489,7 +1495,11 @@ func (b *Bindings) SelAt(sel string, recvPos, selPos Pos) *Binding {
 	}
 	if recvName != "" {
 		if recv := b.ResolveAt(recvName, recvPos); recv != nil && recv.Type != "" {
-			if fs := b.structScopes[recv.Type]; fs != nil {
+			// structScopes 的 key 是不带指针的类型名（如 state），receiver 的
+			// 推断类型常带 '*'（如 *state）。不剥指针会查不到，错误地落到
+			// 兜底逻辑（把同名方法当成字段）。与 recvTypeAt 的剥指针规则对齐。
+			recvType := strings.TrimSpace(strings.TrimPrefix(recv.Type, "*"))
+			if fs := b.structScopes[recvType]; fs != nil {
 				for _, bd := range fs.Bindings[sel] {
 					return bd
 				}

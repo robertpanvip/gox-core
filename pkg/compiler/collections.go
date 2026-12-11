@@ -92,6 +92,14 @@ func hasNoCollectionsPragma(src string) bool {
 // 函数签名/类型断言、凭空引入 runtime/list 依赖。注释与字符串里的 ".map"
 // 不是 Ident/Operator 组合，天然不会误判。
 func hasChainMethodCalls(toks []Token) bool {
+	// import 包名不能当成集合 receiver：`strings.join(...)` 里的 join 恰好与
+	// 链式方法同名，但它属于外部包函数调用，不是 []T 的链式方法。若不排除，
+	// 会误触发全局 []T→list.List[T] 提升，把 `[]rune(s)` 类型转换等改成非法的
+	// list.List[rune](s)。收集本文件的 import 包名（含别名）作为排除集。
+	importPkgs := map[string]bool{}
+	for _, sp := range collectImportSpecs(toks) {
+		importPkgs[sp.pkg] = true
+	}
 	for i := 0; i < len(toks); i++ {
 		if toks[i].Kind != Operator || toks[i].Text != "." {
 			continue
@@ -101,6 +109,10 @@ func hasChainMethodCalls(toks []Token) bool {
 			continue
 		}
 		if _, ok := chainMethods[toks[j].Text]; !ok {
+			continue
+		}
+		// 左侧是 import 包名 → 外部包函数调用，不是集合链式方法。
+		if left := prevSig(toks, i-1); left >= 0 && toks[left].Kind == Ident && importPkgs[toks[left].Text] {
 			continue
 		}
 		// 必须是调用形态 .map( ；单独的方法名/字段不计。

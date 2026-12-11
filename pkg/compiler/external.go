@@ -324,14 +324,18 @@ func transformExternal(in []Token, scope *Scope, pubNames map[string]string, dia
 		if !isLowerStart(sel) {
 			continue
 		}
+		// 自己的私有字段/方法（selector 右侧）：保持小写，且优先于 pubNames。
+		// 撞名场景（私有字段 dir + pub 方法 dir()）：pubNames 里也会有 dir→Dir，
+		// 若先查 pubNames 会把字段访问 s.dir 误还原成 s.Dir。Scope 在 pub 转换
+		// 之后收集，pub 方法已变大写、不进 privateFields，而私有字段仍是小写
+		// 并在表中，故此处优先保护不会误伤真正的 pub 方法引用。
+		// 只认 struct 字段/方法名——局部变量/参数名即使同名也不保护 selector（L-7）。
+		if scope.IsPrivateField(sel) {
+			continue
+		}
 		// 自己的 pub 字段/方法：用记录的导出名（自身优先）
 		if real, ok := pubNames[sel]; ok {
 			out[k].Text = real
-			continue
-		}
-		// 自己的私有字段/方法（selector 右侧）：保持小写。
-		// 只认 struct 字段/方法名——局部变量/参数名即使同名也不保护 selector（L-7）。
-		if scope.IsPrivateField(sel) {
 			continue
 		}
 		// 左侧是变量：外部结构体字段/方法，机械 upperFirst
@@ -356,11 +360,12 @@ func transformExternal(in []Token, scope *Scope, pubNames map[string]string, dia
 			continue
 		}
 		sel := out[k].Text
-		if real, ok := pubNames[sel]; ok {
-			out[k].Text = real
+		// 私有字段优先于 pubNames（撞名 getter 场景，详见上方主循环注释）。
+		if scope.IsPrivateField(sel) {
 			continue
 		}
-		if scope.IsPrivateField(sel) {
+		if real, ok := pubNames[sel]; ok {
+			out[k].Text = real
 			continue
 		}
 		out[k].Text = upperFirst(sel)
