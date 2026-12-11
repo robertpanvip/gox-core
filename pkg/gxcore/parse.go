@@ -6,8 +6,9 @@ import (
 
 // builder 持有建树过程的游标与可变状态。
 type builder struct {
-	toks []compiler.Token // 去空白/注释后的有效 token（保留原始 Pos）
-	src  string
+	toks  []compiler.Token // 去空白/注释后的有效 token（保留原始 Pos）
+	src   string
+	utf16 []int // 字节偏移 → UTF-16 code unit 前缀表，add 时 O(1) 查询
 	nodes []Node
 }
 
@@ -35,6 +36,7 @@ func Parse(src string) *AST {
 	b := &builder{
 		toks:  toks,
 		src:   src,
+		utf16: utf16Prefix(src),
 		nodes: make([]Node, 0, len(toks)+8),
 	}
 	rootID := childNodeID(0, NFile, "", 0)
@@ -81,7 +83,7 @@ func (b *builder) add(parent int, kind NodeKind, name string, start, end int, na
 	b.nodes = append(b.nodes, Node{
 		ID: id, Kind: kind, Name: name,
 		Start: start, End: end,
-		StartUTF16: utf16At(b.src, start), EndUTF16: utf16At(b.src, end),
+		StartUTF16: utf16AtTable(b.utf16, start), EndUTF16: utf16AtTable(b.utf16, end),
 		Parent: parent, Named: named, IsDeclaration: decl,
 	})
 	b.nodes[parent].Children = append(b.nodes[parent].Children, idx)

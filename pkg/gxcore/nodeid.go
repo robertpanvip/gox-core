@@ -56,6 +56,43 @@ func utf16Offset(src string) int {
 	return units
 }
 
+// utf16Prefix 是「字节偏移 → UTF-16 code unit 数」的前缀表：
+// prefix[i] = src[:i] 的 UTF-16 code unit 数，长度 len(src)+1。
+// 一次 O(len(src)) 扫描建表，之后任意 byteOff 查询 O(1)，替代反复从 0 扫到 off 的
+// utf16At（建树时每个节点调用两次，原本是 Parse 超线性的主因）。
+func utf16Prefix(src string) []int {
+	prefix := make([]int, len(src)+1)
+	units := 0
+	for i := 0; i < len(src); {
+		r, size := utf8.DecodeRuneInString(src[i:])
+		if r > 0xFFFF {
+			units += 2
+		} else {
+			units++
+		}
+		i += size
+		// rune 覆盖的所有中间字节也指向同一 units，落在多字节中间的偏移也安全。
+		for k := i - size + 1; k <= i && k < len(prefix); k++ {
+			prefix[k] = units
+		}
+	}
+	if len(prefix) > 0 {
+		prefix[len(prefix)-1] = units
+	}
+	return prefix
+}
+
+// utf16AtTable 用前缀表 O(1) 查询 src[:byteOff] 的 UTF-16 code unit 数。
+func utf16AtTable(prefix []int, byteOff int) int {
+	if byteOff <= 0 {
+		return 0
+	}
+	if byteOff >= len(prefix) {
+		return prefix[len(prefix)-1]
+	}
+	return prefix[byteOff]
+}
+
 // utf16At 计算 src[:byteOff] 对应的 UTF-16 code unit 数。
 func utf16At(src string, byteOff int) int {
 	if byteOff <= 0 {
