@@ -199,11 +199,11 @@ app.render(() =>
 
 > 只有紧邻调用闭合符号的排版换行会被吞；后接标识符或 `}`（函数体/语句结束）的换行是真正的语句分隔，保留——不会把 `return` 与函数闭合挤到同一行。
 
-#### `gox fmt`：JSX 格式化
+#### `gox fmt`：格式化（JSX + Go 片段）
 
-`gox fmt <file.gx>|<dir>...` 格式化 GX 源码：默认输出到 stdout，`-w` 写回文件，`-check` 只检查是否已格式化（CI 用，需要格式化时返回非零）。目录参数递归收集其中的 `.gx`。API 是 `compiler.Format(src) string`。
+`gox fmt <file.gx>|<dir>...` 格式化 GX 源码：默认输出到 stdout，`-w` 写回文件，`-check` 只检查是否已格式化（CI 用，需要格式化时返回非零）。目录参数递归收集其中的 `.gx`。API 是 `compiler.Format(src) string`；协议无关门面是 `gxcore.Format(src) string`（GX）与 `gxcore.FormatGo(src) string`（纯 Go，走标准库 `go/format` 即 gofmt 语义，失败回退到保序规范化）。
 
-- **范围**：Go 片段原样保留（编译产物由 gofmt 保证规范）；只重排 JSX 区域。格式化与编译器共用同一个 `jsxParser`，语义一致。
+- **范围**：JSX 区域重排 + **Go 片段缩进/空白规范化**（行首按花括号层级缩进、行内连续空白合并为单个空格；不增删换行，不改任何实质 token 文本）。JSX 格式化与编译器共用同一个 `jsxParser`，语义一致。注意这是「保序空白规范化」而非完整 gofmt——GX 含 JSX/语法糖不是合法 Go，无法解析成 Go AST；纯 `.go` 源码请用 `gxcore.FormatGo` 走完整 gofmt。
 - **属性**：单行宽度（含缩进）超过 100 列时逐行排列，`>` / `/>` 独占一行；短属性列表保持单行。
 - **子节点**：逐行缩进 4 空格；仅一个文本/插值子节点且宽度允许时保持单行；连续文本/插值（如 `Hello, {name}!`）合并为一行；排版用的纯空白文本丢弃（与 `normalizeText` 一致）。
 - **条件分支**：`if cond { … } else if … { … } else { … }` 按 Go 风格缩进；属性指令 `<A if={c}/><B else/>` 保留源码原写法，不改写为块语法。

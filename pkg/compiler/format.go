@@ -2,34 +2,58 @@ package compiler
 
 import "strings"
 
-// Format 格式化 GX 源码。
+// Format 格式化 GX 源码：JSX 区域按统一规则重排，Go 片段做缩进与空白规范化。
 //
-// GX 源码 = Go 语法 + 内嵌 JSX 表达式。Go 部分原样保留（编译产物由 gofmt
-// 保证规范，源码中的 Go 片段交由开发者/编辑器按 Go 习惯书写）；JSX 区域
-// 用与编译器同一个 jsxParser 解析后按统一规则重排：
+// GX 源码 = Go 语法 + 内嵌 JSX 表达式。这里做两件事：
 //
-//   - 属性列表过长时逐行排列，闭合 '>' 独占一行；
-//   - 子元素逐行缩进，短元素（仅一个文本/插值子节点且宽度允许）保持单行；
-//   - if/else 条件分支按 Go 风格缩进；
-//   - lambda 内的 JSX（For 的 `{(t) => <span>…</span>}`）递归格式化；
-//   - 多行纯空白文本（排版缩进）丢弃，非空文本折叠规则与 normalizeText 一致。
+//  1. JSX token：用与编译器同一个 jsxParser 解析后按统一规则重排：
+//     - 属性列表过长时逐行排列，闭合 '>' 独占一行；
+//     - 子元素逐行缩进，短元素（仅一个文本/插值子节点且宽度允许）保持单行；
+//     - if/else 条件分支按 Go 风格缩进；
+//     - lambda 内的 JSX（For 的 `{(t) => <span>…</span>}`）递归格式化；
+//     - 多行纯空白文本（排版缩进）丢弃，非空文本折叠规则与 normalizeText 一致。
+//  2. Go 片段：按花括号层级规范化行首缩进，行内连续空白合并为单个空格。
+//     缩进基准用层级而非 token 列号，避免 `return <div>` 把子节点推到列 12 之后。
 //
-// 格式化只改排版，不改语义：属性/插值的表达式原文原样保留，文本折叠与
-// 编译器共用 normalizeText 语义。
+// 格式化只重排空白，不改任何实质 token 的文本与顺序，也不增删换行，因此：
+//   - 语义不变（格式化前后编译产物的有效 token 序列一致）；
+//   - 幂等（同一源码格式化两次结果相同）；
+//   - GX 语法糖（pub / sig / => / 对象字面量 / is 守卫等）原文保留。
+//
+// 注意：这里只做「保序的空白规范化」而非完整 gofmt——完整 gofmt 会解析 Go
+// AST，而 GX 含 JSX/语法糖不是合法 Go，无法直接套用。纯 Go 源码请用 gxcore.FormatGo。
 func Format(src string) string {
 	toks := New(src).AllTokens()
 	var b strings.Builder
 	b.Grow(len(src))
 
-	// lineIndent 是当前行的前导空白宽度；JSX 内部的换行以它为基准缩进。
-	// 不用 JSX token 自身的列号，避免 `return <div>` 把子节点推到列 12 之后。
-	lineIndent := 0
-	atLineStart := true
+	depth := 0          // 花括号块层级
+	atLineStart := true // 是否处于行首（尚未写该行实质内容）
+	prevSpace := false  // 上一个输出是否为空白，用于合并行内连续空格
+
 	for _, t := range toks {
 		if t.Kind == EOF {
 			break
 		}
-		if t.Kind == JSX {
+
+		switch t.Kind {
+		case Newline:
+			b.WriteString("\n")
+			atLineStart = true
+			prevSpace = false
+			continue
+		case Space:
+			// 行首空白由缩进逻辑统一生成；行内连续空白合并为单个空格。
+			if !atLineStart && !prevSpace {
+				b.WriteString(" ")
+				prevSpace = true
+			}
+			continue
+		case JSX:
+			if atLineStart {
+				b.WriteString(indentSpaces(depth))
+				atLineStart = false
+			}
 			// 格式化保留源码原写法：跳过 if/else-if/else 属性指令的语义聚合，
 			// 否则 gox fmt 会把 <A if={x}/> 改写成 if 块（改语义，非仅排版）。
 			p := newJSXParser(t.Text, NoPos)
@@ -38,25 +62,40 @@ func Format(src string) string {
 			if n == nil {
 				b.WriteString(t.Text)
 			} else {
-				writeJSXNode(&b, n, lineIndent)
+				writeJSXNode(&b, n, depth*jsxFormatStep)
 			}
 			atLineStart = false
+			prevSpace = false
 			continue
 		}
-		b.WriteString(t.Text)
-		switch t.Kind {
-		case Newline:
-			atLineStart = true
-			lineIndent = 0
-		case Space:
-			if atLineStart {
-				lineIndent += len(t.Text)
+
+		// 实质 token：Ident / Number / String / Rune / Template / Comment / Operator。
+		if atLineStart {
+			d := depth
+			// 闭合花括号与 case/default 与块起始对齐，退一级。
+			if d > 0 && (t.Kind == Operator && t.Text == "}" ||
+				t.Kind == Ident && (t.Text == "case" || t.Text == "default")) {
+				d--
 			}
-		default:
+			b.WriteString(indentSpaces(d))
 			atLineStart = false
+		}
+		b.WriteString(t.Text)
+		prevSpace = false
+		if t.Kind == Operator {
+			if t.Text == "{" {
+				depth++
+			} else if t.Text == "}" && depth > 0 {
+				depth--
+			}
 		}
 	}
 	return b.String()
+}
+
+// indentSpaces 返回 depth 级缩进（每级 jsxFormatStep 个空格），与 JSX 排版共用同一缩进宽度。
+func indentSpaces(depth int) string {
+	return jsxSpaces(depth * jsxFormatStep)
 }
 
 const (

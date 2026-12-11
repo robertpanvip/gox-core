@@ -218,3 +218,41 @@ func view() any {
 		t.Fatalf("输出丢失内容:\n%s", out)
 	}
 }
+
+// TestFormatGoIndentNormalized 验证 Go 片段也被格式化：乱缩进的 Go 代码
+// 按花括号层级重新缩进，行内多余空白合并。语义与幂等由 assertFormatSemantics 保证。
+func TestFormatGoIndentNormalized(t *testing.T) {
+	src := `package ui
+func view() any {
+return <div><span>hi</span></div>
+    if true {
+x:=1
+}
+}
+`
+	out := assertFormatSemantics(t, "go-indent", src)
+	// Go 片段按花括号层级重新缩进：return/if 一级 4 空格，x:=1 二级 8 空格。
+	// JSX 自身展开形态由 JSX 规则决定，这里只断言 Go 行的缩进层级。
+	for _, frag := range []string{
+		"func view() any {\n    return ",
+		"\n    if true {\n",
+		"\n        x:=1\n",
+		"\n    }\n}",
+	} {
+		if !strings.Contains(out, frag) {
+			t.Fatalf("Go 片段缩进未规范化，期望包含 %q:\n%s", frag, out)
+		}
+	}
+}
+
+// TestFormatGoInlineSpaces 行内连续空白合并为单个空格。
+func TestFormatGoInlineSpaces(t *testing.T) {
+	src := "package ui\nfunc   f(  a int  )   int {\n    return  a\n}\n"
+	out := Format(src)
+	if strings.Contains(out, "func   f") || strings.Contains(out, "return  a") {
+		t.Fatalf("行内多余空白未合并:\n%s", out)
+	}
+	if !strings.Contains(out, "func f") {
+		t.Fatalf("期望单空格 func f:\n%s", out)
+	}
+}
