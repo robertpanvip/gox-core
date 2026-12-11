@@ -10,8 +10,6 @@
 // 不手写底层大写 API。
 package widgets
 
-import list2 "github.com/robertpanvip/gox-core/runtime/list"
-
 import (
     "strings"
     "strconv"
@@ -59,13 +57,13 @@ const (
     preedit Signal.Signal[string] // 输入法组字态（未上屏的临时串）；不进 doc，只在光标处叠加显示
 
     rowVers *Signal.Vec[int] // 每行的独立版本信号（细粒度订阅）
-    undoStack list2.List[editSnapshot]
-    redoStack list2.List[editSnapshot]
+    undoStack []editSnapshot
+    redoStack []editSnapshot
 
-    tokenCache    list2.List[list2.List[token]]
-    lineTextCache list2.List[string]
-    textCache     list2.List[string]
-    gradientCache list2.List[string]
+    tokenCache    [][]token
+    lineTextCache []string
+    textCache     []string
+    gradientCache []string
 
     palette *editorPalette // 当前主题的语法色 getter（Editor 建树期建立）
 }
@@ -73,22 +71,18 @@ const (
 // NewEditorState 创建一个编辑器实例。source 为空时用默认示例源码。
  func NewEditorState(source string) *EditorState {
     if source == "" { source = editorDefaultSource }
-    vers := make(list2.List[int], 24)
+    vers := make([]int, 24)
     doc := Rope.Of(source) // 只构造一次：LineCount 与文本权威共用同一棵根
     lc := doc.LineCount()
     st := &EditorState{
-        sourceCode:    Signal.LockedGetterShared("sf:source:3578",func() string { return source },
-func(__v string) { source = __v },
-),
+        sourceCode:    Signal.New(source),
         doc:           doc, // 单次构造：LineCount 与文本权威共用同一棵根
         cursorLine:    Signal.New(0),
         cursorCol:     Signal.New(0),
         selAnchorLine: Signal.New(0),
         selAnchorCol:  Signal.New(0),
         focused:       Signal.New(false),
-        lineCount:     Signal.LockedGetterShared("sf:lc:3785",func() int { return lc },
-func(__v int) { lc = __v },
-),
+        lineCount:     Signal.New(lc),
         scrollTop:     Signal.New(0.0),
         viewH:         Signal.New(editorViewportHeight),
         charWidth:     Signal.New(7.83),
@@ -118,15 +112,15 @@ func (s *EditorState) ensureCacheLen(n int) {
     s.tokenCache = resizeTokens(s.tokenCache, n)
 }
 
-func resizeStr(in list2.List[string], n int) list2.List[string] {
+func resizeStr(in []string, n int) []string {
     if len(in) == n { return in }
-    out := make(list2.List[string], n)
+    out := make([]string, n)
     copy(out, in)
     return out
 }
-func resizeTokens(in list2.List[list2.List[token]], n int) list2.List[list2.List[token]] {
+func resizeTokens(in [][]token, n int) [][]token {
     if len(in) == n { return in }
-    out := make(list2.List[list2.List[token]], n)
+    out := make([][]token, n)
     copy(out, in)
     return out
 }
@@ -231,7 +225,7 @@ func (s *EditorState) cellPx(r rune) float64 {
 
 // PrefixWidth 返回一行前 col 个 rune 的像素宽度（caret 水平偏移来源）。
 func (s *EditorState)  PrefixWidth(str string, col int) float64 {
-    rs := list2.List[rune](str)
+    rs := []rune(str)
     acc := 0.0
     if col > len(rs) { col = len(rs) }
     for i := 0; i < col; i = i + 1 { acc = acc + s.cellPx(rs[i]) }
@@ -240,7 +234,7 @@ func (s *EditorState)  PrefixWidth(str string, col int) float64 {
 
 // PickColumn 是 PrefixWidth 的逆运算：给定行内 x 像素，返回最近 rune 边界的列。
 func (s *EditorState)  PickColumn(idx int, x float64) int {
-    rs := list2.List[rune](s.lineText(idx))
+    rs := []rune(s.lineText(idx))
     acc := 0.0
     for i := 0; i < len(rs); i = i + 1 {
         w := s.cellPx(rs[i])
@@ -252,9 +246,9 @@ func (s *EditorState)  PickColumn(idx int, x float64) int {
 
 // ---- 纯文本编辑逻辑（纯函数，两端共用）----
 
-func splitLines(v string) list2.List[string] { return strings.Split(v, "\n") }
-func joinLines(ls list2.List[string]) string { return strings.Join(ls, "\n") }
-func runeLen(v string) int { return len(list2.List[rune](v)) }
+func splitLines(v string) []string { return strings.Split(v, "\n") }
+func joinLines(ls []string) string { return strings.Join(ls, "\n") }
+func runeLen(v string) int { return len([]rune(v)) }
 
 // countRune 统计 v 中目标 rune 的出现次数（用于多行插入估算受影响行数）。
 func countRune(v string, target rune) int {
@@ -262,8 +256,8 @@ func countRune(v string, target rune) int {
     for _, r := range v { if r == target { n = n + 1 } }
     return n
 }
-func indices(n int) list2.List[int] {
-    out := list2.List[int]{}
+func indices(n int) []int {
+    out := []int{}
     for i := 0; i < n; i = i + 1 { out = append(out, i) }
     return out
 }
@@ -272,7 +266,7 @@ func insertText(v string, ln int, col int, ins string) (string, int) {
     lines := splitLines(v)
     if ln < 0 { ln = 0 }
     if ln >= len(lines) { return v, col }
-    rs := list2.List[rune](lines[ln])
+    rs := []rune(lines[ln])
     if col < 0 { col = 0 }
     if col > len(rs) { col = len(rs) }
     lines[ln] = string(rs[:col]) + ins + string(rs[col:])
@@ -282,16 +276,16 @@ func insertText(v string, ln int, col int, ins string) (string, int) {
 func backspaceAt(v string, ln int, col int) (string, int, int) {
     lines := splitLines(v)
     if ln < 0 || ln >= len(lines) { return v, ln, col }
-    rs := list2.List[rune](lines[ln])
+    rs := []rune(lines[ln])
     if col > len(rs) { col = len(rs) }
     if col > 0 {
         lines[ln] = string(rs[:col-1]) + string(rs[col:])
         return joinLines(lines), ln, col - 1
     }
     if ln > 0 {
-        prev := list2.List[rune](lines[ln-1])
+        prev := []rune(lines[ln-1])
         merged := string(prev) + lines[ln]
-        newLines := list2.List[string]{}
+        newLines := []string{}
         for i, l := range lines {
             if i == ln-1 { newLines = append(newLines, merged) } else if i != ln { newLines = append(newLines, l) }
         }
@@ -303,10 +297,10 @@ func backspaceAt(v string, ln int, col int) (string, int, int) {
 func newlineAt(v string, ln int, col int) (string, int, int) {
     lines := splitLines(v)
     if ln < 0 || ln >= len(lines) { return v, ln, col }
-    rs := list2.List[rune](lines[ln])
+    rs := []rune(lines[ln])
     if col > len(rs) { col = len(rs) }
     left := string(rs[:col]); right := string(rs[col:])
-    newLines := list2.List[string]{}
+    newLines := []string{}
     for i, l := range lines {
         if i == ln { newLines = append(newLines, left, right) } else { newLines = append(newLines, l) }
     }
@@ -316,7 +310,7 @@ func newlineAt(v string, ln int, col int) (string, int, int) {
 func removeRange(v string, fl int, fc int, tl int, tc int) string {
     lines := splitLines(v)
     if fl < 0 || fl >= len(lines) || tl >= len(lines) || fl > tl { return v }
-    fr := list2.List[rune](lines[fl]); tr := list2.List[rune](lines[tl])
+    fr := []rune(lines[fl]); tr := []rune(lines[tl])
     if fc > len(fr) { fc = len(fr) }
     if tc > len(tr) { tc = len(tr) }
     if fl == tl {
@@ -324,7 +318,7 @@ func removeRange(v string, fl int, fc int, tl int, tc int) string {
         return joinLines(lines)
     }
     merged := string(fr[:fc]) + string(tr[tc:])
-    out := list2.List[string]{}
+    out := []string{}
     for i, l := range lines {
         if i < fl { out = append(out, l) } else if i == fl { out = append(out, merged) } else if i > tl { out = append(out, l) }
     }
@@ -454,7 +448,7 @@ func (s *EditorState) snapshot() editSnapshot {
 
 func (s *EditorState) pushUndo() {
     s.undoStack = append(s.undoStack, s.snapshot())
-    s.redoStack = list2.List[editSnapshot]{}
+    s.redoStack = []editSnapshot{}
 }
 
 // restore 从快照恢复：优先用持久 Doc 根（免 Rope.Of 重建），兼容无 Doc 的老快照。
@@ -488,17 +482,17 @@ func (s *EditorState)  Redo() {
 
 // dirtyLinesFromInsert 返回在 ln 行插入 v 后受影响的行（含插出的多行）。
 // 给宽不漏：把整段插入覆盖的行号都标脏即可，多余几行只是多失效缓存。
-func dirtyLinesFromInsert(ln int, v string) list2.List[int] {
+func dirtyLinesFromInsert(ln int, v string) []int {
     n := countRune(v, '\n') + 1
-    out := make(list2.List[int], 0, n)
+    out := make([]int, 0, n)
     for i := 0; i < n; i = i + 1 { out = append(out, ln+i) }
     return out
 }
 
 // dirtyLinesFromDelete 返回 [fl..tl] 区间删除后受影响的合并行。跨行删除会把
 // tl 的内容并入 fl，受影响行是 fl 到 tl 的原范围（新文档中 fl 起重新编号）。
-func dirtyLinesFromDelete(fl int, tl int) list2.List[int] {
-    out := make(list2.List[int], 0, tl-fl+1)
+func dirtyLinesFromDelete(fl int, tl int) []int {
+    out := make([]int, 0, tl-fl+1)
     for i := fl; i <= tl; i = i + 1 { out = append(out, i) }
     return out
 }
@@ -555,7 +549,7 @@ func (s *EditorState)  Backspace() {
     s.pushUndo()
     if s.HasSelection() { s.deleteSelectionInner(); return }
     nr, ln, c := ropeBackspaceAt(s.doc, s.cursorLine(), s.cursorCol())
-    dirty := list2.List[int]{ln}
+    dirty := []int{ln}
     Signal.Batch(func() {
         s.applyRopeDelta(nr, dirty)
         s.cursorLine( ln); s.cursorCol( c); s.selAnchorLine( ln); s.selAnchorCol( c)
@@ -572,7 +566,7 @@ func (s *EditorState)  Newline() {
     }
     nr, nl, c := ropeNewlineAt(r, ln, col)
     Signal.Batch(func() {
-        s.applyRopeDelta(nr, list2.List[int]{ln, nl})
+        s.applyRopeDelta(nr, []int{ln, nl})
         s.cursorLine( nl); s.cursorCol( c); s.selAnchorLine( nl); s.selAnchorCol( c)
     })
 }
@@ -661,7 +655,7 @@ func isWordRune(r rune) bool {
 }
 
 func wordRunAt(line string, col int) (int, int) {
-    rs := list2.List[rune](line)
+    rs := []rune(line)
     if len(rs) == 0 { return 0, 0 }
     at := col
     if at > len(rs) { at = len(rs) }
@@ -676,7 +670,7 @@ func wordRunAt(line string, col int) (int, int) {
     return start, end
 }
 
-func firstNonSpace(rs list2.List[rune]) int {
+func firstNonSpace(rs []rune) int {
     for i, r := range rs { if r != ' ' && r != '\t' { return i } }
     return len(rs)
 }
@@ -722,7 +716,7 @@ func (s *EditorState)  MoveWord(dir int, shift bool) {
         lc := s.doc.LineCount()
         ln := s.cursorLine()
         if ln >= lc { ln = lc - 1 }
-        rs := list2.List[rune](s.doc.Line(ln))
+        rs := []rune(s.doc.Line(ln))
         c := s.cursorCol()
         if c > len(rs) { c = len(rs) }
         if dir > 0 {
@@ -747,7 +741,7 @@ func (s *EditorState)  KeyHome(shift bool) {
             s.selAnchorLine( s.cursorLine())
             s.selAnchorCol( s.cursorCol())
         }
-        rs := list2.List[rune](s.lineText(s.cursorLine()))
+        rs := []rune(s.lineText(s.cursorLine()))
         target := 0
         fns := firstNonSpace(rs)
         if s.cursorCol() > fns { target = fns }
@@ -766,7 +760,7 @@ func (s *EditorState)  KeyEnd(shift bool) {
             s.selAnchorLine( s.cursorLine())
             s.selAnchorCol( s.cursorCol())
         }
-        s.cursorCol( len(list2.List[rune](s.lineText(s.cursorLine()))))
+        s.cursorCol( len([]rune(s.lineText(s.cursorLine()))))
         if !shift {
             s.selAnchorLine( s.cursorLine())
             s.selAnchorCol( s.cursorCol())
@@ -781,7 +775,7 @@ func (s *EditorState)  DeleteForward() {
     ln := s.cursorLine(); col := s.cursorCol()
     nr, c := ropeDeleteForward(s.doc, ln, col)
     Signal.Batch(func() {
-        s.applyRopeDelta(nr, list2.List[int]{ln})
+        s.applyRopeDelta(nr, []int{ln})
         s.cursorLine( ln); s.cursorCol( c); s.selAnchorLine( ln); s.selAnchorCol( c)
     })
 }
@@ -1095,8 +1089,8 @@ func matchBrace(line string, start int) int {
 
 // highlight 把一行源码切成带语义色的 token，拼回去严格等于原文。
 // 颜色存语义名（keyword/str/number/comment/tag/attr/punct/text），渲染按主题解析。
-func highlight(line string) list2.List[token] {
-    out := make(list2.List[token], 0, len(line)/2 + 1)
+func highlight(line string) []token {
+    out := make([]token, 0, len(line)/2 + 1)
     i := 0
     inTag := false
     tagNamePending := false
@@ -1189,7 +1183,7 @@ func runeWidth(v string) int {
     return n
 }
 
-func joinLineText(toks list2.List[token]) string {
+func joinLineText(toks []token) string {
     var b strings.Builder
     for _, t := range toks { b.WriteString(t.Text) }
     return b.String()
@@ -1197,7 +1191,7 @@ func joinLineText(toks list2.List[token]) string {
 
 // buildGradient 把一行的语义 token 编码成 CSS linear-gradient。
 // resolve 把语义名解析成当前主题色（渲染 getter 现场调用，主题切换自动生效）。
-func (s *EditorState) buildGradient(toks list2.List[token]) string {
+func (s *EditorState) buildGradient(toks []token) string {
     var b strings.Builder
     b.WriteString("linear-gradient(90deg")
     pos := 0
@@ -1218,10 +1212,10 @@ func (s *EditorState) buildGradient(toks list2.List[token]) string {
 // rebuildTokenCache 已改为惰性：不再逐行 highlight。这里只保留行文本快照，
 // 把变化行的 token/text 缓存置 nil 失效，并返回变化行索引供行版本 bump；
 // 真正的 tokenize 推迟到该行被 lineText/lineCodeGradient/lineRichText 读取时。
-func (s *EditorState) rebuildTokenCache(lines list2.List[string]) list2.List[int] {
+func (s *EditorState) rebuildTokenCache(lines []string) []int {
     old := s.lineTextCache
     s.ensureCacheLen(len(lines))
-    changed := list2.List[int]{}
+    changed := []int{}
     for i := 0; i < len(lines); i = i + 1 {
         if i >= len(old) || old[i] != lines[i] {
             // 行内容变化或新增 → 文本快照更新 + token 缓存失效（nil = 待惰性解析）。
@@ -1297,7 +1291,7 @@ func (s *EditorState) setSourceFromRope(r *Rope.Rope, text string) {
 // 不序列化全文、不 splitLines、不遍历所有行——每行 highlight 仍是惰性的。
 // dirty 行可能是 1 行（行内插入）到多行（多行粘贴/跨行删除合并）；即使给宽了
 // 也只是多失效几行，不影响正确性。行号以【编辑后的新文档】为准。
-func (s *EditorState) applyRopeDelta(r *Rope.Rope, dirty list2.List[int]) {
+func (s *EditorState) applyRopeDelta(r *Rope.Rope, dirty []int) {
     s.doc = r
     s.textDirty = true
     newCount := r.LineCount()
@@ -1412,9 +1406,7 @@ func (s *EditorState)  DebugInfo() string {
         " docLines=" + strconv.Itoa(s.doc.LineCount()) +
         " cacheLen=" + strconv.Itoa(len(s.lineTextCache)) +
         " cursorLine=" + strconv.Itoa(s.cursorLine()) +
-        " scrollTopVal=" + strconv.FormatFloat(s.scrollTopVal, 'f', 1, 64) +
-        " lcSubs=" + debugLockedSubsStr("sf:lc:3353") +
-        " srcSubs=" + debugLockedSubsStr("sf:source:3146")
+        " scrollTopVal=" + strconv.FormatFloat(s.scrollTopVal, 'f', 1, 64)
 }
 
 // LineText 导出给装配层诊断/集成用：读第 idx 行第 slot 个 token 文本。

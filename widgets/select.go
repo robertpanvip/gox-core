@@ -1,7 +1,7 @@
 package widgets
 
 import (
-	canvas "github.com/robertpanvip/gox-core/runtime/canvas"
+	"github.com/robertpanvip/gox-core/runtime/canvas"
 	gxicon "github.com/robertpanvip/gox-core/runtime/icon"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )

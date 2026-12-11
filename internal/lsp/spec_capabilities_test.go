@@ -56,7 +56,7 @@ var capCases = []capCase{
 	), 3, 8, "ColorRed", ""},
 	{"§9: struct 字段补全", "completion", specSrc(
 		`package main`, `type P struct { Name string; Age int }`, `func main() {`, `    p := P{}`, `    p.`, `}`,
-	), 4, 6, "p_Name", ""},
+	), 4, 6, "Name", "p_Name"}, // want2: pubonly 转译缓存生效时为 p_Name（GX 书写名 / Go 产物名二者皆可）
 	{"§5: 集合链式方法补全", "completion", specSrc(
 		`package main`, `func main() {`, `    xs := []int{1, 2}`, `    xs.`, `}`,
 	), 3, 7, "Map", ""},
@@ -150,7 +150,7 @@ func TestSpecEditorCapabilities(t *testing.T) {
 					}
 					label, _ := it["label"].(string)
 					labels = append(labels, label)
-					if label == want {
+					if label == want || (tc.want2 != "" && label == tc.want2) {
 						found = true
 					}
 				}

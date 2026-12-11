@@ -899,26 +899,43 @@ pub func AppleFilePicker(props scene.Props) *scene.Instance {
 	}
 	// window 形态常开（窗口打开即可见），不受 isOpen 门控；modal 形态沿用开关。
 	panelVisible := func() bool { return isWindow() || st.Open() }
+	// 淡入淡出：modal 形态从条件卸载改为常驻 + opacity/pointer-events 切换
+	// （后端 Animator 只对已存在节点做 transition，新挂载节点无 from 值可插值）。
+	// window 形态 panelVisible 恒 true，opacity 恒 1、不受影响。
+	panelOpacity := func() string {
+		if panelVisible() {
+			return "1"
+		}
+		return "0"
+	}
+	panelPointer := func() string {
+		if panelVisible() {
+			return "auto"
+		}
+		return "none"
+	}
 	return <div gx-role="apple-filepicker" flexGrow="1"
 		flexDirection="column" alignItems?={rootAlign()} justifyContent?={rootJustify()}>
-		if panelVisible() {
-			if !isWindow() {
-				<div gx-role="scrim" bg={ThemeScrim} onClick={onScrim}/>
-			}
-			<div gx-role="modal" width?={panelWidth()} height?={panelHeight()}
-				flexGrow?={panelGrow()} bg={ThemeBg}
-				borderRadius?={panelRadius()} corner-style={CornerStyleContinuous}
-				border?={panelBorder()}
-				borderWidth?={panelBorderWidth()} boxShadow?={panelShadow()}
-				overflow="hidden" flexDirection="column">
-				{fpTitleBar(st, t, cancel)}
-				{fpToolbar(st)}
-				<div flexGrow="1" flexDirection="row" overflow="hidden">
-					{fpSidebar(st)}
-					{fpFileList(st, confirm)}
-				</div>
-				{fpFooter(st, confirm, cancel)}
-			</div>
+		if !isWindow() {
+			<div gx-role="scrim" bg={ThemeScrim} onClick={onScrim}
+				opacity={panelOpacity()} pointer-events={panelPointer()}
+				transition="opacity 180ms ease"/>
 		}
+		<div gx-role="modal" width?={panelWidth()} height?={panelHeight()}
+			flexGrow?={panelGrow()} bg={ThemeBg}
+			borderRadius?={panelRadius()} corner-style={CornerStyleContinuous}
+			border?={panelBorder()}
+			borderWidth?={panelBorderWidth()} boxShadow?={panelShadow()}
+			overflow="hidden" flexDirection="column"
+			opacity={panelOpacity()} pointer-events={panelPointer()}
+			transition="opacity 180ms ease">
+			{fpTitleBar(st, t, cancel)}
+			{fpToolbar(st)}
+			<div flexGrow="1" flexDirection="row" overflow="hidden">
+				{fpSidebar(st)}
+				{fpFileList(st, confirm)}
+			</div>
+			{fpFooter(st, confirm, cancel)}
+		</div>
 	</div>
 }

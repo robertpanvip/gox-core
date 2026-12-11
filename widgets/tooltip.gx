@@ -83,17 +83,27 @@ pub func Tooltip(props scene.Props) *scene.Instance {
 		return "6"
 	}
 
+	// 淡入淡出：浮层从条件卸载改为常驻 + opacity 切换（后端 Animator 只对已存在
+	// 节点做 transition，新挂载节点无 from 值可插值，必然瞬间出现/消失）。
+	// Tooltip 浮层始终 pointer-events=none（提示气泡不该拦截点击），仅 opacity
+	// 随开关 0↔1 走过渡；gx-anchor 脱离 flex 流，常驻不撑开 anchor。
+	floatOpacity := func() string {
+		if isOpen() {
+			return "1"
+		}
+		return "0"
+	}
 	return <div gx-role="tooltip-anchor" gx-anchor-id={uid} flexDirection="column">
 		<div onMouseEnter={onEnter} onMouseLeave={onLeave}>
 			<TooltipTrigger/>
 		</div>
-		if isOpen() {
-			<div gx-role="tooltip" pointer-events="none" gx-anchor={uid} gx-placement={floatPlacement()}
-				gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
-				border={ThemeHairline} borderWidth={HairlineWidth}
-				boxShadow={ShadowFloat} padding="6" flexDirection="column" width?={width()}>
-				<div><TooltipContent/></div>
-			</div>
-		}
+		<div gx-role="tooltip" gx-anchor={uid} gx-placement={floatPlacement()}
+			gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
+			border={ThemeHairline} borderWidth={HairlineWidth}
+			boxShadow={ShadowFloat} padding="6" flexDirection="column" width?={width()}
+			opacity={floatOpacity()} pointer-events="none"
+			transition="opacity 140ms ease">
+			<div><TooltipContent/></div>
+		</div>
 	</div>
 }
