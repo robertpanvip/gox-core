@@ -177,9 +177,14 @@ func compileWithModeContracts(file, src, module string, imports map[string]Impor
 	// 跨线程 sig 写检测：必须在 transformSignals 之前扫描（此刻 sig 仍是标识符、
 	// 赋值仍是 =）。诊断在 analysis 建好后合并，交给 CLI/LSP 展示。
 	crossThreadDiags := checkCrossThreadSigWrite(toks, sigs)
+	// 同名字段/方法冲突诊断：此刻方法名/字段名仍是源码书写名（pub 提升、
+	// 大小写降级都还没发生）。按 receiver 类型配对，同名字段+方法一律报错，
+	// 要求开发者用大小写错开，避免调用点无法区分字段调用与方法调用。
+	fieldMethodDiags := checkFieldMethodNameCollision(toks, bindings)
 	toks = transformSignals(toks, bindings)
 	analysis := Analyze(toks) // desugar 之前的 GX 语义层（联合未擦除）
 	analysis.diags = append(crossThreadDiags, analysis.diags...)
+	analysis.diags = append(fieldMethodDiags, analysis.diags...)
 	analysis.diags = append(untermDiags, analysis.diags...)
 	// 函数返回类型推断：为省略返回类型的函数从 return 语句补全类型（Go 不允许省略）。
 	// 必须在 transformQuestion 之前——后者依赖当前函数签名判断 `?` 接收者形态；
