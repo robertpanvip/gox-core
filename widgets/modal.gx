@@ -67,12 +67,12 @@ pub func NewModalState(initial bool) *ModalState {
 	return &ModalState{open: open}
 }
 
-func (s *ModalState) pub Open()        { s.open = true }
-func (s *ModalState) pub Close()       { s.open = false }
-func (s *ModalState) pub Toggle()      { s.open = !s.open }
-func (s *ModalState) pub Set(v bool)   { s.open = v }
-func (s *ModalState) pub IsOpen() bool { return s.open }
-func (s *ModalState) pub Getter() func() bool {
+pub func (s *ModalState) Open()        { s.open = true }
+pub func (s *ModalState) Close()       { s.open = false }
+pub func (s *ModalState) Toggle()      { s.open = !s.open }
+pub func (s *ModalState) Set(v bool)   { s.open = v }
+pub func (s *ModalState) IsOpen() bool { return s.open }
+pub func (s *ModalState) Getter() func() bool {
 	return func() bool { return s.open }
 }
 

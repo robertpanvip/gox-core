@@ -84,7 +84,7 @@ type pickerFavorite struct {
 }
 
 // Multiple 报告当前是否多选模式（对齐 FileOptions.Multiple）。
-func (s *AppleFilePickerState)  Multiple() bool { return s.opts.Multiple }
+ func (s *AppleFilePickerState) Multiple() bool { return s.opts.Multiple }
 
 // NewAppleFilePickerState 创建状态。root 为空时用当前用户主目录。
  func NewAppleFilePickerState(root string, opts FileOptions) *AppleFilePickerState {
@@ -121,15 +121,15 @@ func (s *AppleFilePickerState)  Multiple() bool { return s.opts.Multiple }
 
 // ---- 响应式 getter（在 getter 中读 sig 字段建立依赖）----
 
-func (s *AppleFilePickerState)  Open() bool            { return s.isOpen() }
-func (s *AppleFilePickerState)  Dir() string           { return s.dir() }
-func (s *AppleFilePickerState)  Query() string         { return s.query() }
-func (s *AppleFilePickerState)  Selected() string      { return s.selected() }
-func (s *AppleFilePickerState)  ScrollTop() float64    { return s.scrollTop() }
+ func (s *AppleFilePickerState) Open() bool            { return s.isOpen() }
+ func (s *AppleFilePickerState) Dir() string           { return s.dir() }
+ func (s *AppleFilePickerState) Query() string         { return s.query() }
+ func (s *AppleFilePickerState) Selected() string      { return s.selected() }
+ func (s *AppleFilePickerState) ScrollTop() float64    { return s.scrollTop() }
 
 // SelectedPaths 返回确认时应回传的路径列表（对齐 FilePicker 的 []string 契约）。
 // 单选模式返回 0 或 1 项；多选模式返回完整选中集。
-func (s *AppleFilePickerState)  SelectedPaths() []string {
+ func (s *AppleFilePickerState) SelectedPaths() []string {
 	if !s.opts.Multiple {
 		if s.selected() == "" {
 			return []string{}
@@ -140,7 +140,7 @@ func (s *AppleFilePickerState)  SelectedPaths() []string {
 }
 
 // IsSelected 报告路径是否被选中（行高亮用；单选看 selected，多选看集合）。
-func (s *AppleFilePickerState)  IsSelected(target string) bool {
+ func (s *AppleFilePickerState) IsSelected(target string) bool {
 	if !s.opts.Multiple {
 		return s.selected() == target
 	}
@@ -151,19 +151,19 @@ func (s *AppleFilePickerState)  IsSelected(target string) bool {
 	}
 	return false
 }
-func (s *AppleFilePickerState)  Entries() []pickerEntry {
+ func (s *AppleFilePickerState) Entries() []pickerEntry {
 	_ = s.rev()
 	return s.entries
 }
-func (s *AppleFilePickerState)  CanBack() bool    { return s.histPos > 0 }
-func (s *AppleFilePickerState)  CanForward() bool { return s.histPos < len(s.history)-1 }
+ func (s *AppleFilePickerState) CanBack() bool    { return s.histPos > 0 }
+ func (s *AppleFilePickerState) CanForward() bool { return s.histPos < len(s.history)-1 }
 
 // ---- 写操作（事件回调中调用）----
 
-func (s *AppleFilePickerState)  Show() { Signal.Batch(func() { s.isOpen( true )}) }
-func (s *AppleFilePickerState)  Close() { Signal.Batch(func() { s.isOpen( false )}) }
+ func (s *AppleFilePickerState) Show() { Signal.Batch(func() { s.isOpen( true )}) }
+ func (s *AppleFilePickerState) Close() { Signal.Batch(func() { s.isOpen( false )}) }
 
-func (s *AppleFilePickerState)  SetQuery(q string) {
+ func (s *AppleFilePickerState) SetQuery(q string) {
 	s.query( q)
 	s.scan()
 	Signal.Batch(func() { s.rev( s.rev() + 1); s.scrollTop( 0 )})
@@ -171,7 +171,7 @@ func (s *AppleFilePickerState)  SetQuery(q string) {
 
 // SetSelected 设置主选中项。单选模式即唯一结果；多选模式为"普通单击替换选择"，
 // 同时把集合收缩为仅此项，并把它设为 Shift 范围锚点。
-func (s *AppleFilePickerState)  SetSelected(target string) {
+ func (s *AppleFilePickerState) SetSelected(target string) {
 	if !s.opts.Multiple {
 		Signal.Batch(func() { s.selected( target )})
 		return
@@ -187,7 +187,7 @@ func (s *AppleFilePickerState)  SetSelected(target string) {
 }
 
 // ToggleSelected 在多选模式下切换某项（⌘/Ctrl 单击）；单选模式退化为 SetSelected。
-func (s *AppleFilePickerState)  ToggleSelected(target string) {
+ func (s *AppleFilePickerState) ToggleSelected(target string) {
 	if !s.opts.Multiple {
 		s.SetSelected(target)
 		return
@@ -213,7 +213,7 @@ func (s *AppleFilePickerState)  ToggleSelected(target string) {
 
 // SelectRange 在多选模式下选择从锚点（selected）到 path 的连续区间（Shift 单击）；
 // 区间按当前entries顺序，合并进已有集合。单选模式退化为 SetSelected。
-func (s *AppleFilePickerState)  SelectRange(target string) {
+ func (s *AppleFilePickerState) SelectRange(target string) {
 	if !s.opts.Multiple {
 		s.SetSelected(target)
 		return
@@ -264,12 +264,12 @@ func (s *AppleFilePickerState)  SelectRange(target string) {
 	Signal.Batch(func() { s.selectedPaths( next )})
 }
 
-func (s *AppleFilePickerState)  SetScrollTop(v float64) {
+ func (s *AppleFilePickerState) SetScrollTop(v float64) {
 	Signal.Batch(func() { s.scrollTop( v )})
 }
 
 // Navigate 进入目录并记入历史（截断前进分支）。
-func (s *AppleFilePickerState)  Navigate(target string) {
+ func (s *AppleFilePickerState) Navigate(target string) {
 	abs, err := filepath.Abs(target)
 	if err != nil || abs == "" {
 		return
@@ -290,7 +290,7 @@ func (s *AppleFilePickerState)  Navigate(target string) {
 	Signal.Batch(func() { s.rev( s.rev() + 1); s.selected( ""); s.selectedPaths( []string{}); s.scrollTop( 0 )})
 }
 
-func (s *AppleFilePickerState)  Back() {
+ func (s *AppleFilePickerState) Back() {
 	if s.histPos <= 0 {
 		return
 	}
@@ -298,7 +298,7 @@ func (s *AppleFilePickerState)  Back() {
 	s.applyHist()
 }
 
-func (s *AppleFilePickerState)  Forward() {
+ func (s *AppleFilePickerState) Forward() {
 	if s.histPos >= len(s.history)-1 {
 		return
 	}

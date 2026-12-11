@@ -43,7 +43,7 @@ var (
 // headless / 测试 / 不支持对话框的后端走这里。
 type noopFileDialog struct{}
 
-func (noopFileDialog)  OpenFile(FileOptions) ([]string, error) { return nil, nil }
+ func (noopFileDialog) OpenFile(FileOptions) ([]string, error) { return nil, nil }
 
 // RegisterFileDialog 注册全局文件对话框实现。传 nil 复位为 noop。
  func RegisterFileDialog(d FileDialog) {

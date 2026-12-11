@@ -49,13 +49,13 @@ pub func NewPopoverState(initial bool) *PopoverState {
 	return &PopoverState{open: open}
 }
 
-func (s *PopoverState) pub Open()             { s.open = true }
-func (s *PopoverState) pub Close()            { s.open = false }
-func (s *PopoverState) pub Toggle()           { s.open = !s.open }
-func (s *PopoverState) pub Set(v bool)        { s.open = v }
-func (s *PopoverState) pub IsOpen() bool      { return s.open }
+pub func (s *PopoverState) Open()             { s.open = true }
+pub func (s *PopoverState) Close()            { s.open = false }
+pub func (s *PopoverState) Toggle()           { s.open = !s.open }
+pub func (s *PopoverState) Set(v bool)        { s.open = v }
+pub func (s *PopoverState) IsOpen() bool      { return s.open }
 // Getter 返回可用于 JSX 插值的 bool getter。
-func (s *PopoverState) pub Getter() func() bool { return func() bool { return s.open } }
+pub func (s *PopoverState) Getter() func() bool { return func() bool { return s.open } }
 
 // Popover 构造一个浮层组件实例。
 // Props:
