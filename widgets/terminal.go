@@ -36,7 +36,7 @@ import (
 
 // OnOutput 注册输出钩子（非响应式：注册发生在建树前，不参与渲染）。
 // fn 收到的文本与 Print 写入的内容一致（含换行），nil 解除钩子。
- func (s *TerminalState) OnOutput(fn func(string)) {
+ func (s *TerminalState) SetOutputHook(fn func(string)) {
 	s.onOutput = fn
 }
 

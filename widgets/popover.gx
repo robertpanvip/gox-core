@@ -44,18 +44,18 @@ pub type PopoverState struct {
 	sig open bool
 }
 
-pub func NewPopoverState(initial bool) *PopoverState {
+pub func newPopoverState(initial bool) *PopoverState {
 	sig open = initial
 	return &PopoverState{open: open}
 }
 
-pub func (s *PopoverState) Open()             { s.open = true }
-pub func (s *PopoverState) Close()            { s.open = false }
-pub func (s *PopoverState) Toggle()           { s.open = !s.open }
-pub func (s *PopoverState) Set(v bool)        { s.open = v }
-pub func (s *PopoverState) IsOpen() bool      { return s.open }
+pub func (s *PopoverState) open()             { s.open = true }
+pub func (s *PopoverState) close()            { s.open = false }
+pub func (s *PopoverState) toggle()           { s.open = !s.open }
+pub func (s *PopoverState) set(v bool)        { s.open = v }
+pub func (s *PopoverState) isOpen() bool      { return s.open }
 // Getter 返回可用于 JSX 插值的 bool getter。
-pub func (s *PopoverState) Getter() func() bool { return func() bool { return s.open } }
+pub func (s *PopoverState) getter() func() bool { return func() bool { return s.open } }
 
 // Popover 构造一个浮层组件实例。
 // Props:
@@ -82,7 +82,7 @@ pub func Popover(props scene.Props) *scene.Instance {
 	// 变更回调：受控模式调业务 onOpenChange；非受控模式写内部 state。
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
-			st.Set(v)
+			st.set(v)
 		}
 		if cb, ok := props["onOpenChange"].(func(bool)); ok && cb != nil {
 			cb(v)
@@ -90,7 +90,7 @@ pub func Popover(props scene.Props) *scene.Instance {
 	}
 	isOpen := func() bool {
 		if st := stateGet(); st != nil {
-			return st.IsOpen()
+			return st.isOpen()
 		}
 		// 受控协议声明为 open: func() bool，但 scene.Get 只识别 func() any
 		// getter——这里显式兑现 func() bool，否则类型断言失败恒为 false。

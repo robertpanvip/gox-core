@@ -28,18 +28,18 @@ pub type TerminalState struct {
 }
 
 // NewTerminal 创建一个终端实例。
-pub func NewTerminal() *TerminalState {
+pub func newTerminal() *TerminalState {
 	return &TerminalState{maxLines: 500, text: ""}
 }
 
 // OnOutput 注册输出钩子（非响应式：注册发生在建树前，不参与渲染）。
 // fn 收到的文本与 Print 写入的内容一致（含换行），nil 解除钩子。
-pub func (s *TerminalState) OnOutput(fn func(string)) {
+pub func (s *TerminalState) setOutputHook(fn func(string)) {
 	s.onOutput = fn
 }
 
 // Print 追加文本（不自动换行）。触发面板刷新与输出钩子。
-pub func (s *TerminalState) Print(text string) {
+pub func (s *TerminalState) print(text string) {
 	if text == "" {
 		return
 	}
@@ -51,33 +51,33 @@ pub func (s *TerminalState) Print(text string) {
 }
 
 // Println 追加一行。
-pub func (s *TerminalState) Println(text string) {
-	s.Print(text + "\n")
+pub func (s *TerminalState) println(text string) {
+	s.print(text + "\n")
 }
 
 // Printf 按 fmt 语义格式化后追加：%v/%d/%s/%t 按 %v 规则展开（fmt.Sprintf）。
-pub func (s *TerminalState) Printf(format string, args ...any) {
-	s.Print(fmt.sprintf(format, args...))
+pub func (s *TerminalState) printf(format string, args ...any) {
+	s.print(fmt.sprintf(format, args...))
 }
 
 // RunMark 写一条分隔行，标记一段输出的起点（如每次 Run）。
-pub func (s *TerminalState) RunMark(label string) {
-	s.Print("── " + label + " ──\n")
+pub func (s *TerminalState) runMark(label string) {
+	s.print("── " + label + " ──\n")
 }
 
 // Clear 清屏。
-pub func (s *TerminalState) Clear() {
+pub func (s *TerminalState) clear() {
 	s.text = ""
 }
 
 // Text 返回当前缓冲全文（测试/导出用）。
-pub func (s *TerminalState) Text() string {
+pub func (s *TerminalState) text() string {
 	return s.text
 }
 
 // LineCount 返回当前内容行数（标题栏展示）：非空内容至少 1 行，
 // 末尾不带换行的残行也计入。
-pub func (s *TerminalState) LineCount() int {
+pub func (s *TerminalState) lineCount() int {
 	t := s.text
 	if t == "" {
 		return 0
@@ -149,7 +149,7 @@ pub func Terminal(props TerminalProps) *scene.Instance {
 	// 行数徽标（sig 驱动：每次输出刷新）。
 	linesText := func() string {
 		if st := props.state; st != nil {
-			return fmt.sprintf("%d 行", st.LineCount())
+			return fmt.sprintf("%d 行", st.lineCount())
 		}
 		return ""
 	}

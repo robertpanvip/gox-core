@@ -69,7 +69,7 @@ pub type EditorState struct {
 }
 
 // NewEditorState 创建一个编辑器实例。source 为空时用默认示例源码。
-pub func NewEditorState(source string) *EditorState {
+pub func newEditorState(source string) *EditorState {
     if source == "" { source = editorDefaultSource }
     vers := make([]int, 24)
     doc := Rope.Of(source) // 只构造一次：LineCount 与文本权威共用同一棵根
@@ -98,7 +98,7 @@ pub func NewEditorState(source string) *EditorState {
     // 与点击换算（PickColumn）的权威来源，留空会导致「逻辑层 doc 有内容、
     // 显示与点击换算却拿到空串」的失步——表现为代码区空白、点击列恒 0、
     // 空格插错位置（-path 磁盘模式首开即复现）。tokenize 仍是惰性的。
-    for i := 0; i < lc; i = i + 1 { st.lineTextCache[i] = doc.Line(i) }
+    for i := 0; i < lc; i = i + 1 { st.lineTextCache[i] = doc.line(i) }
     st.rowVers.SetLen(lc) // 行数 >64 时 Vec 自动迁移到 pvector 大后端
     return st
 }
@@ -224,7 +224,7 @@ func (s *EditorState) cellPx(r rune) float64 {
 }
 
 // PrefixWidth 返回一行前 col 个 rune 的像素宽度（caret 水平偏移来源）。
-pub func (s *EditorState) PrefixWidth(str string, col int) float64 {
+pub func (s *EditorState) prefixWidth(str string, col int) float64 {
     rs := []rune(str)
     acc := 0.0
     if col > len(rs) { col = len(rs) }
@@ -233,7 +233,7 @@ pub func (s *EditorState) PrefixWidth(str string, col int) float64 {
 }
 
 // PickColumn 是 PrefixWidth 的逆运算：给定行内 x 像素，返回最近 rune 边界的列。
-pub func (s *EditorState) PickColumn(idx int, x float64) int {
+pub func (s *EditorState) pickColumn(idx int, x float64) int {
     rs := []rune(s.lineText(idx))
     acc := 0.0
     for i := 0; i < len(rs); i = i + 1 {
@@ -337,11 +337,11 @@ func ropeInsertText(r *Rope.Rope, ln int, col int, ins string) (*Rope.Rope, int)
     if r == nil { r = Rope.Of("") }
     if ln < 0 { ln = 0 }
     if ln >= r.LineCount() { return r, col }
-    lineRunes := runeLen(r.Line(ln))
+    lineRunes := runeLen(r.line(ln))
     if col < 0 { col = 0 }
     if col > lineRunes { col = lineRunes }
     off := r.LineColToOffset(ln, col)
-    return r.Insert(off, ins), col + runeLen(ins)
+    return r.insert(off, ins), col + runeLen(ins)
 }
 
 // ropeDeleteRange 删除 [ (fl,fc), (tl,tc) ) 区间，返回新根。
@@ -361,7 +361,7 @@ func ropeBackspaceAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
     if ln < 0 || ln >= lc { return r, ln, col }
-    lineRunes := runeLen(r.Line(ln))
+    lineRunes := runeLen(r.line(ln))
     if col > lineRunes { col = lineRunes }
     if col > 0 {
         off := r.LineColToOffset(ln, col-1)
@@ -369,7 +369,7 @@ func ropeBackspaceAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
     }
     if ln > 0 {
         // 行首退格 = 删除上一行末尾的 '\n'（其 rune 偏移 = 本行起点 - 1）。
-        prevRunes := runeLen(r.Line(ln-1))
+        prevRunes := runeLen(r.line(ln-1))
         off := r.LineStart(ln) - 1
         return r.Delete(off, 1), ln - 1, prevRunes
     }
@@ -381,10 +381,10 @@ func ropeNewlineAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
     if ln < 0 || ln >= lc { return r, ln, col }
-    lineRunes := runeLen(r.Line(ln))
+    lineRunes := runeLen(r.line(ln))
     if col > lineRunes { col = lineRunes }
     off := r.LineColToOffset(ln, col)
-    return r.Insert(off, "\n"), ln + 1, 0
+    return r.insert(off, "\n"), ln + 1, 0
 }
 
 // ropeDeleteForward 删除光标后一个 rune：行尾则并入下一行。返回新根与新列。
@@ -392,7 +392,7 @@ func ropeDeleteForward(r *Rope.Rope, ln int, col int) (*Rope.Rope, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
     if ln < 0 || ln >= lc { return r, col }
-    lineRunes := runeLen(r.Line(ln))
+    lineRunes := runeLen(r.line(ln))
     if col > lineRunes { col = lineRunes }
     if col < lineRunes {
         off := r.LineColToOffset(ln, col)
@@ -409,7 +409,7 @@ func ropeDeleteForward(r *Rope.Rope, ln int, col int) (*Rope.Rope, int) {
 // ---- 选区引擎（Selection engine）----
 // 选区 = anchor 到 head（光标）的闭左开右区间；锚点与光标重合即无选区。
 
-pub func (s *EditorState) HasSelection() bool {
+pub func (s *EditorState) hasSelection() bool {
     return s.selAnchorLine != s.cursorLine || s.selAnchorCol != s.cursorCol
 }
 
@@ -463,7 +463,7 @@ func (s *EditorState) restore(st editSnapshot) {
 }
 
 // Undo 撤销上一步编辑；无历史时什么也不做。
-pub func (s *EditorState) Undo() {
+pub func (s *EditorState) undo() {
     if len(s.undoStack) == 0 { return }
     n := len(s.undoStack); st := s.undoStack[n-1]; s.undoStack = s.undoStack[:n-1]
     s.redoStack = append(s.redoStack, s.snapshot())
@@ -471,7 +471,7 @@ pub func (s *EditorState) Undo() {
 }
 
 // Redo 重做一步；无重做历史时什么也不做。
-pub func (s *EditorState) Redo() {
+pub func (s *EditorState) redo() {
     if len(s.redoStack) == 0 { return }
     n := len(s.redoStack); st := s.redoStack[n-1]; s.redoStack = s.redoStack[:n-1]
     s.undoStack = append(s.undoStack, s.snapshot())
@@ -505,34 +505,34 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
 // 这样组字每敲一键都不会污染文档与撤销历史。
 
 // SetPreedit 更新组字串；text 为空等价于 ClearPreedit。
-pub func (s *EditorState) SetPreedit(text string) {
+pub func (s *EditorState) setPreedit(text string) {
     s.preedit = text
 }
 
 // ClearPreedit 清空组字态（IME 取消组字 / 失焦 / 正式编辑前调用）。
-pub func (s *EditorState) ClearPreedit() { s.preedit = "" }
+pub func (s *EditorState) clearPreedit() { s.preedit = "" }
 
 // HasPreedit 报告当前是否有未上屏的组字串。
-pub func (s *EditorState) HasPreedit() bool { return s.preedit != "" }
+pub func (s *EditorState) hasPreedit() bool { return s.preedit != "" }
 
 // PreeditText 返回当前组字串。
-pub func (s *EditorState) PreeditText() string { return s.preedit }
+pub func (s *EditorState) preeditText() string { return s.preedit }
 
 // CommitPreedit 把组字串作为正式文本上屏并清空预览。
 // 走 Insert 统一落库（undo/选区/光标推进语义一致）。无组字时是 no-op。
-pub func (s *EditorState) CommitPreedit() {
+pub func (s *EditorState) commitPreedit() {
     text := s.preedit
     if text == "" { return }
     s.preedit = ""
-    s.Insert(text)
+    s.insert(text)
 }
 
-pub func (s *EditorState) Insert(v string) {
-    s.ClearPreedit() // 正式编辑即结束组字，避免预览残留
+pub func (s *EditorState) insert(v string) {
+    s.clearPreedit() // 正式编辑即结束组字，避免预览残留
     s.pushUndo()
     r := s.doc; ln := s.cursorLine; col := s.cursorCol
     dirty := dirtyLinesFromInsert(ln, v)
-    if s.HasSelection() {
+    if s.hasSelection() {
         fl, fc := s.selFrom(); tl, tc := s.selTo()
         r = ropeDeleteRange(r, fl, fc, tl, tc); ln = fl; col = fc
         dirty = dirtyLinesFromInsert(ln, v)
@@ -544,10 +544,10 @@ pub func (s *EditorState) Insert(v string) {
     })
 }
 
-pub func (s *EditorState) Backspace() {
-    s.ClearPreedit()
+pub func (s *EditorState) backspace() {
+    s.clearPreedit()
     s.pushUndo()
-    if s.HasSelection() { s.deleteSelectionInner(); return }
+    if s.hasSelection() { s.deleteSelectionInner(); return }
     nr, ln, c := ropeBackspaceAt(s.doc, s.cursorLine, s.cursorCol)
     dirty := []int{ln}
     Signal.batch(() => {
@@ -556,11 +556,11 @@ pub func (s *EditorState) Backspace() {
     })
 }
 
-pub func (s *EditorState) Newline() {
-    s.ClearPreedit()
+pub func (s *EditorState) newline() {
+    s.clearPreedit()
     s.pushUndo()
     r := s.doc; ln := s.cursorLine; col := s.cursorCol
-    if s.HasSelection() {
+    if s.hasSelection() {
         fl, fc := s.selFrom(); tl, tc := s.selTo()
         r = ropeDeleteRange(r, fl, fc, tl, tc); ln = fl; col = fc
     }
@@ -576,7 +576,7 @@ func (s *EditorState) moveCursorRel(dln int, dcol int) {
     ln := s.cursorLine + dln
     if ln < 0 { ln = 0 }
     if ln >= lc { ln = lc - 1 }
-    lineRunes := runeLen(s.doc.Line(ln)) // O(log N + 行长度)，非全文 split
+    lineRunes := runeLen(s.doc.line(ln)) // O(log N + 行长度)，非全文 split
     c := s.cursorCol + dcol
     if c < 0 { c = 0 }
     if c > lineRunes { c = lineRunes }
@@ -584,9 +584,9 @@ func (s *EditorState) moveCursorRel(dln int, dcol int) {
 }
 
 // Move 方向移动：有选区时先折叠再移动（左/上收到选区起点，右/下放到终点）。
-pub func (s *EditorState) Move(dln int, dcol int) {
+pub func (s *EditorState) move(dln int, dcol int) {
     Signal.batch(() => {
-        if s.HasSelection() {
+        if s.hasSelection() {
             fl, fc := s.selFrom(); tl, tc := s.selTo()
             if dln < 0 || (dln == 0 && dcol < 0) { s.cursorLine = fl; s.cursorCol = fc } else { s.cursorLine = tl; s.cursorCol = tc }
             s.selAnchorLine = s.cursorLine
@@ -599,10 +599,10 @@ pub func (s *EditorState) Move(dln int, dcol int) {
 }
 
 // MoveEx 带 Shift 的方向移动：锚点不动扩展选区。
-pub func (s *EditorState) MoveEx(dln int, dcol int, shift bool) {
-    if !shift { s.Move(dln, dcol); return }
+pub func (s *EditorState) moveEx(dln int, dcol int, shift bool) {
+    if !shift { s.move(dln, dcol); return }
     Signal.batch(() => {
-        if !s.HasSelection() {
+        if !s.hasSelection() {
             s.selAnchorLine = s.cursorLine
             s.selAnchorCol = s.cursorCol
         }
@@ -611,7 +611,7 @@ pub func (s *EditorState) MoveEx(dln int, dcol int, shift bool) {
 }
 
 // SetText 整体替换文本（切换示例用）。
-pub func (s *EditorState) SetText(v string) {
+pub func (s *EditorState) setText(v string) {
     s.pushUndo()
     Signal.batch(() => {
         s.setSource(v)
@@ -624,7 +624,7 @@ pub func (s *EditorState) SetText(v string) {
 }
 
 // Home 一次性把光标归位。
-pub func (s *EditorState) Home() {
+pub func (s *EditorState) home() {
     Signal.batch(() => {
         s.cursorLine = 0; s.cursorCol = 0; s.selAnchorLine = 0; s.selAnchorCol = 0
         s.scrollTopVal = 0; s.scrollTop = 0
@@ -635,14 +635,14 @@ func (s *EditorState) clampLineCol(ln int, col int) (int, int) {
     lc := s.doc.LineCount()
     if ln < 0 { ln = 0 }
     if ln >= lc { ln = lc - 1 }
-    lineRunes := runeLen(s.doc.Line(ln)) // O(log N + 行长度)
+    lineRunes := runeLen(s.doc.line(ln)) // O(log N + 行长度)
     if col < 0 { col = 0 }
     if col > lineRunes { col = lineRunes }
     return ln, col
 }
 
 // SetCursor 把光标定位到指定行/列，并折叠选区。
-pub func (s *EditorState) SetCursor(ln int, col int) {
+pub func (s *EditorState) setCursor(ln int, col int) {
     Signal.batch(() => {
         l, c := s.clampLineCol(ln, col)
         s.cursorLine = l; s.cursorCol = c; s.selAnchorLine = l; s.selAnchorCol = c; s.focused = true
@@ -676,7 +676,7 @@ func firstNonSpace(rs []rune) int {
 }
 
 // ClearSelection 折叠选区到光标处。
-pub func (s *EditorState) ClearSelection() {
+pub func (s *EditorState) clearSelection() {
     Signal.batch(() => {
         s.selAnchorLine = s.cursorLine
         s.selAnchorCol = s.cursorCol
@@ -684,7 +684,7 @@ pub func (s *EditorState) ClearSelection() {
 }
 
 // SetSelect 拖拽/程序式定位：锚点与光标同时落到 (ln, col)。
-pub func (s *EditorState) SetSelect(ln int, col int) {
+pub func (s *EditorState) setSelect(ln int, col int) {
     Signal.batch(() => {
         l, c := s.clampLineCol(ln, col)
         s.cursorLine = l; s.cursorCol = c; s.selAnchorLine = l; s.selAnchorCol = c; s.focused = true
@@ -692,7 +692,7 @@ pub func (s *EditorState) SetSelect(ln int, col int) {
 }
 
 // ExtendTo 拖拽移动 / Shift+点击：只移动光标，锚点保持原位。
-pub func (s *EditorState) ExtendTo(ln int, col int) {
+pub func (s *EditorState) extendTo(ln int, col int) {
     Signal.batch(() => {
         l, c := s.clampLineCol(ln, col)
         s.cursorLine = l; s.cursorCol = c; s.focused = true
@@ -700,23 +700,23 @@ pub func (s *EditorState) ExtendTo(ln int, col int) {
 }
 
 // MoveWord Ctrl/Alt+方向：按词移动光标；shift 时保留锚点扩展选区。
-pub func (s *EditorState) MoveWord(dir int, shift bool) {
+pub func (s *EditorState) moveWord(dir int, shift bool) {
     Signal.batch(() => {
         if !shift {
-            if s.HasSelection() {
+            if s.hasSelection() {
                 fl, fc := s.selFrom(); tl, tc := s.selTo()
                 if dir < 0 { s.cursorLine = fl; s.cursorCol = fc } else { s.cursorLine = tl; s.cursorCol = tc }
                 s.selAnchorLine = s.cursorLine
                 s.selAnchorCol = s.cursorCol
             }
-        } else if !s.HasSelection() {
+        } else if !s.hasSelection() {
             s.selAnchorLine = s.cursorLine
             s.selAnchorCol = s.cursorCol
         }
         lc := s.doc.LineCount()
         ln := s.cursorLine
         if ln >= lc { ln = lc - 1 }
-        rs := []rune(s.doc.Line(ln))
+        rs := []rune(s.doc.line(ln))
         c := s.cursorCol
         if c > len(rs) { c = len(rs) }
         if dir > 0 {
@@ -735,9 +735,9 @@ pub func (s *EditorState) MoveWord(dir int, shift bool) {
 }
 
 // KeyHome Home 键：光标到首非空白、再到纯行首（两段式）；shift 扩展选区。
-pub func (s *EditorState) KeyHome(shift bool) {
+pub func (s *EditorState) keyHome(shift bool) {
     Signal.batch(() => {
-        if shift && !s.HasSelection() {
+        if shift && !s.hasSelection() {
             s.selAnchorLine = s.cursorLine
             s.selAnchorCol = s.cursorCol
         }
@@ -754,9 +754,9 @@ pub func (s *EditorState) KeyHome(shift bool) {
 }
 
 // KeyEnd End 键：光标到行尾；shift 扩展选区。
-pub func (s *EditorState) KeyEnd(shift bool) {
+pub func (s *EditorState) keyEnd(shift bool) {
     Signal.batch(() => {
-        if shift && !s.HasSelection() {
+        if shift && !s.hasSelection() {
             s.selAnchorLine = s.cursorLine
             s.selAnchorCol = s.cursorCol
         }
@@ -769,9 +769,9 @@ pub func (s *EditorState) KeyEnd(shift bool) {
 }
 
 // DeleteForward Delete 键：有选区删选区，否则删光标后字符（行尾则并入下行）。
-pub func (s *EditorState) DeleteForward() {
+pub func (s *EditorState) deleteForward() {
     s.pushUndo()
-    if s.HasSelection() { s.deleteSelectionInner(); return }
+    if s.hasSelection() { s.deleteSelectionInner(); return }
     ln := s.cursorLine; col := s.cursorCol
     nr, c := ropeDeleteForward(s.doc, ln, col)
     Signal.batch(() => {
@@ -781,18 +781,18 @@ pub func (s *EditorState) DeleteForward() {
 }
 
 // SelectAll 全选。
-pub func (s *EditorState) SelectAll() {
+pub func (s *EditorState) selectAll() {
     Signal.batch(() => {
         lc := s.doc.LineCount()
         last := lc - 1
         s.selAnchorLine = 0; s.selAnchorCol = 0
-        s.cursorLine = last; s.cursorCol = runeLen(s.doc.Line(last))
+        s.cursorLine = last; s.cursorCol = runeLen(s.doc.line(last))
         s.focused = true
     })
 }
 
 // SelectWord 双击选词：锚点落词首、光标落词尾。
-pub func (s *EditorState) SelectWord(ln int, col int) {
+pub func (s *EditorState) selectWord(ln int, col int) {
     Signal.batch(() => {
         l, c := s.clampLineCol(ln, col)
         s.cursorLine = l
@@ -803,22 +803,22 @@ pub func (s *EditorState) SelectWord(ln int, col int) {
 }
 
 // SelectLine 三击选行：选中本行含行尾换行符（末行只选行内容）。
-pub func (s *EditorState) SelectLine(ln int) {
+pub func (s *EditorState) selectLine(ln int) {
     Signal.batch(() => {
         lc := s.doc.LineCount()
         l := ln
         if l < 0 { l = 0 }
         if l >= lc { l = lc - 1 }
         s.selAnchorLine = l; s.selAnchorCol = 0
-        if l < lc-1 { s.cursorLine = l + 1; s.cursorCol = 0 } else { s.cursorLine = l; s.cursorCol = runeLen(s.doc.Line(l)) }
+        if l < lc-1 { s.cursorLine = l + 1; s.cursorCol = 0 } else { s.cursorLine = l; s.cursorCol = runeLen(s.doc.line(l)) }
         s.focused = true
     })
 }
 
 // SelectedText 返回选中文本（Ctrl+C / Ctrl+X 用）；无选区返回空串。
 // 直接用 Rope 的 rune 偏移切片，避免按下标 splitLines 全文（O(log N + 选中长度)）。
-pub func (s *EditorState) SelectedText() string {
-    if !s.HasSelection() { return "" }
+pub func (s *EditorState) selectedText() string {
+    if !s.hasSelection() { return "" }
     fl, fc := s.selFrom(); tl, tc := s.selTo()
     lc := s.doc.LineCount()
     if fl >= lc || tl >= lc { return "" }
@@ -829,24 +829,24 @@ pub func (s *EditorState) SelectedText() string {
 }
 
 // DeleteSelection 删除当前选区（Ctrl+X 的"剪"半边）。
-pub func (s *EditorState) DeleteSelection() {
-    if !s.HasSelection() { return }
+pub func (s *EditorState) deleteSelection() {
+    if !s.hasSelection() { return }
     s.pushUndo(); s.deleteSelectionInner()
 }
 
 // Paste 粘贴（可含 \n 的多行文本）：有选区先删，再整体插入。
 // Rope 的 Insert 原生接受含 '\n' 的文本，新光标 = 插入起点偏移 + 插入 rune 数，
 // 经 OffsetToLineCol 换算成 (行,列)——与原 string 版逐字节等价，且 O(log N)。
-pub func (s *EditorState) Paste(v string) {
+pub func (s *EditorState) paste(v string) {
     if v == "" { return }
     s.pushUndo()
     r := s.doc; ln := s.cursorLine; col := s.cursorCol
-    if s.HasSelection() {
+    if s.hasSelection() {
         fl, fc := s.selFrom(); tl, tc := s.selTo()
         r = ropeDeleteRange(r, fl, fc, tl, tc); ln = fl; col = fc
     }
     off := r.LineColToOffset(ln, col)
-    nr := r.Insert(off, v)
+    nr := r.insert(off, v)
     nl, nc := nr.OffsetToLineCol(off + runeLen(v))
     dirty := dirtyLinesFromInsert(ln, v)
     Signal.batch(() => {
@@ -856,23 +856,23 @@ pub func (s *EditorState) Paste(v string) {
 }
 
 // Focus / Blur 焦点状态。
-pub func (s *EditorState) Focus()  { Signal.batch(() => { s.focused = true }) }
-pub func (s *EditorState) Blur()   { Signal.batch(() => { s.focused = false }) }
-pub func (s *EditorState) Settle() { Signal.batch(() => { s.caretSettled = true }) }
-pub func (s *EditorState) Idle()   { Signal.batch(() => { s.caretSettled = false }) }
+pub func (s *EditorState) focus()  { Signal.batch(() => { s.focused = true }) }
+pub func (s *EditorState) blur()   { Signal.batch(() => { s.focused = false }) }
+pub func (s *EditorState) settle() { Signal.batch(() => { s.caretSettled = true }) }
+pub func (s *EditorState) idle()   { Signal.batch(() => { s.caretSettled = false }) }
 
 // SetCharWidth / SetWideWidth 由装配层在启动时用 canvas 实测注入。
-pub func (s *EditorState) SetCharWidth(w float64)  { Signal.batch(() => { s.charWidth = w }) }
-pub func (s *EditorState) SetWideWidth(w float64) { Signal.batch(() => { s.wideWidth = w }) }
+pub func (s *EditorState) setCharWidth(w float64)  { Signal.batch(() => { s.charWidth = w }) }
+pub func (s *EditorState) setWideWidth(w float64) { Signal.batch(() => { s.wideWidth = w }) }
 
 // Line / Col / Text 读取当前光标与源码（非响应式，供 handler 一次性读取）。
-pub func (s *EditorState) Line() int { return s.cursorLine }
-pub func (s *EditorState) Col() int  { return s.cursorCol }
+pub func (s *EditorState) line() int { return s.cursorLine }
+pub func (s *EditorState) col() int  { return s.cursorCol }
 
 // Text 返回整篇文本。sourceCode 是 doc 的惰性字符串投影：编辑只写 doc（O(log N)），
 // 标 textDirty；只有真正有人读全文时（导出/诊断/测试）才 O(N) 序列化一次，
 // 并在连续读取间复用。视图渲染从不走这里——它按行读 lineTextCache。
-pub func (s *EditorState) Text() string {
+pub func (s *EditorState) text() string {
     if s.textDirty {
         Signal.batch(() => { s.sourceCode = s.doc.String() })
         s.textDirty = false
@@ -884,7 +884,7 @@ pub func (s *EditorState) Text() string {
 
 // caretLeft 光标水平位置。组字时光标临时后移到组字串末尾（视觉上串在光标前）。
 func (s *EditorState) caretLeft() float64 {
-    base := 56 + s.PrefixWidth(s.lineText(s.cursorLine), s.cursorCol)
+    base := 56 + s.prefixWidth(s.lineText(s.cursorLine), s.cursorCol)
     return base + s.preeditWidth()
 }
 
@@ -916,9 +916,9 @@ func (s *EditorState) caretTopVisible() float64 { return s.caretTop() - s.scroll
 // 代码块就开始滚动"。
 // ScrollTop 返回当前受控滚动偏移（px）。供 GUI E2E 快照读取——用命中行号
 // 反推滚动会被光标跟随干扰，直接读偏移才能稳定断言滚轮确实改变了视图。
-pub func (s *EditorState) ScrollTop() float64 { return s.scrollTopVal }
+pub func (s *EditorState) scrollTop() float64 { return s.scrollTopVal }
 
-pub func (s *EditorState) SetScrollTop(v float64) {
+pub func (s *EditorState) setScrollTop(v float64) {
     if v < 0 { v = 0 }
     maxScroll := float64(s.lineCount * editorRowHeight) - float64(s.viewH)
     if maxScroll < 0 { maxScroll = 0 }
@@ -938,33 +938,33 @@ pub func (s *EditorState) SetScrollTop(v float64) {
 func (s *EditorState) clampScrollToContent() {
     maxScroll := float64(s.lineCount * editorRowHeight) - float64(s.viewH)
     if maxScroll < 0 { maxScroll = 0 }
-    if s.scrollTopVal > maxScroll { s.SetScrollTop(s.scrollTopVal) }
+    if s.scrollTopVal > maxScroll { s.setScrollTop(s.scrollTopVal) }
 }
 
 // SetViewportHeight 设置编辑器视口高度（px）。外层容器高 = 视口 + 上下 padding 12。
 // 默认 editorViewportHeight(470)。宿主（如 IDE 三区布局）可在运行时随布局信号调整，
 // 建树期订阅 viewH，增量帧会随高度变化重排。
-pub func (s *EditorState) SetViewportHeight(h int) {
+pub func (s *EditorState) setViewportHeight(h int) {
     if h < editorRowHeight { h = editorRowHeight }
     Signal.batch(() => { s.viewH = h })
     // 视口变高会缩小 maxScroll（内容高 - 视口高）。若原 scrollTop 越过新底部，
     // 代码区会滚出空白、行号消失（IDE 拖动终端分隔条时可见）。重新夹紧。
     maxScroll := float64(s.lineCount * editorRowHeight) - float64(h)
     if maxScroll < 0 { maxScroll = 0 }
-    if s.scrollTopVal > maxScroll { s.SetScrollTop(s.scrollTopVal) }
+    if s.scrollTopVal > maxScroll { s.setScrollTop(s.scrollTopVal) }
 }
 
 // ViewportHeight 读回当前视口高度（宿主布局对齐用）。
-pub func (s *EditorState) ViewportHeight() int { return s.viewH }
+pub func (s *EditorState) viewportHeight() int { return s.viewH }
 
 // ScrollBy 相对滚动（滚轮事件用：delta 为行数像素，向下为正）。
-pub func (s *EditorState) ScrollBy(delta float64) {
-    s.SetScrollTop(s.scrollTopVal + delta)
+pub func (s *EditorState) scrollBy(delta float64) {
+    s.setScrollTop(s.scrollTopVal + delta)
 }
 
 // ScrollLines 按行数滚动（滚轮一行一行的语义）。
-pub func (s *EditorState) ScrollLines(lines float64) {
-    s.ScrollBy(lines * editorRowHeight)
+pub func (s *EditorState) scrollLines(lines float64) {
+    s.scrollBy(lines * editorRowHeight)
 }
 
 // ensureCursorVisible 若光标行落在视口外，滚动到让它可见。读 scrollTopVal
@@ -978,9 +978,9 @@ func (s *EditorState) ensureCursorVisible() {
     st := s.scrollTopVal
     view := float64(s.viewH) // 跟随视口高度信号：光标可见性按实际视口计算
     if top < st {
-        s.SetScrollTop(top)
+        s.setScrollTop(top)
     } else if bottom > st+view {
-        s.SetScrollTop(bottom - view)
+        s.setScrollTop(bottom - view)
     }
 }
 
@@ -997,13 +997,13 @@ func (s *EditorState) installCursorFollow() {
 
 func (s *EditorState) selRectStartCol(idx int) int {
     fl, fc := s.selFrom(); _ , tc := s.selTo(); _ = tc
-    if !s.HasSelection() || idx < fl { return 0 }
+    if !s.hasSelection() || idx < fl { return 0 }
     if idx == fl { return fc }
     return 0
 }
 func (s *EditorState) selRectEndCol(idx int) int {
     fl, _ := s.selFrom(); tl, tc := s.selTo(); _ = fl
-    if !s.HasSelection() || idx > tl { return 0 }
+    if !s.hasSelection() || idx > tl { return 0 }
     if idx == tl { return tc }
     return runeLen(s.lineText(idx))
 }
@@ -1011,25 +1011,25 @@ func (s *EditorState) selRectEndCol(idx int) int {
 // selection 协议消费（Web 富文本 / Skia paintRichText / Rust 继承 span）。
 // 本行无选区时返回空串。区间口径与 selRectStartCol/EndCol 一致，均为整行 rune 索引。
 func (s *EditorState) lineSelRange(idx int) string {
-    if !s.HasSelection() || idx < s.selFromLine() || idx > s.selToLine() { return "" }
+    if !s.hasSelection() || idx < s.selFromLine() || idx > s.selToLine() { return "" }
     a := s.selRectStartCol(idx)
     b := s.selRectEndCol(idx)
     if b <= a { return "" }
     return strconv.itoa(a) + ":" + strconv.itoa(b)
 }
 func (s *EditorState) selRectLeft(idx int) float64 {
-    return 56 + s.PrefixWidth(s.lineText(idx), s.selRectStartCol(idx))
+    return 56 + s.prefixWidth(s.lineText(idx), s.selRectStartCol(idx))
 }
 func (s *EditorState) selRectWidth(idx int) float64 {
     t := s.lineText(idx)
-    w := s.PrefixWidth(t, s.selRectEndCol(idx)) - s.PrefixWidth(t, s.selRectStartCol(idx))
+    w := s.prefixWidth(t, s.selRectEndCol(idx)) - s.prefixWidth(t, s.selRectStartCol(idx))
     if w < 0 { w = 0 }
     return w
 }
 func (s *EditorState) selFromLine() int { fl, _ := s.selFrom(); return fl }
 func (s *EditorState) selToLine() int   { tl, _ := s.selTo(); return tl }
 func (s *EditorState) selRectBg(idx int) string {
-    if !s.HasSelection() || idx < s.selFromLine() || idx > s.selToLine() { return "" }
+    if !s.hasSelection() || idx < s.selFromLine() || idx > s.selToLine() { return "" }
     if s.selRectWidth(idx) <= 0 { return "" }
     return s.color("select")
 }
@@ -1237,8 +1237,8 @@ func (s *EditorState) ensureLineParsed(idx int) {
     // （构造期未填、未来重构遗漏同步）都会让渲染与点击换算读到旧/空行文本，
     // 表现为显示错位、空格插错位置。Line() 是 O(log N) rope 读取，可见行数固定，
     // 每次读取的代价可忽略。快照相等时零额外开销（等长字符串比较）。
-    if idx < len(s.lineTextCache) && idx < s.doc.LineCount() && s.lineTextCache[idx] != s.doc.Line(idx) {
-        s.lineTextCache[idx] = s.doc.Line(idx)
+    if idx < len(s.lineTextCache) && idx < s.doc.LineCount() && s.lineTextCache[idx] != s.doc.line(idx) {
+        s.lineTextCache[idx] = s.doc.line(idx)
         s.tokenCache[idx] = nil
         s.textCache[idx] = ""
     }
@@ -1299,7 +1299,7 @@ func (s *EditorState) applyRopeDelta(r *Rope.Rope, dirty []int) {
     for _, i := range dirty {
         if i < 0 || i >= newCount { continue }
         s.ensureCacheLen(newCount)
-        s.lineTextCache[i] = r.Line(i)
+        s.lineTextCache[i] = r.line(i)
         s.tokenCache[i] = nil
         s.textCache[i] = ""
     }
@@ -1426,7 +1426,7 @@ func (s *EditorState) selectionView(idx int) *scene.Instance {
 // 行数解耦——几千行文档也只建约 20 个行节点。scrollTop 受控于 EditorState，
 // 光标移出视口时由 ensureCursorVisible 自动滚动跟随。
 pub func Editor(st *EditorState) *scene.Instance {
-    if st == nil { st = NewEditorState("") }
+    if st == nil { st = newEditorState("") }
     st.palette = newEditorPalette()
     list := VirtualList(scene.Props{
         "count":           func() any { return st.lineCount },
@@ -1434,7 +1434,7 @@ pub func Editor(st *EditorState) *scene.Instance {
         "viewport-height": func() any { return st.viewH },
         "scroll-top":      func() any { return st.scrollTop },
         "render-item":     func(i int) *scene.Instance { return st.lineView(i) },
-        "on-scroll":       func(v any) { if !st.programmaticScroll { if f, ok := v.(float64); ok { st.SetScrollTop(f) } } },
+        "on-scroll":       func(v any) { if !st.programmaticScroll { if f, ok := v.(float64); ok { st.setScrollTop(f) } } },
         "overscan":        editorOverscan,
         "bg":              st.color("bg"),
     })
@@ -1488,15 +1488,15 @@ pub func Editor(st *EditorState) *scene.Instance {
 }
 
 // Status 返回编辑器状态栏文本（行列 + 行数），供 playground 头部展示。
-pub func (s *EditorState) Status() string {
+pub func (s *EditorState) status() string {
     v := "Ln " + strconv.itoa(s.cursorLine+1) + ", Col " + strconv.itoa(s.cursorCol+1) +
          "  |  " + strconv.itoa(s.lineCount) + " lines"
-    if s.HasSelection() { v = v + "  |  " + strconv.itoa(runeLen(s.SelectedText())) + " selected" }
+    if s.hasSelection() { v = v + "  |  " + strconv.itoa(runeLen(s.selectedText())) + " selected" }
     return v
 }
 
 // DebugInfo 返回内部响应式状态快照，供 E2E 诊断内部值与 UI 显示的差异。
-pub func (s *EditorState) DebugInfo() string {
+pub func (s *EditorState) debugInfo() string {
     return "lineCount=" + strconv.itoa(s.lineCount) +
         " docLines=" + strconv.itoa(s.doc.LineCount()) +
         " cacheLen=" + strconv.itoa(len(s.lineTextCache)) +
@@ -1505,7 +1505,7 @@ pub func (s *EditorState) DebugInfo() string {
 }
 
 // LineText 导出给装配层诊断/集成用：读第 idx 行第 slot 个 token 文本。
-pub func (s *EditorState) LineText(idx int, slot int) string {
+pub func (s *EditorState) lineText(idx int, slot int) string {
     _ = s.rowVersion(idx)
     if idx < 0 || idx >= len(s.tokenCache) { return "" }
     s.ensureLineParsed(idx)

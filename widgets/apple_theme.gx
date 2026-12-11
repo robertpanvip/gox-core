@@ -317,7 +317,7 @@ var appleTones = map[string]string{
 // parent/inset 为十进制像素字符串（如 "16"/"4"）。结果不小于 RadiusXSmall（4），
 // 防止 inset 过大时内角变方（pinched corner）。解析失败时原样返回 parent（安全降级）。
 // 用途：嵌套在圆角容器内的元素（面板里的按钮、卡片里的图片）按此推导，保持同心曲率。
-pub func ConcentricRadius(parent, inset string) string {
+pub func concentricRadius(parent, inset string) string {
 	p, errP := strconv.atoi(parent)
 	i, errI := strconv.atoi(inset)
 	if errP != nil || errI != nil {

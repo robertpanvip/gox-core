@@ -218,19 +218,19 @@ var themeCtx = NewContext(DarkTheme)
 
 // ThemeContext 暴露主题句柄，供需要自定义主题通道时读取。
 // 常规场景直接用 UseTheme / SetTheme / ThemeProvider 即可。
-pub func ThemeContext() *Context[Theme] { return themeCtx }
+pub func themeContext() *Context[Theme] { return themeCtx }
 
 // UseTheme 返回读取当前主题的 getter。组件把它的字段作为动态属性插槽的
 // getter 使用，主题切换时自动重绘。
-pub func UseTheme() func() Theme { return themeCtx.Use() }
+pub func useTheme() func() Theme { return themeCtx.Use() }
 
 // CurrentTheme 立即读取当前主题（非响应式，供 handler 使用）。
-pub func CurrentTheme() Theme { return themeCtx.Value() }
+pub func currentTheme() Theme { return themeCtx.Value() }
 
 // SetTheme 切换主题，所有 UseTheme 消费者重绘。
 // 同时同步旧版 Theme*/tone 映射，让尚未改造为 dynAttr 的兼容组件
 // 在浅色主题下也不会残留深色控件；动态插槽仍由 themeCtx 驱动。
-pub func SetTheme(t Theme) {
+pub func setTheme(t Theme) {
 	syncLegacyThemeTokens(t)
 	themeCtx.Set(t)
 }
@@ -304,7 +304,7 @@ pub func ThemeProvider(props scene.Props) *scene.Instance {
 // UseToken 返回一个 getter，读取当前主题里指定语义令牌的颜色/尺寸值。
 // name 支持字段名（"accent"/"bg"/"radius-card"/"space-2" 等，大小写不敏感）。
 // 便于组件写 dynAttr("bg", slot) + UseToken("panel") 而不必解构整个 Theme。
-pub func UseToken(name string) func() string {
+pub func useToken(name string) func() string {
 	use := themeCtx.Use()
 	return func() string { return themeToken(use(), name) }
 }
@@ -532,7 +532,7 @@ func toneToken(t Theme, name string) string {
 
 // UseTone 返回一个 getter，读取当前主题下 tone 对应的颜色。
 // 组件用 dynAttr 插槽接它，主题切换时强调色自动重绘。
-pub func UseTone(name string) func() string {
+pub func useTone(name string) func() string {
 	use := themeCtx.Use()
 	return func() string { return toneToken(use(), name) }
 }

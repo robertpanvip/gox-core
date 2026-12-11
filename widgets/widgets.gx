@@ -359,7 +359,7 @@ pub func Input(props InputProps) *scene.Instance {
 // 新文本从 EventContext.Synthetic.Data["text"] 取出后回调 fn——业务侧写：
 //
 //	<widgets.input value={text} onInput={widgets.bindInput(func(s string) { text = s })}/>
-pub func BindInput(fn func(string)) scene.Handler {
+pub func bindInput(fn func(string)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		s := ""
 		if ctx.Synthetic != nil {
@@ -372,7 +372,7 @@ pub func BindInput(fn func(string)) scene.Handler {
 }
 
 // IsInput 报告节点是否是预制输入框（带焦点 id 标记）。
-pub func IsInput(n *scene.Node) bool {
+pub func isInput(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}
@@ -382,8 +382,8 @@ pub func IsInput(n *scene.Node) bool {
 
 // Focus 把节点设为当前焦点输入框；非输入框则清空焦点。
 // 写焦点 id 会触发订阅了边框/光标 getter 的 effect 重绘。
-pub func Focus(n *scene.Node) {
-	if !IsInput(n) {
+pub func focus(n *scene.Node) {
+	if !isInput(n) {
 		focusToken = ""
 		preeditText = "" // 失焦即结束组字，避免残留串被下一个输入框读到
 		return
@@ -398,15 +398,15 @@ pub func Focus(n *scene.Node) {
 }
 
 // Blur 清空焦点并结束组字。
-pub func Blur() { focusToken = ""; preeditText = ""; caretPinned = false }
+pub func blur() { focusToken = ""; preeditText = ""; caretPinned = false }
 
 // Focused 返回当前是否有聚焦输入框。
-pub func Focused() bool { return focusToken != "" }
+pub func focused() bool { return focusToken != "" }
 
 // FocusedInputIn 从当前帧场景树里找回焦点输入框节点。
 // 用稳定的 gx-input-id 而非裸指针定位，嵌在动态插槽里的组件被重建后仍能命中；
 // GUI 层每次按键时调用它。
-pub func FocusedInputIn(root *scene.Node) *scene.Node {
+pub func focusedInputIn(root *scene.Node) *scene.Node {
 	id := focusToken
 	if id == "" {
 		return nil
@@ -470,8 +470,8 @@ func dispatchText(n *scene.Node, next string) bool {
 // 真正上屏时由 IME commit 调用 ClearPreedit 清掉预览，再经 InputChar 逐个 rune 落库。
 // text 为空串等价于 ClearPreedit（输入法取消组字 / unmark）。
 // 返回是否命中了焦点输入框（无焦点或 n 非输入框时不生效）。
-pub func InputPreedit(n *scene.Node, text string) bool {
-	if !IsInput(n) || !Focused() {
+pub func inputPreedit(n *scene.Node, text string) bool {
+	if !isInput(n) || !focused() {
 		return false
 	}
 	preeditText = text
@@ -479,19 +479,19 @@ pub func InputPreedit(n *scene.Node, text string) bool {
 }
 
 // ClearPreedit 清空组字态。IME 上屏、取消组字或失焦时调用。
-pub func ClearPreedit() { preeditText = "" }
+pub func clearPreedit() { preeditText = "" }
 
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
-pub func InputChar(n *scene.Node, ch rune) bool {
-	if !IsInput(n) {
+pub func inputChar(n *scene.Node, ch rune) bool {
+	if !isInput(n) {
 		return false
 	}
 	return dispatchText(n, inputValue(n)+string(ch))
 }
 
 // InputBackspace 删除焦点输入框末尾一个字符（按 rune），返回是否处理。
-pub func InputBackspace(n *scene.Node) bool {
-	if !IsInput(n) {
+pub func inputBackspace(n *scene.Node) bool {
+	if !isInput(n) {
 		return false
 	}
 	rs := []rune(inputValue(n))
@@ -653,7 +653,7 @@ func propToStyleString(v any) (string, bool) {
 // SetInputMetrics 注入 FontBody 下窄/宽字符的平均 advance（px）。
 // 装配层在启动时调用一次（实测值来自后端文本测量），使点击命中与实际渲染
 // 字形宽度一致；不调用则用默认值（≈Consolas 13px / CJK 13px）。
-pub func SetInputMetrics(narrow, wide float64) {
+pub func setInputMetrics(narrow, wide float64) {
 	if narrow > 0 {
 		inputNarrowW = narrow
 	}
@@ -663,17 +663,17 @@ pub func SetInputMetrics(narrow, wide float64) {
 }
 
 // CaretColumn 返回当前光标列（rune 索引）。
-pub func CaretColumn() int { return caretCol }
+pub func caretColumn() int { return caretCol }
 
 // SetCaretColumn 设置光标列（显式定位），自动 clamp 到 [0, len(text)]。
-pub func SetCaretColumn(text string, col int) {
+pub func setCaretColumn(text string, col int) {
 	caretCol = clampCaret(text, col)
 	caretPinned = true
 }
 
 // UnpinCaret 解除显式定位，让光标回到「跟随文本末尾」的默认语义。
 // 装配层在整体替换文本（setInputText：粘贴整段/剪切）后调用。
-pub func UnpinCaret() { caretPinned = false }
+pub func unpinCaret() { caretPinned = false }
 
 // caretCell 返回单个 rune 占用的「格数」：CJK/全角 2 格，其余 1 格。
 // 与 widgets/editor.go 的 runeCells 同口径；这里独立实现避免 editor 的内部
@@ -759,11 +759,11 @@ func effectiveCaret(text string) int {
 //     换算得到；GPUI 后端同理传其布局盒换算值。
 //
 // 返回是否命中输入框。光标列按当前字符宽度实测/估算换算，并 clamp 到文本长度。
-pub func FocusAt(n *scene.Node, localX float64) bool {
-	if !IsInput(n) {
+pub func focusAt(n *scene.Node, localX float64) bool {
+	if !isInput(n) {
 		return false
 	}
-	Focus(n)
+	focus(n)
 	text := inputValue(n)
 	caretCol = clampCaret(text, caretPickColumn(text, localX))
 	caretPinned = true
@@ -772,8 +772,8 @@ pub func FocusAt(n *scene.Node, localX float64) bool {
 
 // InputCharAt 在当前光标列插入一个可打印字符，光标后移一位。
 // 空光标列（0）等价于头部插入；末尾列等价于原有的尾部追加。
-pub func InputCharAt(n *scene.Node, ch rune) bool {
-	if !IsInput(n) {
+pub func inputCharAt(n *scene.Node, ch rune) bool {
+	if !isInput(n) {
 		return false
 	}
 	rs := []rune(inputValue(n))
@@ -789,8 +789,8 @@ pub func InputCharAt(n *scene.Node, ch rune) bool {
 
 // InputBackspaceAt 删除光标左侧一个字符（按 rune），光标左移一位。
 // 列 0 时无动作（与原生单行输入框一致）。
-pub func InputBackspaceAt(n *scene.Node) bool {
-	if !IsInput(n) {
+pub func inputBackspaceAt(n *scene.Node) bool {
+	if !isInput(n) {
 		return false
 	}
 	rs := []rune(inputValue(n))
@@ -808,8 +808,8 @@ pub func InputBackspaceAt(n *scene.Node) bool {
 }
 
 // InputDeleteAt 删除光标右侧一个字符（Delete 键），光标列不变。
-pub func InputDeleteAt(n *scene.Node) bool {
-	if !IsInput(n) {
+pub func inputDeleteAt(n *scene.Node) bool {
+	if !isInput(n) {
 		return false
 	}
 	rs := []rune(inputValue(n))
@@ -822,8 +822,8 @@ pub func InputDeleteAt(n *scene.Node) bool {
 }
 
 // InputPasteAt 在光标列插入任意文本（Ctrl+V），光标移到插入串末尾。
-pub func InputPasteAt(n *scene.Node, text string) bool {
-	if !IsInput(n) || text == "" {
+pub func inputPasteAt(n *scene.Node, text string) bool {
+	if !isInput(n) || text == "" {
 		return false
 	}
 	rs := []rune(inputValue(n))
@@ -850,7 +850,7 @@ func caretSplitText(value, placeholder string) (before, after string) {
 }
 
 // caretVisible 报告光标是否应显示（聚焦 + 闪烁亮 + 状态有效）。
-func caretVisible() bool { return Focused() && blinkOn }
+func caretVisible() bool { return focused() && blinkOn }
 
 // caretOffset 返回光标相对文本起点的像素偏移（供可选绝对定位渲染路径）。
 func caretOffset(value string) float64 {
@@ -859,7 +859,7 @@ func caretOffset(value string) float64 {
 
 // InputHasIcon 报告输入框是否带前置矢量图标（Icon props 非空）。
 // 装配层用它把点击 x 换算成「文本起点」局部坐标时扣除图标宽度。
-pub func InputHasIcon(n *scene.Node) bool {
+pub func inputHasIcon(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}

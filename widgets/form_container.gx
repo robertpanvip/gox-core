@@ -59,7 +59,7 @@ func normalizeErrors(v any) map[string]string {
 }
 
 // BindSubmit 把 func() 包装成 Form 的 onSubmit Handler。
-pub func BindSubmit(fn func()) scene.Handler {
+pub func bindSubmit(fn func()) scene.Handler {
 	return scene.Handler(func(scene.EventContext) { fn() })
 }
 

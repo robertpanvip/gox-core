@@ -31,7 +31,7 @@ func TestTerminalBufferBasics(t *testing.T) {
 
 func TestTerminalRingTrim(t *testing.T) {
 	st := NewTerminal()
-	st.OnOutput(nil) // no-op：钩子可为 nil
+	st.SetOutputHook(nil) // no-op：钩子可为 nil
 	for i := 0; i < 1200; i++ {
 		st.Println("line-" + fmt.Sprintf("%d", i))
 	}
@@ -50,13 +50,13 @@ func TestTerminalRingTrim(t *testing.T) {
 func TestTerminalOutputHook(t *testing.T) {
 	st := NewTerminal()
 	var hooked []string
-	st.OnOutput(func(s string) { hooked = append(hooked, s) })
+	st.SetOutputHook(func(s string) { hooked = append(hooked, s) })
 	st.Println("a")
 	st.Print("b")
 	if len(hooked) != 2 || hooked[0] != "a\n" || hooked[1] != "b" {
 		t.Fatalf("钩子应收到每份输出: %q", hooked)
 	}
-	st.OnOutput(nil) // 解除
+	st.SetOutputHook(nil) // 解除
 	st.Println("c")
 	if len(hooked) != 2 {
 		t.Errorf("解除后不应再回调: %q", hooked)

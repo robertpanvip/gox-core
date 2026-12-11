@@ -62,29 +62,29 @@ pub type ModalState struct {
 	sig open bool
 }
 
-pub func NewModalState(initial bool) *ModalState {
+pub func newModalState(initial bool) *ModalState {
 	sig open = initial
 	return &ModalState{open: open}
 }
 
-pub func (s *ModalState) Open()        { s.open = true }
-pub func (s *ModalState) Close()       { s.open = false }
-pub func (s *ModalState) Toggle()      { s.open = !s.open }
-pub func (s *ModalState) Set(v bool)   { s.open = v }
-pub func (s *ModalState) IsOpen() bool { return s.open }
-pub func (s *ModalState) Getter() func() bool {
+pub func (s *ModalState) open()        { s.open = true }
+pub func (s *ModalState) close()       { s.open = false }
+pub func (s *ModalState) toggle()      { s.open = !s.open }
+pub func (s *ModalState) set(v bool)   { s.open = v }
+pub func (s *ModalState) isOpen() bool { return s.open }
+pub func (s *ModalState) getter() func() bool {
 	return func() bool { return s.open }
 }
 
 // ModalHandleKey 供 GUI 层在键盘回调里调用：ESC/Escape 关闭模态框。
 // 返回是否消费了该按键（true 表示模态框当前打开且被 ESC 关闭）。
-pub func ModalHandleKey(s *ModalState, key string) bool {
-	if s == nil || !s.IsOpen() {
+pub func modalHandleKey(s *ModalState, key string) bool {
+	if s == nil || !s.isOpen() {
 		return false
 	}
 	switch key {
 	case "Escape", "Esc", "escape", "esc":
-		s.Close()
+		s.close()
 		return true
 	}
 	return false
@@ -118,7 +118,7 @@ pub func Modal(props scene.Props) *scene.Instance {
 
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
-			st.Set(v)
+			st.set(v)
 		}
 		if cb, ok := props["onOpenChange"].(func(bool)); ok && cb != nil {
 			cb(v)
@@ -126,7 +126,7 @@ pub func Modal(props scene.Props) *scene.Instance {
 	}
 	isOpen := func() bool {
 		if st := stateGet(); st != nil {
-			return st.IsOpen()
+			return st.isOpen()
 		}
 		return openGet()
 	}
