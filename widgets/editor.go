@@ -75,18 +75,14 @@ const (
     doc := Rope.Of(source) // 只构造一次：LineCount 与文本权威共用同一棵根
     lc := doc.LineCount()
     st := &EditorState{
-        sourceCode:    Signal.LockedGetterShared("sf:source:3578",func() string { return source },
-func(__v string) { source = __v },
-),
+        sourceCode:    Signal.New(source),
         doc:           doc, // 单次构造：LineCount 与文本权威共用同一棵根
         cursorLine:    Signal.New(0),
         cursorCol:     Signal.New(0),
         selAnchorLine: Signal.New(0),
         selAnchorCol:  Signal.New(0),
         focused:       Signal.New(false),
-        lineCount:     Signal.LockedGetterShared("sf:lc:3785",func() int { return lc },
-func(__v int) { lc = __v },
-),
+        lineCount:     Signal.New(lc),
         scrollTop:     Signal.New(0.0),
         viewH:         Signal.New(editorViewportHeight),
         charWidth:     Signal.New(7.83),
@@ -1410,9 +1406,7 @@ func (s *EditorState) selectionView(idx int) *scene.Instance {
         " docLines=" + strconv.Itoa(s.doc.LineCount()) +
         " cacheLen=" + strconv.Itoa(len(s.lineTextCache)) +
         " cursorLine=" + strconv.Itoa(s.cursorLine()) +
-        " scrollTopVal=" + strconv.FormatFloat(s.scrollTopVal, 'f', 1, 64) +
-        " lcSubs=" + debugLockedSubsStr("sf:lc:3353") +
-        " srcSubs=" + debugLockedSubsStr("sf:source:3146")
+        " scrollTopVal=" + strconv.FormatFloat(s.scrollTopVal, 'f', 1, 64)
 }
 
 // LineText 导出给装配层诊断/集成用：读第 idx 行第 slot 个 token 文本。

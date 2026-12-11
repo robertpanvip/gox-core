@@ -105,9 +105,7 @@ type pickerFavorite struct {
 	// 后置赋值会变成对 nil Signal 的调用而 panic。
 	s := &AppleFilePickerState{
 		isOpen:       Signal.New(false),
-		dir:          Signal.LockedGetterShared("sf:abs:4043",func() string { return abs },
-func(__v string) { abs = __v },
-),
+		dir:          Signal.New(abs),
 		query:        Signal.New(""),
 		selected:     Signal.New(""),
 		selectedPaths: Signal.New([]string{}),

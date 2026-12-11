@@ -41,8 +41,8 @@ transformSignals / Analyze / transformQuestion（`f()?` → comma-ok 取错 + �
                    依赖 Analysis 定当前函数签名、Bindings 判被调函数是二元元组/单 error/void；
                    紧随 Analyze、token 下标未漂移时执行）/ ...对象字面量、模板等 desugar
   ▼
-buildSignalFieldValue  构造位置 sig 字段值六档（档位表单源见 signalfields.go 顶部注释）：
-  透传 getter / 字面量 Signal.New / 复合构造 Signal.New / 派生 Computed / LockedGetter（跟随+加锁） / 其它
+buildSignalFieldValue  构造位置 sig 字段值三档（档位表单源见 signalfields.go 顶部注释）：
+  透传 getter（已是 sig）/ 派生 Computed（含 sig 依赖）/ 独立值 Signal.New（不含 sig 依赖）
 rewriteSignalFieldRefs   selector 读写解包：p.name → p.name() / p.name = v → p.name(v)
   ▼
 transformEnum      enum → 具名类型 + const + String/Parse（注入 strconv import）
@@ -92,15 +92,13 @@ emit               拼装 Go 源码，同时记录输出 token → 输入位置�
 `pkg/compiler/signalfields.go` 实现 struct 字段级的响应式语言特性。核心是一张 `signalFieldTable`（`type 名 → sig 字段名集合`），三段协作：
 
 1. **降级（Bind 之前）**：`collectSignalFieldDecls` 扫 `type X struct{...}` 找 `sig name T`，`downgradeSignalFields` 改写为 `name Signal.Signal[T]`，Signal token 标记 `IsGen` 由 `ReconcileImports` 统一注入 import。放在 Bind 之前是关键——降级后所有下游都以标准 Go 处理该字段。
-2. **构造包装（六档）**：手写 `X{name: v}`（`wrapLitSeg` → `buildSignalFieldValue`）与 JSX 侧 `signalFieldPropTokens`（`<X name={v}/>`）共用 `buildSignalFieldValue` 同一套赋值语义。**档位表的单一事实来源是 `pkg/compiler/signalfields.go` 顶部注释**，此处仅摘要：
-   - **档1 透传**：值本身已是 sig（sig 变量/字段/链读）→ 直通 getter 本身，保鲜；链中间含 sig 段时走 `signalChainGetter` 读写合一 lambda，中间段 receiver 变化也保鲜；
-   - **档2 字面量**：数字/字符串/bool/nil 等纯常量 → `Signal.New(v)`；
-   - **档3 构造**：复合字面量（如 `Leaf{v:"a"}`）→ `Signal.New(v)`，一次构造、可写、可响应（**不可**包成每次读重建的裸闭包，否则写入丢失、依赖链断裂、UI 不刷新）；
-   - **档4 派生**：含 sig 读的表达式（如 `p.a + p.b`）→ `Signal.Computed(func() T { return expr })`，登记依赖、只读（带参写入显式 panic，不再静默丢弃）；
-   - **档5 裸变量**：单个普通变量/字段（如 `v`、`q.title`）→ 可写跟随 getter（内部 `LockedGetterShared`，按变量声明位置生成 key 共享一把互斥锁），读跟随最新值、写落回变量；**经由该 getter 的读建立依赖、写通知订阅者**（第十轮 P1-2：早期裸闭包 `v=arg[0]` 无锁会 data race；第十一轮 N-3：早期每 getter 各持一把锁，同实例多字段/跨实例共享同一变量仍 race，改为按变量 key 共享锁）；
-   - **档6 其它**：普通表达式 → `Signal.New(v)` 快照。
+2. **构造包装（三档）**：手写 `X{name: v}`（`wrapLitSeg` → `buildSignalFieldValue`）与 JSX 侧 `signalFieldPropTokens`（`<X name={v}/>`）共用 `buildSignalFieldValue` 同一套赋值语义。**档位表的单一事实来源是 `pkg/compiler/signalfields.go` 顶部注释**，此处仅摘要：
+   - **档1 透传（已有 sig）**：值本身已是 sig（sig 变量/字段/链读）→ 直通 getter 本身，保留响应式引用、零开销；链中间含 sig 段时走 `signalChainGetter` 读写合一 lambda，中间段 receiver 变化也保鲜；
+   - **档2 派生（含 sig 依赖）**：含 sig 读的表达式（如 `p.a + p.b`）→ `Signal.Computed(func() T { return expr })`，根据响应式依赖更新、只读（带参写入显式 panic，不再静默丢弃）；
+   - **档3 独立值（不含 sig 依赖）**：字面量、复合构造（如 `Leaf{v:"a"}`）、单个普通变量/字段（如 `v`、`q.title`）、其它普通表达式 → `Signal.New(v)`，创建独立值快照、可写。内部区分字面量/复合/snapshot 子类，复合构造一次完成（**不可**包成每次读重建的裸闭包，否则写入丢失、依赖链断裂、UI 不刷新）。需要跟随普通变量请用 `sig` 源走档1 透传。
 
-   硬判据：生成出的 `func(...T) T` 若忽略参数、不登记依赖，就不是合法 sig。派生档由 `exprHasSignalRead` 判定（transformSignals 已把裸信号读改写成 `n()`，据此识别）。集成测试 `TestIntegrationSignalFieldHandwrittenDerivedLive`、`TestIntegrationChainRWGetterFreshReceiver` 与编译测试 `TestSignalFieldHandwrittenDerivedUsesComputed` 固化了「手写派生保鲜 / 链中间 sig 段变化保鲜」。档 5 语义以运行时 `LockedGetterShared` 为准（回归测试 `TestLockedGetterNoDeadlockWhenEffectReadsSameGetter` 固化）：**经由 getter 读**进入依赖图、**经由 getter 写**在值变化时通知订阅者；**绕过 getter 直接读写被捕获的普通变量**不进入依赖图、不主动刷新。三条边界：**并发**——共享锁只保护经由 getter 的访问，用户代码在别处直接读写同一变量需自行同步（编译测试 `TestR12SharedLockKeySameVariable/DistinctVariables` 固化同变量同 key、异变量异 key；`-race` 测试 `TestLockedGetterSharedSameKeyConcurrent` 固化多字段并发安全）；**响应式**——只有经由 getter 的读写进入依赖图，需完整语义也可用 sig 源或 `Signal.New`；**性能**——每次读加锁约 14ns（真 sig 约 2ns），不要用在列表渲染热路径，列表项请用 sig 源。共享锁注册表是进程级 `sync.Map`，key 为「变量名 + 声明 Offset」，跨编译单元同构变量（同名同 offset）可能共用锁，正确性无碍、仅串行化。
+   硬判据：生成出的 `func(...T) T` 若忽略参数、不登记依赖，就不是合法 sig。派生档由 `exprHasSignalRead` 判定（transformSignals 已把裸信号读改写成 `n()`，据此识别）。集成测试 `TestIntegrationSignalFieldHandwrittenDerivedLive`、`TestIntegrationChainRWGetterFreshReceiver` 与编译测试 `TestSignalFieldHandwrittenDerivedUsesComputed` 固化了「手写派生保鲜 / 链中间 sig 段变化保鲜」。曾经的「档5 跟随 getter」（`LockedGetterShared`）已按三档规则移除：不含 sig 依赖的普通变量归入档3 独立值 `Signal.New`，相关的共享锁注册表、诊断别名与并发/响应式边界随之删除。
+
 3. **读写解包**：`rewriteSignalFieldRefs` 用 receiver 的推断类型（`Bindings.ResolveAt(...).Type`，已增强为识别具名复合字面量 `X{...}`）查表，只对命中的 selector 补 `()` / 改写为调用式。普通字段、同名非 sig 字段、外部包符号都不动。JSX 插值侧 `rewriteJSXSignalFieldSelectors` 同样按 receiver 类型判定（不再按字段名全表猜），兑现 `language-spec.md` §11.1 的类型安全承诺。
 
 保鲜语义的关键在构造直通：`p := X{name: src}` 必须生成 `name: src`（getter 本身），不能是 `Signal.New(src())`（快照当前值、断开后续更新）。集成测试 `TestIntegrationSignalFieldLiveProps` 固化了这一点（源 sig 更新后持有者读到新值）。

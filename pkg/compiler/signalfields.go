@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -42,21 +41,17 @@ import (
 // 凡是「忽略参数的 func(...T) T」都不是合法 sig——这是分档的硬判据。
 // 值表达式 E（sig 字段的值 / sig prop 的值）按来源分档：
 //
-//  档1 透传  E 本身是 sig（变量/字段/链读）        → 传 getter 本身，零开销
+//  档1 透传  E 本身是 sig（变量/字段/链读）        → 传 getter 本身，保留响应式引用、零开销
 //           （链中间含 sig 段时走读写合一 lambda，见 signalChainGetter）；
-//  档2 字面量 E 是常量（数字/字符串/bool/nil）        → Signal.New(E)，可写、不缓存依赖；
-//  档3 构造  E 是复合字面量构造（如 Leaf{v:"a"}）     → Signal.New(E)，一次构造、可写、可响应；
-//  档4 派生  E 含 sig 读（如 p.a + p.b）           → Signal.Computed(func() T { return E })，
-//           登记依赖，只读（Computed 语义本就只读）；
-//  档5 裸变量 E 是单个普通变量/字段（如 v、q.title）  → Signal.LockedGetterShared(key,get,set)：
-//           get 读跟随 E 最新值、set 写落回 E；按 E 根标识符的声明位置生成 key，
-//           同一变量的所有 getter 在运行时共享一把互斥锁，既消除无锁捕获变量的
-//           竞态（第十轮 P1-2），也消除多字段/多实例各持一把锁彼此不互斥的竞态
-//           （第十一轮 N-3）。响应式以运行时为准：经由该 getter 的读建立依赖、
-//           写通知订阅者（值变化才通知）；绕过 getter 直接读写 E 不进入依赖图，
-//           这类 source 变量在别处被直接写入时仍需用户自行同步。
-//  档6 其它  普通表达式（无 sig 读、非上述形态）    → Signal.New(E) 快照，绝不生成
-//           忽略参数的假 sig。
+//  档2 派生  E 含 sig 读（如 p.a + p.b）           → Signal.Computed(func() T { return E })，
+//           根据响应式依赖更新，只读（Computed 语义本就只读）；
+//  档3 独立值 E 不含 sig 依赖（字面量、复合构造、裸变量、其它表达式）
+//                                              → Signal.New(E)，创建独立值快照，可写，
+//           不登记外部依赖、不跟随普通变量。需要跟随请传 sig 本身（档1）；绕过 sig
+//           直接改写源变量不进入依赖图，需用户自行通过 sig 字段写入。
+//
+// 内部实现按 E 形态细分 literal / composite / snapshot 三个子类，均落到 Signal.New；
+// 其中 composite 递归包装内层 sig 字段字面量（见 buildSignalFieldValue）。
 //
 // 实现入口：手写构造 wrapLitSeg → buildSignalFieldValue；JSX signalFieldPropTokens
 // 先判透传/字面量，其余交 buildSignalFieldValue。两处共用同一分档，杜绝判据分裂。
@@ -1871,19 +1866,17 @@ const (
 	sigValLiteral                         // 纯字面量常量 → Signal.New
 	sigValComposite                       // 复合字面量构造 → Signal.New（一次构造）
 	sigValDerived                         // 含 sig 读 → Signal.Computed（只读）
-	sigValPlainVar                        // 单个普通变量/selector → Signal.LockedGetter（跟随+加锁）
-	sigValSnapshot                        // 其它表达式 → Signal.New 快照（绝不假 sig）
+	sigValSnapshot                        // 其它（含裸变量/selector）→ Signal.New 独立值（绝不假 sig）
 )
 
 // classifySigValue 对 [from,to) 的值表达式分档。调用方须先排除透传档
 // （signalExprPassthrough / pureSignalRead 已认领的「本身是 sig」形态）。
 //
-// 判定顺序（先具体后泛化）：
-//  1. 纯字面量常量 → 档2；
-//  2. 复合字面量构造（以 '}' 结尾）→ 档3；
-//  3. 含 sig 读 → 档4；
-//  4. 单个可赋值变量/selector → 档5；
-//  5. 其它 → 档6 快照。
+// 判定顺序（先具体后泛化）：派生档单独成 Computed，其余一律 Signal.New 独立值。
+//  1. 纯字面量常量 → literal；
+//  2. 复合字面量构造（以 '}' 结尾）→ composite；
+//  3. 含 sig 读 → derived（Computed）；
+//  4. 其它（含单个普通变量/selector、普通表达式）→ snapshot（Signal.New 独立值）。
 func classifySigValue(toks []Token, from, to int, b *Bindings, tbl signalFieldTable, pos Pos) sigValueTier {
 	if tokensArePlainLiteral(toks[from:to]) {
 		return sigValLiteral
@@ -1893,9 +1886,6 @@ func classifySigValue(toks []Token, from, to int, b *Bindings, tbl signalFieldTa
 	}
 	if exprHasSignalRead(toks, from, to, b, tbl, pos) {
 		return sigValDerived
-	}
-	if assignableRef(toks, from, to, b, pos) != nil {
-		return sigValPlainVar
 	}
 	return sigValSnapshot
 }
@@ -1933,105 +1923,6 @@ func isCompositeLitExpr(toks []Token, from, to int) bool {
 	return false
 }
 
-// assignableRef 判断 [from,to) 是否是「单个可赋值引用」（裸变量或 x.field 形态），
-// 返回可直接作为赋值左值的 token 区间（开区间下标，相对 toks），否则 nil。
-// 可赋值是「可写 getter」写分支生效的前提：func(arg ...T) T { if len(arg)>0 { <ref> = arg[0] }; return <ref> }。
-//
-// 限定形态：
-//   - 单个标识符（局部变量/参数），且不是 const/类型名；
-//   - 单级 selector x.field（x 为标识符），用于 q.title 这类普通字段。
-//
-// 更深的链、带下标/调用/运算的表达式不认——避免生成对临时值的非法赋值。
-func assignableRef(toks []Token, from, to int, b *Bindings, pos Pos) *[2]int {
-	sig := make([]int, 0, 4)
-	for i := from; i < to; i++ {
-		switch toks[i].Kind {
-		case Space, Newline, Comment, EOF:
-			continue
-		}
-		sig = append(sig, i)
-	}
-	if len(sig) == 0 || toks[sig[0]].Kind != Ident || isGoKeyword(toks[sig[0]].Text) {
-		return nil
-	}
-	// 单个标识符：确认非 const（const 不可写）。
-	if len(sig) == 1 {
-		if b != nil {
-			if bd := b.ResolveAt(toks[sig[0]].Text, pos); bd != nil && bd.Kind == BkConst {
-				return nil
-			}
-		}
-		return &[2]int{sig[0], sig[0] + 1}
-	}
-	// 单级 selector：x.field（3 个有效 token：ident '.' ident）。
-	if len(sig) == 3 && toks[sig[1]].Text == "." && toks[sig[2]].Kind == Ident {
-		return &[2]int{sig[0], sig[2] + 1}
-	}
-	return nil
-}
-
-// signalLockKey 为「跟随同一变量」的档5 getter 生成稳定的共享锁 key（第十一轮 N-3，
-// 第十二轮 P3-G 增强）。身份 = 根标识符名 + 声明位置（DeclPos.Offset）：
-// 同一变量被多个字段引用、或在多个实例里构造时，ResolveAt 都解析到同一 Binding
-// → 同一 key → 运行时复用同一把锁，修复"同变量多字段/多实例各持一把锁、彼此不互斥"
-// 的数据竞争。带上变量名后，跨编译单元「同 offset 但不同名」的变量不再误共用锁。
-// 解析不到 Binding 时退化为 ref 文本，仍保证同名访问共享（保守但正确）。
-//
-// 边界：key 是进程级的（运行时 sync.Map 按 key 共享），极端情况下两个不同编译单元的
-// 同名变量恰好落在同一 Offset 仍会共用一把锁——正确性无碍（只是串行化），
-// 不引入文件身份是为了保持编译管线零签名侵入；LSP 多文件并发若在意该串行化，
-// 可在调用方为不同文件使用不同进程/命名空间。
-func signalLockKey(ref []Token, b *Bindings, pos Pos) string {
-	name := ""
-	for _, t := range ref {
-		if t.Kind == Ident {
-			name = t.Text
-			break
-		}
-	}
-	text := exprText(ref, 0, len(ref))
-	if name != "" && b != nil {
-		if bd := b.ResolveAt(name, pos); bd != nil && bd.DeclPos.valid() {
-			return "sf:" + name + ":" + strconv.Itoa(bd.DeclPos.Offset)
-		}
-	}
-	return "sf#" + text
-}
-
-// signalLockedGetterCall 生成「带锁跟随 getter」（档5，第十轮 P1-2 / 第十一轮 N-3）：
-//
-//	Signal.LockedGetterShared(
-//	    "<key>",
-//	    func() T { return <ref> },
-//	    func(__v T) { <ref> = __v },
-//	)
-//
-// 读跟随普通变量最新值、写落回变量（保留用户要的跟随语义）。<key> 标识被跟随的
-// 变量，运行时按 key 共享互斥锁——同一变量的所有 getter 用同一把锁串行化，
-// 消除裸闭包 v=arg[0]/return v 的数据竞争，也消除"多字段各自一把锁"的 race。
-// <ref> 是单个可赋值变量/selector（assignableRef 的结果，const 已排除）。
-func signalLockedGetterCall(T string, p Pos, key string, ref []Token) []Token {
-	// Signal.LockedGetterShared(
-	out := append(signalCallPrefix("LockedGetterShared", p),
-		tokString(strconv.Quote(key), p), tokOp(",", p))
-	// func() T { return <ref> }
-	out = append(out, tokIdent("func", p), tokOp("(", p), tokOp(")", p), tokSpace(" ", p))
-	out = append(out, tokensForType(T, p)...)
-	out = append(out, tokSpace(" ", p), tokOp("{", p), tokSpace(" ", p),
-		tokIdent("return", p), tokSpace(" ", p))
-	out = append(out, ref...)
-	out = append(out, tokSpace(" ", p), tokOp("}", p), tokOp(",", p), tokNewline(p))
-	// func(__v T) { <ref> = __v }
-	out = append(out, tokIdent("func", p), tokOp("(", p), tokIdent("__v", p), tokSpace(" ", p))
-	out = append(out, tokensForType(T, p)...)
-	out = append(out, tokOp(")", p), tokSpace(" ", p), tokOp("{", p), tokSpace(" ", p))
-	out = append(out, ref...)
-	out = append(out, tokSpace(" ", p), tokOp("=", p), tokSpace(" ", p), tokIdent("__v", p))
-	out = append(out, tokSpace(" ", p), tokOp("}", p), tokOp(",", p), tokNewline(p))
-	out = append(out, tokOp(")", p))
-	return out
-}
-
 // buildSignalFieldValue 是 sig 字段构造值的统一生成入口（JSX / 手写共用）。
 // 调用方须先排除透传档（本身是 sig 的形态）。expr 是值表达式 token 区间
 // [from,to)，已去掉首尾空白；T 是字段元素类型；pos 是 Bindings 查询锚点。
@@ -2042,31 +1933,22 @@ func buildSignalFieldValue(T string, p Pos, toks []Token, from, to int, b *Bindi
 	expr := toks[from:to]
 	switch tier {
 	case sigValLiteral:
-		// 档2：常量——Signal.New 一次构造，可写、读登记依赖。
+		// 档3 独立值：常量——Signal.New 一次构造，可写。
 		return signalNewCall(expr...)
 	case sigValComposite:
-		// 档3：复合构造——Signal.New 一次构造。先递归包装 expr 内部的 sig 字段
+		// 档3 独立值：复合构造——Signal.New 一次构造。先递归包装 expr 内部的 sig 字段
 		// 字面量（第十轮 P2-2）：JSX props 里的复合字面量是 transformJSXScene 产物，
 		// 晚于全局 wrapSignalFieldLiterals pass，内层 sig 字段（如 Leaf{v:"a"} 的
 		// v）不会被外层包到——这里补一次递归包装，手写路径内层已包过则不会重复包。
 		wrapped, _ := wrapLitsInRange(toks, from, to, b, tbl)
 		return signalNewCall(wrapped...)
 	case sigValDerived:
-		// 档4：含 sig 读——Computed 登记依赖，只读。
+		// 档2 派生：含 sig 读——Signal.Computed 根据依赖更新，只读。
 		return signalComputedCall(T, p, expr)
-	case sigValPlainVar:
-		// 档5：单个普通变量/selector——Signal.LockedGetterShared，跟随语义不变。
-		// 第十轮 P1-2：用互斥锁包住 get/set 消除裸闭包数据竞争；
-		// 第十一轮 N-3：锁按被跟随变量共享（同一声明位置 → 同一 key → 同一把锁），
-		// 修复同实例多字段、跨实例共享同一变量时各持一把锁仍 race 的问题。
-		refRange := assignableRef(toks, from, to, b, pos)
-		ref := append([]Token{}, toks[refRange[0]:refRange[1]]...)
-		key := signalLockKey(ref, b, pos)
-		return signalLockedGetterCall(T, p, key, ref)
 	case sigValSnapshot:
 		fallthrough
 	default:
-		// 档6：确无写目标——Signal.New 快照。绝不生成忽略参数的假 sig。
+		// 档3 独立值：不含 sig 依赖——Signal.New 创建独立值，绝不生成忽略参数的假 sig。
 		return signalNewCall(expr...)
 	}
 }

@@ -1501,9 +1501,7 @@ pub func (s *EditorState) debugInfo() string {
         " docLines=" + strconv.itoa(s.doc.LineCount()) +
         " cacheLen=" + strconv.itoa(len(s.lineTextCache)) +
         " cursorLine=" + strconv.itoa(s.cursorLine) +
-        " scrollTopVal=" + strconv.formatFloat(s.scrollTopVal, 'f', 1, 64) +
-        " lcSubs=" + debugLockedSubsStr("sf:lc:3353") +
-        " srcSubs=" + debugLockedSubsStr("sf:source:3146")
+        " scrollTopVal=" + strconv.formatFloat(s.scrollTopVal, 'f', 1, 64)
 }
 
 // LineText 导出给装配层诊断/集成用：读第 idx 行第 slot 个 token 文本。

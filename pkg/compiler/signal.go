@@ -811,7 +811,7 @@ func signalPkgToken(p Pos) Token {
 }
 
 // signalCallPrefix 生成 Signal.<name>( 方法调用的前缀 token 序列（Signal . name (）。
-// 供 Signal.New / Computed / LockedGetterShared 等调用构造复用，
+// 供 Signal.New / Computed 等调用构造复用，
 // 调用方在返回值后继续 append 参数与右括号；Pos 由调用方显式传入，保持 sourcemap 不变。
 func signalCallPrefix(name string, p Pos) []Token {
 	return []Token{signalPkgToken(p), tokOp(".", p), tokIdent(name, p), tokOp("(", p)}

@@ -702,33 +702,19 @@ func main() {
 
 - **声明**：`sig name T` → `name Signal.Signal[T]`（函数字段，无参读/带参写）。
 - **读**：`p.name` → `p.name()`；**写**：`p.name = v` → `p.name(v)`；复合写 `+=` 与 `++/--` 同样展开。
-- **构造（六档，手写与 JSX 一致）**：sig 字段的值按来源分档处理。**档位表的单一事实来源是 `pkg/compiler/signalfields.go` 顶部注释**，此处仅摘要，改动以实现为准——
-  
+- **构造（三档，手写与 JSX 一致）**：sig 字段的值按来源分档处理。**档位表的单一事实来源是 `pkg/compiler/signalfields.go` 顶部注释**，此处仅摘要，改动以实现为准——
+
   | 档 | 形态 | 产物 |
   |---|---|---|
-  | 1 透传 | `v` 本身是 sig（sig 变量/字段/链读） | 直通 getter 本身，零开销；链中间含 sig 段时走读写合一 lambda 保鲜 |
-  | 2 字面量 | 纯常量（数字/字符串/bool/nil） | `Signal.New(v)` |
-  | 3 构造 | 复合字面量（如 `Leaf{v:"a"}`） | `Signal.New(v)`，一次构造、可写、可响应 |
-  | 4 派生 | 含 sig 读的表达式（如 `p.a + p.b`） | `Signal.Computed(func() T { return v })`，登记依赖、只读（带参写入显式 panic，不再静默丢弃） |
-  | 5 裸变量 | 单个普通变量/字段（如 `v`、`q.title`） | 可写跟随 getter（内部为按变量共享锁的 `LockedGetterShared`）：读跟随最新值、写落回变量；**经由该 getter 的读建立依赖、写通知订阅者**（等价于一个读外部变量的可写信号源） |
-  | 6 其它 | 普通表达式（无 sig 读、非上述形态） | `Signal.New(v)` 快照 |
-  
-  **硬判据**：凡是生成出的 `func(...T) T` 忽略参数、不登记依赖的，都不是合法 sig。档 3 的复合字面量必须走 `Signal.New`（一次构造、可写），不能包成每次读重建的裸闭包——否则中间 sig 段变化时 UI 不刷新、写入静默丢失。档 5 用可写跟随 getter（内部 `LockedGetterShared`）保留"读跟随、写落回变量"：早期版本是裸闭包 `v=arg[0]`/`return v`，无锁读写捕获变量会造成数据竞争（并发读写同一字段 `-race` 实证）；加锁后经由该字段的读写安全，且同一被跟随变量的多个字段/多个实例共享同一把锁（按根标识符的声明位置生成 key），避免"各持一把锁彼此不互斥"的竞态。
+  | 1 透传（已有 sig） | `v` 本身是 sig（sig 变量/字段/链读） | 直通 getter 本身，保留响应式引用、零开销；链中间含 sig 段时走读写合一 lambda 保鲜 |
+  | 2 派生（含 sig 依赖） | 含 sig 读的表达式（如 `p.a + p.b`） | `Signal.Computed(func() T { return expr })`，根据响应式依赖更新、只读（带参写入显式 panic，不再静默丢弃） |
+  | 3 独立值（不含 sig 依赖） | 字面量、复合字面量（如 `Leaf{v:"a"}`）、单个普通变量/字段（如 `v`、`q.title`）、其它普通表达式 | `Signal.New(v)`，创建独立值快照、可写；复合构造一次完成 |
 
-  **档 5 响应式边界**（语义以运行时 `runtime/signal/signal.go` 的 `LockedGetterShared` 为准，回归测试 `TestLockedGetterNoDeadlockWhenEffectReadsSameGetter` 固化）：
+  **硬判据**：凡是生成出的 `func(...T) T` 忽略参数、不登记依赖的，都不是合法 sig。派生档（档2）由 `exprHasSignalRead` 判定，走 `Signal.Computed` 登记依赖；不含 sig 依赖的字面量、复合构造与普通变量统一归入档3 `Signal.New`（复合构造一次完成，不能包成每次读重建的裸闭包——否则写入静默丢失、依赖链断裂、UI 不刷新）。曾经的「档5 跟随 getter」（`LockedGetterShared`：读跟随外部普通变量、写落回、按变量共享锁）已按三档规则移除：普通变量不含 sig 依赖，改为 `Signal.New` 独立值；需要跟随请用 `sig` 源走档1 透传。相应的共享锁注册表、诊断别名与并发/响应式/性能边界一并删除，响应式系统回归单线程无锁模型。
 
-  | 操作 | 是否触发响应式更新 |
-  |---|---|
-  | 通过 sig 字段 getter 读取 | 建立依赖（effect 重跑时会重新登记） |
-  | 通过 sig 字段 setter 写入 | 通知订阅者（值变化才通知，相等写入短路） |
-  | 直接修改被捕获的普通变量 | 不会主动通知（未走 getter） |
-  | 通过其他途径直接读取普通变量 | 不属于该 Signal 的依赖追踪 |
-
-  **边界 1（并发）**：共享锁只保护经由 getter 的访问——若代码在别处直接读写同一变量 `v`（与字段并发），需自行同步；两个 App 的响应式核心仍共享同一 UI 事件循环。**边界 2（响应式）**：只有经由 getter 的读写进入依赖图；绕过 getter 直接改变量不会刷新 UI，需要完整响应式请用 `sig` 源（档 1 透传）或 `Signal.New`（档 2/3）。**边界 3（性能）**：档 5 每次读都要加锁（约 14ns，真 sig 约 2ns），不要用在列表渲染的热路径；列表项请用 `sig` 源（档 1）。
-  
   > 上述表格中的 `Signal.New` / `Signal.Computed` 等是实现内部产物，用户不应在 `.gx` 里手写底层大写 API（会被 `checkNoRawSignalAPI` 拦下）；源信号一律用 `sig n = v` 语法糖。
-  
-  手写 `CardProps{name: v}` 与 JSX `<Card name={v}/>` 共用 `buildSignalFieldValue`，走同一套六档语义。派生档（档 4）是惰性求值的（首次读字段时才计算）。
+
+  手写 `CardProps{name: v}` 与 JSX `<Card name={v}/>` 共用 `buildSignalFieldValue`，走同一套三档语义。派生档（档2）是惰性求值的（首次读字段时才计算）。
 - **类型安全**：只有 receiver 类型已知、且该字段确为某 struct 的 sig 字段时才解包；普通字段、同名但非 sig 的字段、外部包符号都不受影响。JSX 插值里的 selector 补 `()` 也按 receiver 断言类型判定，不会因同文件别处有同名字段而误伤普通字段读取。
 - **与局部 sig 共存**：两者独立，互不干扰；降级在绑定表构建之前完成，避免 `sig` 关键字被局部逻辑误判。
 
