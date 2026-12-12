@@ -200,6 +200,11 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	}
 	// 叶子：统一横切（pub 改名 + sig 读）在此组合。
 	if len(n.Children) == 0 {
+		// 含 ${...} 的模板先降级为字符串拼接（纯静态反引号原样透传，与 compiler 门控一致）。
+		if isTemplateLit(n) && strings.Contains(n.Tok.Text, "${") {
+			e.emitTemplate(n, b)
+			return
+		}
 		b.WriteString(e.leafEmitted(n))
 		return
 	}
