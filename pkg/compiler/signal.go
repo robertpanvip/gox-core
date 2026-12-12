@@ -294,6 +294,9 @@ func transformLetDecls(in []Token) []Token {
 // E1（表达式 AST 阶段）：sig 声明与引用的识别收敛到 SignalAST —— 节点在原始流
 // 上一次构建、直接持有 Binding，主循环按节点 Kind 驱动改写，不再在主循环里重复
 // 「名字集合 + 遮蔽 + 形态排除」的扫 token 判定。sigs/isSignalRefAt 保留为对拍参照。
+// E3（区间树阶段）：改写切换到 rewriteSignalsByTree —— 由节点区间 [From,To) 驱动整段
+// 回写、右值读判定来自子节点树；旧 rewriteSignals 保留作为对拍参照与回退路径，
+// 二者字节等价由 TestExprTreeRewriteParity + 全量 golden 双重保证。
 func transformSignals(in []Token, b *Bindings) []Token {
 	// let 是与 signal 无关的短声明语法糖：无条件降级（遗留缺陷修复——此前
 	// 耦合在 HasSignal 短路后面，纯 let 文件的 let 会透传成非法 Go）。
@@ -302,7 +305,7 @@ func transformSignals(in []Token, b *Bindings) []Token {
 	if !ast.HasSignal() {
 		return in
 	}
-	return rewriteSignals(in, ast, b)
+	return rewriteSignalsByTree(in, ast, b)
 }
 
 // isSignalRefAt 判断 pos 处对 name 的引用是否解析到 sig 绑定。
@@ -546,6 +549,137 @@ func rewriteSignalReads(seg []Token, ast *SignalAST) []Token {
 			}
 		}
 		out = append(out, t)
+	}
+	return out
+}
+
+// ---------- E3：树驱动的改写（区间 + 子节点）----------
+//
+// 与 rewriteSignals（E1，主循环逐 token 反查 ast.ExprAt）等价，但改由 AST 树驱动：
+//   - 区间起点由 node.From 给出，整段回写到 node.To，不再靠 signalExprEnd 重算边界；
+//   - 右值里的裸读判定来自节点的 Descendants（树结构），不再逐 token 反查 AST map。
+//
+// 切换前后以 rewriteSignalsByTree 对拍 rewriteSignals 保证字节一致（TestExprTreeRewriteParity）。
+
+// readOffsetsFromTree 收集节点子树内所有 ExSignalRead 的 Pos.Offset，
+// 供右值区间回写判定哪些标识符要补 ()。
+func readOffsetsFromTree(n *GXExpr) map[int]bool {
+	out := map[int]bool{}
+	var walk func(*GXExpr)
+	walk = func(cur *GXExpr) {
+		for _, c := range cur.Children {
+			if c.Kind == ExSignalRead {
+				out[c.Pos.Offset] = true
+			}
+			walk(c)
+		}
+	}
+	walk(n)
+	return out
+}
+
+// rewriteRhsByTree 用树收集的读 offset 改写一段右值 token（等价于 rewriteSignalReads）。
+func rewriteRhsByTree(seg []Token, readOffs map[int]bool) []Token {
+	out := make([]Token, 0, len(seg))
+	for _, t := range seg {
+		if t.Kind == Ident && readOffs[t.Pos.Offset] {
+			out = append(out, t, tokOp("(", t.Pos), tokOp(")", t.Pos))
+		} else {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// rhsSegment 返回节点的右值 token 片段（跳过起始空白），与 E1 主循环一致。
+func rhsSegment(toks []Token, n *GXExpr) []Token {
+	if n == nil || n.RhsFrom < 0 || n.RhsTo > len(toks) || n.RhsFrom >= n.RhsTo {
+		return nil
+	}
+	k := n.RhsFrom
+	for k < n.RhsTo && toks[k].Kind == Space {
+		k++
+	}
+	return toks[k:n.RhsTo]
+}
+
+// rewriteSignalsByTree 是 E3 树驱动版本的 sig 降级，字节等价于 rewriteSignals。
+func rewriteSignalsByTree(toks []Token, ast *SignalAST, b *Bindings) []Token {
+	out := make([]Token, 0, len(toks))
+	for i := 0; i < len(toks); {
+		t := toks[i]
+		node := ast.ExprAt(t.Pos.Offset)
+
+		// 顶层节点：在 From 处一次性回写整段，子节点随父节点处理（避免重复改写）。
+		if node != nil && node.From == i && node.Parent == nil {
+			readOffs := readOffsetsFromTree(node)
+			switch node.Kind {
+			case ExSignalDecl:
+				if node.RhsFrom < 0 { // M-4：无初值 → var name any
+					out = append(out, tokIdent("var", t.Pos), tokSpace(" ", t.Pos),
+						tokIdent(node.Name, toks[node.Idx].Pos), tokSpace(" ", t.Pos), tokIdent("any", t.Pos))
+					i = node.To
+					continue
+				}
+				out = append(out, tokIdent("var", t.Pos), tokSpace(" ", t.Pos),
+					tokIdent(node.Name, toks[node.Idx].Pos), tokSpace(" ", t.Pos),
+					tokOp("=", t.Pos), tokSpace(" ", t.Pos))
+				out = append(out, signalCallPrefix("New", t.Pos)...)
+				out = append(out, rewriteRhsByTree(rhsSegment(toks, node), readOffs)...)
+				out = append(out, tokOp(")", t.Pos))
+				i = node.To
+				continue
+			case ExSignalCompound:
+				opIdx := nextSig(toks, node.Idx+1)
+				binOp := strings.TrimSuffix(toks[opIdx].Text, "=")
+				nt := toks[node.Idx]
+				out = append(out, nt, tokOp("(", nt.Pos), nt, tokOp("()", nt.Pos),
+					tokSpace(" ", nt.Pos), tokOp(binOp, nt.Pos), tokSpace(" ", nt.Pos))
+				out = append(out, rewriteRhsByTree(rhsSegment(toks, node), readOffs)...)
+				out = append(out, tokOp(")", nt.Pos))
+				i = node.To
+				continue
+			case ExSignalIncDec:
+				nt := toks[node.Idx]
+				op := "+"
+				if toks[nextSig(toks, node.Idx+1)].Text == "--" {
+					op = "-"
+				}
+				out = append(out, nt, tokOp("(", nt.Pos), nt, tokOp("()", nt.Pos),
+					tokSpace(" ", nt.Pos), tokOp(op, nt.Pos), tokSpace(" ", nt.Pos),
+					tokOp("1", nt.Pos), tokOp(")", nt.Pos))
+				i = node.To
+				continue
+			case ExSignalWrite:
+				nt := toks[node.Idx]
+				out = append(out, nt, tokOp("(", nt.Pos))
+				out = append(out, rewriteRhsByTree(rhsSegment(toks, node), readOffs)...)
+				out = append(out, tokOp(")", nt.Pos))
+				i = node.To
+				continue
+			case ExSignalRead:
+				out = append(out, t, tokOp("(", t.Pos), tokOp(")", t.Pos))
+				i = node.To
+				continue
+			}
+		}
+
+		// Signal.xxx 标记（与 E1 一致）：把用户写的 Signal 包名标为生成 token。
+		if t.is("Signal") {
+			if j := nextSig(toks, i+1); j >= 0 && toks[j].Text == "." {
+				bd := b.ResolveAt(t.Text, t.Pos)
+				if bd == nil || bd.Kind == BkImport {
+					c := t
+					c.IsGen = true
+					out = append(out, c)
+					i++
+					continue
+				}
+			}
+		}
+
+		out = append(out, t)
+		i++
 	}
 	return out
 }

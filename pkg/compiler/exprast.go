@@ -18,6 +18,11 @@ package compiler
 //   - E0（本文件）：只建层 + 单元测试对拍，不改任何 transform 行为。
 //   - E1：sig 的引用判定切到本层（transformSignals 消费 SignalAST）。
 //   - E2：其余 detect 逐个切到本层，删除重复的扫 token 补丁函数。
+//   - E3（区间树）：节点记录原始 token 区间 [From,To) 并建立 Parent/Children 嵌套，
+//     使 AST 从「扁平 side table」升级为「带结构的树」。E3 先建结构 + 对拍验证，
+//     再把 transformSignals 切到树驱动改写（rewriteSignalsByTree）——字节等价由
+//     TestExprTreeRewriteParity + 全量 golden 保证。现有 byOffset/Nodes API 与字段
+//     语义全部保留，旧 rewriteSignals 留作对拍参照与回退路径。
 
 import "fmt"
 
@@ -64,6 +69,17 @@ type GXExpr struct {
 	RhsFrom int      // 右侧表达式起点（Decl/Write/Compound）；其余为 -1
 	RhsTo   int      // 右侧表达式终点（开区间）
 	TplBody string   // ExTemplate：模板原文（含反引号）
+
+	// ---- E3 区间树（纯增量；不上线则不参与任何 transform 行为）----
+	// From/To 是节点覆盖的原始 token 下标区间 [From,To)。RhsFrom/RhsTo 是其中的
+	// 右值子区间；From/To 则是整个表达式（含关键字、标识符、运算符、右值）。
+	// 两者都以「原始流下标」计，与 Idx 同基准——不受后续 desugar 增删漂移影响。
+	From int
+	To   int
+	// Parent/Children 构成嵌套关系：右值表达式里的 sig 读是该写/声明节点的子节点。
+	// 顶层节点 Parent==nil。树只表达「语法包含」，不替代 Binding 的遮蔽判定。
+	Parent   *GXExpr
+	Children []*GXExpr
 }
 
 func (e *GXExpr) String() string {
@@ -112,9 +128,12 @@ func ParseSignalExprs(toks []Token, b *Bindings) *SignalAST {
 					Binding: bindingAt(b, toks[j].Text, toks[j].Pos),
 					RhsFrom: -1,
 					RhsTo:   -1,
+					From:    i,     // 从 sig 关键字起
+					To:      j + 1, // 默认到名字（无初值）
 				}
 				if eq := nextSig(toks, j+1); eq >= 0 && toks[eq].Text == "=" {
 					n.RhsFrom, n.RhsTo = eq+1, signalExprEnd(toks, eq+1)
+					n.To = n.RhsTo // 有初值时覆盖整段右值
 				}
 				add(n)
 				a.signalNames[n.Name] = true
@@ -155,23 +174,59 @@ func ParseSignalExprs(toks []Token, b *Bindings) *SignalAST {
 		}
 
 		// 4) 读写分类
-		n := &GXExpr{Name: t.Text, Idx: i, Pos: t.Pos, Binding: bd, RhsFrom: -1, RhsTo: -1}
+		n := &GXExpr{Name: t.Text, Idx: i, Pos: t.Pos, Binding: bd, RhsFrom: -1, RhsTo: -1,
+			From: i, To: i + 1}
 		k := nextSig(toks, i+1)
 		switch {
 		case k >= 0 && compoundAssignOps[toks[k].Text]:
 			n.Kind = ExSignalCompound
 			n.RhsFrom, n.RhsTo = k+1, signalExprEnd(toks, k+1)
+			n.To = n.RhsTo
 		case k >= 0 && (toks[k].Text == "++" || toks[k].Text == "--"):
 			n.Kind = ExSignalIncDec
+			n.To = k + 1 // 含 ++/--
 		case k >= 0 && toks[k].Text == "=":
 			n.Kind = ExSignalWrite
 			n.RhsFrom, n.RhsTo = k+1, signalExprEnd(toks, k+1)
+			n.To = n.RhsTo
 		default:
 			n.Kind = ExSignalRead
 		}
 		add(n)
 	}
+	buildExprTree(a)
 	return a
+}
+
+// buildExprTree 用原始流下标区间 [From,To) 建立父子嵌套：若节点 child 的区间
+// 完全落在节点 parent 的区间内（且 parent 是满足该条件的最小区间），则 parent
+// 是 child 的最近祖先。注意：区间相等的两个节点（如同一 sig 读的两个视角）不互设父子。
+//
+// 这是纯结构信息，E3 起供「AST 决策 + 区间回写」使用（rewriteSignalsByTree 的
+// readOffsetsFromTree 依赖 Children 传递右值读节点）。
+// 用最小区间匹配而非 RhsFrom/RhsTo，避免把「右值里的读」误接到声明节点之外。
+func buildExprTree(a *SignalAST) {
+	nodes := a.nodes
+	for _, child := range nodes {
+		var best *GXExpr
+		for _, cand := range nodes {
+			if cand == child {
+				continue
+			}
+			// 严格包含：cand 覆盖 child，但不与 child 区间相同
+			if cand.From <= child.From && cand.To >= child.To &&
+				(cand.From < child.From || cand.To > child.To) {
+				// 取覆盖区间最小者（最近祖先）
+				if best == nil || (cand.To-cand.From) < (best.To-best.From) {
+					best = cand
+				}
+			}
+		}
+		if best != nil {
+			child.Parent = best
+			best.Children = append(best.Children, child)
+		}
+	}
 }
 
 // bindingAt 是 nil 安全的 ResolveAt 包装。
@@ -204,6 +259,44 @@ func (a *SignalAST) Nodes() []*GXExpr {
 // SignalNames 返回声明为 sig/computed 的名字集合（对拍用）。
 func (a *SignalAST) SignalNames() map[string]bool { return a.signalNames }
 
+// ---- E3 区间树查询 API（纯增量，供后续 transform 迁移使用）----
+
+// RootNodes 返回所有顶层节点（Parent==nil），按原始下标升序。
+func (a *SignalAST) RootNodes() []*GXExpr {
+	if a == nil {
+		return nil
+	}
+	var roots []*GXExpr
+	for _, n := range a.nodes {
+		if n.Parent == nil {
+			roots = append(roots, n)
+		}
+	}
+	return roots
+}
+
+// Descendants 返回节点的全部后代（DFS 前序，不含自身）。
+func (n *GXExpr) Descendants() []*GXExpr {
+	if n == nil {
+		return nil
+	}
+	var out []*GXExpr
+	var walk func(*GXExpr)
+	walk = func(cur *GXExpr) {
+		for _, c := range cur.Children {
+			out = append(out, c)
+			walk(c)
+		}
+	}
+	walk(n)
+	return out
+}
+
+// Contains 判断节点区间是否完整覆盖 offset 下标 [from,to)。
+func (n *GXExpr) Contains(from, to int) bool {
+	return n != nil && n.From <= from && n.To >= to
+}
+
 // TemplateAST 是一份源码里全部顶层模板表达式节点的集合。
 // 节点在原始流构建，byOffset 以模板 token 的 Pos.Offset 为键——desugar 中后段
 // 的 transformTemplates 可据此把主流 token 映射回原始 AST（offset 稳定，下标不稳定）。
@@ -229,6 +322,8 @@ func ParseTemplateExprs(toks []Token) *TemplateAST {
 			RhsFrom: -1,
 			RhsTo:   -1,
 			TplBody: t.Text,
+			From:    i, // E3：模板 token 单节点区间
+			To:      i + 1,
 		}
 		a.byOffset[t.Pos.Offset] = node
 		a.nodes = append(a.nodes, node)
