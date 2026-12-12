@@ -1,11 +1,12 @@
 package frontast
 
-// JSX 静态子集降级测试：原生元素 + 静态字符串/bool 属性 + 文本子节点 +
-// 嵌套元素 + 自闭合 → scene.Render(scene.Template{...}) opcode 模板。
-// 与 compiler.transformJSXScene 字节对拍。
+// JSX 静态档降级测试：原生元素 + 静态字符串/bool 属性 + 文本子节点 +
+// 嵌套元素 + 自闭合 + 插值 {expr}（OpDynChild + getter 闭包）→
+// scene.Render(scene.Template{...}) opcode 模板。与 compiler.transformJSXScene 字节对拍。
 //
-// 覆盖边界：插值 {expr}（需 getter + sig 表）、事件 on*、style 对象、组件
-// <Card>、<For>/条件、ref、可选属性 ?= 等依赖 ctx 的形态保留原文，不计入对拍。
+// 覆盖边界：插值 expr 含 sig 变量/字段读（编译器补 `()`，需 sig 表 ctx）、
+// 事件 on*、style 对象、组件 <Card>、<For>/条件、ref、可选属性 ?= 等依赖 ctx
+// 的形态保留原文或不对拍，不计入下面的静态档用例。
 
 import (
 	"testing"
@@ -95,6 +96,50 @@ func TestJSXStaticLowerParity(t *testing.T) {
 		got := Print(Lower(Parse(c.src)))
 		if got != res.GoSource {
 			t.Errorf("[%s] 字节不对拍\n got =%q\nwant=%q", c.name, got, res.GoSource)
+		}
+	}
+}
+
+// TestJSXInterpLowerParity JSX 插值档与 compiler.Compile 字节对拍：
+// {expr} → OpDynChild{Slot:N} + func() any{ return expr } getter；文本与插值交错、
+// 多插值 slot 递增、嵌套元素内插值、expr 含字符串内花括号。
+func TestJSXInterpLowerParity(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"ident", "package main\nfunc main() { n := 5; _ = <div>{n}</div>; _ = n }\n"},
+		{"selector", "package main\ntype P struct{ name string }\nfunc main() { p := P{name:\"x\"}; _ = <div>{p.name}</div> }\n"},
+		{"binary", "package main\nfunc main() { a := 1; b := 2; _ = <div>{a+b}</div>; _, _ = a,b }\n"},
+		{"mixed", "package main\nfunc main() { _ = <div>预{1}后</div> }\n"},
+		{"index", "package main\nfunc main() { xs := []int{1}; _ = <div>{xs[0]}</div> }\n"},
+		{"call", "package main\nfunc g() int { return 1 }\nfunc main() { _ = <div>{g()}</div> }\n"},
+		{"multi", "package main\nfunc main() { a:=1; b:=2; _ = <div>{a}{b}</div>; _,_=a,b }\n"},
+		{"nested-interp", "package main\nfunc main() { n:=1; _ = <div><span>{n}</span></div> }\n"},
+		{"brace-in-str", "package main\nfunc main() { _ = <div>{\"a}b\"}</div> }\n"},
+		{"paren-expr", "package main\nfunc main() { a:=1; _ = <div>{(a)}</div>; _=a }\n"},
+		{"map-lit", "package main\nfunc main() { _ = <div>{map[string]int{\"a\":1}[\"a\"]}</div> }\n"},
+	}
+	for _, c := range cases {
+		res, err := compiler.Compile(c.name+".gx", c.src)
+		if err != nil {
+			t.Errorf("[%s] compiler 报错：%v", c.name, err)
+			continue
+		}
+		got := Print(Lower(Parse(c.src)))
+		if got != res.GoSource {
+			t.Errorf("[%s] 字节不对拍\n got =%q\nwant=%q", c.name, got, res.GoSource)
+		}
+	}
+}
+
+// TestJSXRoundTripWithInterp 插值形态的 round-trip 无损（降级前）。
+func TestJSXRoundTripWithInterp(t *testing.T) {
+	cases := []string{
+		"package main\nfunc main() { n := 5; _ = <div>{n}</div>; _ = n }\n",
+		"package main\nfunc main() { _ = <div>预{1}后</div> }\n",
+		"package main\nfunc main() { sig count int = 1; _ = <div>{count}</div> }\n",
+	}
+	for _, src := range cases {
+		if got := Print(Parse(src)); got != src {
+			t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, src)
 		}
 	}
 }

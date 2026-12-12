@@ -4745,9 +4745,9 @@ type jsxElemAttr struct {
 	kind int    // 0=string 1=bool
 }
 type jsxElemChild struct {
-	text string   // kind=0
+	text string   // kind=0 文本 / kind=2 插值表达式原文
 	elem *jsxElem // kind=1
-	kind int
+	kind int      // 0=text 1=elem 2=expr
 }
 
 // lowerJSX 主流程：定位 JSX 叶子 → 静态解析 → 生成 + 词化替换 → 注入 import。
@@ -4887,12 +4887,55 @@ func (p *jsxStaticParser) parseChildren(e *jsxElem) {
 			continue
 		}
 		if p.s[p.pos] == '{' {
-			p.ok = false // 插值归边界
-			return
+			// 插值：按括号深度找匹配的 '}'，expr 原文去掉首尾空白。
+			p.pos++ // '{'
+			depth := 1
+			start := p.pos
+			for p.pos < len(p.s) && depth > 0 {
+				c := p.s[p.pos]
+				// 跳过字符串/字符/模板字面量内的括号（如 {"a}b"}）。
+				if c == '"' || c == '\'' || c == '`' {
+					q := c
+					p.pos++
+					for p.pos < len(p.s) {
+						if p.s[p.pos] == '\\' && p.pos+1 < len(p.s) {
+							p.pos += 2
+							continue
+						}
+						if p.s[p.pos] == q {
+							p.pos++
+							break
+						}
+						p.pos++
+					}
+					continue
+				}
+				if c == '{' {
+					depth++
+				} else if c == '}' {
+					depth--
+					if depth == 0 {
+						break
+					}
+				}
+				p.pos++
+			}
+			if depth != 0 {
+				p.ok = false
+				return
+			}
+			expr := strings.TrimSpace(p.s[start:p.pos])
+			p.pos++ // '}'
+			if expr == "" {
+				p.ok = false // 空插值（编译器报错）
+				return
+			}
+			e.children = append(e.children, jsxElemChild{text: expr, kind: 2})
+			continue
 		}
-		// 文本节点：读到下一个 '<'。
+		// 文本节点：读到下一个 '<' 或 '{'。
 		start := p.pos
-		for p.pos < len(p.s) && p.s[p.pos] != '<' {
+		for p.pos < len(p.s) && p.s[p.pos] != '<' && p.s[p.pos] != '{' {
 			p.pos++
 		}
 		e.children = append(e.children, jsxElemChild{text: p.s[start:p.pos], kind: 0})
@@ -4951,21 +4994,30 @@ func isLowerElemName(s string) bool {
 }
 
 // genStaticSceneExpr 生成 scene.Render(scene.Template{...}) 字符串，字节对齐
-// compiler.genSceneExpr + sceneOpTokens（静态子集：无 getter，N:0）。
+// compiler.genSceneExpr + sceneOpTokens（含插值 getter：OpDynChild + func() any getter）。
 func genStaticSceneExpr(e *jsxElem) string {
 	var ops []string
-	genStaticWalk(e, &ops)
+	var getters []string
+	slot := 0
+	genStaticWalk(e, &ops, &getters, &slot)
 	var b strings.Builder
 	b.WriteString("scene.Render(scene.Template{Ops:[]scene.Op{")
 	for _, op := range ops {
 		b.WriteString(op)
 		b.WriteString(",")
 	}
-	b.WriteString("},N:0,})")
+	b.WriteString("},N:")
+	b.WriteString(strconv.Itoa(len(getters)))
+	b.WriteString(",}")
+	for _, g := range getters {
+		b.WriteString(", ")
+		b.WriteString(g)
+	}
+	b.WriteString(")")
 	return b.String()
 }
 
-func genStaticWalk(e *jsxElem, ops *[]string) {
+func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int) {
 	*ops = append(*ops, "scene.Op{Code:scene.OpElem,Arg:"+strconv.Quote(e.name)+",}")
 	for _, a := range e.attrs {
 		key := styleKeyCamelToKebabFront(a.key)
@@ -4976,9 +5028,15 @@ func genStaticWalk(e *jsxElem, ops *[]string) {
 		*ops = append(*ops, "scene.Op{Code:scene.OpAttr,Arg:"+arg+",Key:"+strconv.Quote(key)+",}")
 	}
 	for _, c := range e.children {
-		if c.kind == 1 {
-			genStaticWalk(c.elem, ops)
-		} else {
+		switch c.kind {
+		case 1: // 嵌套元素
+			genStaticWalk(c.elem, ops, getters, slot)
+		case 2: // 插值：OpDynChild{Slot:N} + getter 闭包
+			s := *slot
+			*slot++
+			*ops = append(*ops, "scene.Op{Code:scene.OpDynChild,Slot:"+strconv.Itoa(s)+",}")
+			*getters = append(*getters, "func() any{ return "+c.text+" }")
+		default: // 文本
 			txt := normalizeTextFront(c.text)
 			if txt != "" {
 				*ops = append(*ops, "scene.Op{Code:scene.OpChildText,Arg:"+strconv.Quote(txt)+",}")
