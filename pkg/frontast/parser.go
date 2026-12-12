@@ -88,8 +88,17 @@ func (p *parser) parseTopLevel() *Node {
 			}
 		}
 		if decl == nil {
-			// pub 后没有可识别声明：pub 单独透传（切片外语法，保守处理）
-			return prefix
+			// pub 后没有可识别声明：pub 与其后 trivia 一起透传。
+			// 不能只返回 prefix——收集到的空格/换行必须挂回树，否则 round-trip 有损。
+			if len(trivia) == 0 {
+				return prefix
+			}
+			wrap := &Node{Kind: NKeyword}
+			wrap.Add(prefix)
+			for _, tv := range trivia {
+				wrap.Add(tv)
+			}
+			return wrap
 		}
 		decl.IsPub = true
 		// 把 pub 前缀与其后 trivia 插到声明 Children 最前
@@ -225,6 +234,7 @@ func (p *parser) parseImport() *Node {
 				continue
 			}
 			// 一条 import：[alias] "path"
+			before := p.pos
 			entry := &Node{Kind: NImport}
 			if p.cur().Kind == compiler.Ident {
 				idx := p.pos
@@ -239,6 +249,12 @@ func (p *parser) parseImport() *Node {
 			}
 			if !p.atEnd() && p.cur().Kind == compiler.String {
 				entry.Add(Leaf(NLit, p.cur(), p.pos))
+				p.pos++
+			}
+			// 前向兼容兜底：点导入 `. "pkg"` 的 '.' 或任何未知 token 既非别名
+			// 也非路径，若不推进 p.pos 会无限 Add 空节点直至 OOM。单列成叶透传。
+			if p.pos == before {
+				entry.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
 				p.pos++
 			}
 			n.Add(entry)
