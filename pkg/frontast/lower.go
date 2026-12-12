@@ -51,6 +51,7 @@ func Lower(root *Node) *Node {
 	if hasSig(root) {
 		lowerSig(root)
 	}
+	lowerJSX(root)
 	return root
 }
 
@@ -4711,4 +4712,368 @@ func promoteCompositeFieldLeaves(leaves []*Node) {
 			setText(c, upperFirst(c.Name))
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// JSX → scene opcode 模板（对应 compiler.transformJSXScene 的静态子集）。
+//
+// JSX 在 Lexer 层已是单个 token（Kind==JSX，Text 为 `<div>...</div>` 原文），
+// parser 把它当 NPunct 叶子透传（round-trip 无损）。这里在树上定位这些叶子，
+// 解析出「原生元素 + 静态字符串/bool 属性 + 文本子节点 + 嵌套元素 + 自闭合」，
+// 生成与 compiler.genSceneExpr 字节一致的 scene.Render(scene.Template{...}) 字符串，
+// 再用 Lexer 词化成叶子序列替换原 JSX 叶子，并按需注入 scene import。
+//
+// 受控子集（静态、无需 ctx）：原生小写元素；字符串属性（`k="v"`）、bool 属性
+// （`disabled`）；纯文本子节点；嵌套元素；自闭合 `<br/>`。属性 key 经
+// styleKeyCamelToKebab（fontSize→font-size），字符串值经 normalizeStringLit。
+// 边界：插值 {expr}（OpDynChild+getter）、事件 on*、style 对象、组件 <Card>、
+// <For>/条件、ref、可选属性 ?=、JSX 内 Go 控制语句/注释诊断、跨行排版换行吞并、
+// return 多根诊断——这些依赖组件契约/sig 表/诊断 ctx，暂不在此静态 pass 内处理。
+// ---------------------------------------------------------------------------
+
+const sceneImportPath = "github.com/robertpanvip/gox-core/runtime/scene"
+
+// jsxElem 是静态 JSX 子树的中间表示。
+type jsxElem struct {
+	name     string
+	attrs    []jsxElemAttr
+	children []jsxElemChild
+}
+type jsxElemAttr struct {
+	key  string
+	val  string // 已 strip 引号的原始内容
+	kind int    // 0=string 1=bool
+}
+type jsxElemChild struct {
+	text string   // kind=0
+	elem *jsxElem // kind=1
+	kind int
+}
+
+// lowerJSX 主流程：定位 JSX 叶子 → 静态解析 → 生成 + 词化替换 → 注入 import。
+func lowerJSX(root *Node) {
+	var jsxLeaves []*Node
+	walk(root, func(n *Node) bool {
+		if n.Kind == NPunct && n.Tok.Kind == compiler.JSX {
+			jsxLeaves = append(jsxLeaves, n)
+		}
+		return true
+	})
+	if len(jsxLeaves) == 0 {
+		return
+	}
+	changed := false
+	for _, leaf := range jsxLeaves {
+		elem, ok := parseStaticJSX(leaf.Tok.Text)
+		if !ok {
+			continue // 非静态子集形态，保留原文（边界）
+		}
+		parent := leaf.Parent
+		if parent == nil {
+			continue
+		}
+		code := genStaticSceneExpr(elem)
+		repl := codeTokenLeaves(code, leaf.From)
+		// 就地替换：找到 leaf 在 parent.Children 的下标。
+		idx := -1
+		for i, c := range parent.Children {
+			if c == leaf {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			continue
+		}
+		next := make([]*Node, 0, len(parent.Children)-1+len(repl))
+		next = append(next, parent.Children[:idx]...)
+		for _, r := range repl {
+			r.Parent = parent
+			next = append(next, r)
+		}
+		next = append(next, parent.Children[idx+1:]...)
+		parent.Children = next
+		changed = true
+	}
+	if changed && !collectImportPaths(root)["scene"] && !hasSceneImport(root) {
+		injectSceneImport(root)
+	}
+}
+
+// parseStaticJSX 解析单个 JSX 根元素的文本，仅接受纯静态形态；遇到插值/事件/
+// 组件/控制流等需 ctx 的形态返回 false（保留原文，记为边界）。
+func parseStaticJSX(raw string) (*jsxElem, bool) {
+	p := &jsxStaticParser{s: raw, ok: true}
+	e := p.parseElem()
+	if e == nil || p.pos != len(p.s) || !p.ok {
+		return nil, false
+	}
+	return e, true
+}
+
+type jsxStaticParser struct {
+	s   string
+	pos int
+	ok  bool
+}
+
+func (p *jsxStaticParser) parseElem() *jsxElem {
+	if !p.eat('<') {
+		return nil
+	}
+	name := p.readName()
+	if name == "" || !isLowerElemName(name) {
+		return nil // 组件（大写）等归边界
+	}
+	e := &jsxElem{name: name}
+	p.ws()
+	// 自闭合 / 普通闭合判定在循环里。
+	for p.pos < len(p.s) {
+		if p.peek('/') && p.pos+1 < len(p.s) && p.s[p.pos+1] == '>' {
+			p.pos += 2
+			return e // 自闭合：无子节点
+		}
+		if p.eat('>') {
+			p.parseChildren(e)
+			if !p.ok {
+				return nil
+			}
+			// 校验闭合标签 </name>。
+			if !p.eat('<') || !p.eat('/') || p.readName() != name || !p.eat('>') {
+				return nil
+			}
+			return e
+		}
+		// 静态属性：name="value" 或 name（bool）。
+		key := p.readName()
+		if key == "" {
+			return nil
+		}
+		if strings.HasPrefix(strings.ToLower(key), "on") || key == "ref" || key == "style" {
+			return nil // 事件/style/ref 归边界
+		}
+		p.ws()
+		if p.eat('=') {
+			p.ws()
+			if p.pos < len(p.s) && (p.s[p.pos] == '"' || p.s[p.pos] == '\'' || p.s[p.pos] == '`') {
+				val, ok := p.readQuoted()
+				if !ok {
+					return nil
+				}
+				e.attrs = append(e.attrs, jsxElemAttr{key: key, val: val, kind: 0})
+			} else {
+				return nil // 表达式属性 {expr} / 裸标识符 归边界
+			}
+		} else {
+			e.attrs = append(e.attrs, jsxElemAttr{key: key, kind: 1})
+		}
+		p.ws()
+	}
+	return nil
+}
+
+func (p *jsxStaticParser) parseChildren(e *jsxElem) {
+	for p.pos < len(p.s) {
+		if p.pos+1 < len(p.s) && p.s[p.pos] == '<' && p.s[p.pos+1] == '/' {
+			return // 闭合标签，交回 parseElem
+		}
+		if p.s[p.pos] == '<' {
+			child := p.parseElem()
+			if child == nil {
+				p.ok = false
+				return
+			}
+			e.children = append(e.children, jsxElemChild{elem: child, kind: 1})
+			continue
+		}
+		if p.s[p.pos] == '{' {
+			p.ok = false // 插值归边界
+			return
+		}
+		// 文本节点：读到下一个 '<'。
+		start := p.pos
+		for p.pos < len(p.s) && p.s[p.pos] != '<' {
+			p.pos++
+		}
+		e.children = append(e.children, jsxElemChild{text: p.s[start:p.pos], kind: 0})
+	}
+}
+
+func (p *jsxStaticParser) ws() {
+	for p.pos < len(p.s) && (p.s[p.pos] == ' ' || p.s[p.pos] == '\t' || p.s[p.pos] == '\n' || p.s[p.pos] == '\r') {
+		p.pos++
+	}
+}
+func (p *jsxStaticParser) peek(c byte) bool { return p.pos < len(p.s) && p.s[p.pos] == c }
+func (p *jsxStaticParser) eat(c byte) bool {
+	if p.peek(c) {
+		p.pos++
+		return true
+	}
+	return false
+}
+func (p *jsxStaticParser) readName() string {
+	start := p.pos
+	for p.pos < len(p.s) {
+		c := p.s[p.pos]
+		if c == '-' || c == ':' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			p.pos++
+		} else {
+			break
+		}
+	}
+	return p.s[start:p.pos]
+}
+func (p *jsxStaticParser) readQuoted() (string, bool) {
+	q := p.s[p.pos]
+	p.pos++
+	start := p.pos
+	for p.pos < len(p.s) && p.s[p.pos] != q {
+		if p.s[p.pos] == '\\' && p.pos+1 < len(p.s) {
+			p.pos++
+		}
+		p.pos++
+	}
+	if p.pos >= len(p.s) {
+		return "", false
+	}
+	val := p.s[start:p.pos]
+	p.pos++ // 闭合引号
+	return val, true
+}
+
+func isLowerElemName(s string) bool {
+	if s == "" {
+		return false
+	}
+	c := s[0]
+	return c >= 'a' && c <= 'z'
+}
+
+// genStaticSceneExpr 生成 scene.Render(scene.Template{...}) 字符串，字节对齐
+// compiler.genSceneExpr + sceneOpTokens（静态子集：无 getter，N:0）。
+func genStaticSceneExpr(e *jsxElem) string {
+	var ops []string
+	genStaticWalk(e, &ops)
+	var b strings.Builder
+	b.WriteString("scene.Render(scene.Template{Ops:[]scene.Op{")
+	for _, op := range ops {
+		b.WriteString(op)
+		b.WriteString(",")
+	}
+	b.WriteString("},N:0,})")
+	return b.String()
+}
+
+func genStaticWalk(e *jsxElem, ops *[]string) {
+	*ops = append(*ops, "scene.Op{Code:scene.OpElem,Arg:"+strconv.Quote(e.name)+",}")
+	for _, a := range e.attrs {
+		key := styleKeyCamelToKebabFront(a.key)
+		arg := strconv.Quote("true")
+		if a.kind == 0 {
+			arg = normalizeStringLitFront(a.val)
+		}
+		*ops = append(*ops, "scene.Op{Code:scene.OpAttr,Arg:"+arg+",Key:"+strconv.Quote(key)+",}")
+	}
+	for _, c := range e.children {
+		if c.kind == 1 {
+			genStaticWalk(c.elem, ops)
+		} else {
+			txt := normalizeTextFront(c.text)
+			if txt != "" {
+				*ops = append(*ops, "scene.Op{Code:scene.OpChildText,Arg:"+strconv.Quote(txt)+",}")
+			}
+		}
+	}
+	*ops = append(*ops, "scene.Op{Code:scene.OpClose,}")
+}
+
+// styleKeyCamelToKebabFront 对齐 compiler.styleKeyCamelToKebab。
+func styleKeyCamelToKebabFront(s string) string {
+	if s == "" || strings.ContainsAny(s, "-:") {
+		return s
+	}
+	var b strings.Builder
+	runes := []rune(s)
+	for i, r := range runes {
+		if r >= 'A' && r <= 'Z' {
+			if i > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteByte(byte(r - 'A' + 'a'))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// normalizeStringLitFront 对齐 compiler.normalizeStringLit：raw 是 strip 引号后的
+// 内容（可能含 `\n`/`\"` 等转义序列），先 Unquote 还原再 Quote，避免双重转义。
+func normalizeStringLitFront(raw string) string {
+	if v, err := strconv.Unquote("\"" + raw + "\""); err == nil {
+		return strconv.Quote(v)
+	}
+	return strconv.Quote(raw)
+}
+
+// normalizeTextFront 对齐 compiler.normalizeText：多行全空白→空；多行→TrimSpace；
+// 单行原样保留。
+func normalizeTextFront(s string) string {
+	multiline := strings.ContainsAny(s, "\n\r")
+	if multiline && strings.TrimSpace(s) == "" {
+		return ""
+	}
+	if multiline {
+		return strings.TrimSpace(s)
+	}
+	return s
+}
+
+// hasSceneImport 检查是否已有 scene import（含别名 scene 或默认包名）。
+func hasSceneImport(root *Node) bool {
+	found := false
+	walk(root, func(n *Node) bool {
+		if n.Kind == NImport && importPackageName(n) == "scene" {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// injectSceneImport 在 package 后注入 `import "scene/path"\n`。
+func injectSceneImport(root *Node) {
+	insert := -1
+	for i, c := range root.Children {
+		if c.Kind == NPackage {
+			insert = i + 1
+			for insert < len(root.Children) && root.Children[insert].Kind == NTrivia {
+				if root.Children[insert].Tok.Kind == compiler.Newline {
+					insert++
+					break
+				}
+				insert++
+			}
+			break
+		}
+	}
+	if insert < 0 {
+		return
+	}
+	// 与 compiler.injectImportSpecs 一致：先插一个空行 trivia，再插 import 行。
+	blank := &Node{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1}
+	blank.Parent = root
+	imp := &Node{Kind: NImport, Children: []*Node{
+		{Kind: NKeyword, Tok: tokIdent("import", 0), From: 0, To: 1},
+		{Kind: NTrivia, Tok: tokSpace(" ", 0), From: 0, To: 1},
+		{Kind: NLit, Tok: tokString(strconv.Quote(sceneImportPath), 0), From: 0, To: 1},
+		{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1},
+	}}
+	imp.Parent = root
+	for _, g := range imp.Children {
+		g.Parent = imp
+	}
+	seq := []*Node{blank, imp}
+	root.Children = append(root.Children[:insert], append(seq, root.Children[insert:]...)...)
 }
