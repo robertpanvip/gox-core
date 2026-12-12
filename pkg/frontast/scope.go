@@ -71,6 +71,10 @@ type Binding struct {
 	Type  TypeInfo // 声明的规范化类型（sig 已包成 Signal[T]）
 	Scope *Scope   // 声明所在作用域
 	Sig   bool     // 是否响应式信号（BSig 或 sig 字段）
+
+	// Pkg 是跨包语义旁挂（见 project.go）。BImport 绑定指向被导入的包；
+	// 顶层导出绑定指向其所属包。单文件 Parse 时为 nil，不影响既有行为。
+	Pkg *Package
 }
 
 // IsSig 报告该绑定是否为 sig。遮蔽的关键：引用叶 Bind 指向遮蔽声明，
@@ -115,6 +119,11 @@ type Resolver struct {
 	fieldTable   map[string]map[string]*Binding
 	methodTable  map[string]map[string]*Binding // receiver 类型名 → 方法名 → BFunc 绑定（属性/方法判定的事实源）
 	declLeaves   map[*Node]bool // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
+
+	// project 是跨包语义入口（见 project.go）。单文件 Parse 时为 nil；
+	// 被 Project.Link 接管后指向所属项目，使本文件查不到的符号/成员能跨包解析。
+	project *Project
+	pkg     *Package // 本文件所属包（Link 后填入）
 }
 
 // Resolve 对整棵树做一次名字解析，把结果挂到每个标识符叶的 Node.Bind。
@@ -178,20 +187,34 @@ func (r *Resolver) TypeOfRef(n *Node) TypeInfo {
 }
 
 // FieldBinding 按 receiver 类型名精确查 struct 字段绑定（属性）。
+// 单文件表查不到且已被 Project.Link 接管时，回退到所属包的合并字段表。
 func (r *Resolver) FieldBinding(typeName, field string) *Binding {
 	if r == nil || typeName == "" {
 		return nil
 	}
-	return r.fieldTable[typeName][field]
+	if b := r.fieldTable[typeName][field]; b != nil {
+		return b
+	}
+	if r.pkg != nil {
+		return r.pkg.FieldBinding(typeName, field)
+	}
+	return nil
 }
 
 // MethodBinding 按 receiver 类型名精确查方法绑定。
 // 命中即为「a.b 的 b 是方法」，其 Kind 恒为 BFunc；未命中说明不是该类型的方法。
+// 单文件表查不到且已被 Project.Link 接管时，回退到所属包的合并方法表。
 func (r *Resolver) MethodBinding(typeName, method string) *Binding {
 	if r == nil || typeName == "" {
 		return nil
 	}
-	return r.methodTable[typeName][method]
+	if b := r.methodTable[typeName][method]; b != nil {
+		return b
+	}
+	if r.pkg != nil {
+		return r.pkg.MethodBinding(typeName, method)
+	}
+	return nil
 }
 
 // MemberBinding 按 receiver 类型名查选择器尾字段：先字段（属性）后方法，
@@ -205,14 +228,39 @@ func (r *Resolver) memberBinding(typeName, name string, seen map[string]bool) *B
 	if typeName == "" {
 		return nil
 	}
-	if b := r.FieldBinding(typeName, name); b != nil {
+	if b := memberBindingInTables(r.fieldTable, r.methodTable, typeName, name, seen); b != nil {
 		return b
 	}
-	if b := r.MethodBinding(typeName, name); b != nil {
+	// 包级合并表兜底（同包跨文件定义的字段/方法）。
+	if r.pkg != nil {
+		if b := memberBindingInTables(r.pkg.fieldTable, r.pkg.methodTable, typeName, name, seen); b != nil {
+			return b
+		}
+	}
+	// 跨包兜底：类型名在别的文件里声明（如 models.User 传播成裸 User），
+	// 用项目的全局类型索引定位所属包，再查该包的成员表。
+	if r.project != nil {
+		if owner := r.project.typeOwner(typeName); owner != nil && owner != r.pkg {
+			if b := memberBindingInTables(owner.fieldTable, owner.methodTable, typeName, name, seen); b != nil {
+				return b
+			}
+		}
+	}
+	return nil
+}
+
+// memberBindingInTables 在给定的字段/方法表里按类型名查成员，含嵌入字段提升递归。
+// 抽出为通用函数，供单文件 Resolver 与跨包 Package 共用同一套语义。
+func memberBindingInTables(fieldTable, methodTable map[string]map[string]*Binding, typeName, name string, seen map[string]bool) *Binding {
+	if typeName == "" {
+		return nil
+	}
+	if b := fieldTable[typeName][name]; b != nil {
 		return b
 	}
-	// 嵌入字段提升：`type Outer struct{ Inner }` 的 o.v / o.V() 来自 Inner。
-	// 嵌入字段以类型为名（fieldTable[type][嵌入类型名]）且无显式类型节点。
+	if b := methodTable[typeName][name]; b != nil {
+		return b
+	}
 	if seen == nil {
 		seen = map[string]bool{}
 	}
@@ -220,21 +268,20 @@ func (r *Resolver) memberBinding(typeName, name string, seen map[string]bool) *B
 		return nil
 	}
 	seen[typeName] = true
-	for emb := range r.fieldTable[typeName] {
+	for emb := range fieldTable[typeName] {
 		if emb == name {
 			continue
 		}
-		// 嵌入候选：该字段名对应一个已知类型（struct/interface 声明）。
-		if _, ok := r.fieldTable[emb]; !ok {
-			if _, ok := r.methodTable[emb]; !ok {
+		if _, ok := fieldTable[emb]; !ok {
+			if _, ok := methodTable[emb]; !ok {
 				continue
 			}
 		}
-		fb := r.fieldTable[typeName][emb]
+		fb := fieldTable[typeName][emb]
 		if fb == nil || fb.Kind != BField {
 			continue
 		}
-		if b := r.memberBinding(emb, name, seen); b != nil {
+		if b := memberBindingInTables(fieldTable, methodTable, emb, name, seen); b != nil {
 			return b
 		}
 	}

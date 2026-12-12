@@ -209,11 +209,22 @@ func inferTypeFromValue(v *Node) TypeInfo {
 	if v == nil {
 		return TypeInfo{Kind: TInferred, Unknown: true}
 	}
-	// 复合字面量 T{...} → T 类型。类型节点是首个非 trivia 子节点
+	// 复合字面量 T{...} / pkg.T{...} → 类型。类型节点是首个非 trivia 子节点
 	// （parser 把 composite lit 的类型建成首子，后接 '{' 与元素）。
 	if v.Kind == NCompositeLit {
-		for _, c := range v.Children {
+		for i, c := range v.Children {
 			if isTypeKind(c.Kind) {
+				// 包限定名 pkg.T 在具名复合字面量里是散叶 `Ident . Ident`：
+				// 首个子节点是裸 NIdent(pkg)，其后跟 '.' + NIdent(T)。
+				// 若直接 TypeOf 首个裸标识符会得到 "pkg"（错），这里拼成限定类型。
+				if c.Kind == NIdent && i+2 < len(v.Children) &&
+					v.Children[i+1].Kind == NPunct && v.Children[i+1].Text() == "." &&
+					v.Children[i+2].Kind == NIdent {
+					return TypeInfo{
+						Kind: TNamed, Pkg: c.Name, Name: v.Children[i+2].Name,
+						Text: c.Name + "." + v.Children[i+2].Name,
+					}
+				}
 				return TypeOf(c)
 			}
 		}

@@ -706,6 +706,14 @@ func (e *inferEngine) selectorMember(sel *Node) *Binding {
 	if sv == nil || sv.Field == nil || e.r == nil {
 		return nil
 	}
+	// 跨包：base 解析到 import 别名（BImport + Pkg），尾字段查目标包的导出符号。
+	// 这是 `models.User{}` / `pkg.Fn()` 在 Project.Link 后能判成员的关键分支。
+	if sv.Base != nil && sv.Base.Kind == NIdent && sv.Base.Bind != nil &&
+		sv.Base.Bind.Kind == BImport && sv.Base.Bind.Pkg != nil {
+		if b := sv.Base.Bind.Pkg.Export(sv.Field.Name); b != nil {
+			return b
+		}
+	}
 	if name := e.baseTypeName(sv.Base); name != "" {
 		if b := e.r.MemberBinding(name, sv.Field.Name); b != nil {
 			return b
