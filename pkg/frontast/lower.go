@@ -6089,6 +6089,14 @@ func collectRecvTypes(root *Node) map[string]string {
 				for t < len(leaves) && (leaves[t].Text() == "&" || leaves[t].Text() == "*") {
 					t++
 				}
+				// 切片类型：name := []Type{...} / []Type — '[' ']' 后跟元素标识符。
+				if t+1 < len(leaves) && leaves[t].Text() == "[" && leaves[t+1].Text() == "]" {
+					elemIdx := nextSigLeaf(leaves, t+2)
+					if elemIdx >= 0 && elemIdx < len(leaves) && leaves[elemIdx].Kind == NIdent {
+						out[pv.Text()] = "[]" + stripPtrPrefixFront(leaves[elemIdx].Text())
+						continue
+					}
+				}
 				// 判据：标识符后紧跟 '{'（Type{...}）或已知基础类型名。
 				// pub 之后具名类型是 p_Other（小写开头），不能用 isUpperStart 判。
 				after := nextSigLeaf(leaves, t+1)
@@ -6100,7 +6108,61 @@ func collectRecvTypes(root *Node) map[string]string {
 			}
 		}
 	}
+	// ③ 索引表达式 receiver：name[idx] 的 ']' 叶 → 元素类型。
+	//    selector `rows[0].x` 的 base 是 ']' 散叶，需从 ']' 回溯到变量 rows，
+	//    查其 []T / list.List[T] 类型取元素 T。用特殊 key "@idx:<From>" 存。
+	for k, l := range leaves {
+		if l.Text() != "]" {
+			continue
+		}
+		depth := 0
+		openIdx := -1
+		for j := k - 1; j >= 0; j-- {
+			tx := leaves[j].Text()
+			if tx == "]" || tx == ")" || tx == "}" {
+				depth++
+			} else if tx == "[" || tx == "(" || tx == "{" {
+				if depth == 0 {
+					if tx == "[" {
+						openIdx = j
+					}
+					break
+				}
+				depth--
+			}
+		}
+		if openIdx <= 0 {
+			continue
+		}
+		prev := -1
+		for j := openIdx - 1; j >= 0; j-- {
+			if leaves[j].Kind != NTrivia {
+				prev = j
+				break
+			}
+		}
+		if prev < 0 {
+			continue
+		}
+		recvType := out[leaves[prev].Text()]
+		elem := sliceElemTypeFront(recvType)
+		if elem != "" {
+			out["@idx:"+strconv.Itoa(l.From)] = elem
+		}
+	}
 	return out
+}
+
+// sliceElemTypeFront 从类型文本取切片/列表元素类型：[]T / list.List[T] → T。
+func sliceElemTypeFront(t string) string {
+	s := strings.TrimSpace(t)
+	if strings.HasPrefix(s, "[]") {
+		return strings.TrimSpace(s[2:])
+	}
+	if strings.HasPrefix(s, "list.List[") && strings.HasSuffix(s, "]") {
+		return strings.TrimSpace(s[len("list.List[") : len(s)-1])
+	}
+	return ""
 }
 
 // stripPtrPrefixFront 去掉类型文本前导 '*' / '&' / 空格。
@@ -6132,6 +6194,10 @@ func selectorTailInfo(sel *Node, recvTypes map[string]string) (tailField string,
 		if curType == "" {
 			curType = recvTypes[base.Text()]
 		}
+	} else if base.Kind == NPunct && base.Text() == "]" {
+		// 索引表达式 receiver：rows[0].field 的 base 是 ']' 散叶，
+		// 查 collectRecvTypes 预存的 "@idx:<From>" → 切片元素类型。
+		curType = recvTypes["@idx:"+strconv.Itoa(base.From)]
 	}
 	if curType == "" {
 		return tailField, "", false

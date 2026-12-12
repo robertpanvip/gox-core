@@ -19,6 +19,7 @@ var sigfieldTypeCases = []struct {
 	{"map-key-is-expr", "package main\nsig n = 1\nfunc f() { m := map[int]int{n: 2}; _ = m }\n"},
 	{"param-shadow", "package main\nsig count = 0\nfunc f(count int) int { return count }\n"},
 	{"param-shadow-expr", "package main\nsig count = 0\nfunc getCount(count int) int { return count + 1 }\n"},
+	{"slice-elem-field", "package main\ntype Item struct { sig title string }\ntype Row struct { title string }\nfunc main() {\n\trows := []Row{{title: \"t\"}}\n\t_ = rows[0].title\n}\n"},
 }
 
 // TestSigfieldTypeRoundTrip 验证解析无损。
