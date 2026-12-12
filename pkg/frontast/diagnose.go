@@ -49,6 +49,8 @@ func Diagnose(root *Node) []Diag {
 		}
 		return true
 	})
+	// 补齐 compiler 侧其余诊断（sig 安全 / 词法 / is 守卫 / 契约冲突）。
+	collectMoreDiags(root, r, &out)
 	return out
 }
 

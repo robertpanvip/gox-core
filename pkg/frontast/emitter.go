@@ -62,6 +62,22 @@ type EmitCtx struct {
 	// 对齐 compiler.ReconcileImports：源码已导入该路径则复用其别名、不重复注入 import；
 	// 否则用占位名 Signal 并注入 signalImportLine。空串表示源码未导入。
 	signalAlias string
+
+	// --- 默认值整套（对齐 compiler stripDefaults/expandDefaultsByTree/
+	// transformObjectLitsWithDefaults/injectApplyDefaultFuncs）---
+	// funcDefaults: 函数名 → 参数默认值定义（声明处 =expr 剥离、调用点补缺）。
+	funcDefaults map[string]*funcDefaultDef
+	// structLayouts: 类型名 → struct 字段顺序 + 默认值布局（对象字面量补全/genD）。
+	structLayouts map[string]*structDefaultLayout
+	// defaultDrop: emit 期需跳过输出的叶子（声明处 `= expr` 的 '=' 与默认表达式节点）。
+	defaultDrop map[*Node]bool
+	// pendingGenDFuncs: 需注入到文件末尾的 applyDefaults 函数源码（稳定排序后注入）。
+	pendingGenDFuncs []string
+	// ptrArgs: 期望 *T 而实参写作裸 T{...} 的复合字面量节点，emit 期补 '&'
+	// （对齐 compiler.adaptPtrCompositeArgs）。
+	ptrArgs map[*Node]bool
+	// rootImports: import path 后缀 → 源码别名（ReconcileImports 复用别名）。
+	rootImports map[string]string
 }
 
 // signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
@@ -81,7 +97,24 @@ func NewEmitCtx(root *Node) *EmitCtx {
 	c.comps = collectCompContracts(root, r)
 	c.privateFields = collectExternalPrivateFields(root, c.nameCase)
 	c.signalAlias = collectSignalAlias(root)
+	c.rootImports = collectRootImports(root)
+	c.collectDefaults(root)
 	return c
+}
+
+// collectRootImports 建 import path → 别名的映射（ReconcileImports 复用别名）。
+// key 同时存完整 path 与各已知后缀，方便按后缀查询。
+func collectRootImports(root *Node) map[string]string {
+	out := map[string]string{}
+	for _, sp := range importSpecs(root) {
+		out[sp.path] = sp.alias
+		for _, suffix := range pkgSuffixes {
+			if strings.HasSuffix(sp.path, suffix) {
+				out[suffix] = sp.alias
+			}
+		}
+	}
+	return out
 }
 
 // signalPath 是 runtime/signal 包的稳定后缀（compiler.isSignalImportPath 同口径）。
@@ -218,12 +251,20 @@ func (c *EmitCtx) needImport(line string) {
 	}
 }
 
-// needSceneImport 注入 scene import，但若源码已导入 scene 包则跳过（避免重复）。
+// needSceneImport 注入 scene import，但若源码已导入 scene 包（含别名）则跳过。
 func (c *EmitCtx) needSceneImport() {
-	if c.importPkgs["scene"] {
+	if c.importPkgs["scene"] || c.srcHasImport("/runtime/scene") {
 		return
 	}
 	c.needImport(sceneImportLine)
+}
+
+// needListImport 注入 list import，但若源码已导入 list 包（含别名）则跳过。
+func (c *EmitCtx) needListImport() {
+	if c.importPkgs["list"] || c.srcHasImport("/runtime/list") {
+		return
+	}
+	c.needImport(listImportLine)
 }
 
 // isSigRef 判定标识符引用是否绑定到 sig（含 sig 字段），已正确处理遮蔽。
@@ -263,10 +304,29 @@ func (e *Emitter) Emit(root *Node) string {
 	var b strings.Builder
 	e.emitNode(root, &b)
 	body := b.String()
-	if len(e.ctx.imports) == 0 {
-		return body
+	// applyDefaults 函数（genD…）追加到文件末尾，对齐 compiler.injectApplyDefaultFuncs。
+	if len(e.ctx.pendingGenDFuncs) > 0 {
+		sort.Strings(e.ctx.pendingGenDFuncs)
+		if !strings.HasSuffix(body, "\n") {
+			body += "\n"
+		}
+		body += "\n"
+		for _, fn := range e.ctx.pendingGenDFuncs {
+			body += fn
+		}
 	}
-	return injectImports(body, e.ctx.imports)
+	if len(e.ctx.imports) > 0 {
+		body = injectImports(body, e.ctx.imports)
+	}
+	// ReconcileImports：源码用别名导入 scene/list/strconv/fmt 时，生成引用的默认
+	// 前缀改成源码别名（跳过字符串字面量）。signal 走 signalAlias 单独处理。
+	aliases := map[string]string{}
+	for prefix, suffix := range pkgSuffixes {
+		if alias := e.ctx.srcImportAlias(suffix); alias != "" && alias != prefix {
+			aliases[prefix] = alias
+		}
+	}
+	return reconcileImportPrefixes(body, aliases)
 }
 
 // sortedImports 按 compiler.ReconcileImports 的依赖顺序（list/scene/Signal/strconv/fmt）
@@ -324,6 +384,10 @@ func injectImports(body string, imports []string) string {
 // emitNode 是唯一的分发入口：每个节点走一条确定逻辑，无规则链、无命中即止竞争。
 func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	if n == nil {
+		return
+	}
+	// 声明处默认值剥离（可命中复合节点，不止叶子）。
+	if e.ctx.defaultDrop[n] {
 		return
 	}
 	// 用户显式钩子优先（主动覆盖，不参与内置特性顺序）。
@@ -413,8 +477,14 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 			e.emitNode(c, b)
 		}
 		return
+	case n.Kind == NCompositeLit && e.emitCompositeLitWithDefaults(n, b):
+		// 具名 struct 字面量：缺失字段补全 + sig 字段包装 + genD（对齐 compiler 默认值整套）。
+		return
 	case n.Kind == NCompositeLit && e.emitExternalCompositeLit(n, b):
 		// 外部包类型复合字面量的字段名还原（对齐 compiler.transformCompositeFields）。
+		return
+	case n.Kind == NCall && e.emitCallWithDefaults(n, b):
+		// 调用点补缺失的尾部默认参数（对齐 compiler.expandDefaultsByTree）。
 		return
 	case n.Kind == NCall && e.ctx.collectionsActive && e.emitChainCall(n, b):
 		return
@@ -451,6 +521,11 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 // 这样 sig 变量 `sig Count` 的读会生成 `p_Count()`：pub 改名与 sig 读都生效，
 // 与规则顺序无关——这正是单一分发要消除的问题。
 func (e *Emitter) leafEmitted(n *Node) string {
+	// 默认值声明处的 `= expr` 段：编译后剥离（stripDefaults / collectAndStripFieldDefaults），
+	// 只跳过输出、不改树，Print 恒等。
+	if e.ctx.defaultDrop[n] {
+		return ""
+	}
 	text := n.Tok.Text
 	if n.Kind == NKeyword && text == "pub" {
 		return ""

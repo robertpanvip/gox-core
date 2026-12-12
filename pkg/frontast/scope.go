@@ -127,7 +127,10 @@ type Resolver struct {
 	nodeScope   map[*Node]*Scope
 	fieldTable  map[string]map[string]*Binding
 	methodTable map[string]map[string]*Binding // receiver 类型名 → 方法名 → BFunc 绑定（属性/方法判定的事实源）
-	declLeaves  map[*Node]bool                 // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
+	// typeUnderlying 记录 `type T Base` / `type T = Base` 的底层类型文本，供 For key
+	// 的 comparable 判定递归查具名别名（对齐 compiler.isComparableType 查 type 声明）。
+	typeUnderlying map[string]string
+	declLeaves     map[*Node]bool // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
 	// lambdaScope 记录每个 NLambda 的参数作用域（collect 时创建），供旁挂
 	// LambdaBodyBlock 的结构化子树解析复用（散叶块本身无结构化节点、无法解析）。
 	lambdaScope map[*Node]*Scope
@@ -142,11 +145,12 @@ type Resolver struct {
 // 幂等：已有 Bind 的声明名叶不会被覆盖。
 func Resolve(root *Node) *Resolver {
 	r := &Resolver{
-		nodeScope:   map[*Node]*Scope{},
-		fieldTable:  map[string]map[string]*Binding{},
-		methodTable: map[string]map[string]*Binding{},
-		declLeaves:  map[*Node]bool{},
-		lambdaScope: map[*Node]*Scope{},
+		nodeScope:      map[*Node]*Scope{},
+		fieldTable:     map[string]map[string]*Binding{},
+		methodTable:    map[string]map[string]*Binding{},
+		typeUnderlying: map[string]string{},
+		declLeaves:     map[*Node]bool{},
+		lambdaScope:    map[*Node]*Scope{},
 	}
 	fs := newScope(nil, root)
 	r.File = fs
@@ -425,6 +429,10 @@ func (r *Resolver) collectDecl(n *Node, scope *Scope) {
 			r.attach(tv.Name, scope.insert(b))
 			if tv.Kind == "struct" {
 				r.collectStructFields(n, tv)
+			} else if tv.Underlying != nil {
+				// 具名底层类型（type ID int / type IDs []int / type M map[K]V）：
+				// 记下表层名 → 底层类型文本，供 comparable 递归。
+				r.typeUnderlying[tv.Name.Name] = TypeOf(tv.Underlying).String()
 			}
 			// 泛型类型参数在类型体内可见。
 			if tv.TypeParams != nil {

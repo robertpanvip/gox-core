@@ -67,11 +67,19 @@ func (e *Emitter) emitTemplate(n *Node, b *strings.Builder) {
 func (e *Emitter) templateExprText(text string, ctxNode *Node) string {
 	toks := compiler.New(text).AllTokens()
 	var sb strings.Builder
+	// 记录最近两个显著 token 文本，用于识别 `pkg.Member` 形态（external 大小写还原）。
+	var prev1, prev2 string
 	for _, t := range toks {
 		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
 			continue
 		}
 		if t.Kind == compiler.Ident {
+			// `importAlias.member`：成员按 external 口径还原大写（对齐 compiler.transformExternal）。
+			if prev1 == "." && e.ctx.isImportAlias(prev2) && isLowerStartFront(t.Text) {
+				sb.WriteString(upperFirstSimple(t.Text))
+				prev2, prev1 = prev1, t.Text
+				continue
+			}
 			// 按模板所在作用域查绑定，决定 sig 读与 pub 改名。
 			if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil {
 				mapped := t.Text
@@ -82,12 +90,24 @@ func (e *Emitter) templateExprText(text string, ctxNode *Node) string {
 				if b.IsSig() {
 					sb.WriteString("()")
 				}
+				prev2, prev1 = prev1, t.Text
 				continue
 			}
 		}
 		sb.WriteString(t.Text)
+		prev2, prev1 = prev1, t.Text
 	}
 	return sb.String()
+}
+
+// isImportAlias 判断名字是否为源码 import 的别名（external 大小写还原用）。
+func (c *EmitCtx) isImportAlias(name string) bool {
+	for _, alias := range c.rootImports {
+		if alias == name {
+			return true
+		}
+	}
+	return false
 }
 
 // templateExprIsInt 判断插值表达式是否可静态判为 int（对齐 compiler.exprIsInt）：

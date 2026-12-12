@@ -46,6 +46,11 @@ func detectCollections(root *Node) (bool, map[string]bool) {
 	if root == nil {
 		return active, listVars
 	}
+	// gx:nocollections pragma：源码注释/字符串里出现即跳过全部集合变换
+	// （对齐 compiler.hasNoCollectionsPragma 的 strings.Contains 口径）。
+	if fv, ok := root.View.(*FileView); ok && strings.Contains(fv.Source, "gx:nocollections") {
+		return active, listVars // active 保持 false
+	}
 	var r *Resolver
 	walk(root, func(n *Node) bool {
 		if n.Kind == NSelector {
@@ -80,7 +85,7 @@ func isSliceCompositeLit(n *Node) bool {
 
 // emitSliceCompositeLit 把 []T{...} 的类型部分 []T 降级为 list.List[T]，元素原文透传。
 func (e *Emitter) emitSliceCompositeLit(n *Node, b *strings.Builder) {
-	e.ctx.needImport(listImportLine)
+	e.ctx.needListImport()
 	// children: '[' [trivia] ']' [trivia] <type> '{' <elems> '}'。
 	// 先输出类型部分（']' 之后到 '{' 之前）到 list.List[...] 内，再原样输出 '{...}' 元素。
 	closed := false
@@ -114,7 +119,7 @@ func (e *Emitter) emitSliceCompositeLit(n *Node, b *strings.Builder) {
 
 // emitSliceType 把 []T 降级为 list.List[T]（collectionsActive 时），并登记 list import。
 func (e *Emitter) emitSliceType(n *Node, b *strings.Builder) {
-	e.ctx.needImport(listImportLine)
+	e.ctx.needListImport()
 	b.WriteString("list.List[")
 	// children 形如 '[' [trivia] ']' [trivia] <type> ...；输出元素类型部分。
 	closed := false
@@ -193,7 +198,7 @@ func (e *Emitter) emitChainCall(n *Node, b *strings.Builder) bool {
 		}
 	}
 	if wrap {
-		e.ctx.needImport(listImportLine)
+		e.ctx.needListImport()
 		b.WriteString("list.Of(")
 		e.emitNode(sv.Base, b)
 		b.WriteString(").")
@@ -230,7 +235,7 @@ func (e *Emitter) emitMapFilter(inner, outer *Node, b *strings.Builder) {
 	// 接收者（Map 的 base）：非 list 变量的裸标识符包 list.Of，否则原样输出；两种情况都保留接收者前缀。
 	if isv.Base != nil {
 		if isv.Base.Kind == NIdent && !e.ctx.listVars[isv.Base.Name] && !e.ctx.resolver.isImportAlias(isv.Base.Name) {
-			e.ctx.needImport(listImportLine)
+			e.ctx.needListImport()
 			b.WriteString("list.Of(")
 			e.emitNode(isv.Base, b)
 			b.WriteString(").")

@@ -520,6 +520,16 @@ func projectType(n *Node) *TypeView {
 		case NIdent:
 			if v.Name == nil {
 				v.Name = c
+			} else if v.Underlying == nil && v.Kind != "struct" && v.Kind != "interface" {
+				// `type T BaseType` / `type T = BaseType`：名字之后的第一个类型标识符
+				// 即底层类型（如 type ID int 的 int）。供 comparable 递归判定查底层声明。
+				v.Underlying = c
+			}
+		case NSliceType, NPtrType, NCompositeType, NChanType, NArrayType,
+			NFuncType, NStructType, NInterfaceType, NUnion, NSelector:
+			// 复合底层类型（type IDs []int / type M map[K]V / type N pkg.T）。
+			if v.Underlying == nil && v.Kind != "struct" && v.Kind != "interface" {
+				v.Underlying = c
 			}
 		case NTypeParams:
 			v.TypeParams = c

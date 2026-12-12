@@ -313,7 +313,8 @@ func isComparableGoType(t string) bool {
 		"byte", "rune", "float32", "float64", "complex64", "complex128":
 		return true
 	}
-	if strings.HasPrefix(s, "*") || strings.HasPrefix(s, "chan ") || strings.HasPrefix(s, "<-chan") {
+	if strings.HasPrefix(s, "*") || strings.HasPrefix(s, "chan ") ||
+		strings.HasPrefix(s, "<-chan") || strings.HasPrefix(s, "chan<-") {
 		return true
 	}
 	return false
@@ -482,16 +483,21 @@ func (e *Emitter) isComparableTypeFront(t string, depth int) bool {
 		return false
 	}
 	fields := e.ctx.resolver.fieldTable[name]
-	if len(fields) == 0 {
-		return false
-	}
-	for _, b := range fields {
-		ft := tiForBinding(b)
-		if ft == "" || !e.isComparableTypeFront(ft, depth+1) {
-			return false
+	if len(fields) > 0 {
+		for _, b := range fields {
+			ft := tiForBinding(b)
+			if ft == "" || !e.isComparableTypeFront(ft, depth+1) {
+				return false
+			}
 		}
+		return true
 	}
-	return true
+	// 具名底层类型（type ID int / type ID = int / type IDs []int）：查底层声明递归，
+	// 对齐 compiler.isComparableType 找到 type 声明后取底层类型文本再递归。
+	if under := e.ctx.resolver.typeUnderlying[name]; under != "" && under != s {
+		return e.isComparableTypeFront(under, depth+1)
+	}
+	return false
 }
 
 // exprMentionsIdentFront 判断表达式源码里是否出现标识符 name（对齐 compiler.exprMentionsIdent）。
