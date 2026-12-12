@@ -174,3 +174,30 @@ func TestJSXAttrExprLowerParity(t *testing.T) {
 		}
 	}
 }
+
+// TestJSXArrowEventLowerParity 箭头事件体规范化字节对拍：对齐
+// compiler.normalizeEventHandlerExpr + arrowToFuncLit：顶层 `=>` 展开成 func 字面量，
+// 单标识符参数补 scene.EventContext 类型，block body 保留内层花括号。
+// 边界：箭头体里的 sig 变量声明降级 / sig×JSX import 空白归既有 pass 边界。
+func TestJSXArrowEventLowerParity(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"noarg", "package main\nfunc main() { _ = <div onClick={()=>1}>x</div> }\n"},
+		{"block", "package main\nfunc main() { _ = <div onClick={()=>{ f() }}>x</div> }\nfunc f(){}\n"},
+		{"onearg", "package main\nfunc main() { _ = <div onClick={(e)=>g(e)}>x</div> }\nfunc g(e any){}\n"},
+		{"stmt-body", "package main\nfunc main() { _ = <div onClick={()=>{ a:=1; g(a) }}>x</div> }\nfunc g(a int){}\n"},
+		{"capture", "package main\nfunc main() { n:=1; _ = <div onClick={()=>g(n)}>x</div>; _=n }\nfunc g(n int){}\n"},
+		{"typed-param", "package main\nfunc main() { _ = <div onClick={(e scene.EventContext)=>g(e)}>x</div> }\nfunc g(e any){}\n"},
+		{"noarrow-event", "package main\nfunc handler() {}\nfunc main() { _ = <div onClick={handler}>x</div> }\n"},
+	}
+	for _, c := range cases {
+		res, err := compiler.Compile(c.name+".gx", c.src)
+		if err != nil {
+			t.Errorf("[%s] compiler 报错：%v", c.name, err)
+			continue
+		}
+		got := Print(Lower(Parse(c.src)))
+		if got != res.GoSource {
+			t.Errorf("[%s] 字节不对拍\n got =%q\nwant=%q", c.name, got, res.GoSource)
+		}
+	}
+}

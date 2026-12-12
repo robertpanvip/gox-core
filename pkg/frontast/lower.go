@@ -4755,9 +4755,17 @@ type jsxElemChild struct {
 // lowerJSX 主流程：定位 JSX 叶子 → 静态解析 → 生成 + 词化替换 → 注入 import。
 func lowerJSX(root *Node) {
 	var jsxLeaves []*Node
+	sigNames := map[string]bool{}
+	sigFields := map[string]bool{}
 	walk(root, func(n *Node) bool {
 		if n.Kind == NPunct && n.Tok.Kind == compiler.JSX {
 			jsxLeaves = append(jsxLeaves, n)
+		}
+		if n.Kind == NVar && n.IsSig && n.Name != "" {
+			sigNames[n.Name] = true
+		}
+		if n.Kind == NField && n.IsSig && n.Name != "" {
+			sigFields[n.Name] = true
 		}
 		return true
 	})
@@ -4774,7 +4782,7 @@ func lowerJSX(root *Node) {
 		if parent == nil {
 			continue
 		}
-		code := genStaticSceneExpr(elem)
+		code := genStaticSceneExpr(elem, sigNames, sigFields)
 		repl := codeTokenLeaves(code, leaf.From)
 		// 就地替换：找到 leaf 在 parent.Children 的下标。
 		idx := -1
@@ -4874,9 +4882,6 @@ func (p *jsxStaticParser) parseElem() *jsxElem {
 				expr, ok := p.readBracedExpr()
 				if !ok {
 					return nil
-				}
-				if isEvent && strings.Contains(expr, "=>") {
-					return nil // 箭头事件体需规范化成 func(){}，归边界
 				}
 				e.attrs = append(e.attrs, jsxElemAttr{key: key, val: expr, kind: 2, optional: optional, event: isEvent})
 			} else {
@@ -5022,11 +5027,12 @@ func isLowerElemName(s string) bool {
 
 // genStaticSceneExpr 生成 scene.Render(scene.Template{...}) 字符串，字节对齐
 // compiler.genSceneExpr + sceneOpTokens（含插值 getter：OpDynChild + func() any getter）。
-func genStaticSceneExpr(e *jsxElem) string {
+// sigNames/sigFields 用于 getter 里的 sig 读补 `()`（对齐 rewriteJSXInterpSignals）。
+func genStaticSceneExpr(e *jsxElem, sigNames, sigFields map[string]bool) string {
 	var ops []string
 	var getters []string
 	slot := 0
-	genStaticWalk(e, &ops, &getters, &slot)
+	genStaticWalk(e, &ops, &getters, &slot, sigNames, sigFields)
 	var b strings.Builder
 	b.WriteString("scene.Render(scene.Template{Ops:[]scene.Op{")
 	for _, op := range ops {
@@ -5044,7 +5050,7 @@ func genStaticSceneExpr(e *jsxElem) string {
 	return b.String()
 }
 
-func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int) {
+func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, sigNames, sigFields map[string]bool) {
 	*ops = append(*ops, "scene.Op{Code:scene.OpElem,Arg:"+strconv.Quote(e.name)+",}")
 	for _, a := range e.attrs {
 		key := styleKeyCamelToKebabFront(a.key)
@@ -5062,7 +5068,12 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int) {
 				code = "OpOptAttr"
 			}
 			*ops = append(*ops, "scene.Op{Code:scene."+code+",Key:"+strconv.Quote(key)+",Slot:"+strconv.Itoa(s)+",}")
-			*getters = append(*getters, "func() any{ return "+a.val+" }")
+			val := a.val
+			if a.event {
+				val = normalizeEventHandlerExprFront(val)
+			}
+			val = rewriteJSXGetterSignals(val, sigNames, sigFields)
+			*getters = append(*getters, "func() any{ return "+val+" }")
 		default: // static string / bool：OpAttr{Arg,Key}
 			arg := strconv.Quote("true")
 			if a.kind == 0 {
@@ -5074,12 +5085,13 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int) {
 	for _, c := range e.children {
 		switch c.kind {
 		case 1: // 嵌套元素
-			genStaticWalk(c.elem, ops, getters, slot)
+			genStaticWalk(c.elem, ops, getters, slot, sigNames, sigFields)
 		case 2: // 插值：OpDynChild{Slot:N} + getter 闭包
 			s := *slot
 			*slot++
 			*ops = append(*ops, "scene.Op{Code:scene.OpDynChild,Slot:"+strconv.Itoa(s)+",}")
-			*getters = append(*getters, "func() any{ return "+c.text+" }")
+			val := rewriteJSXGetterSignals(c.text, sigNames, sigFields)
+			*getters = append(*getters, "func() any{ return "+val+" }")
 		default: // 文本
 			txt := normalizeTextFront(c.text)
 			if txt != "" {
@@ -5117,6 +5129,127 @@ func normalizeStringLitFront(raw string) string {
 		return strconv.Quote(v)
 	}
 	return strconv.Quote(raw)
+}
+
+// rewriteJSXGetterSignals 对齐 compiler.rewriteJSXInterpSignals +
+// rewriteJSXSignalFieldSelectors：getter expr 里的 sig 变量读 `count` → `count()`，
+// sig 字段读 `p.count` → `p.count()`。按 token 级改写，跳过已是调用形态（后跟 `(`）、
+// 赋值左值（后跟 `=` 的 sig 写归边界，这里不补读调用以免产坏码）。
+func rewriteJSXGetterSignals(expr string, sigNames, sigFields map[string]bool) string {
+	if len(sigNames) == 0 && len(sigFields) == 0 {
+		return expr
+	}
+	toks := compiler.New(expr).AllTokens()
+	// 收集显著 token 下标（跳 EOF/Space/Newline/Comment），保留原文空格。
+	type sigAt struct {
+		idx int
+		t   compiler.Token
+	}
+	var sig []sigAt
+	for i, t := range toks {
+		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+			continue
+		}
+		sig = append(sig, sigAt{i, t})
+	}
+	// 判定每个显著 token 后是否要插 `()`，插在其原文位置之后（保留后续空格）。
+	insertAfter := map[int]bool{}
+	for k, sa := range sig {
+		t := sa.t
+		addCall := false
+		if t.Kind == compiler.Ident && sigNames[t.Text] {
+			addCall = true
+		} else if k >= 2 && t.Kind == compiler.Ident && sigFields[t.Text] && sig[k-1].t.Text == "." {
+			addCall = true
+		}
+		if addCall {
+			// 下一显著 token 是 '('（已是调用）或赋值符号 → 不补。
+			if k+1 < len(sig) {
+				next := sig[k+1].t.Text
+				if next == "(" || next == "=" || next == ":=" || next == "+=" || next == "-=" {
+					addCall = false
+				}
+			}
+		}
+		if addCall {
+			insertAfter[sa.idx] = true
+		}
+	}
+	// 逐 token 输出原文，在标记位置后插 `()`。注意插在标识符 token 之后、其后的
+	// trivia 之前（`count()` 再接空格），与 compiler 词法改写一致。
+	var b strings.Builder
+	for i, t := range toks {
+		if t.Kind == compiler.EOF {
+			continue
+		}
+		b.WriteString(t.Text)
+		if insertAfter[i] {
+			b.WriteString("()")
+		}
+	}
+	return b.String()
+}
+
+// normalizeEventHandlerExprFront 对齐 compiler.normalizeEventHandlerExpr：只把顶层
+// 箭头 `PARAMS => BODY` 展开成 Go func 字面量，其余形态原样透传。
+func normalizeEventHandlerExprFront(expr string) string {
+	s := strings.TrimSpace(expr)
+	if s == "" {
+		return expr
+	}
+	if arrow := topLevelArrowFront(s); arrow >= 0 {
+		params := strings.TrimSpace(s[:arrow])
+		body := strings.TrimSpace(s[arrow+2:])
+		return arrowToFuncLitFront(params, body)
+	}
+	return expr
+}
+
+// topLevelArrowFront 找顶层 `=>` 下标（跳过括号/花括号/方括号内部）。
+func topLevelArrowFront(s string) int {
+	depth := 0
+	for i := 0; i+1 < len(s); i++ {
+		switch s[i] {
+		case '(', '{', '[':
+			depth++
+		case ')', '}', ']':
+			depth--
+		case '=':
+			if s[i+1] == '>' && depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// arrowToFuncLitFront 对齐 compiler.arrowToFuncLit：()→无参；单标识符参数补
+// `scene.EventContext` 类型；body 包进 `func(P) { BODY }`。
+func arrowToFuncLitFront(params, body string) string {
+	p := strings.TrimSpace(params)
+	p = strings.TrimPrefix(p, "(")
+	p = strings.TrimSuffix(p, ")")
+	p = strings.TrimSpace(p)
+	if p != "" && !strings.ContainsAny(p, " \t") && isGoIdentFront(p) {
+		p += " scene.EventContext"
+	}
+	if body == "" {
+		body = " _ = nil "
+	}
+	return "func(" + p + ") { " + body + " }"
+}
+
+func isGoIdentFront(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // normalizeTextFront 对齐 compiler.normalizeText：多行全空白→空；多行→TrimSpace；
