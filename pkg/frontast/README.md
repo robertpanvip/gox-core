@@ -38,17 +38,19 @@ GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower�
 - `TestLambdaRoundTrip` + `TestLambdaNodeStructure` + `TestLambdaLowerParity` + `TestLambdaExpands`：箭头 lambda 降级（对应 `compiler.transformLambdas`）。parser 在 Pratt 表达式层把 `=>` 建成 `NLambda`（参数 / body / block 语义，含括号内实参形态）；round-trip 17 例无损；结构断言确认参数分段（`(x, y int)`→x 无类型/y int）与 block 标记；字节对拍 17 例覆盖单参数/多参数/空参数/显式联合→any/比较→bool/len→int/void 调用/block 体/map·filter·forEach 回调（集合元素类型推断）/嵌套 lambda/pub/sig/selector body 提升/续行 body，全绿。参数类型受控推断（显式标注 > body 反推 > 集合元素类型 > any）；body 在 lower 时用 parser 重建成表达式树（selector 交 external、嵌套 lambda 迭代展开），迭代上限 32。匿名对象体 `() => { x: 1 }` 的 struct 转换归边界。
 - `TestObjectLitRoundTrip` + `TestObjectLitLowerParity` + `TestObjectLitFillsOmittedType`：objectlit 降级（省略类型元素补全，对应 `compiler.transformObjectLits` 的一部分）。`[]T{ {X:1}, ... }` 的具名裸 `{...}` 元素补成 `T{...}`（仅含 ':' 的具名字段元素补，无字段值元素 `{1}` 不补，与 compiler 一致）；与 collections 提升混合（`[]T`→`list.List[T]` 后补元素类型）已对拍。round-trip 9 例 + 字节对拍 9 例（具名字面量/裸对象/嵌套切片/单元素/空/无字段值/三元素/与 collections 混合/混合元素）全绿。字段默认值/genD mask 与 lambda 体内引用改写归边界。
 - `TestCollectionsRoundTrip` + `TestCollectionsLowerParity` + `TestCollectionsPromotes`：collections 降级（对应 `compiler.transformCollections`）。文件级链式方法检测（方法名大小写兼容 external 提升）触发全局 `[]T → list.List[T]`：NSliceType 与 NCompositeLit 前缀替换 + 嵌套类型下钻 + runtime/list import 注入；非机械方法映射（forEach→Each）按 chainMethods 覆盖 external 的 upperFirst；`gx:nocollections` pragma 抑制。round-trip 13 例 + 字节对拍 13 例（无链式/len/includes/join/多 receiver/字面量 receiver/map/filter/foreach/嵌套类型/pub/pragma）全绿。
+- `TestFieldDefaultsRoundTrip` + `TestFieldDefaultsLowerParity` + `TestFieldDefaultsDowngrades` + `TestFieldDefaultsGenD` + `TestExplicitSigValueParity`：struct 字段默认值收集/剥离 + 具名字面量补全 + applyDefaults bitmask（对应 `compiler.collectAndStripFieldDefaults` + `transformObjectLits` 的默认值补全 + `applyDefaults`）。声明 `a string = "A"` 的 `= expr` 叶子 Dropped（保留类型后空格与 `;`）；构造点 `Style{...}` 按 struct 声明顺序补缺失的有默认值字段，格式 `field:value,`（无前导逗号），sig 默认值包 `Signal.New(...)`。普通默认字段 ≤5 调用点内联、>5 生成 `genD<Type>(T{...}, mask)` 函数（mask 位按显式赋值的普通默认字段，追加到 EOF 前）。显式写出的 sig 字段值按三档包装（字面量/变量/调用 → `Signal.New(value)`；按 struct 类型分组判定，避免同名普通字段误包）。round-trip 19 例无损；字节对拍 19 例覆盖内联/空字面量/多缺失/sig 默认值/无默认值 sig 零值/genD/无默认值/必填缺失/多行/pub/多调用点/无尾逗号/显式空串/mask 位/genD 全缺失/sig×genD/字段注释/嵌套 struct/selector 实参，全绿；显式 sig 值 5 例（字面量/变量/调用/非 sig 同名字段/双 sig 字段）全绿。
 - `TestSignalFieldsRoundTrip` + `TestSignalFieldsNodeStructure` + `TestSignalFieldsLowerParity` + `TestSignalFieldsDowngrades`：struct 内 `sig` 字段降级（对应 `compiler.transformSigWithType`）。parser 把 `sig count int` 建成单个 `NField{IsSig:true}`（不再拆成两个字段）；lower 把声明类型改为 `Signal.Signal[int]`、Dropped `sig` 关键字及其排版空格，把读 `p.count` 调用化为 `p.count()`、写 `p.count = 1` 改写为 `p.count( 1 )`，并注入 `import Signal "github.com/robertpanvip/gox-core/runtime/signal"`。round-trip 13 例无损；结构断言确认 sig 字段解析；字节对拍 13 例覆盖仅声明/读/写/读写/多字段/混合字段/string 字段/两 struct/pub/非 sig 字段/读两次/嵌套 struct，全部一致。与第 26 行的 sig 语句降级（`sig name = expr`→`Signal.New`）是两套不同语义：这里是 struct 字段类型的降级。
 
 sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成**：import、Signal.New 子树、switch 守卫块、panic 字符串全部通过构造/改写节点产出，无 token 下标补丁、无 side table 反查。这是从「标识符级降级」到「完整前端 AST」的关键一步。`if`/`for` 的语义化进一步证明**语句级结构**能在树上建立，且对既有降级 pass 透明——块内符号引用仍被 pubonly 正确改写。typeguard 证明**依赖类型收窄的语义层 pass 也能在树上复现**：union 成员从参数声明的节点读取、else 排除法在树上算、selector 链读在树上按叶子序列替换，均无需 Analysis 状态机。
 
-**pass 顺序约束**：`lowerLambda → lowerReturnInfer → lowerTypeGuard → lowerUnion → lowerQuestion → lowerPub → lowerDestructure → lowerTemplate → lowerSignalFields → lowerExternal → lowerEnum → lowerObjectLit → lowerCollections → lowerSig`。lambda 必须最先展开——body 里的联合/is/引用要经后续 union/typeguard/pub/external 处理；return infer 紧随其后——question 的签名收集依赖补全后的返回类型；template 与 destructure 都生成 selector（`p.name` / `fmt.Sprint`），须在 external 之前展开，使插值里的字段引用被提升；signal fields 在 external 之前——读写改写产生的 selector 调用与 setter 需经 external 提升字段名大小写，与编译器 `transformSigWithType` 在 external 之前一致；enum 在 external 之后（生成常量名已大写，不受 external 影响）；collections 在 external 之后改写非机械方法名（forEach→Each）并提升切片类型。typeguard 必须先于 union——它要读参数声明的联合成员算 else 排除法 Narrow，union 会擦除联合；union 先于 pubonly——守卫 panic 消息用原始函数名（如 `Show` 而非 `p_Show`）；question 先于 pubonly——被调函数形态按原始名查表、零值按原始签名；pubonly 先于 external——external 要在 pub 改写声明之后判定 selector 右侧的私有/pub 字段状态（与 compiler 里 transformExternal 在 pub 之后一致）；pubonly 再先于 sig——pub 提升影响声明名，sig 引用调用化在其后按最终名字判定。混合用例（typeguard×question×pub×external×sig 等）已对拍验证顺序正确。注意：树上顺序与 compiler 的 transform 顺序不同（compiler 里 typeguard 在 union 之后、靠 Pos 定位不受漂移影响）；frontast 用节点指针而非 token 下标，顺序可据语义依赖重排。
+**pass 顺序约束**：`lowerLambda → lowerReturnInfer → lowerTypeGuard → lowerUnion → lowerQuestion → lowerPub → lowerDestructure → lowerTemplate → lowerSignalFields → lowerFieldDefaults → lowerExternal → lowerEnum → lowerObjectLit → lowerCollections → lowerSig`。lambda 必须最先展开——body 里的联合/is/引用要经后续 union/typeguard/pub/external 处理；return infer 紧随其后——question 的签名收集依赖补全后的返回类型；template 与 destructure 都生成 selector（`p.name` / `fmt.Sprint`），须在 external 之前展开，使插值里的字段引用被提升；signal fields 在 external 之前——读写改写产生的 selector 调用与 setter 需经 external 提升字段名大小写，与编译器 `transformSigWithType` 在 external 之前一致；field defaults 紧随 signal fields 之后——它读 sig 字段降级后的类型文本、复用 sig 显式值包装结果，并补全缺失字段；补全产生的 selector（如 `Signal.New`）字段名在 external 之前已就绪；enum 在 external 之后（生成常量名已大写，不受 external 影响）；collections 在 external 之后改写非机械方法名（forEach→Each）并提升切片类型。typeguard 必须先于 union——它要读参数声明的联合成员算 else 排除法 Narrow，union 会擦除联合；union 先于 pubonly——守卫 panic 消息用原始函数名（如 `Show` 而非 `p_Show`）；question 先于 pubonly——被调函数形态按原始名查表、零值按原始签名；pubonly 先于 external——external 要在 pub 改写声明之后判定 selector 右侧的私有/pub 字段状态（与 compiler 里 transformExternal 在 pub 之后一致）；pubonly 再先于 sig——pub 提升影响声明名，sig 引用调用化在其后按最终名字判定。混合用例（typeguard×question×pub×external×sig 等）已对拍验证顺序正确。注意：树上顺序与 compiler 的 transform 顺序不同（compiler 里 typeguard 在 union 之后、靠 Pos 定位不受漂移影响）；frontast 用节点指针而非 token 下标，顺序可据语义依赖重排。
 
 ## 覆盖语法子集
 
 - `package` / `import`
 - `var` / `sig` 声明、`func` 声明（参数、返回类型、函数体）
-- `type T struct { ... }` 声明（含 `pub type` / `pub` 字段 / 字段联合类型 / `sig` 信号字段）
+- `type T struct { ... }` 声明（含 `pub type` / `pub` 字段 / 字段联合类型 / `sig` 信号字段 / 字段默认值 `field type = expr`）
+- 具名字面量 `T{...}`（缺失默认值字段补全、显式 sig 字段值包装、applyDefaults `genD` 包裹）
 - 语句：`return` / 赋值 / 表达式语句 / 块 / `if`（含 `else if` / `else` 链）/ `for`（三段式 / 条件 / 无限 / range）/ 错误传播 `f()?`（`x := f()?` 与语句形式 `f()?`）/ `is` 类型守卫（`if x is T` / `(x is T)` / `!(x is T)` / `&&` 复合 / selector 链）
 - 返回类型：单类型 / 联合 `A|B` / 括号元组 `(T, error)` / 多返回 `(int, string, error)`
 - 表达式：标识符、字面量、二元运算（含优先级）、调用、选择器（含链式 `a.b.c`、调用/索引结果 `.method`）、括号
@@ -56,7 +58,7 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 
 ## 当前阶段边界（如实说明）
 
-**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union / question / typeguard / external / destructure / template / enum / collections / objectlit / lambda / return infer / signal fields 十四个降级 pass（均字节对拍）。语法面覆盖 package/import/var/sig/func/type struct/if/for/错误传播/is 守卫/表达式。`if`（含 else-if 链）/ `for`（三段式 / 条件 / 无限 / range）已建成语义节点（`NIf`/`NFor`/`NForHeader`），对 pubonly 降级透明。错误传播 `f()?` 已建成语句级语义节点（`HasQuestion`/`QMarkFrom`/`NResultList`），12 例对拍全绿。`is` 守卫已建成 `NTypeGuard` 语义节点，15 例对拍全绿（含 selector 链读替换、else 排除法收窄），联合成员从参数声明节点读取、收窄在树上判定，未搬 Analysis 状态机。struct 字段联合只做 `any` 擦除（无入口可注入 union 守卫，与现有编译器一致）。
+**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union / question / typeguard / external / destructure / template / enum / collections / objectlit / lambda / return infer / signal fields / field defaults（含 applyDefaults）十五个降级 pass（均字节对拍）。语法面覆盖 package/import/var/sig/func/type struct/if/for/错误传播/is 守卫/表达式。`if`（含 else-if 链）/ `for`（三段式 / 条件 / 无限 / range）已建成语义节点（`NIf`/`NFor`/`NForHeader`），对 pubonly 降级透明。错误传播 `f()?` 已建成语句级语义节点（`HasQuestion`/`QMarkFrom`/`NResultList`），12 例对拍全绿。`is` 守卫已建成 `NTypeGuard` 语义节点，15 例对拍全绿（含 selector 链读替换、else 排除法收窄），联合成员从参数声明节点读取、收窄在树上判定，未搬 Analysis 状态机。struct 字段联合只做 `any` 擦除（无入口可注入 union 守卫，与现有编译器一致）。
 
 **已知边界（如实说明）**：
 - **sig × question 混合不对拍**：编译器里 sig 降级在 question 之前执行，`sig name = expr` → `var name = Signal.New(expr)` 与 import 注入会令 token 流下标漂移，编译器据此生成漂移后的 `__gx_err_N`。frontast 树上用 `?` 的原始下标（天然不漂移），故两者混合时 err 变量名不同。这是 compiler「token 下标漂移」固有问题在产物契约上的残留；单独 question 与 question×pub/union/if/for 均对拍一致。
@@ -64,11 +66,12 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 - **typeguard 未覆盖的收窄边界**：同一 `&&` 链上多个 `is` 守卫（编译器引导拆分）、`||` 条件里的守卫（编译器不转换）、else-if 链的逐成员排除法收窄（当前只对单 else 块算 Narrow，else-if 链按"守卫改写 + 各分支独立"处理，已对拍但更深的跨分支累积收窄未逐一枚举）。这些是收窄状态机的长尾，不影响已验证形态。
 - `for` 头部目前以 `NForHeader` 承载 token 无损透传（三类形态均已 round-trip 对拍），尚未把 init/cond/post 各自拆成独立表达式节点；对只依赖 body 的语句级 transform 无影响。
 - **destructure 边界**：连续两条解构语句（编译器 token 下标漂移使第二条不展开，frontast 树上两条都正确展开，语义更对但字节不复现该 bug）、右值含对象字面量（objectlit 未迁移）、解构名与 pub 字段大小写不匹配（编译器字段校验报错）。核心 9 形态全绿。
-- **objectlit 边界**：字段默认值补全与 genD mask（applyDefaults 未迁移）、嵌套 struct 字段路径校验（编译器报错）。lambda 体内类型/字段引用改写已由 lambda pass 覆盖。核心 9 形态全绿。
+- **objectlit 边界**：嵌套 struct 字段路径校验（编译器报错）。字段默认值补全与 genD mask 已由 field defaults pass 覆盖；lambda 体内类型/字段引用改写已由 lambda pass 覆盖。核心 9 形态全绿。
 - **lambda 边界**：匿名对象体 `() => { x: 1 }` → `struct{ x int }{ x: 1 }` 的匿名 struct 字段类型推断（objectlit 未覆盖）；上下文函数类型标注 `var f func(int) int = x => ...` 的参数类型传递、复杂 Bindings 辅助推断。集合回调元素类型已用受控子集覆盖（`xs := []T{...}` 与 `func(xs []T)` 两类）。核心 17 形态全绿。
 - **collections 边界**：多 import 注入空白（compiler 统一注入无空行，frontast 分次注入，与 enum×sig/template×sig 同类）；`map`/`filter` 的回调 lambda 融合由 lambda pass 负责（未迁移时回调原样透传，当前对拍的形态已一致）。核心 13 形态全绿。
 - **enum 边界**：enum×sig 混合的 import 注入空白（compiler 由 ReconcileImports 统一注入无空行，frontast 分次注入各带空行）；iota/位标志等复杂常量表达式的别名去重（当前按显式值比较）。核心 12 形态全绿。
-- **signal fields 边界**：方法 receiver 语法 `func (p *P) Get()` 的解析与私有方法降级；sig 字段默认值（field defaults 未迁移）；多级链 deep write、复合赋值 setter（`p.count += v`，受控子集暂只处理 `=`）；sigWithType 字段名全局匹配（不做 receiver 类型精确归属，跨 struct 同名 sig 字段会一起改写）。核心 13 形态全绿。
+- **signal fields 边界**：方法 receiver 语法 `func (p *P) Get()` 的解析与私有方法降级；多级链 deep write、复合赋值 setter（`p.count += v`，受控子集暂只处理 `=`）；sigWithType 字段名全局匹配（不做 receiver 类型精确归属，跨 struct 同名 sig 字段会一起改写）。构造点显式 sig 字段值包装已覆盖字面量/变量/调用三档（按 struct 类型分组判定）；`Signal.Computed` 派生档（值含 sig 读参与的表达式）与 sig 变量透传档（`P{name: name}` 中 name 是 sig 变量）归边界，需结合 sig 变量降级后的 getter 语义。核心 13 形态 + 显式值 5 形态全绿。
+- **field defaults 边界**：裸对象字面量 `{...}`（JSX 生成路径，需 component 契约与 scene opcode，未迁移）；指针期望类型 `&genD...`（`inferArgExpectType` 的 `*T` 判定）；泛型 struct 默认值、跨文件 struct 契约注入；`applyDefaults` 函数名撞名检测（编译器报错，frontast 不做诊断）；>64 普通默认字段溢出（uint64 装不下，编译器报错）。核心 19 形态全绿。
 
 **明确不做的路**：fork Go parser/scanner——GX 语法（union/JSX/sig/`?`）在降级前不是合法 Go，fork 会连带绑定 3.5 万行 `go/types` 与整条工具链，年年 rebase 冲突，且破坏当前「出口边界复用 Go AST」的最大优势。
 
@@ -86,8 +89,9 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 10. ~~迁移 objectlit（对象字面量省略类型补全）~~ **已完成**：具名裸 `{...}` 元素补类型，9 例对拍全绿；字段默认值/genD 归边界。
 11. ~~迁移 lambda（箭头表达式）~~ **已完成**：parser 建成 `NLambda`，树上受控类型推断 + 迭代展开为 func 字面量（含 map/filter/forEach 回调与嵌套），17 例对拍全绿。
 12. ~~迁移 return infer（函数返回类型推断）~~ **已完成**：从 return 表达式受控推断补全，16 例对拍全绿（含本文件调用/sig 类型查表）。
-13. ~~迁移 signal fields（struct `sig` 字段降级）~~ **已完成**：parser 建成 `NField{IsSig}`，树上降级类型/读写调用化/import 注入，13 例对拍全绿。
-14. 迁移剩余约 16 个 transform（jsx / switch / applyDefaults / composite / field defaults 等）。objectlit 默认值补全与 genD mask（applyDefaults）需一并设计；jsx 依赖 component 契约与 scene opcode。
-15. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
+13. ~~迁移 signal fields（struct `sig` 字段降级）~~ **已完成**：parser 建成 `NField{IsSig}`，树上降级类型/读写调用化/import 注入，13 例对拍全绿；显式构造点 sig 字段值三档包装另 5 例全绿。
+14. ~~迁移 field defaults / applyDefaults（字段默认值补全 + bitmask）~~ **已完成**：声明默认值剥离 + 具名字面量补全（内联/genD）+ mask + 显式 sig 值包装，19 例对拍全绿。
+15. 迁移剩余约 14 个 transform（jsx / switch / composite / import reconciliation / sig 派生 Computed 档 等）。jsx 依赖 component 契约与 scene opcode；裸对象字面量补全、指针期望类型 `&` 需随 jsx 一并设计。
+16. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
 
 一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。

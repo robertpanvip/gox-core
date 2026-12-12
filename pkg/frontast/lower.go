@@ -40,6 +40,7 @@ func Lower(root *Node) *Node {
 	lowerDestructure(root)
 	lowerTemplate(root) // 展开模板插值，使其中的 selector 能被随后的 external 提升
 	lowerSignalFields(root)
+	lowerFieldDefaults(root)
 	lowerExternal(root)
 	lowerEnum(root)
 	lowerObjectLit(root)
@@ -3400,10 +3401,252 @@ func lowerSignalFields(root *Node) {
 	// ② 引用改写：selector recv.field（field 是 sig 字段）读→field()、写→field( v )。
 	rewriteSigFieldRefs(root, sigFields)
 
+	// ④ 构造点显式 sig 字段值包装：`P{name:"x"}` → `P{name:Signal.New("x")}`。
+	//   按 struct 类型分组，避免同名普通字段被误包。需在 field defaults 补全之前。
+	wrapExplicitSigFieldValues(root)
+
 	// ③ 注入 import Signal（有别名）。
 	if !collectImportPaths(root)["signal"] && !hasSignalImport(root) {
 		injectSignalFieldImport(root)
 	}
+}
+
+// sigFieldsByType 收集每个 struct 类型的 sig 字段名集合（用于构造点精确包装）。
+func sigFieldsByType(root *Node) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NType || n.Name == "" {
+			return true
+		}
+		typeName := n.Name
+		if d := declNameNode(n); d != nil {
+			typeName = d.Text()
+		}
+		for _, c := range n.Children {
+			if c.Kind != NBlock {
+				continue
+			}
+			for _, b := range c.Children {
+				if b.Kind == NField && b.IsSig && b.Name != "" {
+					if out[typeName] == nil {
+						out[typeName] = map[string]bool{}
+					}
+					out[typeName][b.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// wrapExplicitSigFieldValues 对具名字面量 `T{...}` 里显式写出的 sig 字段值
+// 包 Signal.New(value)。受控子集：字面量/变量/调用 → Signal.New；值本身已是
+// Signal.New/Computed（幂等跳过）；透传 sig 读 `x()` → `x`（剥调用括号）。
+// Computed 派生档（含 sig 读参与的表达式）与位置简写归边界。
+func wrapExplicitSigFieldValues(root *Node) {
+	byType := sigFieldsByType(root)
+	if len(byType) == 0 {
+		return
+	}
+	// sig 变量名集合（语句级 `sig x = ...`）：仅这些标识符的 `x()` 属透传档，
+	// 普通函数调用 `g()` 不得剥 ()，否则误伤。
+	sigVars := map[string]bool{}
+	walk(root, func(n *Node) bool {
+		if n.Kind == NVar && n.IsSig && n.Name != "" {
+			sigVars[n.Name] = true
+		}
+		return true
+	})
+	walk(root, func(n *Node) bool {
+		if len(n.Children) == 0 {
+			return true
+		}
+		ch := n.Children
+		for i := 0; i < len(ch); i++ {
+			c := ch[i]
+			if c.Kind != NIdent || c.Name == "" {
+				continue
+			}
+			sigSet, ok := byType[c.Text()]
+			if !ok || len(sigSet) == 0 {
+				continue
+			}
+			if fdPrevSig(ch, i) != nil && fdPrevSig(ch, i).Text() == "." {
+				continue
+			}
+			j := i + 1
+			for j < len(ch) && ch[j].Kind == NTrivia {
+				j++
+			}
+			if j >= len(ch) || ch[j].Text() != "{" {
+				continue
+			}
+			close := -1
+			depth := 0
+			for k := j; k < len(ch); k++ {
+				switch ch[k].Text() {
+			case "{", "(", "[":
+				depth++
+				case "}", ")", "]":
+					depth--
+					if depth == 0 && ch[k].Text() == "}" {
+						close = k
+					}
+				}
+				if close >= 0 {
+					break
+				}
+			}
+			if close < 0 {
+				continue
+			}
+			// 扫描顶层字段段 `field : value`（按顶层逗号切分），包装 sig 字段值。
+			repl := fdWrapSigInBody(ch, j+1, close, sigSet, sigVars)
+			if repl != nil {
+				next := make([]*Node, 0, len(ch)+len(repl))
+				next = append(next, ch[:j+1]...)
+				next = append(next, repl...)
+				next = append(next, ch[close:]...)
+				for _, r := range repl {
+					r.Parent = n
+				}
+				n.Children = next
+			}
+		}
+		return true
+	})
+}
+
+// fdWrapSigInBody 扫描字面量 body 的顶层字段段，对 sig 字段值包 Signal.New。
+// 返回替换后的 body 节点序列；无变化返回 nil。
+func fdWrapSigInBody(children []*Node, from, to int, sigSet, sigVars map[string]bool) []*Node {
+	// 按顶层逗号切段。
+	var segs [][2]int
+	start := from
+	depth := 0
+	for i := from; i < to; i++ {
+		c := children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		switch c.Text() {
+		case "{", "(", "[":
+			depth++
+		case "}", ")", "]":
+			if depth > 0 {
+				depth--
+			}
+		case ",":
+			if depth == 0 {
+				segs = append(segs, [2]int{start, i})
+				start = i + 1
+			}
+		}
+	}
+	segs = append(segs, [2]int{start, to})
+
+	changed := false
+	var out []*Node
+	cursor := from
+	for _, seg := range segs {
+		// 段间分隔（含逗号/trivia）原样搬运。
+		for k := cursor; k < seg[0]; k++ {
+			out = append(out, children[k])
+		}
+		// 找顶层 ':'。
+		colon := -1
+		d := 0
+		for k := seg[0]; k < seg[1]; k++ {
+			c := children[k]
+			if c.Kind == NTrivia {
+				continue
+			}
+			switch c.Text() {
+			case "{", "(", "[":
+				d++
+			case "}", ")", "]":
+				if d > 0 {
+					d--
+				}
+			case ":":
+				if d == 0 {
+					colon = k
+				}
+			}
+		}
+		if colon >= 0 {
+			nameIdx := -1
+			for k := seg[0]; k < colon; k++ {
+				if children[k].Kind == NIdent {
+					nameIdx = k
+				}
+			}
+			valFrom := -1
+			for k := colon + 1; k < seg[1]; k++ {
+				if children[k].Kind != NTrivia {
+					valFrom = k
+					break
+				}
+			}
+			if nameIdx >= 0 && sigSet[children[nameIdx].Name] && valFrom >= 0 {
+				// 值已是 Signal.New/Computed → 幂等跳过。
+				already := false
+				if children[valFrom].Kind == NIdent && children[valFrom].Name == "Signal" {
+					already = true
+				}
+				if !already {
+					// 透传档：`x()`（x 是 sig 变量的读调用）→ 剥 () 保留 getter。
+					// 仅当 x 在 sigVars 中才成立；普通函数调用 g() 不得剥 ()。
+					if fdIsSoleCall(children, valFrom, seg[1]) && sigVars[children[valFrom].Name] {
+						for k := seg[0]; k < valFrom; k++ {
+							out = append(out, children[k])
+						}
+						out = append(out, children[valFrom]) // 保留标识符 x
+						changed = true
+						cursor = seg[1]
+						continue
+					}
+					// 通用：Signal.New(value)。
+					for k := seg[0]; k < valFrom; k++ {
+						out = append(out, children[k])
+					}
+					off := children[valFrom].From
+					out = append(out, fdLeaf(NIdent, "Signal", off), fdLeaf(NPunct, ".", off),
+						fdLeaf(NIdent, "New", off), fdLeaf(NPunct, "(", off))
+					for k := valFrom; k < seg[1]; k++ {
+						out = append(out, children[k])
+					}
+					out = append(out, fdLeaf(NPunct, ")", off))
+					changed = true
+					cursor = seg[1]
+					continue
+				}
+			}
+		}
+		for k := seg[0]; k < seg[1]; k++ {
+			out = append(out, children[k])
+		}
+		cursor = seg[1]
+	}
+	if !changed {
+		return nil
+	}
+	return out
+}
+
+// fdIsSoleCall 判断 children[from..to) 是否为单个 `ident ( )` 调用形态。
+func fdIsSoleCall(children []*Node, from, to int) bool {
+	var sig []int
+	for k := from; k < to; k++ {
+		if children[k].Kind != NTrivia {
+			sig = append(sig, k)
+		}
+	}
+	if len(sig) < 3 || children[sig[0]].Kind != NIdent {
+		return false
+	}
+	return children[sig[1]].Text() == "(" && children[sig[2]].Text() == ")"
 }
 
 // hasSignalImport 检测是否已有 Signal 别名 import。
@@ -3619,5 +3862,437 @@ func rewriteSigFieldAssign(n *Node, sigFields map[string]string) {
 				}
 			}
 		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// field defaults 降级（对应 compiler.collectAndStripFieldDefaults +
+// transformObjectLits 的默认值补全 + applyDefaults bitmask）。
+//
+// 产物格式（与 compiler.Compile 字节对齐，见探针）：
+//   - struct 声明：`a string = "A"` → `a string `（Dropped '=' 与表达式，保留类型后空格与 ';'）
+//   - 构造点（具名字面量 `T{...}`）：按 struct 声明顺序补缺失的有默认值字段，
+//     格式 `field:value,`（无前导逗号）；sig 默认值包 Signal.New(...)。
+//   - 普通默认字段 ≤5：调用点内联；>5：生成 `genD<Type>(T{...}, mask)` 函数。
+//
+// 受控子集：具名字面量 `T{...}`（本文件具名 struct，非 selector）；默认值表达式
+// 为可词化 token 序列；mask 位按声明顺序。裸对象字面量 `{...}`（JSX 路径）、指针
+// 期望类型 `&`、泛型 struct、跨文件契约归边界。
+// ---------------------------------------------------------------------------
+
+// fdField 是一个 struct 字段的默认值信息。
+type fdField struct {
+	name     string
+	isSig    bool
+	def      string // 默认值表达式源码文本（空=无默认值）
+	typeText string // 字段类型文本（sig 降级后为 Signal.Signal[T]）
+}
+
+// fdStruct 是一个带默认值 struct 的收集结果。
+type fdStruct struct {
+	typeName string // 降级后类型名（pub 之后读，如 p_Style）
+	rawName  string // 原始类型名（用于 genD 函数名）
+	order    []string
+	fields   map[string]*fdField
+}
+
+// fdSlot 是 applyDefaults 的一个位槽（有默认值的非 sig 字段）。
+type fdSlot struct {
+	name string
+	bit  int
+	def  string
+}
+
+// fdLayout 是 applyDefaults 的位分配（仅普通默认字段 ≥ 阈值时生成）。
+type fdLayout struct {
+	rawName  string
+	typeName string
+	slots    []fdSlot
+}
+
+const fdMinApplyFields = 6
+
+// lowerFieldDefaults 主流程：收集 → 声明剥离 → 构造点补全 → genD 函数注入。
+func lowerFieldDefaults(root *Node) {
+	structs := collectFieldDefaults(root)
+	if len(structs) == 0 {
+		return
+	}
+	// 为每个 struct 构建 applyDefaults 位分配（普通默认字段 ≥ 6）。
+	lays := map[string]*fdLayout{}
+	for _, st := range structs {
+		var slots []fdSlot
+		for _, name := range st.order {
+			ff := st.fields[name]
+			if ff == nil || ff.def == "" || ff.isSig {
+				continue
+			}
+			slots = append(slots, fdSlot{name: name, bit: len(slots), def: ff.def})
+		}
+		if len(slots) >= fdMinApplyFields {
+			lays[st.typeName] = &fdLayout{rawName: st.rawName, typeName: st.typeName, slots: slots}
+		}
+	}
+
+	// 构造点补全（叶子序列改写，对每个容器的 Children 扫描）。
+	walk(root, func(n *Node) bool {
+		if len(n.Children) > 0 {
+			fdProcessChildren(n, structs, lays)
+		}
+		return true
+	})
+
+	// genD 函数注入（有 layout 的 struct 各生成一个，追加到 EOF 前）。
+	var genNames []string
+	for _, st := range structs {
+		if lay := lays[st.typeName]; lay != nil {
+			genNames = append(genNames, genApplyDefaultsFuncText(lay))
+		}
+	}
+	if len(genNames) > 0 {
+		injectFieldDefaultFuncs(root, genNames)
+	}
+}
+
+// collectFieldDefaults 扫描所有 `type T struct { ... }`，收集字段默认值并
+// 把声明里的 `= expr` 叶子标记 Dropped。返回按降级类型名索引的表。
+func collectFieldDefaults(root *Node) map[string]*fdStruct {
+	out := map[string]*fdStruct{}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NType || n.Name == "" {
+			return true
+		}
+		var body *Node
+		for _, c := range n.Children {
+			if c.Kind == NBlock {
+				body = c
+				break
+			}
+		}
+		if body == nil {
+			return true
+		}
+		typeName := n.Name
+		if d := declNameNode(n); d != nil {
+			typeName = d.Text()
+		}
+		st := &fdStruct{typeName: typeName, rawName: n.Name, fields: map[string]*fdField{}}
+		var last *fdField
+		for i := 0; i < len(body.Children); i++ {
+			c := body.Children[i]
+			if c.Kind == NField && c.Name != "" {
+				ff := &fdField{name: c.Name, isSig: c.IsSig, typeText: fdFieldTypeText(c)}
+				st.order = append(st.order, c.Name)
+				st.fields[c.Name] = ff
+				last = ff
+				continue
+			}
+			if c.Kind == NTrivia {
+				continue
+			}
+			if c.Text() == "=" && last != nil {
+				text, end := fdExprText(body.Children, i+1)
+				if text != "" {
+					last.def = text
+					// Dropped '=' 到表达式末尾（不含 ';'/'}' 与尾随换行）。
+					for k := i; k <= end; k++ {
+						body.Children[k].Dropped = true
+					}
+				}
+				last = nil
+			}
+		}
+		if len(st.order) > 0 {
+			out[typeName] = st
+		}
+		return true
+	})
+	return out
+}
+
+// fdFieldTypeText 取 NField 的类型文本（跳过 sig/name/trivia/默认值）。
+func fdFieldTypeText(f *Node) string {
+	for _, c := range f.Children {
+		if c.Kind == NKeyword && c.Text() == "sig" {
+			continue
+		}
+		if c.Kind == NIdent && c.Name == f.Name {
+			continue
+		}
+		if c.Kind == NTrivia {
+			continue
+		}
+		return nodeFlatText(c)
+	}
+	return ""
+}
+
+// fdExprText 从 children[from] 收集默认值表达式，返回 (文本, dropEnd)。
+// 文本只含首尾显著 token 之间的内容（与编译器 tokensToSource 的 TrimSpace 一致）；
+// dropEnd 是表达式之后紧跟的非换行 trivia 的末位（这些空格在编译器里由
+// markSkipFrom(eq, seg[1]) 一并 Skip，故声明剥离时也要 Dropped）。
+func fdExprText(children []*Node, from int) (string, int) {
+	first, last := -1, -1
+	for i := from; i < len(children); i++ {
+		c := children[i]
+		if c.Kind == NTrivia {
+			if c.Tok.Kind == compiler.Newline && last >= 0 {
+				break
+			}
+			continue
+		}
+		if c.Text() == ";" || c.Text() == "}" {
+			break
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+	}
+	if first < 0 {
+		return "", -1
+	}
+	parts := make([]string, 0, last-first+1)
+	for i := first; i <= last; i++ {
+		parts = append(parts, children[i].Text())
+	}
+	dropEnd := last
+	for k := last + 1; k < len(children); k++ {
+		c := children[k]
+		if c.Kind == NTrivia && c.Tok.Kind != compiler.Newline {
+			dropEnd = k
+		} else {
+			break
+		}
+	}
+	return strings.Join(parts, ""), dropEnd
+}
+
+// fdProcessChildren 在一个 Children 序列里找 `Ident(Type){...}` 并补全缺失字段。
+func fdProcessChildren(owner *Node, structs map[string]*fdStruct, lays map[string]*fdLayout) {
+	ch := owner.Children
+	for i := 0; i < len(ch); i++ {
+		c := ch[i]
+		if c.Kind != NIdent || c.Name == "" {
+			continue
+		}
+		st, ok := structs[c.Text()]
+		if !ok {
+			continue
+		}
+		// 排除 selector pkg.Type{}（前一个非 trivia 兄弟是 '.'）。
+		if fdPrevSig(ch, i) != nil && fdPrevSig(ch, i).Text() == "." {
+			continue
+		}
+		// 类型名后必须紧跟 '{'。
+		j := i + 1
+		for j < len(ch) && ch[j].Kind == NTrivia {
+			j++
+		}
+		if j >= len(ch) || ch[j].Text() != "{" {
+			continue
+		}
+		// 匹配 '}'（考虑嵌套括号）。
+		close := -1
+		depth := 0
+		for k := j; k < len(ch); k++ {
+			switch ch[k].Text() {
+			case "{", "(", "[":
+				depth++
+			case "}", ")", "]":
+				depth--
+				if depth == 0 && ch[k].Text() == "}" {
+					close = k
+				}
+			}
+			if close >= 0 {
+				break
+			}
+		}
+		if close < 0 {
+			continue
+		}
+		// 收集显式字段名（顶层 `ident :`）。
+		seen := map[string]bool{}
+		fdScanExplicitFields(ch, j+1, close, seen)
+		lay := lays[c.Text()]
+		// 生成缺失字段叶子（插到 '}' 前）。
+		off := ch[j].From
+		inserts := fdMissingFieldLeaves(st, lay, seen, off)
+		// genD 包裹：把 [i, close] 换成 genD<Raw>(Type{..}, mask)。
+		if lay != nil {
+			var repl []*Node
+			repl = append(repl, fdLeaf(NIdent, "genD"+lay.rawName, off))
+			repl = append(repl, fdLeaf(NPunct, "(", off))
+			for k := i; k <= close; k++ {
+				repl = append(repl, ch[k])
+			}
+			repl = append(repl, fdLeaf(NPunct, ",", off))
+			mask := uint64(0)
+			for _, slot := range lay.slots {
+				if seen[slot.name] {
+					mask |= uint64(1) << uint(slot.bit)
+				}
+			}
+			repl = append(repl, fdLeaf(NLit, strconv.FormatUint(mask, 10), off))
+			repl = append(repl, fdLeaf(NPunct, ")", off))
+			for _, r := range repl {
+				r.Parent = owner
+			}
+			next := make([]*Node, 0, len(ch)-(close-i)+len(repl))
+			next = append(next, ch[:i]...)
+			next = append(next, repl...)
+			next = append(next, ch[close+1:]...)
+			owner.Children = next
+			i += len(repl) - 1
+			continue
+		}
+		if len(inserts) > 0 {
+			for _, ins := range inserts {
+				ins.Parent = owner
+			}
+			next := make([]*Node, 0, len(ch)+len(inserts))
+			next = append(next, ch[:close]...)
+			next = append(next, inserts...)
+			next = append(next, ch[close:]...)
+			owner.Children = next
+			i += len(inserts)
+			ch = owner.Children
+		}
+	}
+}
+
+// fdPrevSig 返回 children 中 idx 之前最近的显著（非 trivia）节点。
+func fdPrevSig(children []*Node, idx int) *Node {
+	for k := idx - 1; k >= 0; k-- {
+		if children[k].Kind != NTrivia {
+			return children[k]
+		}
+	}
+	return nil
+}
+
+// fdScanExplicitFields 扫描 `{`..`}` 之间顶层的 `ident :` 字段名。
+func fdScanExplicitFields(children []*Node, from, to int, seen map[string]bool) {
+	depth := 0
+	for i := from; i < to; i++ {
+		c := children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		switch c.Text() {
+		case "{", "(", "[":
+			depth++
+			continue
+		case "}", ")", "]":
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 && c.Kind == NIdent {
+			j := i + 1
+			for j < to && children[j].Kind == NTrivia {
+				j++
+			}
+			if j < to && children[j].Text() == ":" {
+				seen[c.Name] = true
+			}
+		}
+	}
+}
+
+// fdMissingFieldLeaves 生成缺失默认值字段的叶子序列 `field:value,`。
+func fdMissingFieldLeaves(st *fdStruct, lay *fdLayout, seen map[string]bool, off int) []*Node {
+	var out []*Node
+	for _, name := range st.order {
+		if seen[name] {
+			continue
+		}
+		ff := st.fields[name]
+		if ff == nil || ff.def == "" {
+			continue
+		}
+		if !ff.isSig && lay != nil {
+			continue // 交给 genD 函数
+		}
+		out = append(out, fdLeaf(NIdent, name, off), fdLeaf(NPunct, ":", off))
+		if ff.isSig {
+			out = append(out, fdLeaf(NIdent, "Signal", off), fdLeaf(NPunct, ".", off),
+				fdLeaf(NIdent, "New", off), fdLeaf(NPunct, "(", off))
+		}
+		for _, t := range compiler.New(ff.def).AllTokens() {
+			if t.Kind == compiler.EOF || t.Kind == compiler.Newline {
+				continue
+			}
+			out = append(out, &Node{Kind: classifyLeaf(t), Tok: t, From: off, To: off + 1})
+		}
+		if ff.isSig {
+			out = append(out, fdLeaf(NPunct, ")", off))
+		}
+		out = append(out, fdLeaf(NPunct, ",", off))
+	}
+	return out
+}
+
+// fdLeaf 构造一个合成叶节点。
+func fdLeaf(kind NodeKind, text string, off int) *Node {
+	var tk compiler.Token
+	switch kind {
+	case NIdent:
+		tk = tokIdent(text, off)
+	case NLit:
+		if len(text) > 0 && (text[0] == '"' || text[0] == '`') {
+			tk = tokString(text, off)
+		} else {
+			tk = tokNumber(text, off)
+		}
+	default:
+		tk = tokOp(text, off)
+	}
+	return &Node{Kind: kind, Tok: tk, From: off, To: off + 1}
+}
+
+// genApplyDefaultsFuncText 生成一个 applyDefaults 函数源码文本。
+func genApplyDefaultsFuncText(lay *fdLayout) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "func genD%s(a %s, assigned uint64) %s {\n", lay.rawName, lay.typeName, lay.typeName)
+	for _, slot := range lay.slots {
+		fmt.Fprintf(&b, "if assigned&(uint64(1)<<%d) == 0 { a.%s = %s }\n", slot.bit, slot.name, slot.def)
+	}
+	b.WriteString("return a\n}\n")
+	return b.String()
+}
+
+// injectFieldDefaultFuncs 把 genD 函数追加到 EOF 节点之前（空行分隔）。
+func injectFieldDefaultFuncs(root *Node, funcs []string) {
+	eof := -1
+	for i, c := range root.Children {
+		if c.Kind == NPunct && c.Tok.Kind == compiler.EOF {
+			eof = i
+			break
+		}
+	}
+	var seq []*Node
+	seq = append(seq, &Node{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1})
+	for _, src := range funcs {
+		for _, t := range compiler.New(src).AllTokens() {
+			if t.Kind == compiler.EOF {
+				continue
+			}
+			seq = append(seq, &Node{Kind: classifyLeaf(t), Tok: t, From: 0, To: 1})
+		}
+	}
+	for _, c := range seq {
+		c.Parent = root
+	}
+	if eof < 0 {
+		root.Children = append(root.Children, seq...)
+	} else {
+		next := make([]*Node, 0, len(root.Children)+len(seq))
+		next = append(next, root.Children[:eof]...)
+		next = append(next, seq...)
+		next = append(next, root.Children[eof:]...)
+		root.Children = next
 	}
 }
