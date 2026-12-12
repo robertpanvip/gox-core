@@ -223,6 +223,11 @@ type Node struct {
 
 	// FuncNeedsReturnInfer 标记函数声明省略了返回类型（NFunc）——lower 阶段从 return 语句推断补全。
 	FuncNeedsReturnInfer bool
+
+	// Gen 标记该节点由降级 pass 生成（非源码原有）。lowerReconcileImports 据此
+	// 识别「生成的 import / 换行 trivia」，统一重排并去除多余的注入空行，
+	// 与 compiler.ReconcileImports 的一次性注入对齐。
+	Gen bool
 }
 
 // LambdaParamInfo 是 lambda 参数的语义（名 + 显式类型源码文本，空表示需推断）。

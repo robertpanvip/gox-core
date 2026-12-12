@@ -52,6 +52,9 @@ func Lower(root *Node) *Node {
 		lowerSig(root)
 	}
 	lowerJSX(root)
+	// import 归一化最后执行：各 pass 分散注入的 import 在此统一按 deps 顺序重建，
+	// 去除多余空行并复用源码已有别名（对齐 compiler.ReconcileImports）。
+	lowerReconcileImports(root)
 	return root
 }
 
@@ -70,6 +73,17 @@ func Lower(root *Node) *Node {
 // ---------------------------------------------------------------------------
 
 const signalImportPath = "github.com/robertpanvip/gox-core/runtime/signal"
+
+// markGen 递归给一个子树打「降级生成」标记，供 lowerReconcileImports 识别并统一归一化 import。
+func markGen(n *Node) {
+	if n == nil {
+		return
+	}
+	n.Gen = true
+	for _, c := range n.Children {
+		markGen(c)
+	}
+}
 
 func hasSig(root *Node) bool {
 	found := false
@@ -166,7 +180,7 @@ func lowerSigDecl(n *Node) {
 func signalNewCall(expr *Node) *Node {
 	pos := expr.From
 	sel := &Node{Kind: NSelector, From: pos, To: expr.To}
-	sigId := &Node{Kind: NIdent, Tok: tokIdent("Signal", pos), Name: "Signal", From: pos, To: pos + 1}
+	sigId := &Node{Kind: NIdent, Tok: tokIdent("Signal", pos), Name: "Signal", From: pos, To: pos + 1, Gen: true}
 	dot := &Node{Kind: NPunct, Tok: tokOp(".", pos), From: pos, To: pos + 1}
 	newId := &Node{Kind: NIdent, Tok: tokIdent("New", pos), Name: "New", From: pos, To: pos + 1}
 	sel.Children = []*Node{sigId, dot, newId}
@@ -292,9 +306,7 @@ func injectSignalImport(root *Node) {
 	seq := []*Node{imp, nlAfter, nlAfter2}
 	for _, c := range seq {
 		c.Parent = root
-	}
-	for _, c := range imp.Children {
-		c.Parent = imp
+		markGen(c)
 	}
 
 	// 插入位置：跳过 package 节点及其后的换行 trivia，到第一个声明前
@@ -1938,9 +1950,7 @@ func injectTemplateImports(root *Node, paths []string) {
 	}
 	for _, c := range seq {
 		c.Parent = root
-		for _, g := range c.Children {
-			g.Parent = c
-		}
+		markGen(c)
 	}
 	root.Children = append(root.Children[:insert], append(seq, root.Children[insert:]...)...)
 }
@@ -2394,6 +2404,7 @@ func promoteSliceTypeNode(n *Node) {
 		leaf(NIdent, tokIdent("List", off)), leaf(NPunct, tokOp("[", off)),
 		elem, leaf(NPunct, tokOp("]", off)),
 	}
+	n.Children[0].Gen = true // 生成的 list 包名，供别名归一化改名
 	for _, c := range n.Children {
 		c.Parent = n
 	}
@@ -2432,6 +2443,7 @@ func promoteCompositeLit(n *Node) {
 	prefix = append(prefix,
 		leaf(NIdent, tokIdent("list", off)), leaf(NPunct, tokOp(".", off)),
 		leaf(NIdent, tokIdent("List", off)), leaf(NPunct, tokOp("[", off)))
+	prefix[len(prefix)-4].Gen = true // 生成的 list 包名，供别名归一化改名
 	for i := rb + 1; i < brace; i++ {
 		prefix = append(prefix, n.Children[i])
 	}
@@ -3394,6 +3406,7 @@ func lowerSignalFields(root *Node) {
 			newType.Add(tt)
 		}
 		newType.Add(leaf(NPunct, tokOp("]", off)))
+		newType.Children[0].Gen = true // 生成的 Signal 包名，供别名归一化改名
 		for _, c := range newType.Children {
 			c.Parent = newType
 		}
@@ -3703,9 +3716,7 @@ func injectSignalFieldImport(root *Node) {
 	}
 	for _, c := range seq {
 		c.Parent = root
-		for _, g := range c.Children {
-			g.Parent = c
-		}
+		markGen(c)
 	}
 	root.Children = append(root.Children[:insert], append(seq, root.Children[insert:]...)...)
 }
@@ -4753,6 +4764,219 @@ type jsxElemChild struct {
 }
 
 // lowerJSX 主流程：定位 JSX 叶子 → 静态解析 → 生成 + 词化替换 → 注入 import。
+// reconcileDep 是一条运行时依赖（占位包名 → 导入路径），顺序与 compiler.ReconcileImports 一致。
+type reconcileDep struct {
+	placeholder string
+	path        string
+}
+
+var reconcileDeps = []reconcileDep{
+	{placeholder: "list", path: listImportPath},
+	{placeholder: "scene", path: sceneImportPath},
+	{placeholder: "Signal", path: signalImportPath},
+	{placeholder: "strconv", path: "strconv"},
+	{placeholder: "fmt", path: "fmt"},
+}
+
+// lowerReconcileImports 统一归一化 package 后的 import 区域，与 compiler.ReconcileImports 对齐。
+//
+// frontast 的各降级 pass 分散注入 import（signal fields / template / enum / collections / jsx / sig），
+// 每次都在 package 后插一个空行 trivia，导致多条 import 之间出现多余空行；且后注入的排前面，
+// 顺序与 compiler 固定的 deps 顺序相反。本 pass 在管线末尾：
+//  1. 收集源码已有的 import（path → 别名）；
+//  2. 对每个用到的运行时依赖：源码已导入则复用其别名（必要时把生成引用里的占位包名改名），
+//     否则一次性注入规范 import；
+//  3. 删除 package 区域所有 Gen 标记的 import / trivia，按 deps 顺序重建规范块。
+func lowerReconcileImports(root *Node) {
+	pkgIdx := -1
+	for i, c := range root.Children {
+		if c.Kind == NPackage {
+			pkgIdx = i
+			break
+		}
+	}
+	if pkgIdx < 0 {
+		return
+	}
+
+	// package 后的 import 区域：连续的 NTrivia / NImport 顶层节点，直到第一个声明。
+	regionStart := pkgIdx + 1
+	regionEnd := regionStart
+	for regionEnd < len(root.Children) {
+		k := root.Children[regionEnd].Kind
+		if k == NTrivia || k == NImport {
+			regionEnd++
+			continue
+		}
+		break
+	}
+
+	// 源码已有 import：path → 别名（无显式别名用路径末段）。Gen 节点不算源码。
+	srcAlias := map[string]string{}
+	for i := regionStart; i < regionEnd; i++ {
+		n := root.Children[i]
+		if n.Kind != NImport || n.Gen {
+			continue
+		}
+		alias, path := importAliasPath(n)
+		if path == "" {
+			continue
+		}
+		name := alias
+		if name == "" {
+			name = pkgNameFromImportPath(path)
+		}
+		srcAlias[path] = name
+	}
+
+	// 用到的运行时依赖：从区域内 Gen import 的 path 收集（去重）。
+	used := map[string]bool{}
+	for i := regionStart; i < regionEnd; i++ {
+		n := root.Children[i]
+		if n.Kind == NImport && n.Gen {
+			_, path := importAliasPath(n)
+			if path != "" {
+				used[path] = true
+			}
+		}
+	}
+	if len(used) == 0 {
+		return
+	}
+
+	// 对每个用到的依赖：源码已导入则复用别名并改名生成引用；否则准备注入规范 import。
+	var inject []reconcileDep
+	renames := map[string]string{}
+	for _, d := range reconcileDeps {
+		if !used[d.path] {
+			continue
+		}
+		if actual, ok := srcAlias[d.path]; ok {
+			if actual != d.placeholder {
+				renames[d.placeholder] = actual
+			}
+			continue // 源码已导入，不重复注入
+		}
+		inject = append(inject, d)
+	}
+	if len(renames) > 0 {
+		renameGenPackageRefs(root, renames)
+	}
+
+	// 重建 import 区域：保留源码 trivia / 源码 import，移除所有 Gen 节点，
+	// 在第一条源码换行 trivia 之后插入按 deps 顺序排列的规范 import（紧邻无空行）。
+	kept := make([]*Node, 0, len(root.Children))
+	for i, c := range root.Children {
+		if i >= regionStart && i < regionEnd && c.Gen {
+			continue
+		}
+		kept = append(kept, c)
+	}
+	root.Children = kept
+
+	if len(inject) == 0 {
+		return
+	}
+	insert := -1 // 第一个源码换行 trivia 之后
+	for i := pkgIdx + 1; i < len(root.Children); i++ {
+		if root.Children[i].Kind == NTrivia && root.Children[i].Tok.Kind == compiler.Newline && !root.Children[i].Gen {
+			insert = i + 1
+			break
+		}
+	}
+	if insert < 0 {
+		insert = pkgIdx + 1
+	}
+	seq := []*Node{
+		{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1, Gen: true}, // package 后空行
+	}
+	for _, d := range inject {
+		seq = append(seq, canonicalImportNode(d))
+	}
+	for _, c := range seq {
+		c.Parent = root
+		markGen(c)
+	}
+	root.Children = append(root.Children[:insert], append(seq, root.Children[insert:]...)...)
+}
+
+// canonicalImportNode 构造一条规范 import（import [alias ]"path"\n），与 compiler.injectImportSpecs 一致：
+// 别名与路径默认包名相同时省略显式别名。
+func canonicalImportNode(d reconcileDep) *Node {
+	ch := []*Node{
+		{Kind: NKeyword, Tok: tokIdent("import", 0), From: 0, To: 1},
+		{Kind: NTrivia, Tok: tokSpace(" ", 0), From: 0, To: 1},
+	}
+	if d.placeholder != pkgNameFromImportPath(d.path) {
+		ch = append(ch,
+			&Node{Kind: NIdent, Tok: tokIdent(d.placeholder, 0), Name: d.placeholder, From: 0, To: 1},
+			&Node{Kind: NTrivia, Tok: tokSpace(" ", 0), From: 0, To: 1},
+		)
+	}
+	ch = append(ch,
+		&Node{Kind: NLit, Tok: tokString(strconv.Quote(d.path), 0), From: 0, To: 1},
+		&Node{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1},
+	)
+	n := &Node{Kind: NImport, Children: ch, Gen: true}
+	for _, c := range ch {
+		c.Parent = n
+	}
+	return n
+}
+
+// importAliasPath 提取一条 import 的显式别名与路径。
+func importAliasPath(n *Node) (alias, path string) {
+	for _, c := range n.Children {
+		if c.Kind == NIdent && c.Name != "" && alias == "" {
+			alias = c.Name
+		}
+		if c.Kind == NLit {
+			s := c.Text()
+			if strings.HasPrefix(s, "\"") || strings.HasPrefix(s, "`") {
+				path = strings.Trim(s, "\"`")
+			}
+		}
+	}
+	return
+}
+
+// pkgNameFromImportPath 取导入路径末段作为默认包名。
+func pkgNameFromImportPath(path string) string {
+	seg := path
+	if i := strings.LastIndex(seg, "/"); i >= 0 {
+		seg = seg[i+1:]
+	}
+	return seg
+}
+
+// renameGenPackageRefs 把降级生成的包名引用（Gen 标识符 + 后跟 '.'）按 renames 改名，
+// 与 compiler.ReconcileImports 的占位别名替换一致（只动生成 token，不动源码引用）。
+func renameGenPackageRefs(root *Node, renames map[string]string) {
+	walk(root, func(n *Node) bool {
+		if n.Kind != NIdent || !n.Gen {
+			return true
+		}
+		// 用 Text() 而非 Name：局部 leaf helper 构造的生成标识符 Tok.Text 有值但 Name 为空。
+		actual := renames[n.Text()]
+		if actual == "" {
+			return true
+		}
+		// 后跟 '.'（作为包名使用）才改名，避免误伤同名生成标识符。
+		if p := n.Parent; p != nil {
+			for i, c := range p.Children {
+				if c == n && i+1 < len(p.Children) {
+					nx := p.Children[i+1]
+					if nx.Kind == NPunct && nx.Text() == "." {
+						n.Name = actual
+						n.TextOverride = newText(actual)
+					}
+				}
+			}
+		}
+		return true
+	})
+}
+
 func lowerJSX(root *Node) {
 	var jsxLeaves []*Node
 	sigNames := map[string]bool{}
@@ -5310,5 +5534,8 @@ func injectSceneImport(root *Node) {
 		g.Parent = imp
 	}
 	seq := []*Node{blank, imp}
+	for _, c := range seq {
+		markGen(c)
+	}
 	root.Children = append(root.Children[:insert], append(seq, root.Children[insert:]...)...)
 }
