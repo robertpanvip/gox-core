@@ -5420,7 +5420,7 @@ func lowerPtrArgs(root *Node) {
 				continue
 			}
 			id := paren.Children[first]
-			if id.Kind != NIdent || id.Text() != elem {
+			if id.Kind != NIdent {
 				continue
 			}
 			second := -1
@@ -5430,7 +5430,33 @@ func lowerPtrArgs(root *Node) {
 					break
 				}
 			}
-			if second < 0 || paren.Children[second].Text() != "{" {
+			if second < 0 {
+				continue
+			}
+			// 两种实参形态都需要在最外层加 '&'（期望 *T）：
+			//  1) 裸具名字面量 `T{...}`：段首是 elem，第二个是 '{'；
+			//  2) genD 包裹 `genDT(T{...}, mask)`：段首以 "genD" 开头，段内出现 elem 后跟 '{'
+			//     （field defaults pass 已把 T{...} 包成 genDT，取址须放最外层）。
+			matched := false
+			if id.Text() == elem && paren.Children[second].Text() == "{" {
+				matched = true
+			} else if strings.HasPrefix(id.Text(), "genD") && paren.Children[second].Text() == "(" {
+				for i := second + 1; i < seg[1]; i++ {
+					ci := paren.Children[i]
+					if ci.Kind != NIdent || ci.Text() != elem {
+						continue
+					}
+					k := i + 1
+					for k < seg[1] && paren.Children[k].Kind == NTrivia {
+						k++
+					}
+					if k < seg[1] && paren.Children[k].Text() == "{" {
+						matched = true
+						break
+					}
+				}
+			}
+			if !matched {
 				continue
 			}
 			// 已有 '&' 前缀（段首之前的有效 token）→ 跳过。

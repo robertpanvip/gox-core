@@ -38,6 +38,8 @@ var fieldDefaultsParityCases = []struct {
 	{"bool-true", "package main\ntype P struct { flag bool = true }\nfunc f(p P) int { return 1 }\nfunc main() { _ = f(P{}) }\n"},
 	{"bool-false", "package main\ntype P struct { flag bool = false }\nfunc f(p P) int { return 1 }\nfunc main() { _ = f(P{}) }\n"},
 	{"bool-mixed", "package main\ntype P struct { a int = 1; flag bool = true }\nfunc f(p P) int { return 1 }\nfunc main() { _ = f(P{}) }\n"},
+	// 指针期望类型 *T：具名字面量被 genD 包裹后，取址须放最外层 → &genDT(T{...}, mask)。
+	{"gend-ptr", "package main\ntype Style struct { a string = \"A\"; b string = \"B\"; c string = \"C\"; d string = \"D\"; e string = \"E\"; f string = \"F\" }\nfunc C(props *Style) int { return 1 }\nfunc main() { _ = C(Style{a: \"1\"}) }\n"},
 }
 
 func TestFieldDefaultsRoundTrip(t *testing.T) {
