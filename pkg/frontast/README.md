@@ -194,4 +194,6 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 
 63. ~~逐语法落地第5发：struct sig 字段声明降级~~ **已完成**：单一分发里加 `NField{IsSig}` 分支 `emitSigFieldDecl`——丢弃 sig 修饰符（NIdent("sig"，位于 NField 内）、把字段类型包成 `Signal.Signal[T]`（FieldView.Type 指针定位）、登记 Signal import；pub 修饰符/名字/trivia 仍走 emitNode（pub 横切自动生效，`pub sig count`→`Count Signal.Signal[int]`）。字段的读/写调用化（t.f→t.f()、t.f=e→t.f(e)）由叶子/selector 分发按 Bind.Sig 完成——声明改写与读写改写各管各的位置、无顺序依赖，正体现第62条单一分发模型。测试 `emitter_sigfield_test.go` 覆盖声明/读/写/pub 提升/复杂类型（[]int）+ 7 例 compiler token 级对拍；树只读不变。全包 + 全仓库 `go test ./...`（34 包）全绿。**边界**：嵌套复合字面量内部的 sig 字段递归包装、方法 receiver 多级链写仍属 compiler 侧已知长尾。
 
+64. ~~逐语法落地第6发：question 错误传播降级~~ **已完成**：单一分发里加分支——带 `HasQuestion` 的 `NAssign`/`NExprStmt` 走 `emitQuestion`（对齐 compiler.transformQuestion）：短声明 `n := g()?` → `n , __gx_err_N := g()\nif __gx_err_N != nil {\n return __gx_err_N\n}\n`；语句形式 `g()?` → `__gx_err_N := g()\nif...\n`。错误变量名后缀取节点 `QMarkFrom`（`?` 原始 token 下标），与 compiler 完全一致（__gx_err_45/33/55）。调用表达式走 emitNode（其内 sig 读/pub 横切生效），`?` 叶不输出，语句后的 `;`（NEmptyStmt）由默认遍历原样保留。测试 `emitter_question_test.go` 覆盖短声明/语句形式/string 零值/多问号 + 4 例 compiler token 级对拍（实测字节级一致）；树只读不变。全包 + 全仓库 `go test ./...`（34 包）全绿。**边界**：复杂返回类型零值推断、嵌套调用实参里的 `?` 归后续；本发覆盖语句级 `?` 的主流形态。
+
 一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。

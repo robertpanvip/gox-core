@@ -207,6 +207,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NField && n.IsSig:
 		e.emitSigFieldDecl(n, b)
 		return
+	case (n.Kind == NAssign || n.Kind == NExprStmt) && n.HasQuestion:
+		e.emitQuestion(n, b)
+		return
 	case n.Kind == NUnion:
 		b.WriteString("any")
 		return
@@ -456,6 +459,93 @@ func (e *Emitter) emitUnionGuardBlock(n *Node, b *strings.Builder) {
 			}
 		}
 	}
+}
+
+// ---------- question 错误传播：f()? → comma-ok + 提前 return ----------
+
+// emitQuestion 降级带 `?` 后缀的语句（NAssign 短声明 / NExprStmt 语句形式），对齐
+// compiler.transformQuestion：
+//
+//	n := g()?  → n , __gx_err_N := g()\nif __gx_err_N != nil {\n return __gx_err_N\n}\n
+//	g()?       → __gx_err_N := g()\nif __gx_err_N != nil {\n return __gx_err_N\n}\n
+//
+// 错误变量名后缀取 QMarkFrom（`?` 原始 token 下标），与 compiler 一致。调用表达式走
+// emitNode（其内 sig 读/pub 横切生效）；`?` 叶不输出。语句后的 `;`（NEmptyStmt）由
+// 默认遍历原样保留。
+func (e *Emitter) emitQuestion(n *Node, b *strings.Builder) {
+	// 找调用表达式与赋值运算符，跳过 '?' 叶。
+	var call *Node
+	var op *Node
+	var lhs []*Node
+	for _, c := range n.Children {
+		switch {
+		case c.Kind == NQuestion:
+			continue
+		case c.Kind == NCall && call == nil:
+			call = c
+		case c.Kind == NAssign || (c.Kind == NPunct && isAssignOp(c.Text())):
+			op = c
+		case c.Kind == NIdent && op == nil && call == nil:
+			lhs = append(lhs, c)
+		case c.Kind == NPunct && c.Text() == ",":
+			// 多名字短声明的逗号，原样保留
+		}
+	}
+	errName := " __gx_err_" + itoa(n.QMarkFrom)
+	if n.Kind == NAssign {
+		// 短声明形态：n , __gx_err_N := g()
+		for i, id := range lhs {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(e.identName(id))
+		}
+		b.WriteString(" ," + errName)
+		if op != nil {
+			b.WriteString(" " + op.Text())
+		} else {
+			b.WriteString(" :=")
+		}
+		b.WriteString(" ")
+	} else {
+		// 语句形式：__gx_err_N := g()
+		b.WriteString("__gx_err_" + itoa(n.QMarkFrom) + " := ")
+	}
+	if call != nil {
+		e.emitNode(call, b)
+	} else {
+		for _, c := range n.Children {
+			if c.Kind != NQuestion {
+				e.emitNode(c, b)
+			}
+		}
+	}
+	b.WriteString("\nif __gx_err_" + itoa(n.QMarkFrom) + " != nil {\n")
+	b.WriteString("    return __gx_err_" + itoa(n.QMarkFrom) + "\n")
+	b.WriteString("}\n")
+}
+
+// itoa 是 strconv.Itoa 的轻量替代（避免为单一用途引入 fmt/strconv 依赖）。
+func itoa(i int) string {
+	if i == 0 {
+		return "0"
+	}
+	neg := i < 0
+	if neg {
+		i = -i
+	}
+	var buf [20]byte
+	k := len(buf)
+	for i > 0 {
+		k--
+		buf[k] = byte('0' + i%10)
+		i /= 10
+	}
+	if neg {
+		k--
+		buf[k] = '-'
+	}
+	return string(buf[k:])
 }
 
 // ---------- sig 读写：读加 ()、写改 name(v) ----------
