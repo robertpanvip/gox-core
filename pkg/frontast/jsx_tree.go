@@ -100,7 +100,18 @@ func (p *jsxParser) ws() {
 	}
 }
 
-func (p *jsxParser) atLineComment() bool { return p.cur() == '/' && p.next() == '/' }
+// atLineComment 对齐 compiler.atJSXLineComment：仅当 '/' 前一个字符是行首或横向空白
+// 时才算行注释，避免把文本中的 URL（http://x）或紧跟标签的 `//` 误当注释吞掉。
+func (p *jsxParser) atLineComment() bool {
+	if p.cur() != '/' || p.next() != '/' {
+		return false
+	}
+	if p.i == 0 {
+		return true
+	}
+	prev := p.src[p.i-1]
+	return jsxIsHSpace(prev) || prev == '\n' || prev == '\r'
+}
 func (p *jsxParser) atBlockComment() bool {
 	return p.cur() == '/' && p.next() == '*'
 }
@@ -297,7 +308,13 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 			continue
 		}
 		if p.cur() == '{' {
-			n.Children = append(n.Children, JsxChild{Kind: JsxChildExpr, Text: p.readBraced()})
+			expr := p.readBraced()
+			// 对齐 compiler.isBlockCommentExpr：以 /* 开头的 { /* ... */ } 整块丢弃。
+			// 仅含 // 行注释的 {...} 保留为 childExpr（compiler 照常生成 getter）。
+			if jsxIsBlockCommentExpr(expr) {
+				continue
+			}
+			n.Children = append(n.Children, JsxChild{Kind: JsxChildExpr, Text: expr})
 			continue
 		}
 		var b strings.Builder
@@ -324,6 +341,12 @@ func normalizeJsxText(s string) string {
 		return strings.TrimSpace(s)
 	}
 	return s
+}
+
+// jsxIsBlockCommentExpr 对齐 compiler.isBlockCommentExpr：{...} 内以 /* 开头
+// （JSX 不支持 React 风格块注释）时整块丢弃；仅含 // 行注释则保留为普通 childExpr。
+func jsxIsBlockCommentExpr(expr string) bool {
+	return strings.HasPrefix(strings.TrimSpace(expr), "/*")
 }
 
 // parseJsxTree 从 JSX token 原文解析出结构化树。失败（空/非 < 开头）返回 nil。

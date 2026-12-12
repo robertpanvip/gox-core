@@ -84,3 +84,41 @@ func TestEmitterJSXSideInfo(t *testing.T) {
 		t.Errorf("子节点解析错误: %+v", info.Children)
 	}
 }
+
+// TestEmitterJSXCommentParity 对拍 compiler 的 JSX 注释口径（进阶方言第1切片）：
+//   - { /* ... */ } 块注释整块丢弃（compiler.isBlockCommentExpr，含后面的表达式也丢）
+//   - 仅含 // 行注释的 {...} 保留为 childExpr（生成空 getter，与 compiler 一致）
+//   - 文本里的 //（紧跟标签或 URL 中）不得误判为注释吞掉文本节点
+func TestEmitterJSXCommentParity(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"block-comment-child", "package main\nfunc main(){ _ = <div>{/* hi */}x</div> }\n"},
+		{"block-comment-multi", "package main\nfunc main(){ _ = <div>{/* hello\n world */}x</div> }\n"},
+		{"block-with-expr", "package main\nfunc main(){ n:=3; _ = <div>{/* c */ n}</div> }\n"},
+		{"block-both-sides", "package main\nfunc main(){ _ = <div>{/* a */ n /* b */}</div> }\n"},
+		{"line-comment-child", "package main\nfunc main(){ _ = <div>{\n// hi\n}x</div> }\n"},
+		{"text-slashslash", "package main\nfunc main(){ _ = <div>// hi\nx</div> }\n"},
+		{"text-url", "package main\nfunc main(){ _ = <div>http://x</div> }\n"},
+		{"comment-between", "package main\nfunc main(){ _ = <div><span>a</span>{/* c */}<span>b</span></div> }\n"},
+		{"attr-comment", "package main\nfunc main(){ _ = <div /* c */ class=\"a\">x</div> }\n"},
+		{"line-comment-real", "package main\nfunc main(){ _ = <div>\n  // real comment\n  x\n</div> }\n"},
+		{"normal-expr", "package main\nfunc main(){ n:=3; _ = <div>{n}</div> }\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assertGoParity(t, c.src)
+		})
+	}
+}
+
+// TestEmitterJSXCommentTreeReadOnly 确认注释剥离只发生在旁挂 emit，Print(Parse(src)) 恒等。
+func TestEmitterJSXCommentTreeReadOnly(t *testing.T) {
+	for _, src := range []string{
+		"package main\nfunc main(){ _ = <div>{/* hi */}x</div> }\n",
+		"package main\nfunc main(){ _ = <div>// hi\nx</div> }\n",
+	} {
+		_ = GenerateGoFromTree(Parse(src))
+		if got := Print(Parse(src)); got != src {
+			t.Errorf("生成后树被污染：\n got=%q\nwant=%q", got, src)
+		}
+	}
+}
