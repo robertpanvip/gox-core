@@ -263,9 +263,15 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NCompositeLit && e.ctx.collectionsActive && isSliceCompositeLit(n):
 		e.emitSliceCompositeLit(n, b)
 		return
-	case n.Kind == NCall && e.ctx.collectionsActive && e.emitChainCall(n, b):
+	case n.Kind == NCompositeLit && isAnonObjectLit(n) && n.HasInferredType && known(n.InferredType):
+		// 匿名对象字面量：建树阶段已把期望类型旁挂到节点，这里只读结果输出类型前缀，
+		// 花括号内容原样递归（叶子横切照常生效）——不再在 emit 偷看 token。
+		b.WriteString(e.coerceTypeName(n.InferredType.String()))
+		for _, c := range n.Children {
+			e.emitNode(c, b)
+		}
 		return
-	case n.Kind == NCall && e.emitCallExpectType(n, b):
+	case n.Kind == NCall && e.ctx.collectionsActive && e.emitChainCall(n, b):
 		return
 	case n.Kind == NSelector && e.enumMemberConst(n) != "":
 		b.WriteString(e.enumMemberConst(n))

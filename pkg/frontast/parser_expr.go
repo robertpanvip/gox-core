@@ -160,6 +160,17 @@ func (p *parser) parsePrimary() *Node {
 				base = Leaf(NPunct, t, idx)
 				p.pos++
 			}
+		} else if t.Text == "{" {
+			// 表达式位置的匿名对象字面量 `{ field: value, ... }`：整块建成 NCompositeLit
+			// （IsAnonObjectLit 标记，无类型前缀），叶子保序无损。期望类型在建树阶段
+			// 由 InferTypes 从上下文旁挂，emit 只读旁挂信息，不再偷看 token。
+			// 语句块 { ... } 由 parseBlock 处理，不走 parsePrimary，故不冲突。
+			if obj := p.tryParseObjectLit(); obj != nil {
+				base = obj
+			} else {
+				base = Leaf(NPunct, t, idx)
+				p.pos++
+			}
 		} else {
 			base = Leaf(NPunct, t, idx)
 			p.pos++

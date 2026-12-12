@@ -591,6 +591,47 @@ mapDone:
 	return n
 }
 
+// tryParseObjectLit 解析表达式位置的匿名对象字面量 `{ field: value, ... }`，
+// 建成 NCompositeLit 并打 IsAnonObjectLit 标记（无类型前缀，区别于 T{...}/[]T{...}/map{...}）。
+// 从 '{' 到匹配 '}' 的全部 token 作为叶保序挂进节点，round-trip 无损；p.pos 推进到 '}' 之后。
+// 期望类型不在解析期定（此时尚无 resolver），由 InferTypes 依据父上下文旁挂。
+func (p *parser) tryParseObjectLit() *Node {
+	start := p.pos
+	toks := p.toks
+	if start >= len(toks) || toks[start].Text != "{" {
+		return nil
+	}
+	// 先用独立的深度扫描确认花括号闭合，避免半途失败污染 p.pos。
+	depth := 0
+	end := -1
+	for k := start; k < len(toks); k++ {
+		tk := toks[k]
+		if tk.Kind == compiler.EOF {
+			break
+		}
+		switch tk.Text {
+		case "{":
+			depth++
+		case "}":
+			depth--
+			if depth == 0 {
+				end = k
+				goto found
+			}
+		}
+	}
+found:
+	if end < 0 {
+		return nil // 未闭合，回退给调用方当普通标点
+	}
+	n := &Node{Kind: NCompositeLit}
+	for k := start; k <= end; k++ {
+		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
+	}
+	p.pos = end + 1
+	return n
+}
+
 // parseLambdaTail 在 parseExpr 观察到 '=>' 时构造 NLambda 节点。
 // left 是箭头左侧已解析的参数区（单 Ident 或 NParen 括号参数）。
 // 从 '=>' 起扫描 body 到表达式边界（顶层逗号/右括号/分号/换行/EOF，跳过嵌套深度），

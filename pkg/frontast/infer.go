@@ -391,7 +391,14 @@ func (e *inferEngine) exprType(n *Node) TypeInfo {
 
 func (e *inferEngine) exprTypeRaw(n *Node) TypeInfo {
 	switch n.Kind {
-	case NLit, NCompositeLit:
+	case NLit:
+		return inferTypeFromValue(n)
+	case NCompositeLit:
+		// 匿名对象字面量 `{...}`：自身无类型前缀，类型来自父上下文（调用形参/
+		// return 返回/var 声明/赋值 LHS）。建树阶段就据上下文定下并旁挂，emit 只读结果。
+		if isAnonObjectLit(n) {
+			return e.objectLitExpectType(n)
+		}
 		return inferTypeFromValue(n)
 	case NIdent:
 		return e.identType(n)
