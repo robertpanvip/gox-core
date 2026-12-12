@@ -34,20 +34,105 @@ type Diag struct {
 }
 
 // Diagnose 对 root 做单文件保守诊断，返回诊断列表（只读，不修改树）。
-// 当前覆盖：未声明 / 未导入的 JSX 组件。
+// 当前覆盖：未声明 / 未导入的 JSX 组件；<For each> 非列表类型（for-not-list）。
 func Diagnose(root *Node) []Diag {
 	if root == nil {
 		return nil
 	}
 	declared, hasImport := collectFileSymbols(root)
+	r := Resolve(root)
 	var out []Diag
 	walk(root, func(n *Node) bool {
 		if n.Kind == NJsx && n.JsxInfo != nil {
 			collectCompDiags(n, n.JsxInfo, declared, hasImport, &out)
+			collectForDiags(n, n.JsxInfo, r, &out)
 		}
 		return true
 	})
 	return out
+}
+
+// collectForDiags 对 <For> 的 each 表达式做 for-not-list 诊断（对齐 compiler
+// .reportForNotList）：根标识符类型静态可判为 map / string / 返回 map 的函数时报错。
+// 严格保守——类型拿不到或判不出（如切片 getter、未知类型）一律不报，避免误伤。
+func collectForDiags(owner *Node, info JsxNodeI, r *Resolver, out *[]Diag) {
+	if r == nil || info.ElemName() != "For" {
+		return
+	}
+	for _, a := range info.ElemAttrs() {
+		if a.Name != "each" || a.Kind != JsxAttrExpr {
+			continue
+		}
+		coll := forEachCollTypeFront(a.Value, owner, r)
+		if coll == "" || !isNonListFront(coll) {
+			return
+		}
+		*out = append(*out, Diag{
+			Code: "for-not-list",
+			Message: "<For> 需要列表，但 each 的类型 " + coll +
+				" 不是列表；请先转成切片再用 <For> 渲染",
+			Pos: owner.Tok.Pos,
+		})
+		return
+	}
+}
+
+// forEachCollTypeFront 返回 each 表达式根标识符的集合类型文本（对齐 compiler
+// .forEachCollType），拿不到返回空。owner 是 NJsx 节点，作 LookupFrom 的作用域上下文。
+func forEachCollTypeFront(eachExpr string, owner *Node, r *Resolver) string {
+	root := rootIdentOf(eachExpr)
+	if root == "" {
+		return ""
+	}
+	b := r.LookupFrom(owner, root)
+	if b == nil {
+		return ""
+	}
+	t := b.Type
+	// sig 变量类型被包成 Signal[T]：拆一层泛型取内层。
+	if t.Kind == TGeneric && len(t.Elem) > 0 {
+		t = t.Elem[0]
+	}
+	// 函数值 / getter（func() T）：取结果类型再判（对齐 compiler 补查 FuncResult）；
+	// 返回切片（如 func() []int 的 rows getter）不是 map/string，不会误报。
+	if t.Kind == TFunc && len(t.Elem) > 0 {
+		t = t.Elem[len(t.Elem)-1]
+	}
+	text := strings.TrimSpace(t.String())
+	// 裸 map 字面量推断（m := map[K]V{}）：Binding.Type 只有 "map"，回看声明的
+	// NCompositeLit 子节点拼出完整 map[K]V（对齐 compiler 拿到的完整文本）。
+	if text == "map" && b.Decl != nil {
+		if full := compositeMapTypeText(b.Decl); full != "" {
+			return full
+		}
+	}
+	return text
+}
+
+// compositeMapTypeText 从 `m := map[K]V{...}` 的 assign 声明里取初始化式 NCompositeLit，
+// 拼出 '{' 之前的 map[K]V 文本；非 map 字面量返回空。
+func compositeMapTypeText(decl *Node) string {
+	for _, c := range decl.Children {
+		if c.Kind != NCompositeLit || len(c.Children) == 0 || c.Children[0].Name != "map" {
+			continue
+		}
+		var b strings.Builder
+		for _, k := range c.Children {
+			if k.Kind == NPunct && k.Text() == "{" {
+				break
+			}
+			b.WriteString(k.Text())
+		}
+		return b.String()
+	}
+	return ""
+}
+
+// isNonListFront 报告类型文本是否为已知的「非列表」形态（对齐 compiler
+// forEachCollType 的 HasPrefix(map[) / ==string 判据）。只认确定形态，其余 false。
+func isNonListFront(coll string) bool {
+	s := strings.TrimSpace(coll)
+	return strings.HasPrefix(s, "map[") || s == "string"
 }
 
 // collectFileSymbols 收集本文件所有声明名（含局部，保守起见）与 import 情况。

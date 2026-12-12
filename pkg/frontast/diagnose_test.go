@@ -3,6 +3,8 @@ package frontast
 import (
 	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // TestDiagnoseUnimportedComp 验证未声明/未导入组件报 jsx-comp-undeclared，
@@ -109,5 +111,111 @@ func TestDiagnosePos(t *testing.T) {
 	}
 	if diags[0].Code != "jsx-comp-undeclared" {
 		t.Errorf("诊断码=%q want jsx-comp-undeclared", diags[0].Code)
+	}
+}
+
+// TestDiagnoseForNotList 验证 <For each> 传非列表类型时报 for-not-list，
+// 消息与 compiler 逐字对齐（对齐 compiler.reportForNotList）。三情形：map 字面量
+// 变量、string 变量、函数返回 map；两处不误报：普通切片、func() []T 切片 getter。
+func TestDiagnoseForNotList(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want bool   // 是否应报 for-not-list
+		coll string // 期望消息里的类型文本
+	}{
+		{"map字面量变量", `package main
+func main() {
+	m := map[string]int{}
+	_ = <For each={m}>{u => <span>{u}</span>}</For>
+}
+`, true, "map[string]int"},
+		{"string变量", `package main
+func main() {
+	s := "abc"
+	_ = <For each={s}>{u => <span>{u}</span>}</For>
+}
+`, true, "string"},
+		{"函数返回map", `package main
+func getM() map[string]int { return nil }
+func main() {
+	_ = <For each={getM()}>{u => <span>{u}</span>}</For>
+}
+`, true, "map[string]int"},
+		{"普通切片不误报", `package main
+func main() {
+	xs := []int{1, 2}
+	_ = <For each={xs}>{u => <span>{u}</span>}</For>
+}
+`, false, ""},
+		{"切片getter不误报", `package main
+func main() {
+	rows := func() []int { return nil }
+	_ = <For each={rows()}>{u => <span>{u}</span>}</For>
+}
+`, false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			diags := Diagnose(Parse(c.src))
+			var got *Diag
+			for i := range diags {
+				if diags[i].Code == "for-not-list" {
+					got = &diags[i]
+					break
+				}
+			}
+			if !c.want {
+				if got != nil {
+					t.Errorf("不应报 for-not-list，got=%q", got.Message)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatalf("应报 for-not-list，diags=%+v", diags)
+			}
+			wantMsg := "<For> 需要列表，但 each 的类型 " + c.coll +
+				" 不是列表；请先转成切片再用 <For> 渲染"
+			if got.Message != wantMsg {
+				t.Errorf("消息=%q want=%q", got.Message, wantMsg)
+			}
+			if got.Pos.Line <= 0 {
+				t.Errorf("坐标无效：%+v", got.Pos)
+			}
+		})
+	}
+}
+
+// TestDiagnoseForNotListCompilerParity 确认 frontast 的 for-not-list 消息与
+// compiler.CompileScene 产出的诊断逐字一致。
+func TestDiagnoseForNotListCompilerParity(t *testing.T) {
+	src := `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func main() {
+	s := "abc"
+	_ = <For each={s}>{u => <span>{u}</span>}</For>
+}
+`
+	res, err := compiler.CompileScene("in.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmsg string
+	for _, d := range res.Analysis.Diagnostics() {
+		if d.Code == "for-not-list" {
+			cmsg = d.Message
+		}
+	}
+	if cmsg == "" {
+		t.Fatal("compiler 应产出 for-not-list 诊断")
+	}
+	var fmsg string
+	for _, d := range Diagnose(Parse(src)) {
+		if d.Code == "for-not-list" {
+			fmsg = d.Message
+		}
+	}
+	if fmsg != cmsg {
+		t.Errorf("frontast=%q compiler=%q", fmsg, cmsg)
 	}
 }
