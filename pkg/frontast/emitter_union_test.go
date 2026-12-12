@@ -14,7 +14,8 @@ func TestEmitterUnionErase(t *testing.T) {
 		{"返回位", "package p\nfunc f() int|string { return 1 }\n", []string{"func f() any { return 1 }"}},
 		{"var位", "package p\nvar x int|string = 1\n", []string{"var x any = 1"}},
 		{"struct字段", "package p\ntype S struct { x int|string }\n", []string{"x any"}},
-		{"类型别名", "package p\ntype Num = int|string\n", []string{"type Num = any"}},
+		// 小写 type 名经 pub 降级为 p_Num（pub pass 已实现，见 emitter_pub_test）。
+		{"类型别名", "package p\ntype Num = int|string\n", []string{"type p_Num = any"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
