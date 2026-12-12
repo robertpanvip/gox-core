@@ -48,6 +48,7 @@ func Lower(root *Node) *Node {
 	lowerFieldDefaults(root)
 	lowerExternal(root)
 	lowerCompositeFields(root)
+	lowerPtrArgs(root) // 指针形参的具名字面量实参补 '&'（在 pub 降名后，签名与调用点名字一致）
 	lowerEnum(root)
 	lowerObjectLit(root)
 	lowerCollections(root)
@@ -4902,6 +4903,141 @@ type jsxElemChild struct {
 }
 
 // lowerJSX 主流程：定位 JSX 叶子 → 静态解析 → 生成 + 词化替换 → 注入 import。
+// lowerPtrArgs 为期望指针类型的调用实参补 '&'（对应 compiler.adaptPtrCompositeArgs）。
+// 函数形参声明为 `*T`，调用点对应实参是具名字面量 `T{...}` 时，compiler 补成 `&T{...}`。
+func lowerPtrArgs(root *Node) {
+	// 1) 收集函数签名：函数名 → 形参类型列表（段内去掉参数名后的文本，如 "*Props"/"int"）。
+	sigs := map[string][]string{}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NFunc || n.Name == "" {
+			return true
+		}
+		var paren *Node
+		for _, c := range n.Children {
+			if c.Kind == NParen {
+				paren = c
+				break
+			}
+		}
+		if paren == nil {
+			return true
+		}
+		var types []string
+		for _, seg := range fdParenSegs(paren.Children) {
+			types = append(types, paramSegType(paren.Children, seg[0], seg[1]))
+		}
+		sigs[n.Name] = types
+		return true
+	})
+
+	// 2) 遍历调用点，按实参位置查形参类型，对 `*T` + `T{...}` 实参补 '&'。
+	walk(root, func(n *Node) bool {
+		if n.Kind != NCall || len(n.Children) == 0 || n.Parent == nil {
+			return true
+		}
+		callee := n.Children[0]
+		if callee.Kind != NIdent || callee.Name == "" {
+			return true
+		}
+		types, ok := sigs[callee.Name]
+		if !ok {
+			return true
+		}
+		var paren *Node
+		for _, c := range n.Children {
+			if c.Kind == NParen {
+				paren = c
+				break
+			}
+		}
+		if paren == nil {
+			return true
+		}
+		segs := fdParenSegs(paren.Children)
+		for ai, seg := range segs {
+			if ai >= len(types) {
+				break
+			}
+			expect := types[ai]
+			if !strings.HasPrefix(expect, "*") {
+				continue
+			}
+			elem := strings.TrimSpace(strings.TrimPrefix(expect, "*"))
+			if elem == "" {
+				continue
+			}
+			// 实参段首非 trivia 是标识符且==elem，下一非 trivia 是 '{'，且前面没有 '&'。
+			first := -1
+			for i := seg[0]; i < seg[1]; i++ {
+				if paren.Children[i].Kind != NTrivia {
+					first = i
+					break
+				}
+			}
+			if first < 0 {
+				continue
+			}
+			id := paren.Children[first]
+			if id.Kind != NIdent || id.Text() != elem {
+				continue
+			}
+			second := -1
+			for i := first + 1; i < seg[1]; i++ {
+				if paren.Children[i].Kind != NTrivia {
+					second = i
+					break
+				}
+			}
+			if second < 0 || paren.Children[second].Text() != "{" {
+				continue
+			}
+			// 已有 '&' 前缀（段首之前的有效 token）→ 跳过。
+			if first > 0 {
+				p := first - 1
+				for p >= 0 && paren.Children[p].Kind == NTrivia {
+					p--
+				}
+				if p >= 0 && paren.Children[p].Text() == "&" {
+					continue
+				}
+			}
+			pos := id.From
+			amp := &Node{Kind: NPunct, Tok: tokOp("&", pos), From: pos, To: pos + 1, Gen: true}
+			amp.Parent = paren
+			paren.Children = append(paren.Children[:first], append([]*Node{amp}, paren.Children[first:]...)...)
+			// 插入一个节点后，后续段的绝对下标整体 +1，重新分段。
+			segs = fdParenSegs(paren.Children)
+		}
+		return true
+	})
+}
+
+// paramSegType 从一个形参段的 children[from,to) 提取类型文本：
+// 跳过参数名（首个标识符）与其后空白，剩余部分拼成类型（保留 '*' 等）。
+func paramSegType(children []*Node, from, to int) string {
+	var sigs []string
+	for i := from; i < to; i++ {
+		c := children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		sigs = append(sigs, c.Text())
+	}
+	if len(sigs) == 0 {
+		return ""
+	}
+	// `p *Props` → 去掉 p，剩 `*Props`；`n int` → `int`；`*Props`（无名参数）→ `*Props`。
+	// 若第一段是标识符且后面还有 token，视为参数名（联合/指针类型里 '*' 会紧跟，标识符也可能是类型本身）。
+	if len(sigs) > 1 && sigs[0] != "*" && isLowerStart(sigs[0]) {
+		sigs = sigs[1:]
+	}
+	var b strings.Builder
+	for _, s := range sigs {
+		b.WriteString(s)
+	}
+	return b.String()
+}
+
 // reconcileDep 是一条运行时依赖（占位包名 → 导入路径），顺序与 compiler.ReconcileImports 一致。
 type reconcileDep struct {
 	placeholder string
