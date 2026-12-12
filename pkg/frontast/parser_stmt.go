@@ -1,0 +1,649 @@
+// parser_stmt.go —— 语句：块/if/for/switch/select/赋值/错误传播。
+// 从原 parser.go 按职能边界机械切分，函数体逐字不变。
+
+package frontast
+
+import (
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+)
+
+func (p *parser) isStmtStart(t compiler.Token) bool {
+	if t.Kind != compiler.Ident && t.Text != ";" {
+		return false
+	}
+	switch t.Text {
+	case "return", "if", "for", "switch", "select", "defer", "go",
+		"break", "continue", "goto", "fallthrough", "const", ";":
+		return true
+	case "var", "sig", "let":
+		return p.stmtIsVarDecl()
+	}
+	// 标签语句 `L:`（标识符后紧跟冒号）。
+	if t.Kind == compiler.Ident && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == ":" {
+		return true
+	}
+	return false
+}
+
+// parseBlock 解析 { ... } 语句块。内部语句按行/标点解析，trivia 无损挂接。
+func (p *parser) parseBlock() *Node {
+	n := &Node{Kind: NBlock}
+	p.eatText(n, "{", NPunct)
+	for !p.atEnd() {
+		blockBefore := p.pos
+		t := p.cur()
+		idx := p.pos
+		if t.Text == "{" {
+			// destructure 探测优先于嵌套块：`{ a, b } := rhs`。
+			if ds := p.tryParseDestructure(); ds != nil {
+				n.Add(ds)
+				if p.pos <= blockBefore {
+					panic("tryParseDestructure 无进度")
+				}
+				continue
+			}
+			// 裸块语句 `{ ... }`：建成嵌套 NBlock，形成独立词法作用域。
+			// 否则内层 `n := 1` 会散叶落在外层块，污染外层同名 sig 绑定。
+			n.Add(p.parseBlock())
+			if p.pos <= blockBefore {
+				panic("parseBlock(nested) 无进度")
+			}
+			continue
+		}
+		if t.Text == "}" {
+			// 嵌套 block 已由递归 parseBlock 消费其 '}'；此处只处理本块的闭合。
+			p.eatText(n, "}", NPunct)
+			break
+		}
+		if isTrivia(t) {
+			n.Add(Leaf(NTrivia, t, idx))
+			p.pos++
+			continue
+		}
+		// var 形态 destructure：`var { a, b } = rhs`。
+		if t.Kind == compiler.Ident && t.Text == "var" {
+			if ds := p.tryParseDestructure(); ds != nil {
+				n.Add(ds)
+				if p.pos <= blockBefore {
+					panic("tryParseDestructure 无进度")
+				}
+				continue
+			}
+		}
+		// 语句起始（含 Go 原生控制流/跳转/声明，交由 parseStmt 统一识别）。
+		if p.isStmtStart(t) {
+			n.Add(p.parseStmt())
+			if p.pos <= blockBefore { // 保护
+				panic("parseStmt 无进度 at " + p.toks[blockBefore].Text)
+			}
+			continue
+		}
+		// 表达式语句 / 赋值
+		n.Add(p.parseExprStmt())
+		if p.pos <= blockBefore { // 保护
+			panic("parseBlock 无进度 at " + p.toks[blockBefore].Text)
+		}
+	}
+	return n
+}
+
+// parseStmt 解析语句：return / if / for；其他关键字语句保守按表达式语句处理。
+func (p *parser) parseStmt() *Node {
+	if p.isIdentText("return") {
+		n := &Node{Kind: NReturn}
+		p.eatText(n, "return", NKeyword)
+		// return 后的 trivia 与表达式
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text != "}" && p.cur().Text != "\n" && p.cur().Kind != compiler.EOF {
+			n.Add(p.parseExpr(0))
+		}
+		return n
+	}
+	if p.isIdentText("if") {
+		return p.parseIfStmt()
+	}
+	if p.isIdentText("for") {
+		return p.parseForStmt()
+	}
+	if p.isIdentText("switch") {
+		return p.parseSwitchStmt()
+	}
+	if p.isIdentText("select") {
+		return p.parseSelectStmt()
+	}
+	if p.isIdentText("defer") {
+		return p.parseSimplePrefixStmt(NDefer, "defer")
+	}
+	if p.isIdentText("go") {
+		return p.parseSimplePrefixStmt(NGo, "go")
+	}
+	if p.isIdentText("break") {
+		return p.parseBranchStmt("break")
+	}
+	if p.isIdentText("continue") {
+		return p.parseBranchStmt("continue")
+	}
+	if p.isIdentText("goto") {
+		return p.parseBranchStmt("goto")
+	}
+	if p.isIdentText("fallthrough") {
+		return p.parseBranchStmt("fallthrough")
+	}
+	if p.isIdentText("const") {
+		return p.parseConst()
+	}
+	// 标签语句 `L:`：标识符紧跟冒号（同行），且不是三目/其他。
+	if !p.atEnd() && p.cur().Kind == compiler.Ident && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == ":" {
+		return p.parseLabel()
+	}
+	if p.isIdentText("var") || p.isIdentText("sig") || p.isIdentText("let") {
+		if p.stmtIsVarDecl() {
+			return p.parseVar()
+		}
+	}
+	// 空语句 `;` 单独成节点（空转不影响 lower）。
+	if p.cur().Text == ";" {
+		n := &Node{Kind: NEmptyStmt}
+		p.eatText(n, ";", NPunct)
+		return n
+	}
+	// 其他：当表达式语句
+	return p.parseExprStmt()
+}
+
+// parseSwitchStmt 解析 switch 语句：
+//
+//	switch [init;] [tag] { case e1, e2: stmts; default: stmts }
+//	switch x.(type) { case T: stmts; default: stmts }
+//
+// 头部（到 '{' 前）逐叶透传；body 按 case/default 切成 NCase 子节点。
+func (p *parser) parseSwitchStmt() *Node {
+	n := &Node{Kind: NSwitch}
+	p.eatText(n, "switch", NKeyword)
+	p.eatTrivia(n)
+	// 头部：到顶层 '{' 前的所有 token（含 x.(type) 判定），逐叶透传保序。
+	depth := 0
+	for !p.atEnd() {
+		t := p.cur()
+		if depth == 0 && t.Text == "{" {
+			break
+		}
+		if t.Text == "(" || t.Text == "[" {
+			depth++
+		} else if t.Text == ")" || t.Text == "]" {
+			depth--
+		}
+		if t.Text == "." && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == "(" {
+			// 探测 x.(type) 类型开关标记（叶子仍逐个透传）。
+			for j := p.pos + 1; j < len(p.toks) && j < p.pos+4; j++ {
+				if p.toks[j].Text == "type" {
+					n.IsTypeSwitch = true
+				}
+			}
+		}
+		if isTrivia(t) {
+			n.Add(Leaf(NTrivia, t, p.pos))
+		} else {
+			leaf := Leaf(classifyTok(t), t, p.pos)
+			if leaf.Kind == NIdent {
+				leaf.Name = t.Text
+			}
+			n.Add(leaf)
+		}
+		p.pos++
+	}
+	if !p.atEnd() && p.cur().Text == "{" {
+		n.Add(p.parseCaseBody())
+	}
+	return n
+}
+
+// parseSelectStmt 解析 select 语句 { case comm: stmts; default: stmts }。
+func (p *parser) parseSelectStmt() *Node {
+	n := &Node{Kind: NSelect}
+	p.eatText(n, "select", NKeyword)
+	p.eatTrivia(n)
+	if !p.atEnd() && p.cur().Text == "{" {
+		n.Add(p.parseCaseBody())
+	}
+	return n
+}
+
+// parseCaseBody 解析 `{ case ...: stmts; default: stmts }`，把每个 case/default
+// 子句建成 NCase（default 标 IsDefault）。叶子（含 '{' '}' 与 trivia）全部保序。
+func (p *parser) parseCaseBody() *Node {
+	blk := &Node{Kind: NBlock}
+	p.eatText(blk, "{", NPunct)
+	depth := 1
+	for !p.atEnd() && depth > 0 {
+		t := p.cur()
+		idx := p.pos
+		if t.Text == "}" {
+			p.eatText(blk, "}", NPunct)
+			break
+		}
+		if isTrivia(t) {
+			blk.Add(Leaf(NTrivia, t, idx))
+			p.pos++
+			continue
+		}
+		if depth == 1 && (t.Text == "case" || t.Text == "default") {
+			blk.Add(p.parseCaseClause())
+			continue
+		}
+		if t.Text == "{" {
+			depth++
+		} else if t.Text == "}" {
+			depth--
+		}
+		blk.Add(p.parseStmt())
+	}
+	return blk
+}
+
+// parseCaseClause 解析单个 `case expr: stmts` / `default: stmts` 子句到下一个顶层
+// case/default 或 '}' 为止。冒号前的表达式逐叶透传，冒号后按语句解析。
+func (p *parser) parseCaseClause() *Node {
+	n := &Node{Kind: NCase}
+	isDef := p.isIdentText("default")
+	n.IsDefault = isDef
+	p.eatText(n, p.cur().Text, NKeyword) // case / default
+	p.eatTrivia(n)
+	// 冒号前的 case 表达式（default 无）：逐叶透传。
+	for !p.atEnd() && p.cur().Text != ":" && p.cur().Text != "{" && p.cur().Kind != compiler.EOF {
+		if isTrivia(p.cur()) {
+			n.Add(Leaf(NTrivia, p.cur(), p.pos))
+		} else {
+			n.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
+		}
+		p.pos++
+	}
+	if !p.atEnd() && p.cur().Text == ":" {
+		p.eatText(n, ":", NPunct)
+	}
+	p.eatTrivia(n)
+	// 冒号后的语句，直到下一个顶层 case/default 或 '}'。
+	for !p.atEnd() {
+		t := p.cur()
+		if t.Text == "}" || (t.Text == "case" || t.Text == "default") {
+			break
+		}
+		if isTrivia(t) {
+			n.Add(Leaf(NTrivia, t, p.pos))
+			p.pos++
+			continue
+		}
+		before := p.pos
+		n.Add(p.parseStmt())
+		if p.pos <= before {
+			panic("parseCaseClause 无进度")
+		}
+	}
+	return n
+}
+
+// parseSimplePrefixStmt 解析 `defer expr` / `go expr`：薄包装，关键字后表达式照常解析。
+func (p *parser) parseSimplePrefixStmt(kind NodeKind, kw string) *Node {
+	n := &Node{Kind: kind}
+	p.eatText(n, kw, NKeyword)
+	p.eatTrivia(n)
+	if !p.atEnd() && p.cur().Text != "\n" && p.cur().Text != "}" && p.cur().Kind != compiler.EOF {
+		n.Add(p.parseExpr(0))
+	}
+	return n
+}
+
+// parseBranchStmt 解析 break/continue/goto/fallthrough，Name 存关键字，可选 label 子叶。
+func (p *parser) parseBranchStmt(kw string) *Node {
+	n := &Node{Kind: NBranch, Name: kw}
+	p.eatText(n, kw, NKeyword)
+	p.eatTrivia(n)
+	if (kw == "goto" || kw == "break" || kw == "continue") && !p.atEnd() &&
+		p.cur().Kind == compiler.Ident && p.cur().Text != "\n" {
+		id := Leaf(NIdent, p.cur(), p.pos)
+		id.Name = p.cur().Text
+		n.Add(id)
+		p.pos++
+	}
+	return n
+}
+
+// parseLabel 解析标签语句 `L:`，名字存 Name。
+func (p *parser) parseLabel() *Node {
+	n := &Node{Kind: NLabel}
+	id := Leaf(NIdent, p.cur(), p.pos)
+	id.Name = p.cur().Text
+	n.Name = p.cur().Text
+	n.Add(id)
+	p.pos++
+	if !p.atEnd() && p.cur().Text == ":" {
+		p.eatText(n, ":", NPunct)
+	}
+	return n
+}
+
+// parseConst 解析 `const name Type = expr`（薄包装，叶子保序）。
+func (p *parser) parseConst() *Node {
+	n := &Node{Kind: NConst}
+	p.eatText(n, "const", NKeyword)
+	p.eatTrivia(n)
+	if !p.atEnd() && p.cur().Text == "(" {
+		p.eatText(n, "(", NPunct)
+		for !p.atEnd() && p.cur().Text != ")" {
+			if isTrivia(p.cur()) {
+				n.Add(Leaf(NTrivia, p.cur(), p.pos))
+				p.pos++
+				continue
+			}
+			n.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
+			p.pos++
+		}
+		if !p.atEnd() {
+			p.eatText(n, ")", NPunct)
+		}
+		return n
+	}
+	// 单行 const：名字 + 可选类型 + '=' 表达式，逐叶保序（const 在切片里不做语义降级）。
+	for !p.atEnd() && p.cur().Text != "\n" && p.cur().Text != "}" && p.cur().Kind != compiler.EOF {
+		k := classifyTok(p.cur())
+		leaf := Leaf(k, p.cur(), p.pos)
+		if k == NIdent {
+			leaf.Name = p.cur().Text
+			if n.Name == "" {
+				n.Name = p.cur().Text
+			}
+		}
+		n.Add(leaf)
+		p.pos++
+	}
+	return n
+}
+
+// stmtIsVarDecl 判断当前 `var`/`sig` 是否是声明形态：向后跳空格/注释（不跨换行），
+// 下一个显著 token 是标识符即视为声明。
+func (p *parser) stmtIsVarDecl() bool {
+	for k := p.pos + 1; k < len(p.toks); k++ {
+		t := p.toks[k]
+		if t.Kind == compiler.EOF || t.Text == "\n" || t.Text == ";" {
+			return false
+		}
+		if t.Kind == compiler.Space || t.Kind == compiler.Comment {
+			continue
+		}
+		return t.Kind == compiler.Ident
+	}
+	return false
+}
+
+// parseIfStmt 解析 `if cond { ... } [else if cond { ... }]* [else { ... }]`。
+// 条件用表达式解析成语义节点；then/else 块为 NBlock；`else if` 以嵌套 NIf 表示。
+// 所有 trivia（含 `}` 与 else 之间的空白/换行）按源码顺序挂进节点，保证无损。
+// hasTopSemiBeforeBrace 前瞻：从当前位置到 if body 的 '{' 之间是否存在顶层 ';'
+// （不在 ()/[]/{} 内）。用于识别 `if init; cond` 三段式。
+func (p *parser) hasTopSemiBeforeBrace() bool {
+	depth := 0
+	for k := p.pos; k < len(p.toks); k++ {
+		t := p.toks[k]
+		if t.Kind == compiler.EOF {
+			return false
+		}
+		switch t.Text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			if depth > 0 {
+				depth--
+			}
+		case "{":
+			if depth == 0 {
+				return false // 到 body 了，未见顶层分号
+			}
+		case ";":
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parseIfInit 解析 if 三段式的 init（短声明/赋值），停在顶层 ';' 前。
+// 复用 parseExpr + 赋值运算符识别，产出 NAssign（:=）或 NExprStmt。
+func (p *parser) parseIfInit() *Node {
+	left := p.parseExpr(0)
+	saved := p.pos
+	var pending []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		pending = append(pending, Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
+	if !p.atEnd() && isAssignOp(p.cur().Text) {
+		n := &Node{Kind: NAssign}
+		n.Add(left)
+		for _, tr := range pending {
+			n.Add(tr)
+		}
+		n.Add(Leaf(NAssign, p.cur(), p.pos))
+		p.pos++
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text != ";" && p.cur().Text != "{" {
+			n.Add(p.parseExpr(0))
+		}
+		return n
+	}
+	p.pos = saved
+	n := &Node{Kind: NExprStmt}
+	n.Add(left)
+	return n
+}
+
+func (p *parser) parseIfStmt() *Node {
+	n := &Node{Kind: NIf}
+	p.eatText(n, "if", NKeyword)
+	p.eatTrivia(n)
+	// Go 三段式 `if init; cond { ... }`：init 是短声明/赋值，必须纳入本 NIf，
+	// 否则 `n := x` 会散落到外层块（树形态错、绑定也错）。先探测顶层 ';'。
+	if p.hasTopSemiBeforeBrace() {
+		if init := p.parseIfInit(); init != nil {
+			n.Add(init)
+		}
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text == ";" {
+			p.eatText(n, ";", NPunct)
+			p.eatTrivia(n)
+		}
+	}
+	// 条件：优先尝试 is 守卫（x is T / (x is T) / !(x is T) / 复合 &&），
+	// 命中则建成带语义的 NTypeGuard；否则回退普通表达式解析。
+	if !p.atEnd() && p.cur().Text != "{" && p.cur().Text != "\n" {
+		if g := p.tryParseGuardCond(); g != nil {
+			n.Add(g)
+		} else {
+			n.Add(p.parseExpr(0))
+		}
+	}
+	p.eatTrivia(n)
+	if !p.atEnd() && p.cur().Text == "{" {
+		n.Add(p.parseBlock())
+	}
+
+	// else 链：`}` 后的 trivia 可能是 then 块与 else 之间的间隔，也可能是语句
+	// 结束后的换行——先观察，确认是 else 才纳入本 if 节点，否则回退给外层块。
+	saved := p.pos
+	var gap []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		gap = append(gap, Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
+	if !p.isIdentText("else") {
+		p.pos = saved
+		return n
+	}
+	for _, g := range gap {
+		n.Add(g)
+	}
+	ek := Leaf(NKeyword, p.cur(), p.pos) // else
+	p.pos++
+	n.Add(ek)
+
+	// else 之后：else if（嵌套 NIf）或 else 块（NBlock）。
+	var et []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		et = append(et, Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
+	if p.isIdentText("if") {
+		for _, t := range et {
+			n.Add(t)
+		}
+		n.Add(p.parseIfStmt()) // 嵌套 NIf（含其 if 关键字）
+		return n
+	}
+	if !p.atEnd() && p.cur().Text == "{" {
+		for _, t := range et {
+			n.Add(t)
+		}
+		n.Add(p.parseBlock())
+		return n
+	}
+	// 保守：else 后无 if/块，把 trivia 作为叶透传（切片外形态）。
+	for _, t := range et {
+		n.Add(t)
+	}
+	return n
+}
+
+// parseForStmt 解析 `for <header> { ... }`。header 承载到 body '{' 前的全部 token
+// （三类形态：空 / 条件 / 三段式 init;cond;post / range），以独立 NForHeader 节点
+// 保留语义边界，内部 token 无损透传；body 为 NBlock。括号/方括号深度用于避免在
+// 嵌套调用或索引里把 '{' 误判为 body 起点。
+func (p *parser) parseForStmt() *Node {
+	n := &Node{Kind: NFor}
+	p.eatText(n, "for", NKeyword)
+	p.eatTrivia(n)
+	h := &Node{Kind: NForHeader}
+	depth := 0
+	for !p.atEnd() {
+		t := p.cur()
+		idx := p.pos
+		if depth == 0 && t.Text == "{" {
+			break
+		}
+		switch t.Text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			depth--
+		}
+		k := NPunct
+		if isTrivia(t) {
+			k = NTrivia
+		} else if t.Kind == compiler.Ident {
+			k = NIdent // 循环变量/range 变量，保留名字语义供降级遍历
+		}
+		h.Add(Leaf(k, t, idx))
+		p.pos++
+	}
+	n.Add(h)
+	if !p.atEnd() && p.cur().Text == "{" {
+		n.Add(p.parseBlock())
+	}
+	return n
+}
+
+// parseExprStmt 解析赋值或表达式语句，吃到换行或 } 为止。
+func (p *parser) parseExprStmt() *Node {
+	// 先解析左侧表达式
+	left := p.parseExpr(0)
+	// 观察是否有赋值运算符
+	saved := p.pos
+	var pending []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		pi := p.pos
+		pending = append(pending, Leaf(NTrivia, p.cur(), pi))
+		p.pos++
+	}
+	if !p.atEnd() && isAssignOp(p.cur().Text) {
+		n := &Node{Kind: NAssign}
+		n.Add(left)
+		for _, tr := range pending {
+			n.Add(tr)
+		}
+		ai := p.pos
+		n.Add(Leaf(NAssign, p.cur(), ai)) // 赋值运算符叶
+		p.pos++
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text != "}" && p.cur().Text != "\n" && p.cur().Kind != compiler.EOF {
+			n.Add(p.parseExpr(0))
+		}
+		p.attachQuestion(n)
+		return n
+	}
+	// 不是赋值：回退 trivia，作为表达式语句
+	p.pos = saved
+	n := &Node{Kind: NExprStmt}
+	n.Add(left)
+	p.attachQuestion(n)
+	return n
+}
+
+// attachQuestion 观察语句尾部的错误传播后缀 `?`（f(args)?），只认编译器支持的
+// 合法形态：`?` 前最近的有效 token 是调用闭括号 ')'，且 `?` 是语句最后有效 token。
+// 命中后把中间 trivia 与 `?` 挂进节点、标记 HasQuestion/QMarkFrom（? 的原始下标，
+// 用于生成与编译器一致的 __gx_err_N 变量名）；否则回退，保留 token 由调用方透传。
+func (p *parser) attachQuestion(n *Node) {
+	saved := p.pos
+	var pending []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		pending = append(pending, Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
+	if p.atEnd() || p.cur().Text != "?" || p.cur().Kind != compiler.Operator {
+		p.pos = saved
+		return
+	}
+	qi := p.pos
+	// `?` 前最近的有效 token 必须是 ')'。
+	prev := -1
+	for k := qi - 1; k >= 0; k-- {
+		if !isTrivia(p.toks[k]) {
+			prev = k
+			break
+		}
+	}
+	if prev < 0 || p.toks[prev].Text != ")" {
+		p.pos = saved
+		return
+	}
+	// `?` 之后到语句边界不得再有有效 token（否则是表达式内嵌 `?`，编译器会报错）。
+	j := qi + 1
+	for j < len(p.toks) && p.toks[j].Kind != compiler.EOF {
+		t := p.toks[j]
+		if t.Kind == compiler.Newline || t.Text == ";" || t.Text == "}" {
+			break
+		}
+		if !isTrivia(t) {
+			p.pos = saved
+			return
+		}
+		j++
+	}
+	for _, tr := range pending {
+		n.Add(tr)
+	}
+	q := Leaf(NQuestion, p.cur(), qi)
+	n.Add(q)
+	n.HasQuestion = true
+	n.QMarkFrom = qi
+	p.pos = qi + 1
+}
+
+func isAssignOp(s string) bool {
+	switch s {
+	case "=", ":=", "+=", "-=", "*=", "/=", "%=":
+		return true
+	}
+	return false
+}
+
+// parseExpr 是 Pratt 解析，处理优先级（受控子集：|| && == != < > + - * / 与调用/选择器）。

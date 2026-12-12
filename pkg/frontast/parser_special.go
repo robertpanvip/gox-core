@@ -1,0 +1,717 @@
+// parser_special.go —— is 守卫/解构/enum/复合字面量/lambda 解析。
+// 从原 parser.go 按职能边界机械切分，函数体逐字不变。
+
+package frontast
+
+import (
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"strings"
+)
+
+func (p *parser) tryParseGuardCond() *Node {
+	start := p.pos
+	toks := p.toks
+	// 收集到顶层 '{' 为止的显著 token 下标，并记录 brace。
+	sigs := make([]int, 0, 8)
+	brace := -1
+	depth := 0
+	for k := start; k < len(toks); k++ {
+		t := toks[k]
+		if t.Kind == compiler.EOF {
+			return nil
+		}
+		if isTrivia(t) {
+			continue
+		}
+		switch t.Text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			depth--
+		case "{":
+			if depth == 0 {
+				brace = k
+			}
+		}
+		if brace >= 0 {
+			break
+		}
+		sigs = append(sigs, k)
+	}
+	if brace < 0 || len(sigs) == 0 {
+		return nil
+	}
+	// || 守卫不转换。
+	for _, si := range sigs {
+		if toks[si].Text == "||" {
+			return nil
+		}
+	}
+	// 定位 is（其后紧跟类型起始 token）。
+	isPos := -1
+	for i, si := range sigs {
+		if toks[si].Kind == compiler.Ident && toks[si].Text == "is" &&
+			i+1 < len(sigs) && isTypeStartTok(toks[sigs[i+1]]) {
+			isPos = i
+			break
+		}
+	}
+	if isPos < 0 {
+		return nil
+	}
+
+	negated := false
+	lead := ""
+	recvFrom := 0
+	first := toks[sigs[0]].Text
+	switch {
+	case first == "!":
+		negated = true
+		if len(sigs) < 3 || toks[sigs[1]].Text != "(" {
+			return nil
+		}
+		recvFrom = 2
+	case first == "(":
+		recvFrom = 1
+	default:
+		// bare：可能有前置 &&，取最后一个 && 之后为 recv。
+		lastAnd := -1
+		for i := 0; i < isPos; i++ {
+			if toks[sigs[i]].Text == "&&" {
+				lastAnd = i
+			}
+		}
+		if lastAnd >= 0 {
+			lead = strings.TrimRight(rawText(toks, sigs[0], sigs[lastAnd]), " \n\t")
+			recvFrom = lastAnd + 1
+		}
+	}
+	// recv：从 recvFrom 到 isPos 的标识符（selector 链取每段 ident）。
+	var recvToks []string
+	for i := recvFrom; i < isPos; i++ {
+		if toks[sigs[i]].Kind == compiler.Ident {
+			recvToks = append(recvToks, toks[sigs[i]].Text)
+		}
+	}
+	if len(recvToks) == 0 {
+		return nil
+	}
+	// 目标类型：isPos+1 起，到 && 或 ) 为止。
+	typeFrom := isPos + 1
+	typeTo := typeFrom
+	for typeTo < len(sigs) {
+		tx := toks[sigs[typeTo]].Text
+		if tx == "&&" || tx == ")" {
+			break
+		}
+		typeTo++
+	}
+	if typeTo <= typeFrom {
+		return nil
+	}
+	// 类型文本结束位置：遇到 &&/) 时用其下标，否则延续到 brace。
+	typeEndIdx := brace
+	if typeTo < len(sigs) {
+		typeEndIdx = sigs[typeTo]
+	}
+	guardType := rawText(toks, sigs[typeFrom], typeEndIdx)
+	// 尾部条件：type 之后的 && 起，到 brace 前的原始 token（保留排版）。
+	tail := ""
+	if typeTo < len(sigs) && toks[sigs[typeTo]].Text == "&&" {
+		tail = rawText(toks, sigs[typeTo], brace)
+	}
+	// 括号/取反形态：type 之后应紧接 ')'。
+	if negated || first == "(" {
+		if typeTo >= len(sigs) || toks[sigs[typeTo]].Text != ")" {
+			return nil
+		}
+	}
+
+	// 构造节点：把条件区间 [start,brace) 的全部 token 作为叶子挂进去（无损）。
+	n := &Node{Kind: NTypeGuard}
+	for k := start; k < brace; k++ {
+		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
+	}
+	n.Name = strings.Join(recvToks, ".")
+	n.RecvToks = recvToks
+	n.GuardType = guardType
+	n.GuardNegated = negated
+	n.GuardLead = lead
+	n.GuardTail = tail
+	p.pos = brace
+	return n
+}
+
+// tryParseDestructure 尝试把当前位置解析为对象解构语句：
+//
+//	{ name, age } := rhs       （短声明）
+//	var { name, age } = rhs    （var 声明）
+//
+// 命中时构造 NDestructure 节点（把 [start,end) 全部 token 作为叶子挂入，无损 round-trip），
+// 填充字段名、是否 var、rhs 首 token 下标；p.pos 推进到语句结束（换行/`}` 前）。
+// 未命中回退到 start 并返回 nil。
+func (p *parser) tryParseDestructure() *Node {
+	start := p.pos
+	toks := p.toks
+	// 显著 token（非 trivia）下标序列，直到语句边界（换行 / ';' / EOF）。
+	sig := make([]int, 0, 12)
+	k := start
+	for k < len(toks) {
+		t := toks[k]
+		if t.Kind == compiler.EOF {
+			break
+		}
+		// 语句边界：换行/分号（含其 trivia 属性）先判，避免被 isTrivia 吞掉。
+		if t.Text == "\n" || t.Text == ";" {
+			break
+		}
+		if isTrivia(t) {
+			k++
+			continue
+		}
+		sig = append(sig, k)
+		k++
+	}
+	if len(sig) < 5 {
+		return nil
+	}
+	// 形态：可选 var，然后 '{'。
+	i := 0
+	useVar := false
+	if toks[sig[i]].Kind == compiler.Ident && toks[sig[i]].Text == "var" {
+		useVar = true
+		i++
+	}
+	if i >= len(sig) || toks[sig[i]].Text != "{" {
+		return nil
+	}
+	i++ // 跳过 '{'
+	// 字段名：ident (, ident)+，直到 '}'。
+	names := []string{}
+	for i < len(sig) {
+		tt := toks[sig[i]]
+		if tt.Text == "}" {
+			break
+		}
+		if tt.Kind == compiler.Ident && tt.Text != "" {
+			// 排除关键字 var（字段名不会是 var）。
+			names = append(names, tt.Text)
+		} else if tt.Text != "," {
+			return nil
+		}
+		i++
+	}
+	if i >= len(sig) || toks[sig[i]].Text != "}" || len(names) == 0 {
+		return nil
+	}
+	i++ // 跳过 '}'
+	// 赋值符：短声明 := 或 var 形态 =。
+	if i >= len(sig) {
+		return nil
+	}
+	op := toks[sig[i]].Text
+	if (useVar && op != "=") || (!useVar && op != ":=" && op != "=") {
+		return nil
+	}
+	i++ // 跳过赋值符
+	if i >= len(sig) {
+		return nil
+	}
+	rhsFrom := sig[i]
+
+	// 语句结束位置：rhsFrom 之后到换行/`}`/EOF（不含 trivia 尾部换行）。
+	end := k
+	for end < len(toks) && toks[end].Kind != compiler.EOF && toks[end].Text != "\n" && toks[end].Text != "}" {
+		end++
+	}
+
+	n := &Node{Kind: NDestructure, From: start, To: end}
+	for t := start; t < end; t++ {
+		n.Add(Leaf(classifyLeaf(toks[t]), toks[t], t))
+	}
+	n.DsNames = names
+	n.DsUseVar = useVar
+	n.DsRhsFrom = rhsFrom
+	p.pos = end
+	return n
+}
+
+// parseEnum 解析 enum 声明：`enum name [underlying] { member, member = value, ... }`。
+// 名字存入 Name，底层类型（默认 int）存入 EnumUnderlying，成员名/显式值存入 EnumMembers。
+// 所有 token 作为叶子挂进节点，保证无损 round-trip。
+func (p *parser) parseEnum() *Node {
+	n := &Node{Kind: NEnum}
+	p.eatText(n, "enum", NKeyword)
+	p.eatTrivia(n)
+	// 名字
+	if !p.atEnd() && p.cur().Kind == compiler.Ident {
+		idx := p.pos
+		id := Leaf(NIdent, p.cur(), idx)
+		id.Name = p.cur().Text
+		n.Add(id)
+		n.Name = p.cur().Text
+		p.pos++
+	}
+	p.eatTrivia(n)
+	// 可选底层类型（int / string）
+	if !p.atEnd() && p.cur().Kind == compiler.Ident && (p.cur().Text == "int" || p.cur().Text == "string") {
+		n.EnumUnderlying = p.cur().Text
+		idx := p.pos
+		n.Add(Leaf(NIdent, p.cur(), idx))
+		p.pos++
+		p.eatTrivia(n)
+	}
+	if n.EnumUnderlying == "" {
+		n.EnumUnderlying = "int"
+	}
+	// '{' 成员 '}'
+	if !p.atEnd() && p.cur().Text == "{" {
+		p.eatText(n, "{", NPunct)
+		for !p.atEnd() && p.cur().Text != "}" {
+			if isTrivia(p.cur()) {
+				idx := p.pos
+				n.Add(Leaf(NTrivia, p.cur(), idx))
+				p.pos++
+				continue
+			}
+			if p.cur().Text == "," {
+				idx := p.pos
+				n.Add(Leaf(NPunct, p.cur(), idx))
+				p.pos++
+				continue
+			}
+			// 成员：ident [= value]
+			if p.cur().Kind == compiler.Ident {
+				mem := &Node{Kind: NEnumMember}
+				idx := p.pos
+				mn := Leaf(NIdent, p.cur(), idx)
+				mn.Name = p.cur().Text
+				mem.Add(mn)
+				mem.Name = p.cur().Text
+				p.pos++
+				info := EnumMemberInfo{Name: mem.Name}
+				// 可选 = value（到 ',' 或 '}'）。先暂存 trivia，确认是 '=' 才纳入 mem。
+				saved := p.pos
+				var eqTrivia []*Node
+				for !p.atEnd() && isTrivia(p.cur()) {
+					ti := p.pos
+					eqTrivia = append(eqTrivia, Leaf(NTrivia, p.cur(), ti))
+					p.pos++
+				}
+				if !p.atEnd() && p.cur().Text == "=" {
+					mem.Children = append(mem.Children, eqTrivia...)
+					ei := p.pos
+					mem.Add(Leaf(NPunct, p.cur(), ei))
+					p.pos++
+					p.eatTrivia(mem)
+					var val strings.Builder
+					for !p.atEnd() && p.cur().Text != "," && p.cur().Text != "}" {
+						vi := p.pos
+						mem.Add(Leaf(classifyLeaf(p.cur()), p.cur(), vi))
+						val.WriteString(p.cur().Text)
+						p.pos++
+					}
+					info.Value = strings.TrimSpace(val.String())
+				} else {
+					p.pos = saved
+				}
+				n.EnumMembers = append(n.EnumMembers, info)
+				n.Add(mem)
+				continue
+			}
+			// 其他 token 保守透传
+			idx := p.pos
+			n.Add(Leaf(classifyLeaf(p.cur()), p.cur(), idx))
+			p.pos++
+		}
+		if !p.atEnd() && p.cur().Text == "}" {
+			p.eatText(n, "}", NPunct)
+		}
+	}
+	return n
+}
+
+// tryParseCompositeLit 尝试解析切片复合字面量 `[]T{ elem, ... }`。
+// 命中时构造 NCompositeLit（首个子节点为 NSliceType，其余为 '{' 到匹配 '}' 的叶子），
+// 保留全部 token 无损；否则回退 p.pos 并返回 nil。
+func (p *parser) tryParseCompositeLit() *Node {
+	start := p.pos
+	toks := p.toks
+	// '[' ']'（允许中间 trivia）
+	if start >= len(toks) || toks[start].Text != "[" {
+		return nil
+	}
+	k := start + 1
+	for k < len(toks) && isTrivia(toks[k]) {
+		k++
+	}
+	if k >= len(toks) || toks[k].Text != "]" {
+		return nil
+	}
+	k++
+	// 元素类型：用 parseType 解析（p.pos 指向类型起点）。
+	typeStart := k
+	p.pos = k
+	typeNode := p.parseType()
+	if typeNode == nil {
+		p.pos = start
+		return nil
+	}
+	k = p.pos
+	// 跳过类型后 trivia，期待 '{'
+	for k < len(toks) && isTrivia(toks[k]) {
+		k++
+	}
+	if k >= len(toks) || toks[k].Text != "{" {
+		p.pos = start
+		return nil
+	}
+	// 构造节点：'[' .. ']'（到类型起点前）+ 类型节点 + '{' .. '}'。
+	n := &Node{Kind: NCompositeLit}
+	for t := start; t < typeStart; t++ {
+		n.Add(Leaf(classifyLeaf(toks[t]), toks[t], t))
+	}
+	n.Add(typeNode)
+	// 类型与 '{' 之间可能有 trivia，也要保留。
+	for t := p.pos; t < k; t++ {
+		n.Add(Leaf(NTrivia, toks[t], t))
+	}
+	// 从 '{' 起加到匹配 '}'。
+	depth := 0
+	for ; k < len(toks); k++ {
+		t := toks[k]
+		if t.Kind == compiler.EOF {
+			break
+		}
+		n.Add(Leaf(classifyLeaf(t), t, k))
+		switch t.Text {
+		case "{":
+			depth++
+		case "}":
+			depth--
+			if depth == 0 {
+				k++
+				goto done
+			}
+		}
+	}
+done:
+	if depth != 0 {
+		p.pos = start
+		return nil
+	}
+	p.pos = k
+	return n
+}
+
+// parseLambdaTail 在 parseExpr 观察到 '=>' 时构造 NLambda 节点。
+// left 是箭头左侧已解析的参数区（单 Ident 或 NParen 括号参数）。
+// 从 '=>' 起扫描 body 到表达式边界（顶层逗号/右括号/分号/换行/EOF，跳过嵌套深度），
+// 把 ['=>', bodyEnd) 全部 token 作为叶子挂进节点（无损 round-trip），填充语义字段。
+func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
+	start := p.pos // '=>' 下标
+	toks := p.toks
+	arrowIdx := start
+
+	// 参数语义：从 left 提取。
+	params := lambdaParamsFromNode(left)
+	if params == nil && left.Kind != NParen {
+		return nil // 参数区不是标识符/括号，不识别为 lambda
+	}
+
+	// body 起点：'=> ' 之后第一个显著 token。
+	bodyFrom := arrowIdx + 1
+	for bodyFrom < len(toks) && isTrivia(toks[bodyFrom]) {
+		bodyFrom++
+	}
+	if bodyFrom >= len(toks) || toks[bodyFrom].Kind == compiler.EOF {
+		return nil
+	}
+	// body 终点：深度扫描。
+	bodyEnd := lambdaBodyEndIdx(toks, bodyFrom)
+
+	n := &Node{Kind: NLambda, From: left.From, To: bodyEnd}
+	// left 作为首个子节点（参数原文，无损）；left 与 '=>' 之间的 trivia（如空格）也要保留。
+	left.Parent = n
+	n.Add(left)
+	for k := triviaFrom; k < arrowIdx; k++ {
+		n.Add(Leaf(NTrivia, toks[k], k))
+	}
+	for k := arrowIdx; k < bodyEnd && k < len(toks); k++ {
+		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
+	}
+	n.LambdaParams = params
+
+	// body 原文（显著 token 拼接，推断用）。
+	var bodyText strings.Builder
+	for k := bodyFrom; k < bodyEnd; k++ {
+		if isTrivia(toks[k]) || toks[k].Kind == compiler.EOF {
+			continue
+		}
+		bodyText.WriteString(toks[k].Text)
+	}
+	n.LambdaBody = bodyText.String()
+
+	// block body：body 首 token 是 '{' 且非对象字面量（{ x: a } 形态保留为返回值）。
+	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
+		n.LambdaBlock = true
+	}
+	p.pos = bodyEnd
+	return n
+}
+
+// lambdaParamsFromNode 从参数区节点提取参数语义。单 Ident → 1 参数；
+// NParen → 解析括号内的 `name [type] , ...`；失败返回 nil（空括号返回空 slice 非 nil）。
+func lambdaParamsFromNode(n *Node) []LambdaParamInfo {
+	if n.Kind == NIdent {
+		return []LambdaParamInfo{{Name: n.Name}}
+	}
+	if n.Kind != NParen {
+		return nil
+	}
+	// 按顶层逗号把 Children 分段，每段提取 name + 可选 type。
+	// Children 形如 '(' [ident|NSliceType|NUnion] [, trivia ...] ... ')'。
+	segments := make([][]*Node, 1)
+	for _, c := range n.Children {
+		if c.Kind == NPunct && c.Text() == "," {
+			segments = append(segments, nil)
+			continue
+		}
+		if c.Kind == NTrivia || (c.Kind == NPunct && (c.Text() == "(" || c.Text() == ")")) {
+			continue
+		}
+		segments[len(segments)-1] = append(segments[len(segments)-1], c)
+	}
+	var out []LambdaParamInfo
+	for _, seg := range segments {
+		if len(seg) == 0 {
+			continue
+		}
+		info := LambdaParamInfo{Name: seg[0].Name}
+		if info.Name == "" {
+			info.Name = seg[0].Text()
+		}
+		// 第二个及之后的子节点拼成类型文本。
+		if len(seg) > 1 {
+			var tb strings.Builder
+			for _, c := range seg[1:] {
+				tb.WriteString(nodeFlatText(c))
+			}
+			info.TypeText = tb.String()
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// lambdaBodyEndIdx 从 body 起点按括号深度扫描，返回 body 结束下标（开区间）。
+// 顶层分隔符：逗号/分号/右括号/右方括号/右花括号/换行(非续行)/EOF。
+func lambdaBodyEndIdx(toks []compiler.Token, start int) int {
+	depth := 0
+	lastSig := -1
+	for i := start; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+			lastSig = i
+			continue
+		case ")", "]", "}":
+			if depth == 0 {
+				return i
+			}
+			depth--
+			lastSig = i
+			continue
+		case ",", ";":
+			if depth == 0 {
+				return i
+			}
+			lastSig = i
+			continue
+		}
+		if t.Kind == compiler.Space || t.Kind == compiler.Comment {
+			continue
+		}
+		if t.Kind == compiler.Newline {
+			if depth == 0 && !lambdaContinuesAfter(lastSig, toks) {
+				return i
+			}
+			continue
+		}
+		if t.Kind == compiler.EOF {
+			return i
+		}
+		lastSig = i
+	}
+	return len(toks)
+}
+
+// lambdaContinuesAfter 判断换行前最后有效 token 是否表示表达式未完结（续行）。
+func lambdaContinuesAfter(lastSig int, toks []compiler.Token) bool {
+	if lastSig < 0 {
+		return false
+	}
+	switch toks[lastSig].Text {
+	case "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||",
+		"=", ":=", "+=", "-=", "*=", "/=", "%=", "&", "|", "^", "<<", ">>", "&^", ".", "?", ":":
+		return true
+	}
+	return false
+}
+
+// lambdaIsObjectLiteralBody 判断花括号 body 是否为对象字面量 `{ x: a, y: b }`（非语句块）。
+func lambdaIsObjectLiteralBody(toks []compiler.Token, from, to int) bool {
+	if from >= to || toks[from].Text != "{" {
+		return false
+	}
+	// 首个显著 token 应为 Ident 且后跟 ':'。
+	i := from + 1
+	for i < to && isTrivia(toks[i]) {
+		i++
+	}
+	if i >= to || toks[i].Kind != compiler.Ident {
+		return false
+	}
+	j := i + 1
+	for j < to && isTrivia(toks[j]) {
+		j++
+	}
+	if j >= to || toks[j].Text != ":" {
+		return false
+	}
+	return true
+}
+
+// parenHasTopArrow 从 from 起扫描到本层 ')'（depth 归零处），判断顶层是否有 '=>'。
+func (p *parser) parenHasTopArrow(from int) bool {
+	toks := p.toks
+	depth := 0
+	for i := from; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")":
+			if depth == 0 {
+				return false
+			}
+			depth--
+		case "]", "}":
+			depth--
+		case "=>":
+			if depth == 0 && t.Kind == compiler.Operator {
+				return true
+			}
+		}
+		if t.Kind == compiler.EOF {
+			return false
+		}
+	}
+	return false
+}
+
+// parseParenLambda 解析括号内从当前位置起的箭头 lambda（参数区到 '=>'，body 到本层 ')'）。
+// 构造 NLambda 节点并挂全部原文叶子（无损），p.pos 推进到 body 结束（')' 前）。
+func (p *parser) parseParenLambda() *Node {
+	toks := p.toks
+	start := p.pos
+	// 找顶层 '=>'。
+	arrow := -1
+	depth := 0
+	for i := start; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")":
+			if depth == 0 {
+				break
+			}
+			depth--
+		case "]", "}":
+			depth--
+		case "=>":
+			if depth == 0 && t.Kind == compiler.Operator {
+				arrow = i
+			}
+		}
+		if arrow >= 0 || t.Kind == compiler.EOF {
+			break
+		}
+	}
+	if arrow < 0 {
+		return nil
+	}
+	// 参数区：start..arrow 的显著 token → 参数语义。
+	params := lambdaParamsFromTokenRange(toks, start, arrow)
+	// body 起点与终点。
+	bodyFrom := arrow + 1
+	for bodyFrom < len(toks) && isTrivia(toks[bodyFrom]) {
+		bodyFrom++
+	}
+	if bodyFrom >= len(toks) || toks[bodyFrom].Kind == compiler.EOF {
+		return nil
+	}
+	bodyEnd := lambdaBodyEndIdx(toks, bodyFrom)
+
+	n := &Node{Kind: NLambda, From: start, To: bodyEnd}
+	for k := start; k < bodyEnd && k < len(toks); k++ {
+		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
+	}
+	n.LambdaParams = params
+	var bodyText strings.Builder
+	for k := bodyFrom; k < bodyEnd; k++ {
+		if isTrivia(toks[k]) || toks[k].Kind == compiler.EOF {
+			continue
+		}
+		bodyText.WriteString(toks[k].Text)
+	}
+	n.LambdaBody = bodyText.String()
+	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
+		n.LambdaBlock = true
+	}
+	p.pos = bodyEnd
+	return n
+}
+
+// lambdaParamsFromTokenRange 从 token 区间按逗号分段提取 lambda 参数语义。
+func lambdaParamsFromTokenRange(toks []compiler.Token, from, to int) []LambdaParamInfo {
+	segments := make([][]*Node, 1)
+	for i := from; i < to; i++ {
+		t := toks[i]
+		if isTrivia(t) {
+			continue
+		}
+		// 跳过参数区包裹括号 `()`：parseParenLambda 从 '(' 起调用时，区间首/尾
+		// 是参数区自己的括号，不是参数名（否则空参数 `()` 会解析出一个名为 '(' 的参数）。
+		if t.Kind == compiler.Operator && (t.Text == "(" || t.Text == ")") {
+			continue
+		}
+		if t.Kind == compiler.Operator && t.Text == "," {
+			segments = append(segments, nil)
+			continue
+		}
+		segments[len(segments)-1] = append(segments[len(segments)-1], Leaf(classifyLeaf(t), t, i))
+	}
+	var out []LambdaParamInfo
+	for _, seg := range segments {
+		if len(seg) == 0 {
+			continue
+		}
+		name := seg[0].Name
+		if name == "" {
+			name = seg[0].Text()
+		}
+		info := LambdaParamInfo{Name: name}
+		if len(seg) > 1 {
+			var tb strings.Builder
+			for _, c := range seg[1:] {
+				tb.WriteString(c.Text())
+			}
+			info.TypeText = tb.String()
+		}
+		out = append(out, info)
+	}
+	return out
+}

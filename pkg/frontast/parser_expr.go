@@ -1,0 +1,326 @@
+// parser_expr.go —— 表达式 Pratt 解析、一元/调用/索引/字面量。
+// 从原 parser.go 按职能边界机械切分，函数体逐字不变。
+
+package frontast
+
+import (
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"strings"
+)
+
+func (p *parser) parseExpr(minPrec int) *Node {
+	left := p.parseUnary()
+	for !p.atEnd() {
+		// 跳过 trivia 观察运算符，但要保留：先记录位置
+		saved := p.pos
+		for !p.atEnd() && isTrivia(p.cur()) {
+			p.pos++
+		}
+		if p.atEnd() {
+			p.pos = saved
+			break
+		}
+		op := p.cur()
+		// 箭头 lambda：left 是参数区（单 Ident 或 NParen），'=> ' 之后是 body。
+		if op.Text == "=>" && op.Kind == compiler.Operator {
+			lam := p.parseLambdaTail(left, saved)
+			if lam != nil {
+				return lam
+			}
+			p.pos = saved
+			break
+		}
+		prec, ok := binaryPrec(op.Text)
+		if !ok || prec < minPrec {
+			p.pos = saved
+			break
+		}
+		// 把 saved..当前 的 trivia 作为叶挂到 binary 节点
+		n := &Node{Kind: NBinary}
+		n.Add(left)
+		for i := saved; i < p.pos; i++ {
+			n.Add(Leaf(NTrivia, p.toks[i], i))
+		}
+		oidx := p.pos
+		n.Add(Leaf(NPunct, p.cur(), oidx))
+		p.pos++
+		p.eatTrivia(n)
+		right := p.parseExpr(prec + 1)
+		n.Add(right)
+		left = n
+	}
+	return left
+}
+
+func binaryPrec(s string) (int, bool) {
+	switch s {
+	case "||":
+		return 1, true
+	case "&&":
+		return 2, true
+	case "==", "!=", "<", ">", "<=", ">=":
+		return 3, true
+	case "+", "-":
+		return 4, true
+	case "*", "/", "%":
+		return 5, true
+	default:
+		return 0, false
+	}
+}
+
+// parseUnary 解析一元运算与 primary 及后缀（调用、选择器、索引、类型断言）。
+func (p *parser) parseUnary() *Node {
+	// 前缀一元运算符：- ! + & * <-（<- 是 channel 接收）。独立 NUnary 节点，
+	// 内部叶子沿用原 token：运算符 NPunct + 操作数，顺序/From 不变。
+	if !p.atEnd() {
+		t := p.cur()
+		if t.Kind == compiler.Operator && isUnaryOp(t.Text) {
+			idx := p.pos
+			n := &Node{Kind: NUnary, Name: t.Text} // Name 存运算符，便于视图/lower 读取
+			n.Add(Leaf(NPunct, t, idx))
+			p.pos++
+			p.eatTrivia(n)
+			n.Add(p.parseUnary())
+			return n
+		}
+	}
+	return p.parsePrimary()
+}
+
+func isUnaryOp(s string) bool {
+	switch s {
+	case "-", "!", "+", "&", "*", "<-":
+		return true
+	}
+	return false
+}
+
+// parsePrimary 解析字面量、标识符、括号，并挂接后缀调用/选择器。
+func (p *parser) parsePrimary() *Node {
+	if p.atEnd() {
+		return &Node{Kind: NPunct}
+	}
+	t := p.cur()
+	idx := p.pos
+	var base *Node
+
+	switch t.Kind {
+	case compiler.JSX:
+		// JSX 整块单 token → NJsx 薄包装（叶子文本/From 不变，round-trip 无损）。
+		base = Leaf(NJsx, t, idx)
+		p.pos++
+	case compiler.Ident:
+		// 函数字面量 `func(...) {...}`：只有 func 后紧跟 '(' 才是字面量；
+		// `func(v int|string){}`（union guard）也走此路径，parseFuncLit 内部用
+		// parseParenGroup 保留参数类型结构，不破坏 union 节点。
+		if t.Text == "func" && !p.atEnd() && p.toks[p.pos+1].Text == "(" {
+			base = p.parseFuncLit()
+		} else {
+			base = Leaf(NIdent, t, idx)
+			base.Name = t.Text
+			p.pos++
+		}
+	case compiler.Number, compiler.String, compiler.Rune, compiler.Template:
+		base = Leaf(NLit, t, idx)
+		p.pos++
+	case compiler.Operator:
+		if t.Text == "(" {
+			base = p.parseParenGroup()
+		} else if t.Text == "[" {
+			if comp := p.tryParseCompositeLit(); comp != nil {
+				base = comp
+			} else {
+				base = Leaf(NPunct, t, idx)
+				p.pos++
+			}
+		} else {
+			base = Leaf(NPunct, t, idx)
+			p.pos++
+		}
+	default:
+		base = Leaf(NPunct, t, idx)
+		p.pos++
+	}
+
+	// 后缀：调用 () / 选择器 . / 类型断言 .(T) / 索引 [i] / 切片 [lo:hi]
+	for !p.atEnd() {
+		t2 := p.cur()
+		if t2.Kind == compiler.Space || t2.Kind == compiler.Newline || t2.Kind == compiler.Comment {
+			break
+		}
+		if t2.Text == "(" {
+			var grp *Node
+			if base.Kind == NIdent && base.Name == "func" {
+				grp = p.parseParenGroup()
+			} else {
+				grp = p.parseCallArgsParen()
+			}
+			n := &Node{Kind: NCall}
+			n.Add(base)
+			n.Add(grp)
+			base = n
+			continue
+		}
+		if t2.Text == "." {
+			// 类型断言 x.(T)：'.' 后紧跟 '('，读到匹配 ')' 建成 NTypeAssert。
+			if p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == "(" {
+				base = p.parseTypeAssert(base)
+				continue
+			}
+			di := p.pos
+			dot := Leaf(NPunct, t2, di)
+			p.pos++
+			n := &Node{Kind: NSelector}
+			n.Add(base)
+			n.Add(dot)
+			if !p.atEnd() && p.cur().Kind == compiler.Ident {
+				ni := p.pos
+				id := Leaf(NIdent, p.cur(), ni)
+				id.Name = p.cur().Text
+				n.Add(id)
+				p.pos++
+			}
+			base = n
+			continue
+		}
+		if t2.Text == "[" {
+			// 索引 xs[i] 或切片 xs[lo:hi]：读完整个 [...] 括号建成节点。
+			// 注意与复合字面量区分——这里 base 已是表达式，'[' 必为索引/切片后缀。
+			if sub := p.parseIndexOrSlice(base); sub != nil {
+				base = sub
+				continue
+			}
+		}
+		break
+	}
+	return base
+}
+
+// parseFuncLit 解析函数字面量 `func(params) results { body }`（薄包装，叶子顺序不变）。
+func (p *parser) parseFuncLit() *Node {
+	n := &Node{Kind: NFuncLit}
+	p.eatText(n, "func", NKeyword)
+	p.eatTrivia(n)
+	if !p.atEnd() && p.cur().Text == "(" {
+		n.Add(p.parseParenGroup()) // 参数用 parseParenGroup 保留类型结构（union guard 依赖）
+	}
+	p.eatTrivia(n)
+	// 结果列表：参数 ')' 之后到 '{' 之前的类型 token，逐叶透传（结果可为 (T,error)）。
+	for !p.atEnd() && p.cur().Text != "{" && p.cur().Kind != compiler.EOF {
+		if p.cur().Text == "(" {
+			n.Add(p.parseResultList())
+		} else {
+			n.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
+			p.pos++
+		}
+	}
+	if !p.atEnd() && p.cur().Text == "{" {
+		n.Add(p.parseBlock())
+	}
+	return n
+}
+
+// parseTypeAssert 解析 x.(T)：'.' '(' Type ')'，整体包成 NTypeAssert。
+func (p *parser) parseTypeAssert(base *Node) *Node {
+	n := &Node{Kind: NTypeAssert}
+	n.Add(base)
+	n.Add(Leaf(NPunct, p.cur(), p.pos)) // '.'
+	p.pos++
+	if !p.atEnd() && p.cur().Text == "(" {
+		n.Add(Leaf(NPunct, p.cur(), p.pos))
+		p.pos++
+		p.eatTrivia(n)
+		if !p.atEnd() && p.isTypeStart(p.cur()) {
+			n.Add(p.parseType())
+		}
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text == ")" {
+			n.Add(Leaf(NPunct, p.cur(), p.pos))
+			p.pos++
+		}
+	}
+	return n
+}
+
+// parseIndexOrSlice 解析索引 xs[i] 或切片 xs[lo:hi]（薄包装，叶子顺序不变）。
+func (p *parser) parseIndexOrSlice(base *Node) *Node {
+	close := p.matchDelimAt(p.pos, "[", "]")
+	if close < 0 || close >= len(p.toks) {
+		return nil
+	}
+	// 判断括号内是否有顶层 ':' → 切片；否则索引。
+	hasColon := false
+	depth := 0
+	for i := p.pos + 1; i < close; i++ {
+		switch p.toks[i].Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		case ":":
+			if depth == 0 {
+				hasColon = true
+			}
+		}
+	}
+	kind := NIndex
+	if hasColon {
+		kind = NSliceExpr
+	}
+	n := &Node{Kind: kind}
+	n.Add(base)
+	// 原样消费 '[' .. ']' 的叶子（保序无损）。
+	for i := p.pos; i <= close; i++ {
+		k := classifyTok(p.toks[i])
+		if k == NIdent {
+			leaf := Leaf(k, p.toks[i], i)
+			leaf.Name = p.toks[i].Text
+			leaf.Parent = n
+			n.Add(leaf)
+		} else {
+			n.Add(Leaf(k, p.toks[i], i))
+		}
+	}
+	p.pos = close + 1
+	return n
+}
+
+// isTypeStartTok 判断 token 是否可作为类型起始（受控子集：标识符且非 is 本身）。
+func isTypeStartTok(t compiler.Token) bool {
+	return t.Kind == compiler.Ident && t.Text != "is" && t.Text != "else"
+}
+
+// rawText 拼接 token 区间 [from,to) 的原始文本（含 trivia），用于保留 lead/tail 排版。
+func rawText(toks []compiler.Token, from, to int) string {
+	var b strings.Builder
+	for k := from; k < to && k < len(toks); k++ {
+		b.WriteString(toks[k].Text)
+	}
+	return b.String()
+}
+
+// classifyLeaf 按 token 类别返回叶子节点类型（printer 只看 Text，类别便于结构断言）。
+func classifyLeaf(t compiler.Token) NodeKind {
+	if isTrivia(t) {
+		return NTrivia
+	}
+	switch t.Kind {
+	case compiler.Ident:
+		return NIdent
+	case compiler.Number, compiler.String, compiler.Rune, compiler.Template:
+		return NLit
+	}
+	return NPunct
+}
+
+// tryParseGuardCond 尝试把 if 的条件解析为 is 类型守卫节点。
+// 支持形态（与 compiler.typeguard 对齐）：
+//   - if x is T { }              普通
+//   - if (x is T) { }            括号
+//   - if !(x is T) { }           取反
+//   - if lead && x is T { }      前置条件
+//   - if x is T && tail { }      尾部条件
+//
+// 不支持 || 守卫（编译器亦不转换）。命中时返回 NTypeGuard 并把 pos 推进到 then 块
+// 的 '{'（条件 token 全部作为叶子挂进节点，printer 无损）；否则返回 nil 回退。
