@@ -28,6 +28,8 @@ var jsxForCases = []struct{ name, src string }{
 	{"f-cond-body", "package main\nfunc main() { xs := []int{1}; _ = <ul><For each={xs}>{(v) => <li>{if v > 1 { <b>x</b> }}</li>}</For></ul>; _ = xs }\n"},
 	{"f-root-for", "package main\nfunc main() { xs := []int{1}; _ = <For each={xs}>{(v) => <li>{v}</li>}</For>; _ = xs }\n"},
 	{"f-sig-each", "package main\nfunc main() { sig xs = []int{1}; _ = <ul><For each={xs}>{(v) => <li>{v}</li>}</For></ul>; _ = xs }\n"},
+	// typed key：元素类型 pub 降级（User→p_User）+ key 字段链推断（u.id→int）→ 零装箱快路径。
+	{"f-typed-key", "package main\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\ntype User struct { id int; name string }\nfunc main() {\nsig users = []User{{1,\"Tom\"}}\n_ = <ul><For each={users} key={(u) => u.id}>{(u User) => <li>{u.name}</li>}</For></ul>\n}\n"},
 }
 
 func TestJSXForRoundTrip(t *testing.T) {

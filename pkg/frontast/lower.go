@@ -50,6 +50,142 @@ var activeGXExports map[string]map[string]string
 // ReserveIdents 语义一致，且不受各 pass 是否打 Gen 标记影响。
 var sourceIdents map[string]bool
 
+// lowerCtx 是本次 Lower 调用的统一语义上下文：在 lowerAll 开头（任何 pass 前）
+// 一次性从原始树收集，供跨 pass 场景共享。它消除各 pass 零散、时机错配地收集
+// 同一份信息导致的三类偏差：pub 降级名形态（User vs p_User）、struct 字段类型
+// 表（typed key 推断）、函数形参期望类型表（genD 复合取址）、sig 变量/字段集合
+// （构造点 Computed 判定）。与 compiler 的 Bindings + caseMap 一次性分析对齐。
+type lowerCtx struct {
+	nameMap        map[string]string            // 原名 → 降级名（大写私有 → p_X；pub → upperFirst）
+	declared       map[string]bool              // 降级后声明名集合
+	structFields   map[string]map[string]string // 降级类型名 → 字段名 → 字段类型文本（sig 未降级）
+	funcParamTypes map[string][]string          // 降级函数名 → 形参类型文本列表（含 '*'）
+	sigVars        map[string]bool              // sig 变量名集合
+	sigFields      map[string]string            // sig 字段名 → 原始类型文本
+}
+
+var activeLowerCtx *lowerCtx
+
+// rename 把原名映射为降级名（已是降级名则幂等）。对齐 lowerPub 的降级规则。
+func (c *lowerCtx) rename(name string) string {
+	if name == "" || c == nil {
+		return name
+	}
+	if c.declared[name] {
+		return name
+	}
+	if d, ok := c.nameMap[name]; ok {
+		return d
+	}
+	return name
+}
+
+// renameTypeText 把类型文本里的标识符按 nameMap 降级（保留 '*'/'[]'/'.' 等结构）。
+func (c *lowerCtx) renameTypeText(t string) string {
+	if c == nil || t == "" {
+		return t
+	}
+	toks := compiler.New(t).AllTokens()
+	var b strings.Builder
+	last := 0
+	for _, tk := range toks {
+		if tk.Kind == compiler.EOF {
+			break
+		}
+		if tk.Kind == compiler.Ident {
+			b.WriteString(t[last:tk.Pos.Offset])
+			b.WriteString(c.rename(tk.Text))
+			last = tk.Pos.Offset + len(tk.Text)
+		}
+	}
+	b.WriteString(t[last:])
+	return b.String()
+}
+
+// collectLowerCtx 在 lowerAll 开头（原始树、任何 pass 前）一次性收集统一语义上下文。
+func collectLowerCtx(root *Node) *lowerCtx {
+	c := &lowerCtx{
+		nameMap:        map[string]string{},
+		declared:       map[string]bool{},
+		structFields:   map[string]map[string]string{},
+		funcParamTypes: map[string][]string{},
+		sigVars:        map[string]bool{},
+		sigFields:      map[string]string{},
+	}
+	// 第一遍：声明 → nameMap / declared（与 lowerPub 同一降级规则）。
+	walk(root, func(n *Node) bool {
+		if !isDeclNode(n.Kind) {
+			return true
+		}
+		d := declNameNode(n)
+		if d == nil {
+			return true
+		}
+		raw := d.Name
+		down := raw
+		if n.IsPub {
+			down = upperFirst(raw)
+		} else if isUpperStart(raw) {
+			down = "p_" + raw
+		}
+		c.nameMap[raw] = down
+		c.declared[down] = true
+		return true
+	})
+	// 第二遍：struct 字段 / 函数形参 / sig 集合。
+	walk(root, func(n *Node) bool {
+		switch n.Kind {
+		case NType:
+			tn := c.rename(n.Name)
+			for _, b := range n.Children {
+				if b.Kind != NBlock {
+					continue
+				}
+				for _, f := range b.Children {
+					if f.Kind != NField || f.Name == "" {
+						continue
+					}
+					ft := fdFieldTypeText(f)
+					// 原名与降级名都注册：字段链推断按源码原名查表，emitted 类型
+					// 判定按降级名查表（对齐 compiler 分析期/emitted 双阶段）。
+					for _, key := range []string{tn, n.Name} {
+						if c.structFields[key] == nil {
+							c.structFields[key] = map[string]string{}
+						}
+						c.structFields[key][f.Name] = ft
+					}
+					if f.IsSig {
+						c.sigFields[f.Name] = ft
+					}
+				}
+			}
+		case NFunc:
+			fn := c.rename(n.Name)
+			var paren *Node
+			for _, ch := range n.Children {
+				if ch.Kind == NParen {
+					paren = ch
+					break
+				}
+			}
+			if paren != nil {
+				var types []string
+				for _, seg := range fdParenSegs(paren.Children) {
+					t := paramSegType(paren.Children, seg[0], seg[1])
+					types = append(types, c.renameTypeText(t))
+				}
+				c.funcParamTypes[fn] = types
+			}
+		case NVar:
+			if n.IsSig && n.Name != "" {
+				c.sigVars[n.Name] = true
+			}
+		}
+		return true
+	})
+	return c
+}
+
 // LowerWithProject 是 frontast 的完整降级入口：同时携带跨文件 import 来源表
 // （GX 导出表）与同包组件契约快照。imports 的 key 是未加引号的 import path，
 // 与 compiler.CompileWithProject 一致；contracts 与 LowerWithContracts 一致。
@@ -81,6 +217,11 @@ func Lower(root *Node) *Node {
 func lowerAll(root *Node) *Node {
 	// 在任何 pass 前收集源码标识符（此时树里全是源码节点，无生成引用）。
 	sourceIdents = collectSourceIdents(root)
+	// 统一语义上下文：在原始树上一次性收集 pub 降级名 / struct 字段 / 函数形参
+	// / sig 集合，供跨 pass 场景共享（对齐 compiler 的 Bindings + caseMap）。
+	prevCtx := activeLowerCtx
+	activeLowerCtx = collectLowerCtx(root)
+	defer func() { activeLowerCtx = prevCtx }()
 	// 由跨文件 import 来源表 + 源码 import 声明，算出「包名 → GX 导出表」。
 	activeGXExports = buildGXExports(root)
 	// let 短声明语法糖最先降级（`let name = expr` → `name := expr`），
@@ -5513,6 +5654,7 @@ type jsxGenCtx struct {
 	declared  map[string]bool
 	contracts *compiler.ContractSnapshot
 	elemTypes map[string]string // 变量名 → 切片元素类型（<For each={xs}> 类型推断）
+	lctx      *lowerCtx         // 统一语义上下文（pub 降级 / struct 字段表）
 }
 
 // goDeclName 对齐 compiler emitWithCase 的 pubonly 大小写：本文件无 pub 大写声明
@@ -5551,6 +5693,7 @@ func lowerJSX(root *Node) {
 		declared:  map[string]bool{},
 		contracts: activeContracts,
 		elemTypes: collectSliceElemTypes(root),
+		lctx:      activeLowerCtx,
 	}
 	walk(root, func(n *Node) bool {
 		if n.Kind == NPunct && n.Tok.Kind == compiler.JSX {
@@ -6065,12 +6208,19 @@ func forGetterExprFront(e *jsxElem, ctx *jsxGenCtx) (string, bool) {
 		paramName = "it"
 	}
 	// 元素类型：显式注解 > each 根标识符的切片元素类型 > any。
+	// pub 降级：降级后的元素类型名（大写私有 → p_），与 compiler caseMap 对齐。
 	elemType := r.typ
 	if elemType == "" {
 		elemType = ctx.elemTypes[rootIdentFront(eachExpr)]
 	}
 	if elemType == "" {
 		elemType = "any"
+	}
+	elemType = ctx.goDeclName(elemType)
+	// 元素类型还原到原始（未降级）名，供 struct 字段表按声明名查表。
+	rawElemType := elemType
+	if strings.HasPrefix(elemType, "p_") {
+		rawElemType = strings.TrimPrefix(elemType, "p_")
 	}
 	factory := "scene.ForGetterOfSignal"
 	factoryTypes := "[" + elemType + "]"
@@ -6081,8 +6231,23 @@ func forGetterExprFront(e *jsxElem, ctx *jsxGenCtx) (string, bool) {
 		kType := k.typ
 		if kType == "" {
 			kType = elemType
+		} else {
+			kType = ctx.goDeclName(kType)
 		}
-		if comparableKeyFront(keyBody, k.name, paramName) && isComparableTypeFront(kType) && isComparableTypeFront(elemType) {
+		// typed key：key body 是 kName.f... 字段链，沿 struct 字段表推断结果类型，
+		// 且元素类型与 key 类型都满足 comparable（对齐 compiler.inferForKeyType +
+		// isComparableType）。字段链查表用原始类型名，推断出的 key 类型再降级。
+		inferred := inferKeyTypeFront(ctx.lctx, keyBody, k.name, rawElemType)
+		if inferred != "" {
+			inferred = ctx.goDeclName(inferred)
+		}
+		if inferred != "" && isComparableTypeFront(ctx.lctx, inferred) && isComparableTypeFront(ctx.lctx, elemType) {
+			factory = "scene.ForGetterOfSignalTyped"
+			factoryTypes = "[" + elemType + "," + inferred + "]"
+			// 参数类型是元素类型（key lambda 的形参即 item），返回类型才是字段链推断结果。
+			keyExpr = "func(" + k.name + " " + elemType + ") " + inferred + " { return " + keyBody + " }"
+		} else if comparableKeyFront(keyBody, k.name, paramName) && isComparableTypeFront(ctx.lctx, kType) && isComparableTypeFront(ctx.lctx, elemType) {
+			// 简单 key（item 本身 / 字面量）：沿用显式/元素类型作为 K。
 			factory = "scene.ForGetterOfSignalTyped"
 			factoryTypes = "[" + elemType + "," + kType + "]"
 			keyExpr = "func(" + k.name + " " + kType + ") " + kType + " { return " + keyBody + " }"
@@ -6143,14 +6308,100 @@ func comparableKeyFront(body, keyParam, itemParam string) bool {
 	return false
 }
 
-// isComparableTypeFront 受控 comparable 类型判定（基础类型与指针）。
-func isComparableTypeFront(t string) bool {
-	switch strings.TrimSpace(t) {
-	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
-		"string", "bool", "byte", "rune", "float32", "float64":
+// isComparableTypeFront 受控 comparable 类型判定（对齐 compiler.isComparableType 的
+// 保守子集）：基础类型 / 指针 / chan / 数组；具名 struct 查 lowerCtx 字段表递归；
+// interface(any/error)、map、slice、func、查不到声明的具名类型一律 false。
+func isComparableTypeFront(c *lowerCtx, t string) bool {
+	return isComparableTypeFrontDepth(c, strings.TrimSpace(t), 0)
+}
+
+func isComparableTypeFrontDepth(c *lowerCtx, t string, depth int) bool {
+	if depth > 8 || t == "" {
+		return false
+	}
+	switch t {
+	case "bool", "string", "byte", "rune",
+		"int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+		"float32", "float64", "complex64", "complex128":
 		return true
 	}
+	if strings.HasPrefix(t, "*") || strings.HasPrefix(t, "chan ") ||
+		strings.HasPrefix(t, "<-chan ") || strings.HasPrefix(t, "chan<- ") {
+		return true
+	}
+	if strings.HasPrefix(t, "[") {
+		close := strings.Index(t, "]")
+		if close <= 0 {
+			return false // slice []T 不可比较
+		}
+		return isComparableTypeFrontDepth(c, t[close+1:], depth+1)
+	}
+	if strings.HasPrefix(t, "map[") || strings.HasPrefix(t, "func(") ||
+		strings.HasPrefix(t, "interface{") || strings.HasPrefix(t, "struct{") ||
+		strings.HasPrefix(t, "struct {") || t == "any" || t == "error" {
+		return false
+	}
+	// 具名类型：查 struct 字段表递归底层（降名/原名都试）。
+	if c != nil {
+		name := strings.TrimPrefix(t, "p_")
+		if fields, ok := c.structFields[t]; ok {
+			return structFieldsComparableFront(c, fields, depth+1)
+		}
+		if fields, ok := c.structFields[name]; ok {
+			return structFieldsComparableFront(c, fields, depth+1)
+		}
+	}
 	return false
+}
+
+func structFieldsComparableFront(c *lowerCtx, fields map[string]string, depth int) bool {
+	for _, ft := range fields {
+		if !isComparableTypeFrontDepth(c, strings.TrimPrefix(strings.TrimSpace(ft), "*"), depth+1) {
+			return false
+		}
+	}
+	return len(fields) > 0
+}
+
+// inferKeyTypeFront 沿 key body 的 `kName.f1.f2...` 字段链，用 lowerCtx 的 struct
+// 字段表推断最终类型（对齐 compiler.inferForKeyType）。baseType 为原始（未降级）
+// 元素类型名；任一环查不到字段即返回空（回退旧路径）。
+func inferKeyTypeFront(c *lowerCtx, body, kName, baseType string) string {
+	if c == nil {
+		return ""
+	}
+	toks := compiler.New(body).AllTokens()
+	var sig []compiler.Token
+	for _, tk := range toks {
+		if tk.Kind == compiler.EOF || tk.Kind == compiler.Space || tk.Kind == compiler.Newline || tk.Kind == compiler.Comment {
+			continue
+		}
+		sig = append(sig, tk)
+	}
+	if len(sig) == 0 || sig[0].Text != kName {
+		return ""
+	}
+	base := strings.TrimSpace(baseType)
+	for p := 1; p < len(sig); p++ {
+		if sig[p].Text != "." {
+			return ""
+		}
+		p++
+		if p >= len(sig) || sig[p].Kind != compiler.Ident {
+			return ""
+		}
+		fields, ok := c.structFields[base]
+		if !ok {
+			return ""
+		}
+		ft, ok := fields[sig[p].Text]
+		if !ok || ft == "" {
+			return ""
+		}
+		base = strings.TrimSpace(strings.TrimPrefix(ft, "*"))
+	}
+	return base
 }
 
 // genCompCall 生成一次组件调用表达式（不含 func() any 包装）。
