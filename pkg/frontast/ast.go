@@ -51,6 +51,7 @@ const (
 	NForHeader                  // for 头部（init/cond/post 或 range，token 透传）
 	NResultList                 // 函数结果列表 (T, error) / 单结果
 	NQuestion                   // 错误传播后缀 f()?（语句级 desugar 锚点）
+	NTypeGuard                  // if 条件中的 is 守卫（x is T），语义节点
 	NIdent                      // 标识符叶
 	NLit                        // 字面量叶（数字/字符串/rune/模板）
 	NBinary                     // 二元表达式
@@ -97,6 +98,8 @@ func (k NodeKind) String() string {
 		return "resultlist"
 	case NQuestion:
 		return "question"
+	case NTypeGuard:
+		return "typeguard"
 	case NIdent:
 		return "ident"
 	case NLit:
@@ -163,6 +166,18 @@ type Node struct {
 	// QMarkFrom 是 `?` 的原始 token 下标，用于生成与编译器一致的 __gx_err_N 变量名。
 	HasQuestion bool
 	QMarkFrom   int
+
+	// is 守卫语义（NTypeGuard 节点填充）。Recv 复用 Name 字段。
+	//   RecvToks  —— 被守卫者原始 token 文本序列（单标识符或 selector 链 b.val）
+	//   GuardType —— 目标类型文本（如 int / string）
+	//   GuardNegated —— 是否 !(x is T) 取反守卫
+	//   GuardLead —— 守卫之前的 && 前置条件文本（空表示守卫在首位）
+	//   GuardTail —— 守卫之后的 && 尾部条件文本（空表示简单守卫）
+	RecvToks     []string
+	GuardType    string
+	GuardNegated bool
+	GuardLead    string
+	GuardTail    string
 }
 
 // Text 返回节点的输出文本（叶节点）。

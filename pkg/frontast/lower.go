@@ -23,10 +23,12 @@ import (
 )
 
 // Lower 依次执行所有已实现的降级 pass。
-// 顺序约束：union 先于 pubonly（守卫 panic 消息用原始函数名），question 先于
-// pubonly（被调函数形态按原始名查表、零值按原始签名），pubonly 先于 sig
+// 顺序约束：typeguard 先于 union（typeguard 需读参数联合成员算 else 排除法 Narrow，
+// union 会擦除联合）；union 先于 pubonly（守卫 panic 消息用原始函数名）；question 先于
+// pubonly（被调函数形态按原始名查表、零值按原始签名）；pubonly 先于 sig
 // （pub 提升影响声明名，sig 引用调用化在其后按最终名字判定）。
 func Lower(root *Node) *Node {
+	lowerTypeGuard(root)
 	lowerUnion(root)
 	lowerQuestion(root)
 	lowerPub(root)
@@ -992,4 +994,428 @@ func cloneSubtree(n *Node) *Node {
 		c.Children = append(c.Children, cc)
 	}
 	return &c
+}
+
+// ---------------------------------------------------------------------------
+// typeguard 降级（代码生成型 tree-to-tree：`is` 守卫 → Go comma-ok 类型断言）
+//
+// 产物格式（与 compiler.Compile 字节对齐，见 compiler/typeguard.go）：
+//   简单：  `if x is T { body }` → `if <bind>, <ok> := x.(T); <ok> { x := <v>; body }`
+//   取反：  → `if _, <ok> := x.(T); !<ok> { body }`（不注入 shadow）
+//   尾部：  → `if <bind>, <ok> := x.(T); <ok> && <tail> { ... }`（tail 内 recv→v）
+//   前置：  → `if <bind>, <ok> := x.(T); <lead> && <ok> { ... }`
+//   else：  else 块首注入 `x := x.(<Narrow>);`，Narrow=联合减去守卫成员（仅单一具体类型）
+//
+// <v>/<ok> 后缀 = if 关键字的原始行列（如 4_5 → __gx_v_4_5），frontast 直接用 Tok.Pos，
+// 比编译器的 token 下标漂移更稳。bind 在 condUses/negated 时为 '_'，否则为 <v>。
+// ---------------------------------------------------------------------------
+
+// lowerTypeGuard 主流程：对所有含 NTypeGuard 的 if 做 comma-ok 改写。
+// 先收集每个 recv 的联合声明成员（用于 else 排除法），再逐个 desugar。
+func lowerTypeGuard(root *Node) {
+	unions := collectUnionParams(root)
+	var ifs []*Node
+	walk(root, func(n *Node) bool {
+		if n.Kind == NIf && childKind(n, NTypeGuard) != nil {
+			ifs = append(ifs, n)
+		}
+		return true
+	})
+	for i := len(ifs) - 1; i >= 0; i-- {
+		desugarTypeGuard(ifs[i], unions)
+	}
+}
+
+// childKind 返回节点首个指定类别的子节点。
+func childKind(n *Node, k NodeKind) *Node {
+	for _, c := range n.Children {
+		if c.Kind == k {
+			return c
+		}
+	}
+	return nil
+}
+
+// collectUnionParams 扫描所有函数参数，收集被声明为联合类型的变量名 → 成员文本列表。
+// 参数形态（parseFunc）：NFunc.Children 里 NParen，其子节点中 NIdent 后紧跟 NUnion。
+func collectUnionParams(root *Node) map[string][]string {
+	out := map[string][]string{}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NParen {
+			return true
+		}
+		for i := 0; i < len(n.Children); i++ {
+			id := n.Children[i]
+			if id.Kind != NIdent || id.Name == "" || id.Name == "_" {
+				continue
+			}
+			// 向后跳过 trivia 找 NUnion（形如 `x int|string`）。
+			for j := i + 1; j < len(n.Children); j++ {
+				c := n.Children[j]
+				if c.Kind == NTrivia {
+					continue
+				}
+				if c.Kind == NUnion {
+					out[id.Name] = unionMemberTexts(c)
+				}
+				break
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// unionMemberTexts 提取 NUnion 中各成员的文本（大写标识符，联合成员为类型名）。
+func unionMemberTexts(u *Node) []string {
+	var out []string
+	walk(u, func(n *Node) bool {
+		if n.Kind == NIdent && n.Name != "" {
+			out = append(out, n.Name)
+		}
+		return true
+	})
+	return out
+}
+
+// desugarTypeGuard 改写单个 if 节点：条件段落换成 comma-ok 断言，块首注入 shadow。
+func desugarTypeGuard(ifNode *Node, unions map[string][]string) {
+	g := childKind(ifNode, NTypeGuard)
+	if g == nil {
+		return
+	}
+	// 后缀取 if 关键字的原始行列。
+	line, col := 1, 1
+	for _, c := range ifNode.Children {
+		if c.Kind == NKeyword && c.Text() == "if" {
+			line, col = c.Tok.Pos.Line, c.Tok.Pos.Col
+			break
+		}
+	}
+	suffix := strconv.Itoa(line) + "_" + strconv.Itoa(col)
+	vName, okName := "__gx_v_"+suffix, "__gx_ok_"+suffix
+
+	recv := g.Name
+	recvToks := g.RecvToks
+	negated := g.GuardNegated
+	typ := strings.TrimSpace(g.GuardType)
+
+	// 定位 then 块与 else 块。
+	thenBlock := childKind(ifNode, NBlock)
+	elseBlock := findElseBlock(ifNode)
+	isChain := len(recvToks) > 1
+	chainText := strings.Join(recvToks, ".")
+	var thenUses bool
+	if isChain {
+		thenUses = blockUsesChain(thenBlock, chainText)
+	} else {
+		thenUses = blockUsesName(thenBlock, recv)
+	}
+	condUses := thenUses || tailUsesName(g.GuardTail, recv)
+	if negated {
+		thenUses, condUses = false, false
+	}
+	bindName := vName
+	if !condUses || negated {
+		bindName = "_"
+	}
+
+	off := ifNode.From
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: off, To: off + 1}
+	}
+	sp := func() *Node { return leaf(NTrivia, tokSpace(" ", off)) }
+
+	// 构造条件替换序列：`bind, ok := recv.(T); <cond>`。
+	var repl []*Node
+	repl = append(repl, leaf(NIdent, tokIdent(bindName, off)), leaf(NPunct, tokOp(",", off)), sp(),
+		leaf(NIdent, tokIdent(okName, off)), sp(), leaf(NPunct, tokOp(":=", off)), sp())
+	// recv 链：原始文本按 . 连接成 token。
+	for i, rt := range recvToks {
+		if i > 0 {
+			repl = append(repl, leaf(NPunct, tokOp(".", off)))
+		}
+		repl = append(repl, leaf(NIdent, tokIdent(rt, off)))
+	}
+	repl = append(repl, leaf(NPunct, tokOp(".", off)), leaf(NPunct, tokOp("(", off)))
+	// 目标类型：可能是复合（如 *Item / []T），按空白拆成多个 token。
+	for _, tt := range strings.Fields(typ) {
+		repl = append(repl, leaf(NIdent, tokIdent(tt, off)))
+	}
+	repl = append(repl, leaf(NPunct, tokOp(")", off)), leaf(NPunct, tokOp(";", off)), sp())
+
+	// 条件主体。
+	if g.GuardLead != "" {
+		repl = append(repl, textLeaves(g.GuardLead, off)...)
+		repl = append(repl, sp(), leaf(NPunct, tokOp("&&", off)), sp())
+	}
+	if negated {
+		repl = append(repl, leaf(NPunct, tokOp("!", off)), leaf(NIdent, tokIdent(okName, off)))
+	} else {
+		repl = append(repl, leaf(NIdent, tokIdent(okName, off)))
+		if g.GuardTail != "" {
+			repl = append(repl, sp())
+			repl = append(repl, tailLeaves(g.GuardTail, recv, vName, off)...)
+		}
+	}
+	// 条件后接 ` {` 的空格：parser 把它吞进了 NTypeGuard 末尾 trivia，替换时需补回。
+	// tail 形态的尾部文本自带该空格，仅非 tail 形态补。
+	if g.GuardTail == "" {
+		repl = append(repl, sp())
+	}
+	replaceSelfWithMany(g, repl)
+
+	// then 块首 shadow：`recv := v;`（单标识符守卫且用到 recv）。
+	if !negated && thenUses && len(recvToks) == 1 && thenBlock != nil {
+		injectAtBlockStart(thenBlock, recvShadowNodes(recv, vName, off))
+	}
+	// selector 守卫（len>1）：不注入 shadow，改为在 then 块内把 recv 链的读替换为 v。
+	if !negated && thenUses && isChain && thenBlock != nil {
+		rewriteChainReads(thenBlock, recvToks, vName, off)
+	}
+	// else 块首排除法 shadow：`recv := recv.(Narrow);`。
+	if !negated && elseBlock != nil && blockUsesName(elseBlock, recv) {
+		if narrow := elseNarrow(recv, typ, unions); narrow != "" {
+			injectAtBlockStart(elseBlock, recvTypeAssertNodes(recv, narrow, off))
+		}
+	}
+}
+
+// findElseBlock 在 if 节点中定位 else 关键字之后的 NBlock（不含 else-if 嵌套情形）。
+func findElseBlock(ifNode *Node) *Node {
+	seenElse := false
+	for _, c := range ifNode.Children {
+		if c.Kind == NKeyword && c.Text() == "else" {
+			seenElse = true
+			continue
+		}
+		if seenElse && c.Kind == NBlock {
+			return c
+		}
+	}
+	return nil
+}
+
+// blockUsesName 判断块内是否出现名为 name 的标识符叶。
+func blockUsesName(block *Node, name string) bool {
+	if block == nil || name == "" {
+		return false
+	}
+	found := false
+	walk(block, func(n *Node) bool {
+		if n.Kind == NIdent && n.Name == name {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// tailUsesName 判断尾部条件文本中是否出现标识符 name（用词法切分，避免子串误判）。
+func tailUsesName(tail, name string) bool {
+	if tail == "" || name == "" {
+		return false
+	}
+	for _, t := range compiler.New(tail).AllTokens() {
+		if t.Kind == compiler.Ident && t.Text == name {
+			return true
+		}
+	}
+	return false
+}
+
+// textLeaves 把一段源码文本词法化成叶节点序列（用于 lead 原样保留）。
+func textLeaves(s string, off int) []*Node {
+	var out []*Node
+	for _, t := range compiler.New(s).AllTokens() {
+		if t.Kind == compiler.EOF {
+			continue
+		}
+		out = append(out, &Node{Kind: classifyLeaf(t), Tok: t, From: off, To: off + 1})
+	}
+	return out
+}
+
+// tailLeaves 把尾部条件词法化，并把 recv 标识符读替换为 vName（写目标保持不变，切片内
+// 尾部不会是写目标）。
+func tailLeaves(s, recv, vName string, off int) []*Node {
+	var out []*Node
+	toks := compiler.New(s).AllTokens()
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if t.Kind == compiler.EOF {
+			continue
+		}
+		if t.Kind == compiler.Ident && t.Text == recv {
+			out = append(out, &Node{Kind: NIdent, Tok: tokIdent(vName, off), From: off, To: off + 1})
+			continue
+		}
+		out = append(out, &Node{Kind: classifyLeaf(t), Tok: t, From: off, To: off + 1})
+	}
+	return out
+}
+
+// recvShadowNodes 构造 `recv := v;` 的叶节点序列（不含块首空格）。
+func recvShadowNodes(recv, v string, off int) []*Node {
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: off, To: off + 1}
+	}
+	return []*Node{
+		leaf(NTrivia, tokSpace(" ", off)), leaf(NIdent, tokIdent(recv, off)),
+		leaf(NTrivia, tokSpace(" ", off)), leaf(NPunct, tokOp(":=", off)),
+		leaf(NTrivia, tokSpace(" ", off)), leaf(NIdent, tokIdent(v, off)),
+		leaf(NPunct, tokOp(";", off)),
+	}
+}
+
+// recvTypeAssertNodes 构造 `recv := recv.(Narrow);` 的叶节点序列。
+func recvTypeAssertNodes(recv, narrow string, off int) []*Node {
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: off, To: off + 1}
+	}
+	return []*Node{
+		leaf(NTrivia, tokSpace(" ", off)), leaf(NIdent, tokIdent(recv, off)),
+		leaf(NTrivia, tokSpace(" ", off)), leaf(NPunct, tokOp(":=", off)),
+		leaf(NTrivia, tokSpace(" ", off)), leaf(NIdent, tokIdent(recv, off)),
+		leaf(NPunct, tokOp(".", off)), leaf(NPunct, tokOp("(", off)),
+		leaf(NIdent, tokIdent(narrow, off)), leaf(NPunct, tokOp(")", off)),
+		leaf(NPunct, tokOp(";", off)),
+	}
+}
+
+// injectAtBlockStart 在块的首个子节点（'{'）之后插入节点序列。
+func injectAtBlockStart(block *Node, nodes []*Node) {
+	if block == nil || len(nodes) == 0 {
+		return
+	}
+	next := make([]*Node, 0, len(block.Children)+len(nodes))
+	next = append(next, block.Children[0])
+	for _, nn := range nodes {
+		nn.Parent = block
+		next = append(next, nn)
+	}
+	next = append(next, block.Children[1:]...)
+	block.Children = next
+}
+
+// elseNarrow 计算 else 分支的排除法收窄类型：recv 联合成员减去守卫类型后若恰好剩
+// 一个具体类型则返回它，否则返回空（不注入 shadow，与编译器 canAssertSingle 一致）。
+func elseNarrow(recv, guarded string, unions map[string][]string) string {
+	members := unions[recv]
+	if len(members) == 0 {
+		return ""
+	}
+	var rest []string
+	for _, m := range members {
+		if m != guarded {
+			rest = append(rest, m)
+		}
+	}
+	if len(rest) == 1 {
+		return rest[0]
+	}
+	return ""
+}
+
+// blockUsesChain 判断块内是否出现与 recvToks 匹配的 selector 链读。
+// 链在树上表现为 NSelector 节点（b . val）；把其文本拼成 "b.val" 与 chain 比对。
+func blockUsesChain(block *Node, chain string) bool {
+	if block == nil || chain == "" {
+		return false
+	}
+	recvToks := strings.Split(chain, ".")
+	// 使用判定：读写均算（与编译器 chainUsedInRange 一致），故 includeWrites=true。
+	_, runs := chainLeafRuns(block, recvToks, true)
+	return len(runs) > 0
+}
+
+// selectorText 拼接 NSelector 子树中的标识符文本（b . val → "b.val"）。
+func selectorText(n *Node) string {
+	var parts []string
+	walk(n, func(x *Node) bool {
+		if x.Kind == NIdent && x.Name != "" {
+			parts = append(parts, x.Name)
+		}
+		return true
+	})
+	return strings.Join(parts, ".")
+}
+
+// flatLeaves 按 printer 输出顺序收集子树中的所有叶节点（含 trivia 叶）。
+func flatLeaves(n *Node, out *[]*Node) {
+	if len(n.Children) == 0 {
+		*out = append(*out, n)
+		return
+	}
+	for _, c := range n.Children {
+		flatLeaves(c, out)
+	}
+}
+
+// chainLeafRuns 在叶序列中找出与 recvToks 匹配的连续标识符链（中间允许 trivia 与 '.'）。
+// 返回匹配到的叶子区间 [start,end)；includeWrites=false 时排除写目标（链后紧跟赋值/自增
+// 运算符），=true 时读写均算（供"是否使用"判定）。
+func chainLeafRuns(block *Node, recvToks []string, includeWrites bool) ([]*Node, [][2]int) {
+	if block == nil || len(recvToks) < 2 {
+		return nil, nil
+	}
+	var leaves []*Node
+	flatLeaves(block, &leaves)
+	var runs [][2]int
+	for i := 0; i < len(leaves); i++ {
+		k := i
+		ok := true
+		for ri, rt := range recvToks {
+			// 每个链成员前跳过 trivia；成员之间还允许 '.' 分隔符。
+			for k < len(leaves) && leaves[k].Kind == NTrivia {
+				k++
+			}
+			if ri > 0 && k < len(leaves) && leaves[k].Text() == "." {
+				k++
+				for k < len(leaves) && leaves[k].Kind == NTrivia {
+					k++
+				}
+			}
+			if k >= len(leaves) || leaves[k].Kind != NIdent || leaves[k].Name != rt {
+				ok = false
+				break
+			}
+			k++
+		}
+		if !ok {
+			continue
+		}
+		// 写目标判定：链后第一个非 trivia 叶是赋值/自增运算符则跳过（仅替换时排除）。
+		if !includeWrites {
+			nk := k
+			for nk < len(leaves) && leaves[nk].Kind == NTrivia {
+				nk++
+			}
+			if nk < len(leaves) {
+				switch leaves[nk].Text() {
+				case "=", "+=", "-=", "*=", "/=", "%=", "++", "--":
+					continue
+				}
+			}
+		}
+		runs = append(runs, [2]int{i, k})
+		i = k - 1
+	}
+	return leaves, runs
+}
+
+// rewriteChainReads 把块内匹配的 selector 链读替换为单个 vName 叶。
+// 做法：把链首叶 TextOverride 成 vName，其余叶（含 '.' 与 trivia）标记 Dropped。
+func rewriteChainReads(block *Node, recvToks []string, vName string, off int) {
+	leaves, runs := chainLeafRuns(block, recvToks, false)
+	for _, r := range runs {
+		for j := r[0]; j < r[1]; j++ {
+			if j == r[0] {
+				leaves[j].TextOverride = newText(vName)
+			} else {
+				leaves[j].Dropped = true
+			}
+		}
+	}
 }

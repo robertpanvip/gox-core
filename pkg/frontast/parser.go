@@ -1,6 +1,8 @@
 package frontast
 
 import (
+	"strings"
+
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
@@ -534,9 +536,14 @@ func (p *parser) parseIfStmt() *Node {
 	n := &Node{Kind: NIf}
 	p.eatText(n, "if", NKeyword)
 	p.eatTrivia(n)
-	// 条件表达式：解析到 then 块 '{' 前。parseExpr 遇到 '{'（非二元运算）会停。
+	// 条件：优先尝试 is 守卫（x is T / (x is T) / !(x is T) / 复合 &&），
+	// 命中则建成带语义的 NTypeGuard；否则回退普通表达式解析。
 	if !p.atEnd() && p.cur().Text != "{" && p.cur().Text != "\n" {
-		n.Add(p.parseExpr(0))
+		if g := p.tryParseGuardCond(); g != nil {
+			n.Add(g)
+		} else {
+			n.Add(p.parseExpr(0))
+		}
 	}
 	p.eatTrivia(n)
 	if !p.atEnd() && p.cur().Text == "{" {
@@ -856,4 +863,176 @@ func (p *parser) parsePrimary() *Node {
 		break
 	}
 	return base
+}
+
+// isTypeStartTok 判断 token 是否可作为类型起始（受控子集：标识符且非 is 本身）。
+func isTypeStartTok(t compiler.Token) bool {
+	return t.Kind == compiler.Ident && t.Text != "is" && t.Text != "else"
+}
+
+// rawText 拼接 token 区间 [from,to) 的原始文本（含 trivia），用于保留 lead/tail 排版。
+func rawText(toks []compiler.Token, from, to int) string {
+	var b strings.Builder
+	for k := from; k < to && k < len(toks); k++ {
+		b.WriteString(toks[k].Text)
+	}
+	return b.String()
+}
+
+// classifyLeaf 按 token 类别返回叶子节点类型（printer 只看 Text，类别便于结构断言）。
+func classifyLeaf(t compiler.Token) NodeKind {
+	if isTrivia(t) {
+		return NTrivia
+	}
+	switch t.Kind {
+	case compiler.Ident:
+		return NIdent
+	case compiler.Number, compiler.String, compiler.Rune, compiler.Template:
+		return NLit
+	}
+	return NPunct
+}
+
+// tryParseGuardCond 尝试把 if 的条件解析为 is 类型守卫节点。
+// 支持形态（与 compiler.typeguard 对齐）：
+//   - if x is T { }              普通
+//   - if (x is T) { }            括号
+//   - if !(x is T) { }           取反
+//   - if lead && x is T { }      前置条件
+//   - if x is T && tail { }      尾部条件
+//
+// 不支持 || 守卫（编译器亦不转换）。命中时返回 NTypeGuard 并把 pos 推进到 then 块
+// 的 '{'（条件 token 全部作为叶子挂进节点，printer 无损）；否则返回 nil 回退。
+func (p *parser) tryParseGuardCond() *Node {
+	start := p.pos
+	toks := p.toks
+	// 收集到顶层 '{' 为止的显著 token 下标，并记录 brace。
+	sigs := make([]int, 0, 8)
+	brace := -1
+	depth := 0
+	for k := start; k < len(toks); k++ {
+		t := toks[k]
+		if t.Kind == compiler.EOF {
+			return nil
+		}
+		if isTrivia(t) {
+			continue
+		}
+		switch t.Text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			depth--
+		case "{":
+			if depth == 0 {
+				brace = k
+			}
+		}
+		if brace >= 0 {
+			break
+		}
+		sigs = append(sigs, k)
+	}
+	if brace < 0 || len(sigs) == 0 {
+		return nil
+	}
+	// || 守卫不转换。
+	for _, si := range sigs {
+		if toks[si].Text == "||" {
+			return nil
+		}
+	}
+	// 定位 is（其后紧跟类型起始 token）。
+	isPos := -1
+	for i, si := range sigs {
+		if toks[si].Kind == compiler.Ident && toks[si].Text == "is" &&
+			i+1 < len(sigs) && isTypeStartTok(toks[sigs[i+1]]) {
+			isPos = i
+			break
+		}
+	}
+	if isPos < 0 {
+		return nil
+	}
+
+	negated := false
+	lead := ""
+	recvFrom := 0
+	first := toks[sigs[0]].Text
+	switch {
+	case first == "!":
+		negated = true
+		if len(sigs) < 3 || toks[sigs[1]].Text != "(" {
+			return nil
+		}
+		recvFrom = 2
+	case first == "(":
+		recvFrom = 1
+	default:
+		// bare：可能有前置 &&，取最后一个 && 之后为 recv。
+		lastAnd := -1
+		for i := 0; i < isPos; i++ {
+			if toks[sigs[i]].Text == "&&" {
+				lastAnd = i
+			}
+		}
+		if lastAnd >= 0 {
+			lead = strings.TrimRight(rawText(toks, sigs[0], sigs[lastAnd]), " \n\t")
+			recvFrom = lastAnd + 1
+		}
+	}
+	// recv：从 recvFrom 到 isPos 的标识符（selector 链取每段 ident）。
+	var recvToks []string
+	for i := recvFrom; i < isPos; i++ {
+		if toks[sigs[i]].Kind == compiler.Ident {
+			recvToks = append(recvToks, toks[sigs[i]].Text)
+		}
+	}
+	if len(recvToks) == 0 {
+		return nil
+	}
+	// 目标类型：isPos+1 起，到 && 或 ) 为止。
+	typeFrom := isPos + 1
+	typeTo := typeFrom
+	for typeTo < len(sigs) {
+		tx := toks[sigs[typeTo]].Text
+		if tx == "&&" || tx == ")" {
+			break
+		}
+		typeTo++
+	}
+	if typeTo <= typeFrom {
+		return nil
+	}
+	// 类型文本结束位置：遇到 &&/) 时用其下标，否则延续到 brace。
+	typeEndIdx := brace
+	if typeTo < len(sigs) {
+		typeEndIdx = sigs[typeTo]
+	}
+	guardType := rawText(toks, sigs[typeFrom], typeEndIdx)
+	// 尾部条件：type 之后的 && 起，到 brace 前的原始 token（保留排版）。
+	tail := ""
+	if typeTo < len(sigs) && toks[sigs[typeTo]].Text == "&&" {
+		tail = rawText(toks, sigs[typeTo], brace)
+	}
+	// 括号/取反形态：type 之后应紧接 ')'。
+	if negated || first == "(" {
+		if typeTo >= len(sigs) || toks[sigs[typeTo]].Text != ")" {
+			return nil
+		}
+	}
+
+	// 构造节点：把条件区间 [start,brace) 的全部 token 作为叶子挂进去（无损）。
+	n := &Node{Kind: NTypeGuard}
+	for k := start; k < brace; k++ {
+		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
+	}
+	n.Name = strings.Join(recvToks, ".")
+	n.RecvToks = recvToks
+	n.GuardType = guardType
+	n.GuardNegated = negated
+	n.GuardLead = lead
+	n.GuardTail = tail
+	p.pos = brace
+	return n
 }
