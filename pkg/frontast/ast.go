@@ -53,6 +53,8 @@ const (
 	NQuestion                    // 错误传播后缀 f()?（语句级 desugar 锚点）
 	NTypeGuard                   // if 条件中的 is 守卫（x is T），语义节点
 	NDestructure                 // 对象解构 { a, b } := rhs / var { a, b } = rhs（语句级 desugar 锚点）
+	NEnum                        // enum 声明（enum name { members }）
+	NEnumMember                  // enum 成员（name 或 name = value）
 	NIdent                       // 标识符叶
 	NLit                         // 字面量叶（数字/字符串/rune/模板）
 	NBinary                      // 二元表达式
@@ -103,6 +105,10 @@ func (k NodeKind) String() string {
 		return "typeguard"
 	case NDestructure:
 		return "destructure"
+	case NEnum:
+		return "enum"
+	case NEnumMember:
+		return "enummember"
 	case NIdent:
 		return "ident"
 	case NLit:
@@ -189,6 +195,18 @@ type Node struct {
 	DsNames   []string
 	DsUseVar  bool
 	DsRhsFrom int
+
+	// enum 语义（NEnum 节点填充）。
+	//   EnumUnderlying —— 底层类型 int / string（默认 int）
+	//   EnumMembers —— 成员名与显式值（value 空表示省略/用 iota）
+	EnumUnderlying string
+	EnumMembers    []EnumMemberInfo
+}
+
+// EnumMemberInfo 是 enum 成员的语义（名 + 显式值源码文本）。
+type EnumMemberInfo struct {
+	Name  string
+	Value string
 }
 
 // Text 返回节点的输出文本（叶节点）。

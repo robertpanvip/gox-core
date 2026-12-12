@@ -32,10 +32,11 @@ GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower�
 - `TestExternalRoundTrip` + `TestExternalSelectorStructure` + `TestExternalImportPkgName` + `TestExternalLowerParity` + `TestExternalRaisesUnqualifiedField`：external 降级（selector 右侧大小写还原，对应 `compiler.transformExternal`）。round-trip 18 例无损；结构断言确认 selector 是 `NSelector` 节点（右侧带 `Name`）；import 包名提取覆盖路径末段与别名；字节对拍 18 例覆盖变量字段提升 `p.name→p.Name`/方法调用/链 `p.name.inner`/私有字段保持/pub 字段还原 `p.age→p.Age`/import 包与别名符号/链式 `make().method()` 与 `xs[0].method()`/嵌套 selector/与 union·question·typeguard·sig 混合，全部一致。规则在树上按节点判定：私有字段名来自 `NField(!IsPub)`、pub 名来自 `IsPub` 声明、包名来自 `NImport`（别名或路径末段），无需 Scope/类型推断。此 pass 补齐了此前 `p.name`（无 struct）不对拍的缺口，也为 destructure / enum 等后续 transform 解除 selector 障碍。
 - `TestDestructureRoundTrip` + `TestDestructureNodeStructure` + `TestDestructureLowerParity` + `TestDestructureRaisesField`：对象解构降级（语句级 desugar，对应 `compiler.expandDestructures`）。parser 把 `{ a, b } := rhs` / `var { a } = rhs` 建成 `NDestructure`（字段名 / var 标记 / rhs 原始下标）；round-trip 9 例无损；结构断言确认字段名/var/rhs 下标；字节对拍 9 例覆盖短声明/var/复杂 rhs（`__gx_ds_N_M` 临时变量，N=rhs 下标 M=字段数）/单字段/struct 私有字段/多字段/if 内/pub 函数，全部一致。生成字段访问包成 `NSelector`，交给后续 external 提升大小写（`p.name→p.Name`），故 pass 顺序在 external 之前。
 - `TestTemplateRoundTrip` + `TestTemplateSplitParts` + `TestTemplateLowerParity` + `TestTemplateExpands`：模板字符串降级（对应 `compiler.transformTemplates`）。反引号 lit（`compiler.Template`）按 `${...}` 切分：静态段 `strconv.Quote`、插值段 `fmt.Sprint(expr)`（int 特化为 `strconv.Itoa`），`+` 连接，并注入 `import "fmt"/"strconv"`（已导入则复用）。round-trip 15 例无损；分割断言含花括号/引号跳过；字节对拍 15 例覆盖基本/多插值/仅插值/int 变量/转义/复用 import/表达式 `a+b`/混合类型/多模板/嵌套/call/pub/selector/整数字面量/行注释，全部一致。int 特化用受控子集（`x := <整数字面量>` 判 x 为 int）；内插用 frontast parser 建表达式树（`p.name` 建成 `NSelector`）交 external 提升，故 pass 顺序在 external 之前。
+- `TestEnumRoundTrip` + `TestEnumNodeStructure` + `TestEnumLowerParity` + `TestEnumExpands`：enum 降级（代码生成型 tree-to-tree，对应 `compiler.transformEnum`/`genEnumCode`）。parser 建成 `NEnum`（名字/底层类型/成员）；round-trip 12 例无损；结构断言确认节点语义；字节对拍 12 例覆盖 pub/私有 int、string enum、显式值、点号引用（含调用参数散叶子）、私有大写 enum（p_ 前缀 + 小写书写别名）、别名值、位标志、表达式引用、多 enum，全部一致。genEnumCode 移植为字符串生成 + Lexer 词法化为叶子替换声明；pubonly 语义（pub 大写/私有大写 p_/小写原样）与常量前缀/parse 函数名按节点 IsPub 判定；别名跳过重复 case 用显式值比较（iota/位表达式求值为长尾边界）。
 
 sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成**：import、Signal.New 子树、switch 守卫块、panic 字符串全部通过构造/改写节点产出，无 token 下标补丁、无 side table 反查。这是从「标识符级降级」到「完整前端 AST」的关键一步。`if`/`for` 的语义化进一步证明**语句级结构**能在树上建立，且对既有降级 pass 透明——块内符号引用仍被 pubonly 正确改写。typeguard 证明**依赖类型收窄的语义层 pass 也能在树上复现**：union 成员从参数声明的节点读取、else 排除法在树上算、selector 链读在树上按叶子序列替换，均无需 Analysis 状态机。
 
-**pass 顺序约束**：`lowerTypeGuard → lowerUnion → lowerQuestion → lowerPub → lowerDestructure → lowerTemplate → lowerExternal → lowerSig`。template 与 destructure 都生成 selector（`p.name` / `fmt.Sprint`），须在 external 之前展开，使插值里的字段引用被提升。typeguard 必须先于 union——它要读参数声明的联合成员算 else 排除法 Narrow，union 会擦除联合；union 先于 pubonly——守卫 panic 消息用原始函数名（如 `Show` 而非 `p_Show`）；question 先于 pubonly——被调函数形态按原始名查表、零值按原始签名；pubonly 先于 external——external 要在 pub 改写声明之后判定 selector 右侧的私有/pub 字段状态（与 compiler 里 transformExternal 在 pub 之后一致）；pubonly 再先于 sig——pub 提升影响声明名，sig 引用调用化在其后按最终名字判定。混合用例（typeguard×question×pub×external×sig 等）已对拍验证顺序正确。注意：树上顺序与 compiler 的 transform 顺序不同（compiler 里 typeguard 在 union 之后、靠 Pos 定位不受漂移影响）；frontast 用节点指针而非 token 下标，顺序可据语义依赖重排。
+**pass 顺序约束**：`lowerTypeGuard → lowerUnion → lowerQuestion → lowerPub → lowerDestructure → lowerTemplate → lowerExternal → lowerEnum → lowerSig`。template 与 destructure 都生成 selector（`p.name` / `fmt.Sprint`），须在 external 之前展开，使插值里的字段引用被提升；enum 在 external 之后（生成常量名已大写，不受 external 影响）。typeguard 必须先于 union——它要读参数声明的联合成员算 else 排除法 Narrow，union 会擦除联合；union 先于 pubonly——守卫 panic 消息用原始函数名（如 `Show` 而非 `p_Show`）；question 先于 pubonly——被调函数形态按原始名查表、零值按原始签名；pubonly 先于 external——external 要在 pub 改写声明之后判定 selector 右侧的私有/pub 字段状态（与 compiler 里 transformExternal 在 pub 之后一致）；pubonly 再先于 sig——pub 提升影响声明名，sig 引用调用化在其后按最终名字判定。混合用例（typeguard×question×pub×external×sig 等）已对拍验证顺序正确。注意：树上顺序与 compiler 的 transform 顺序不同（compiler 里 typeguard 在 union 之后、靠 Pos 定位不受漂移影响）；frontast 用节点指针而非 token 下标，顺序可据语义依赖重排。
 
 ## 覆盖语法子集
 
@@ -49,7 +50,7 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 
 ## 当前阶段边界（如实说明）
 
-**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union / question / typeguard / external / destructure / template 八个降级 pass（均字节对拍）。语法面覆盖 package/import/var/sig/func/type struct/if/for/错误传播/is 守卫/表达式。`if`（含 else-if 链）/ `for`（三段式 / 条件 / 无限 / range）已建成语义节点（`NIf`/`NFor`/`NForHeader`），对 pubonly 降级透明。错误传播 `f()?` 已建成语句级语义节点（`HasQuestion`/`QMarkFrom`/`NResultList`），12 例对拍全绿。`is` 守卫已建成 `NTypeGuard` 语义节点，15 例对拍全绿（含 selector 链读替换、else 排除法收窄），联合成员从参数声明节点读取、收窄在树上判定，未搬 Analysis 状态机。struct 字段联合只做 `any` 擦除（无入口可注入 union 守卫，与现有编译器一致）。
+**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union / question / typeguard / external / destructure / template / enum 九个降级 pass（均字节对拍）。语法面覆盖 package/import/var/sig/func/type struct/if/for/错误传播/is 守卫/表达式。`if`（含 else-if 链）/ `for`（三段式 / 条件 / 无限 / range）已建成语义节点（`NIf`/`NFor`/`NForHeader`），对 pubonly 降级透明。错误传播 `f()?` 已建成语句级语义节点（`HasQuestion`/`QMarkFrom`/`NResultList`），12 例对拍全绿。`is` 守卫已建成 `NTypeGuard` 语义节点，15 例对拍全绿（含 selector 链读替换、else 排除法收窄），联合成员从参数声明节点读取、收窄在树上判定，未搬 Analysis 状态机。struct 字段联合只做 `any` 擦除（无入口可注入 union 守卫，与现有编译器一致）。
 
 **已知边界（如实说明）**：
 - **sig × question 混合不对拍**：编译器里 sig 降级在 question 之前执行，`sig name = expr` → `var name = Signal.New(expr)` 与 import 注入会令 token 流下标漂移，编译器据此生成漂移后的 `__gx_err_N`。frontast 树上用 `?` 的原始下标（天然不漂移），故两者混合时 err 变量名不同。这是 compiler「token 下标漂移」固有问题在产物契约上的残留；单独 question 与 question×pub/union/if/for 均对拍一致。
@@ -57,6 +58,7 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 - **typeguard 未覆盖的收窄边界**：同一 `&&` 链上多个 `is` 守卫（编译器引导拆分）、`||` 条件里的守卫（编译器不转换）、else-if 链的逐成员排除法收窄（当前只对单 else 块算 Narrow，else-if 链按"守卫改写 + 各分支独立"处理，已对拍但更深的跨分支累积收窄未逐一枚举）。这些是收窄状态机的长尾，不影响已验证形态。
 - `for` 头部目前以 `NForHeader` 承载 token 无损透传（三类形态均已 round-trip 对拍），尚未把 init/cond/post 各自拆成独立表达式节点；对只依赖 body 的语句级 transform 无影响。
 - **destructure 边界**：连续两条解构语句（编译器 token 下标漂移使第二条不展开，frontast 树上两条都正确展开，语义更对但字节不复现该 bug）、右值含对象字面量（objectlit 未迁移）、解构名与 pub 字段大小写不匹配（编译器字段校验报错）。核心 9 形态全绿。
+- **enum 边界**：enum×sig 混合的 import 注入空白（compiler 由 ReconcileImports 统一注入无空行，frontast 分次注入各带空行）；iota/位标志等复杂常量表达式的别名去重（当前按显式值比较）。核心 12 形态全绿。
 
 **明确不做的路**：fork Go parser/scanner——GX 语法（union/JSX/sig/`?`）在降级前不是合法 Go，fork 会连带绑定 3.5 万行 `go/types` 与整条工具链，年年 rebase 冲突，且破坏当前「出口边界复用 Go AST」的最大优势。
 
@@ -67,8 +69,9 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 3. ~~迁移 typeguard（`is` 守卫）~~ **已完成**：parser 建成 `NTypeGuard`，树上复现 comma-ok 断言、CondUsesRecv/ThenUsesRecv、else 排除法收窄与 selector 链读替换，15 例对拍全绿。可选细化：else-if 链跨分支累积收窄、多 `is`/`||` 长尾形态。
 4. ~~迁移 external（selector 右侧大小写还原）~~ **已完成**：树上按 NField/NImport/NIdent 语义判定私有字段/pub 名/包名，18 例对拍全绿；补齐 `p.name→p.Name` 缺口，为 destructure/enum 解障。
 5. ~~迁移 destructure（对象解构）~~ **已完成**：parser 建成 `NDestructure`，树上 desugar 为逐字段赋值 + `__gx_ds_N_M` 临时变量，9 例对拍全绿。
-6. ~~迁移 template（模板字符串）~~ **已完成**：`${...}` 切分 + `fmt.Sprint`/`strconv.Itoa` + import 注入，15 例对拍全绿。
-7. 迁移剩余约 22 个 transform（enum / jsx / collections / lambda / objectlit / switch 等）。其中依赖 Analysis 的已由 typeguard 探明路径（语义可从节点读取、无需搬状态机）；enum 仍依赖 pub 提升 + import 注入 + 常量求值。
-8. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
+6. ~~迁移 template（模板字符串）~~ **已完成**：插值切分 + `fmt.Sprint`/`strconv.Itoa` + import 注入，15 例对拍全绿。
+7. ~~迁移 enum（枚举）~~ **已完成**：parser 建成 `NEnum`，genEnumCode 移植 + 点号引用改写 + pubonly 语义，12 例对拍全绿。
+8. 迁移剩余约 21 个 transform（jsx / collections / lambda / objectlit / switch 等）。其中 collections/objectlit 需先补强 parser 类型表达式（`[]T`/`map[K]V`/`func()` 当前拆成散叶子），否则无法在树上可靠替换为 `list.List[T]` 等；lambda 融合（map/filter）与 objectlit 默认值耦合，需一并设计。
+9. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
 
 一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。

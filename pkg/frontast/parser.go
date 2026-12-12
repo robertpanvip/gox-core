@@ -78,6 +78,8 @@ func (p *parser) parseTopLevel() *Node {
 				decl = p.parseVar()
 			case "type":
 				decl = p.parseTypeDecl()
+			case "enum":
+				decl = p.parseEnum()
 			}
 		}
 		if decl == nil {
@@ -98,6 +100,8 @@ func (p *parser) parseTopLevel() *Node {
 		return p.parseFunc()
 	case t.Kind == compiler.Ident && t.Text == "type":
 		return p.parseTypeDecl()
+	case t.Kind == compiler.Ident && t.Text == "enum":
+		return p.parseEnum()
 	}
 
 	// 未知顶层 token：单列成 punct/keyword 叶，保守透传（切片不覆盖的语法）。
@@ -1146,5 +1150,100 @@ func (p *parser) tryParseDestructure() *Node {
 	n.DsUseVar = useVar
 	n.DsRhsFrom = rhsFrom
 	p.pos = end
+	return n
+}
+
+// parseEnum 解析 enum 声明：`enum name [underlying] { member, member = value, ... }`。
+// 名字存入 Name，底层类型（默认 int）存入 EnumUnderlying，成员名/显式值存入 EnumMembers。
+// 所有 token 作为叶子挂进节点，保证无损 round-trip。
+func (p *parser) parseEnum() *Node {
+	n := &Node{Kind: NEnum}
+	p.eatText(n, "enum", NKeyword)
+	p.eatTrivia(n)
+	// 名字
+	if !p.atEnd() && p.cur().Kind == compiler.Ident {
+		idx := p.pos
+		id := Leaf(NIdent, p.cur(), idx)
+		id.Name = p.cur().Text
+		n.Add(id)
+		n.Name = p.cur().Text
+		p.pos++
+	}
+	p.eatTrivia(n)
+	// 可选底层类型（int / string）
+	if !p.atEnd() && p.cur().Kind == compiler.Ident && (p.cur().Text == "int" || p.cur().Text == "string") {
+		n.EnumUnderlying = p.cur().Text
+		idx := p.pos
+		n.Add(Leaf(NIdent, p.cur(), idx))
+		p.pos++
+		p.eatTrivia(n)
+	}
+	if n.EnumUnderlying == "" {
+		n.EnumUnderlying = "int"
+	}
+	// '{' 成员 '}'
+	if !p.atEnd() && p.cur().Text == "{" {
+		p.eatText(n, "{", NPunct)
+		for !p.atEnd() && p.cur().Text != "}" {
+			if isTrivia(p.cur()) {
+				idx := p.pos
+				n.Add(Leaf(NTrivia, p.cur(), idx))
+				p.pos++
+				continue
+			}
+			if p.cur().Text == "," {
+				idx := p.pos
+				n.Add(Leaf(NPunct, p.cur(), idx))
+				p.pos++
+				continue
+			}
+			// 成员：ident [= value]
+			if p.cur().Kind == compiler.Ident {
+				mem := &Node{Kind: NEnumMember}
+				idx := p.pos
+				mn := Leaf(NIdent, p.cur(), idx)
+				mn.Name = p.cur().Text
+				mem.Add(mn)
+				mem.Name = p.cur().Text
+				p.pos++
+				info := EnumMemberInfo{Name: mem.Name}
+				// 可选 = value（到 ',' 或 '}'）。先暂存 trivia，确认是 '=' 才纳入 mem。
+				saved := p.pos
+				var eqTrivia []*Node
+				for !p.atEnd() && isTrivia(p.cur()) {
+					ti := p.pos
+					eqTrivia = append(eqTrivia, Leaf(NTrivia, p.cur(), ti))
+					p.pos++
+				}
+				if !p.atEnd() && p.cur().Text == "=" {
+					mem.Children = append(mem.Children, eqTrivia...)
+					ei := p.pos
+					mem.Add(Leaf(NPunct, p.cur(), ei))
+					p.pos++
+					p.eatTrivia(mem)
+					var val strings.Builder
+					for !p.atEnd() && p.cur().Text != "," && p.cur().Text != "}" {
+						vi := p.pos
+						mem.Add(Leaf(classifyLeaf(p.cur()), p.cur(), vi))
+						val.WriteString(p.cur().Text)
+						p.pos++
+					}
+					info.Value = strings.TrimSpace(val.String())
+				} else {
+					p.pos = saved
+				}
+				n.EnumMembers = append(n.EnumMembers, info)
+				n.Add(mem)
+				continue
+			}
+			// 其他 token 保守透传
+			idx := p.pos
+			n.Add(Leaf(classifyLeaf(p.cur()), p.cur(), idx))
+			p.pos++
+		}
+		if !p.atEnd() && p.cur().Text == "}" {
+			p.eatText(n, "}", NPunct)
+		}
+	}
 	return n
 }

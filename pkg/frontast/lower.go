@@ -16,6 +16,7 @@ package frontast
 // 每个 pass 用对拍测试（Lower vs compiler.Compile）保证字节等价。
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,7 @@ func Lower(root *Node) *Node {
 	lowerDestructure(root)
 	lowerTemplate(root) // 展开模板插值，使其中的 selector 能被随后的 external 提升
 	lowerExternal(root)
+	lowerEnum(root)
 	if hasSig(root) {
 		lowerSig(root)
 	}
@@ -444,6 +446,14 @@ func upperFirst(s string) string {
 	}
 	r := []rune(s)
 	return strings.ToUpper(string(r[:1])) + string(r[1:])
+}
+
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	return strings.ToLower(string(r[:1])) + string(r[1:])
 }
 
 // ---------------------------------------------------------------------------
@@ -1971,4 +1981,290 @@ func rawTokenText(toks []compiler.Token) string {
 		b.WriteString(t.Text)
 	}
 	return b.String()
+}
+
+// ---------------------------------------------------------------------------
+// enum 降级（代码生成型 tree-to-tree：enum 声明 → type/const/String/Parse）
+//
+// 产物格式与 compiler.transformEnum + genEnumCode 字节对齐：
+//   pub enum color { red, green } →
+//     type Color int
+//     const ( ColorRed Color = iota; ColorGreen Color = iota )
+//     func (x Color) String() string { switch ... }  [int: strconv.Itoa]
+//     func ParseColor(s string) (Color, bool) { switch ... }
+//   点号引用 color.red → ColorRed；裸类型 color → Color。
+//
+// pubonly 语义（默认）：pub → upperFirst；无 pub 大写 → p_ 前缀；无 pub 小写 → 原样。
+// 常量前缀 = 类型名；parse 函数名 parse/Parse + upperFirst(原名)。
+// 别名检测（成员值相同跳过重复 case）用简单显式值比较；iota/位标志表达式求值为长尾边界。
+// ---------------------------------------------------------------------------
+
+// enumRef 记录一个 enum 的命名映射，供引用改写。
+type enumRef struct {
+	name       string // GX 原名（小写书写）
+	typeName   string // 生成的 Go 类型名
+	constPref  string // 常量前缀
+	members    map[string]bool
+	memberList []EnumMemberInfo // 保序成员列表（代码生成用）
+	parseName  string
+	underlying string
+}
+
+// lowerEnum 主流程：收集 enum，改写引用，生成代码替换声明，注入 strconv import。
+func lowerEnum(root *Node) {
+	var enums []*Node
+	walk(root, func(n *Node) bool {
+		if n.Kind == NEnum {
+			enums = append(enums, n)
+		}
+		return true
+	})
+	if len(enums) == 0 {
+		return
+	}
+	refs := map[string]*enumRef{}
+	for _, e := range enums {
+		r := buildEnumRef(e)
+		refs[r.name] = r
+		// 私有大写 enum（Status）兼容小写书写（status.Active）：别名注册。
+		if lower := lowerFirst(r.name); lower != r.name {
+			refs[lower] = r
+		}
+	}
+	// 第一遍：点号 enum.member → 常量名（命中后跳过子节点，避免 left ident 被当裸类型改）。
+	walk(root, func(n *Node) bool {
+		if n.Kind == NSelector {
+			rewriteEnumSelector(n, refs)
+			return false // selector 内部已处理，不再下钻
+		}
+		return true
+	})
+	// 第二遍：叶子序列级 enum.member 改写（覆盖调用参数里被 parseParenGroup 透传成散叶子的情况）。
+	walk(root, func(n *Node) bool {
+		rewriteEnumDottedInChildren(n.Children, refs)
+		return true
+	})
+	// 第三遍：裸类型/parse 名 → 导出名（排除 selector 子节点与 enum 声明内部）。
+	walk(root, func(n *Node) bool {
+		if n.Kind == NIdent && n.Name != "" {
+			isSelChild := n.Parent != nil && n.Parent.Kind == NSelector
+			if r := refs[n.Name]; r != nil && !isSelChild && n.Parent != nil && n.Parent.Kind != NEnum && n.Parent.Kind != NEnumMember {
+				setText(n, r.typeName)
+			}
+		}
+		return true
+	})
+	// 生成代码替换 enum 声明节点。
+	needStrconv := false
+	for _, e := range enums {
+		r := refs[e.Name]
+		code := genEnumCodeGo(r)
+		leaves := codeTokenLeaves(code, e.From)
+		for _, l := range leaves {
+			l.Parent = e
+		}
+		replaceSelfWithMany(e, leaves)
+		if r.underlying == "int" {
+			needStrconv = true
+		}
+	}
+	if needStrconv && !collectImportPaths(root)["strconv"] {
+		injectTemplateImports(root, []string{"strconv"})
+	}
+}
+
+// buildEnumRef 从 NEnum 节点构造命名映射。
+func buildEnumRef(e *Node) *enumRef {
+	name := e.Name
+	base := name
+	switch {
+	case e.IsPub:
+		base = upperFirst(name)
+	case isUpperStart(name):
+		base = "p_" + name
+	}
+	underlying := e.EnumUnderlying
+	if underlying == "" {
+		underlying = "int"
+	}
+	parsePrefix := "parse"
+	if e.IsPub {
+		parsePrefix = "Parse"
+	}
+	members := map[string]bool{}
+	for _, m := range e.EnumMembers {
+		members[m.Name] = true
+	}
+	return &enumRef{
+		name: name, typeName: base, constPref: base, members: members,
+		memberList: e.EnumMembers,
+		parseName:  parsePrefix + upperFirst(name), underlying: underlying,
+	}
+}
+
+// rewriteEnumSelector 把 enum.member 点号引用改写成裸常量名。
+func rewriteEnumSelector(sel *Node, refs map[string]*enumRef) {
+	var right *Node
+	for _, c := range sel.Children {
+		if c.Kind == NIdent {
+			right = c
+		}
+	}
+	if right == nil || right.Name == "" {
+		return
+	}
+	// 左侧枚举名：selector 第一个 NIdent 子节点。
+	var leftName string
+	for _, c := range sel.Children {
+		if c.Kind == NIdent {
+			leftName = c.Name
+			break
+		}
+	}
+	r := refs[leftName]
+	if r == nil || !r.members[right.Name] {
+		return
+	}
+	// 整段 selector 替换为常量名叶（改写第一个 ident 文本，清空其余）。
+	constName := r.constPref + upperFirst(right.Name)
+	setText(sel.Children[0], constName)
+	sel.Children[0].Name = constName
+	for i := 1; i < len(sel.Children); i++ {
+		sel.Children[i].Dropped = true
+	}
+}
+
+// genEnumCodeGo 移植 compiler.genEnumCode，生成 Go 代码字符串。
+func genEnumCodeGo(r *enumRef) string {
+	var b strings.Builder
+	p, t := r.constPref, r.typeName
+	ml := r.memberList
+	fmt.Fprintf(&b, "type %s %s\n", t, r.underlying)
+	b.WriteString("const (\n")
+	lastExpr := "iota"
+	for _, m := range ml {
+		cn := p + upperFirst(m.Name)
+		fmt.Fprintf(&b, "\t%s %s", cn, t)
+		val := strings.TrimSpace(m.Value)
+		if r.underlying == "string" {
+			if val == "" {
+				val = strconv.Quote("")
+			}
+			fmt.Fprintf(&b, " = %s\n", val)
+			continue
+		}
+		if val != "" {
+			lastExpr = val
+		}
+		fmt.Fprintf(&b, " = %s\n", lastExpr)
+	}
+	b.WriteString(")\n")
+
+	// duplicateValue：成员值与更早成员相同者跳过 String()/Parse() 的 case（别名）。
+	// 受控实现：按显式值文本比较；省略值用 iota 序号。复杂表达式求值归边界。
+	dup := make([]bool, len(ml))
+	seenVal := map[string]bool{}
+	iotaN := 0
+	for i, m := range ml {
+		v := strings.TrimSpace(m.Value)
+		if v == "" {
+			v = strconv.Itoa(iotaN)
+		}
+		iotaN++
+		if seenVal[v] {
+			dup[i] = true
+		} else {
+			seenVal[v] = true
+		}
+	}
+
+	// String()
+	if r.underlying == "string" {
+		fmt.Fprintf(&b, "func (x %s) String() string { return string(x) }\n", t)
+	} else {
+		fmt.Fprintf(&b, "func (x %s) String() string {\n\tswitch x {\n", t)
+		for i, m := range ml {
+			if dup[i] {
+				continue
+			}
+			cn := p + upperFirst(m.Name)
+			fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", cn, strconv.Quote(m.Name))
+		}
+		b.WriteString("\t}\n\treturn strconv.Itoa(int(x))\n}\n")
+	}
+
+	// Parse()
+	fmt.Fprintf(&b, "func %s(s string) (%s, bool) {\n\tswitch s {\n", r.parseName, t)
+	seenKey := map[string]bool{}
+	for _, m := range ml {
+		cn := p + upperFirst(m.Name)
+		var key string
+		if r.underlying == "string" {
+			v := strings.TrimSpace(m.Value)
+			if v != "" {
+				key = v
+			} else {
+				key = strconv.Quote(m.Name)
+			}
+		} else {
+			key = strconv.Quote(m.Name)
+		}
+		if seenKey[key] {
+			continue
+		}
+		seenKey[key] = true
+		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s, true\n", key, cn)
+	}
+	zero := "0"
+	if r.underlying == "string" {
+		zero = `""`
+	}
+	fmt.Fprintf(&b, "\t}\n\treturn %s, false\n}\n", zero)
+	return b.String()
+}
+
+// codeTokenLeaves 用 compiler.Lexer 把代码字符串词法化成叶子节点序列（printer 无损输出）。
+func codeTokenLeaves(code string, off int) []*Node {
+	var out []*Node
+	for _, t := range compiler.New(code).AllTokens() {
+		if t.Kind == compiler.EOF {
+			continue
+		}
+		out = append(out, &Node{Kind: classifyLeaf(t), Tok: t, From: off, To: off + 1})
+	}
+	return out
+}
+
+// rewriteEnumDottedInChildren 在节点的直接 Children 叶子序列里改写 enum.member 点号引用。
+// 覆盖调用参数等被 parseParenGroup 透传成散叶子的场景。命中后把首叶 Name 设为常量名
+// （避免后续裸类型改写重复处理），其余叶子 Dropped。
+func rewriteEnumDottedInChildren(cs []*Node, refs map[string]*enumRef) {
+	// 收集连续显著叶（跳 trivia/Dropped），记录其在 cs 的下标。
+	type sigLeaf struct {
+		idx  int
+		node *Node
+	}
+	var sigs []sigLeaf
+	for i, c := range cs {
+		if c == nil || c.Dropped || c.Kind == NTrivia {
+			continue
+		}
+		sigs = append(sigs, sigLeaf{idx: i, node: c})
+	}
+	for i := 0; i+2 < len(sigs); i++ {
+		a, dot, b := sigs[i], sigs[i+1], sigs[i+2]
+		if a.node.Kind != NIdent || dot.node.Text() != "." || b.node.Kind != NIdent {
+			continue
+		}
+		r := refs[a.node.Name]
+		if r == nil || !r.members[b.node.Name] {
+			continue
+		}
+		constName := r.constPref + upperFirst(b.node.Name)
+		setText(a.node, constName)
+		a.node.Name = constName
+		dot.node.Dropped = true
+		b.node.Dropped = true
+		i += 2
+	}
 }
