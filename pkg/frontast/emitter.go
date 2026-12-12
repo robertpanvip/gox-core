@@ -38,6 +38,14 @@ type EmitCtx struct {
 	collectionsActive bool
 	// listVars 是声明类型为切片（提升为 list.List）的变量名集合——这些接收者无需再包 list.Of。
 	listVars map[string]bool
+
+	// enum 降级注册表（pre-pass 收集，供声明生成与引用改写联动）：
+	//   enumTypes   裸类型名 → 降级类型名（Color → p_Color，pub → Color）
+	//   enumMembers enum名.成员 → 常量名（Color.Red → p_ColorRed）
+	//   enumConsts  拼接常量名 → 降级常量名（ColorRed → p_ColorRed）
+	enumTypes   map[string]string
+	enumMembers map[string]string
+	enumConsts  map[string]string
 }
 
 // signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
@@ -46,9 +54,13 @@ const signalImportLine = `import Signal "github.com/robertpanvip/gox-core/runtim
 // NewEmitCtx 复用 Parse 时投影好的绑定（若树未解析则补做一次，保证独立可用）。
 func NewEmitCtx(root *Node) *EmitCtx {
 	r := Resolve(root)
-	c := &EmitCtx{resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{}}
+	c := &EmitCtx{
+		resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{},
+		enumTypes: map[string]string{}, enumMembers: map[string]string{}, enumConsts: map[string]string{},
+	}
 	c.nameCase = buildNameCase(root, r)
 	c.collectionsActive, c.listVars = detectCollections(root)
+	c.collectEnums(root)
 	return c
 }
 
@@ -231,6 +243,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NDestructure:
 		e.emitDestructure(n, b)
 		return
+	case n.Kind == NEnum:
+		e.emitEnum(n, b)
+		return
 	case n.Kind == NSliceType && e.ctx.collectionsActive:
 		e.emitSliceType(n, b)
 		return
@@ -238,6 +253,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		e.emitSliceCompositeLit(n, b)
 		return
 	case n.Kind == NCall && e.ctx.collectionsActive && e.emitChainCall(n, b):
+		return
+	case n.Kind == NSelector && e.enumMemberConst(n) != "":
+		b.WriteString(e.enumMemberConst(n))
 		return
 	case n.Kind == NSelector && e.ctx.collectionsActive && chainSelectorUpper(n) != "":
 		e.emitChainSelector(n, b)
@@ -288,6 +306,13 @@ func (e *Emitter) identName(n *Node) string {
 		return ""
 	}
 	if n.Kind == NIdent {
+		// enum 裸引用（类型名 / 拼接常量名）优先于 pub 改名。
+		if mapped, ok := e.ctx.enumConsts[n.Name]; ok {
+			return mapped
+		}
+		if mapped, ok := e.ctx.enumTypes[n.Name]; ok {
+			return mapped
+		}
 		if mapped, ok := e.ctx.nameCase[n.Name]; ok {
 			return mapped
 		}
