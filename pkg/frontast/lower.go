@@ -37,6 +37,7 @@ func Lower(root *Node) *Node {
 	lowerTemplate(root) // 展开模板插值，使其中的 selector 能被随后的 external 提升
 	lowerExternal(root)
 	lowerEnum(root)
+	lowerObjectLit(root)
 	lowerCollections(root)
 	if hasSig(root) {
 		lowerSig(root)
@@ -2486,4 +2487,117 @@ func rewriteChainMethodNames(root *Node) {
 		}
 		return true
 	})
+}
+
+// ---------------------------------------------------------------------------
+// objectlit 降级（标识符级 tree-to-tree：省略类型元素补全）
+//
+// 对应 compiler.transformObjectLits 的省略类型补全：切片复合字面量 `[]T{ {..}, {..} }`
+// 里的裸 `{...}` 元素补成 `T{...}`（编译器要求复合字面量元素显式类型）。
+// 具名字面量 `T{...}` 的 pub 改写已由 lowerPub/lowerExternal 覆盖。
+// 字段默认值补全与 genD mask（applyDefaults）是独立的重机制，归为边界。
+// ---------------------------------------------------------------------------
+
+// lowerObjectLit 主流程：对 []T{...} 补全省略类型的元素。
+func lowerObjectLit(root *Node) {
+	walk(root, func(n *Node) bool {
+		if n.Kind == NCompositeLit {
+			fillOmittedElementTypes(n)
+		}
+		return true
+	})
+}
+
+// fillOmittedElementTypes 把 []T{ {..}, .. } 中的裸 {...} 元素补成 T{...}。
+func fillOmittedElementTypes(n *Node) {
+	// 定位 Children: '[' (trivia) ']' (trivia) 类型节点 '{' ... outerClose '}'
+	lb, rb, open := -1, -1, -1
+	for i, c := range n.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		if lb < 0 && c.Text() == "[" {
+			lb = i
+		} else if lb >= 0 && rb < 0 && c.Text() == "]" {
+			rb = i
+		} else if rb >= 0 && open < 0 && c.Text() == "{" {
+			open = i
+			break
+		}
+	}
+	if lb < 0 || rb < 0 || open < 0 {
+		return
+	}
+	// 元素类型：rb+1..open 之间的非 trivia 节点的输出文本。
+	var typeText string
+	for i := rb + 1; i < open; i++ {
+		c := n.Children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		typeText += nodeFlatText(c)
+	}
+	if typeText == "" {
+		return
+	}
+
+	// 扫描 open+1 .. 末尾（外层 '}' 前），找出顶层逗号分隔的元素段中，以 '{' 开头的裸元素。
+	// 只处理深度 1（外层花括号内）的元素，跳过嵌套。
+	var insertAt []int // 在 Children 的这些下标前插入类型名叶
+	depth := 1         // 已进入外层 '{'（open）
+	atElemStart := true
+	elemStartIdx := -1
+	hasColon := false
+	for i := open + 1; i < len(n.Children); i++ {
+		c := n.Children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		tx := c.Text()
+		if tx == "{" {
+			if depth == 1 && atElemStart {
+				elemStartIdx = i
+				hasColon = false
+				atElemStart = false
+			}
+			depth++
+			continue
+		}
+		if tx == "}" {
+			depth--
+			if depth == 1 && elemStartIdx >= 0 && hasColon {
+				insertAt = append(insertAt, elemStartIdx) // 具名裸元素结束，补类型
+			}
+			if depth == 1 {
+				elemStartIdx = -1
+			}
+			if depth == 0 { // 外层结束
+				break
+			}
+			continue
+		}
+		if tx == "," && depth == 1 {
+			atElemStart = true
+			elemStartIdx = -1
+			continue
+		}
+		if tx == ":" && depth >= 2 && elemStartIdx >= 0 {
+			hasColon = true
+		}
+		if depth == 1 {
+			atElemStart = false // 元素以标识符/字面量开头（已有类型），不补
+		}
+	}
+	if len(insertAt) == 0 {
+		return
+	}
+
+	// 从后往前插入类型名叶，避免下标漂移。
+	off := n.From
+	for k := len(insertAt) - 1; k >= 0; k-- {
+		idx := insertAt[k]
+		typeLeaf := &Node{Kind: NIdent, Tok: tokIdent(typeText, off), From: off, To: off + 1, Name: typeText}
+		typeLeaf.Parent = n
+		n.Children = append(n.Children[:idx], append([]*Node{typeLeaf}, n.Children[idx:]...)...)
+	}
 }
