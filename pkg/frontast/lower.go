@@ -23,10 +23,12 @@ import (
 )
 
 // Lower 依次执行所有已实现的降级 pass。
-// 顺序约束：union 先于 pubonly（守卫 panic 消息用原始函数名），pubonly 先于 sig
+// 顺序约束：union 先于 pubonly（守卫 panic 消息用原始函数名），question 先于
+// pubonly（被调函数形态按原始名查表、零值按原始签名），pubonly 先于 sig
 // （pub 提升影响声明名，sig 引用调用化在其后按最终名字判定）。
 func Lower(root *Node) *Node {
 	lowerUnion(root)
+	lowerQuestion(root)
 	lowerPub(root)
 	if hasSig(root) {
 		lowerSig(root)
@@ -654,4 +656,340 @@ func buildUnionGuardBlock(gs []unionGuard) []*Node {
 		out = append(out, leaf(NTrivia, tokSpace(" ", p)), leaf(NPunct, tokOp("}", p)), leaf(NTrivia, tokNewline(p)))
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// question 降级（语句级 tree-to-tree 变换：`f(args)?` → 取错 + 提前 return）
+//
+// 产物格式（与 compiler.Compile 字节对齐，见 compiler/question.go）：
+//   赋值形式：  data , __gx_err_N := fetch(s)\nif __gx_err_N != nil {\n
+//               [    ]return <零值>, __gx_err_N\n}\n
+//   语句形式：  _, __gx_err_N := save()   （tuple）或 __gx_err_N := save()（单 error）
+//
+// N 是 `?` 的原始 token 下标（节点 QMarkFrom），与编译器一致。
+// 零值按【当前函数】返回签名中除末尾 error 外的每个类型生成，与编译器 questionZero 一致。
+// 被调函数形态（tuple/single-error/unknown）从树内函数表查，用于决定赋值左值形式。
+// ---------------------------------------------------------------------------
+
+// qShape 是被调函数返回形态（对应 compiler.questionCalleeShape）。
+type qShape int
+
+const (
+	qUnknownShape   qShape = iota // 签名查不到（外部/方法）：宽松按 tuple 处理
+	qTupleShape                   // (T, error)
+	qSingleErrShape               // 单 error
+	qVoidShape                    // 无返回值
+)
+
+// collectFuncSigs 从树收集函数名 → 返回类型列表（按声明顺序）。
+// 返回列表来自 NResultList（括号元组）或单类型节点（parseType 结果）。
+func collectFuncSigs(root *Node) map[string][]string {
+	sigs := map[string][]string{}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NFunc || n.Name == "" {
+			return true
+		}
+		var results []string
+		for _, c := range n.Children {
+			if c.Kind == NResultList {
+				results = resultListTypes(c)
+				break
+			}
+		}
+		if results == nil {
+			// 单返回类型：函数体前的最后一个非 trivia、非 paren、非 block 子节点。
+			for _, c := range n.Children {
+				if c.Kind == NTrivia || c.Kind == NParen || c.Kind == NBlock || c.Kind == NKeyword || c.Kind == NIdent {
+					continue
+				}
+				results = resultTypesFrom(c)
+				break
+			}
+		}
+		sigs[n.Name] = results
+		return true
+	})
+	return sigs
+}
+
+// resultListTypes 从括号返回列表提取类型文本序列（跳过 trivia 与逗号）。
+func resultListTypes(n *Node) []string {
+	var out []string
+	for _, c := range n.Children {
+		if c.Kind == NTrivia || (c.Kind == NPunct && c.Text() == ",") {
+			continue
+		}
+		if c.Kind == NPunct && (c.Text() == "(" || c.Text() == ")") {
+			continue
+		}
+		out = append(out, nodeText(c))
+	}
+	return out
+}
+
+// resultTypesFrom 从单个类型节点提取类型文本（标识符或联合→首成员）。
+func resultTypesFrom(n *Node) []string {
+	if n == nil {
+		return nil
+	}
+	return []string{nodeText(n)}
+}
+
+// nodeText 返回节点输出文本（内部节点拼所有非 trivia 叶）。
+func nodeText(n *Node) string {
+	if len(n.Children) == 0 {
+		return n.Text()
+	}
+	var b strings.Builder
+	for _, c := range n.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		b.WriteString(nodeText(c))
+	}
+	return b.String()
+}
+
+// shapeFromResults 由返回类型列表判定被调函数形态。
+func shapeFromResults(results []string) qShape {
+	if len(results) == 0 {
+		return qVoidShape
+	}
+	if len(results) == 1 && results[0] == "error" {
+		return qSingleErrShape
+	}
+	if len(results) >= 2 && results[len(results)-1] == "error" {
+		return qTupleShape
+	}
+	return qUnknownShape
+}
+
+// questionCalleeName 从语句的调用节点提取被调函数名（最后一段标识符）。
+// stmt 的右值里含 NCall；取 NCall 的第一个子节点（selector 链末段或标识符）文本。
+func questionCalleeName(stmt *Node) string {
+	var call *Node
+	walk(stmt, func(n *Node) bool {
+		if n.Kind == NCall {
+			call = n
+			return false
+		}
+		return true
+	})
+	if call == nil || len(call.Children) == 0 {
+		return ""
+	}
+	head := call.Children[0]
+	if head.Kind == NSelector && len(head.Children) > 0 {
+		// selector 链取最后一段标识符
+		name := ""
+		walk(head, func(n *Node) bool {
+			if n.Kind == NIdent {
+				name = n.Name
+			}
+			return true
+		})
+		return name
+	}
+	return head.Name
+}
+
+// enclosingFuncResults 返回语句所属函数的返回类型列表。从语句向上找 NFunc。
+func enclosingFuncResults(stmt *Node, sigs map[string][]string) []string {
+	for a := stmt.Parent; a != nil; a = a.Parent {
+		if a.Kind == NFunc {
+			if r, ok := sigs[a.Name]; ok {
+				return r
+			}
+		}
+	}
+	return nil
+}
+
+// lowerQuestion 主流程：对所有 HasQuestion 语句做语句级 desugar。
+func lowerQuestion(root *Node) {
+	sigs := collectFuncSigs(root)
+	var sites []*Node
+	walk(root, func(n *Node) bool {
+		if (n.Kind == NAssign || n.Kind == NExprStmt) && n.HasQuestion {
+			sites = append(sites, n)
+		}
+		return true
+	})
+	// 从后往前替换（按树遍历顺序，父节点替换不影响尚未处理的兄弟节点指针）。
+	for i := len(sites) - 1; i >= 0; i-- {
+		desugarQuestion(sites[i], sigs)
+	}
+}
+
+// desugarQuestion 把一条 `?` 语句展开成「取错赋值 + if 提前 return」节点序列。
+func desugarQuestion(stmt *Node, sigs map[string][]string) {
+	n := stmt.QMarkFrom
+	errVar := "__gx_err_" + strconv.Itoa(n)
+	results := enclosingFuncResults(stmt, sigs)
+	if len(results) == 0 || results[len(results)-1] != "error" {
+		// 无法传播（非 error 结尾）——保守保留原语句（与 compiler 报错不同，切片只覆盖合法形态）。
+		return
+	}
+	callee := questionCalleeName(stmt)
+	shape := shapeFromResults(sigs[callee])
+	_, _ = callee, shape
+
+	// 提取调用表达式子节点（NCall）与赋值左值。
+	var callNode *Node
+	walk(stmt, func(x *Node) bool {
+		if x.Kind == NCall {
+			callNode = x
+			return false
+		}
+		return true
+	})
+	if callNode == nil {
+		return
+	}
+
+	// ① 取错赋值语句的头部叶子。
+	var head []*Node
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: n, To: n + 1}
+	}
+	if stmt.Kind == NAssign {
+		// 赋值形式：left , err := call。左值原文已含其后空格 trivia，直接接 ','，
+		// 与 compiler 的 `in[lhsFrom:lhsTo] + ","` 一致（lhsTo 到赋值符前，含尾部空格）。
+		lhs := append([]*Node{}, stmtLhsLeaves(stmt)...)
+		head = append(head, lhs...)
+		head = append(head,
+			leaf(NPunct, tokOp(",", n)),
+			leaf(NTrivia, tokSpace(" ", n)), leaf(NIdent, tokIdent(errVar, n)),
+			leaf(NTrivia, tokSpace(" ", n)), leaf(NPunct, tokOp(":=", n)),
+			leaf(NTrivia, tokSpace(" ", n)))
+	} else if shape == qSingleErrShape {
+		// 语句形式 + 单 error：err := call
+		head = append(head,
+			leaf(NIdent, tokIdent(errVar, n)), leaf(NTrivia, tokSpace(" ", n)),
+			leaf(NPunct, tokOp(":=", n)), leaf(NTrivia, tokSpace(" ", n)))
+	} else {
+		// 语句形式 + tuple/unknown：_, err := call
+		head = append(head,
+			leaf(NIdent, tokIdent("_", n)), leaf(NPunct, tokOp(",", n)),
+			leaf(NTrivia, tokSpace(" ", n)), leaf(NIdent, tokIdent(errVar, n)),
+			leaf(NTrivia, tokSpace(" ", n)), leaf(NPunct, tokOp(":=", n)),
+			leaf(NTrivia, tokSpace(" ", n)))
+	}
+
+	// 调用表达式：深拷贝调用子树（避免与原文共享父指针），并用原文 trivia 保留。
+	callClone := cloneSubtree(callNode)
+	head = append(head, callClone)
+	// 调用后换行（编译器 tokNewline）。
+	head = append(head, leaf(NTrivia, tokNewline(n)))
+
+	// ② if err != nil { 节点（构造为 NIf，Children 是叶子序列，printer 逐叶输出）。
+	guard := &Node{Kind: NIf, From: n, To: n + 1}
+	guard.Children = append(guard.Children,
+		leaf(NIdent, tokIdent("if", n)), leaf(NTrivia, tokSpace(" ", n)),
+		leaf(NIdent, tokIdent(errVar, n)), leaf(NTrivia, tokSpace(" ", n)),
+		leaf(NPunct, tokOp("!=", n)), leaf(NTrivia, tokSpace(" ", n)),
+		leaf(NIdent, tokIdent("nil", n)), leaf(NTrivia, tokSpace(" ", n)),
+		leaf(NPunct, tokOp("{", n)), leaf(NTrivia, tokNewline(n)))
+
+	// ③ return 参数：当前函数除末尾 error 外各返回位的零值 + err。
+	//    复杂类型零值需要在块首插入 var 声明（decls），这里一并构造。
+	var retArgs []*Node
+	var decls []*Node
+	seq := n
+	for r := 0; r < len(results)-1; r++ {
+		z, d := questionZeroNodes(results[r], seq)
+		decls = append(decls, d...)
+		if len(retArgs) > 0 {
+			retArgs = append(retArgs, leaf(NPunct, tokOp(",", n)), leaf(NTrivia, tokSpace(" ", n)))
+		}
+		retArgs = append(retArgs, z...)
+		seq++
+	}
+	if len(retArgs) > 0 {
+		retArgs = append(retArgs, leaf(NPunct, tokOp(",", n)), leaf(NTrivia, tokSpace(" ", n)))
+	}
+	retArgs = append(retArgs, leaf(NIdent, tokIdent(errVar, n)))
+
+	guard.Children = append(guard.Children, decls...)
+	guard.Children = append(guard.Children,
+		leaf(NTrivia, tokSpace("    ", n)), leaf(NIdent, tokIdent("return", n)),
+		leaf(NTrivia, tokSpace(" ", n)))
+	guard.Children = append(guard.Children, retArgs...)
+	guard.Children = append(guard.Children,
+		leaf(NTrivia, tokNewline(n)), leaf(NPunct, tokOp("}", n)), leaf(NTrivia, tokNewline(n)))
+	for _, c := range guard.Children {
+		c.Parent = guard
+	}
+	head = append(head, guard)
+
+	replaceSelfWithMany(stmt, head)
+}
+
+// stmtLhsLeaves 返回赋值语句左值部分的叶子（赋值符之前），保留原文 trivia 顺序。
+func stmtLhsLeaves(stmt *Node) []*Node {
+	var out []*Node
+	for _, c := range stmt.Children {
+		if c.Kind == NAssign && c.Tok.Text != "" && isAssignOpText(c.Tok.Text) {
+			break
+		}
+		out = append(out, cloneSubtree(c))
+	}
+	// 左值尾部可能有空格 trivia（如 `data `）——保留。
+	return out
+}
+
+func isAssignOpText(s string) bool {
+	switch s {
+	case "=", ":=", "+=", "-=", "*=", "/=", "%=":
+		return true
+	}
+	return false
+}
+
+// questionZeroNodes 按类型生成 return 零值叶子与可选 var 声明叶子。
+// 与 compiler.questionZero 一致：基础类型用字面量，指针/切片/map/chan/func/any 用 nil，
+// 复杂/未知类型用 `var __gx_z_N T` 声明 + 变量名。
+func questionZeroNodes(typ string, seq int) (value, decl []*Node) {
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: seq, To: seq + 1}
+	}
+	switch typ {
+	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
+		"uintptr", "byte", "rune", "float32", "float64", "complex64", "complex128":
+		return []*Node{leaf(NLit, tokNumber("0", seq))}, nil
+	case "string":
+		return []*Node{leaf(NLit, tokString(`""`, seq))}, nil
+	case "bool":
+		return []*Node{leaf(NIdent, tokIdent("false", seq))}, nil
+	case "error":
+		return []*Node{leaf(NIdent, tokIdent("nil", seq))}, nil
+	}
+	t := strings.TrimSpace(typ)
+	if strings.HasPrefix(t, "*") || strings.HasPrefix(t, "[]") || strings.HasPrefix(t, "map[") ||
+		strings.HasPrefix(t, "chan ") || strings.HasPrefix(t, "func(") || t == "any" || t == "interface{}" {
+		return []*Node{leaf(NIdent, tokIdent("nil", seq))}, nil
+	}
+	z := "__gx_z_" + strconv.Itoa(seq)
+	decl = []*Node{
+		leaf(NTrivia, tokSpace("    ", seq)), leaf(NIdent, tokIdent("var", seq)),
+		leaf(NTrivia, tokSpace(" ", seq)), leaf(NIdent, tokIdent(z, seq)),
+		leaf(NTrivia, tokSpace(" ", seq)), leaf(NIdent, tokIdent(t, seq)),
+		leaf(NTrivia, tokNewline(seq)),
+	}
+	return []*Node{leaf(NIdent, tokIdent(z, seq))}, decl
+}
+
+// cloneSubtree 深拷贝一个子树（含 TextOverride/Name/语义标记），父指针-safe。
+func cloneSubtree(n *Node) *Node {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	c.Children = make([]*Node, 0, len(n.Children))
+	for _, ch := range n.Children {
+		cc := cloneSubtree(ch)
+		cc.Parent = &c
+		c.Children = append(c.Children, cc)
+	}
+	return &c
 }

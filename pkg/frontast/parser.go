@@ -324,15 +324,51 @@ func (p *parser) parseFunc() *Node {
 		n.Add(p.parseParenGroup())
 		p.eatTrivia(n)
 	}
-	// 返回类型（可能联合类型）
-	if !p.atEnd() && p.isTypeStart(p.cur()) {
-		n.Add(p.parseType())
+	// 返回类型：单个类型 / 联合类型 / 括号元组 (T, error)。
+	// 单类型也包进 NResultList（无括号，printer 无输出），使签名收集统一。
+	if !p.atEnd() && p.cur().Text == "(" {
+		n.Add(p.parseResultList())
+		p.eatTrivia(n)
+	} else if !p.atEnd() && p.isTypeStart(p.cur()) {
+		rl := &Node{Kind: NResultList}
+		rl.Add(p.parseType())
+		n.Add(rl)
 		p.eatTrivia(n)
 	}
 	// 函数体
 	if !p.atEnd() && p.cur().Text == "{" {
 		n.Add(p.parseBlock())
 	}
+	return n
+}
+
+// parseResultList 解析括号返回列表 `(T, error)` / `(int, string, error)`。
+// 每个类型片段作为子节点（标识符/联合类型），逗号与 trivia 无损挂接。
+func (p *parser) parseResultList() *Node {
+	n := &Node{Kind: NResultList}
+	p.eatText(n, "(", NPunct)
+	for !p.atEnd() && p.cur().Text != ")" {
+		t := p.cur()
+		idx := p.pos
+		if isTrivia(t) {
+			n.Add(Leaf(NTrivia, t, idx))
+			p.pos++
+			continue
+		}
+		if t.Text == "," {
+			n.Add(Leaf(NPunct, t, idx))
+			p.pos++
+			continue
+		}
+		if t.Kind == compiler.Ident {
+			n.Add(p.parseType()) // 单个类型（含联合）
+			continue
+		}
+		// 其他 token（指针/切片/crate 路径等）保守透传
+		n.Add(Leaf(NPunct, t, idx))
+		p.pos++
+	}
+	p.eatText(n, ")", NPunct)
 	return n
 }
 
@@ -616,18 +652,71 @@ func (p *parser) parseExprStmt() *Node {
 		if !p.atEnd() && p.cur().Text != "}" && p.cur().Text != "\n" && p.cur().Kind != compiler.EOF {
 			n.Add(p.parseExpr(0))
 		}
+		p.attachQuestion(n)
 		return n
 	}
 	// 不是赋值：回退 trivia，作为表达式语句
 	p.pos = saved
 	n := &Node{Kind: NExprStmt}
 	n.Add(left)
+	p.attachQuestion(n)
 	return n
+}
+
+// attachQuestion 观察语句尾部的错误传播后缀 `?`（f(args)?），只认编译器支持的
+// 合法形态：`?` 前最近的有效 token 是调用闭括号 ')'，且 `?` 是语句最后有效 token。
+// 命中后把中间 trivia 与 `?` 挂进节点、标记 HasQuestion/QMarkFrom（? 的原始下标，
+// 用于生成与编译器一致的 __gx_err_N 变量名）；否则回退，保留 token 由调用方透传。
+func (p *parser) attachQuestion(n *Node) {
+	saved := p.pos
+	var pending []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		pending = append(pending, Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
+	if p.atEnd() || p.cur().Text != "?" || p.cur().Kind != compiler.Operator {
+		p.pos = saved
+		return
+	}
+	qi := p.pos
+	// `?` 前最近的有效 token 必须是 ')'。
+	prev := -1
+	for k := qi - 1; k >= 0; k-- {
+		if !isTrivia(p.toks[k]) {
+			prev = k
+			break
+		}
+	}
+	if prev < 0 || p.toks[prev].Text != ")" {
+		p.pos = saved
+		return
+	}
+	// `?` 之后到语句边界不得再有有效 token（否则是表达式内嵌 `?`，编译器会报错）。
+	j := qi + 1
+	for j < len(p.toks) && p.toks[j].Kind != compiler.EOF {
+		t := p.toks[j]
+		if t.Kind == compiler.Newline || t.Text == ";" || t.Text == "}" {
+			break
+		}
+		if !isTrivia(t) {
+			p.pos = saved
+			return
+		}
+		j++
+	}
+	for _, tr := range pending {
+		n.Add(tr)
+	}
+	q := Leaf(NQuestion, p.cur(), qi)
+	n.Add(q)
+	n.HasQuestion = true
+	n.QMarkFrom = qi
+	p.pos = qi + 1
 }
 
 func isAssignOp(s string) bool {
 	switch s {
-	case "=", "+=", "-=", "*=", "/=", "%=":
+	case "=", ":=", "+=", "-=", "*=", "/=", "%=":
 		return true
 	}
 	return false

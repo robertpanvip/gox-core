@@ -27,34 +27,39 @@ GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower�
 - `TestLowerUnionParity`：union 降级（代码生成型）。覆盖参数/返回值/var 的 `A|B`→`any` 擦除、单参/多参守卫注入、共享类型 `a, b string|int` 分别守卫、pub+union、sig+union 混合。8 种形态全部字节一致。
 - `TestLowerTypeParity` + `TestTypeRoundTrip`：`type struct` 声明。类型名与字段名的 pubonly 降级（pub type / pub 字段 / 无 pub 大写 / 小写类型）、字段联合 `A|B`→`any` 擦除；`TestTypeRoundTrip` 验证解析无损。5 种降级形态 + 4 种 round-trip 全部通过。
 - `TestIfForRoundTrip` + `TestIfForNodeStructure` + `TestIfForLowerParity`：`if`/`for` 从 token 透传升级为**语义节点**。round-trip 覆盖简单 if / if-else / else-if 链 / 嵌套 if / 含注释 if / 三段式 for / 条件 for / 无限 for / range for / for 内嵌 if，全部无损；结构断言确认 if 条件为表达式节点、then/else 为 `NBlock`、`else if` 为嵌套 `NIf`、for 含 `NForHeader` + body `NBlock`；字节对拍覆盖 7 种含 if/for 的函数（含块内大写函数调用的 pubonly 引用改写）全部一致。
+- `TestQuestionRoundTrip` + `TestQuestionNodeStructure` + `TestQuestionLowerParity`：错误传播 `f()?` 语句级 desugar。parser 识别 `?` 后缀（`HasQuestion`/`QMarkFrom`=`?` 原始下标）与括号返回列表 `(T, error)`（`NResultList`）；round-trip 5 例无损；结构断言确认 ? 下标与词法流一致；字节对拍 12 例覆盖赋值/语句形式、int/string 零值、多返回值、外部函数、if/for/else 内嵌、多 `?`、与 pub/union 混合，全部一致。`__gx_err_N` 的 N 直接取 `?` 原始下标，与编译器一致。
 
 sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成**：import、Signal.New 子树、switch 守卫块、panic 字符串全部通过构造/改写节点产出，无 token 下标补丁、无 side table 反查。这是从「标识符级降级」到「完整前端 AST」的关键一步。`if`/`for` 的语义化进一步证明**语句级结构**能在树上建立，且对既有降级 pass 透明——块内符号引用仍被 pubonly 正确改写。
 
-**pass 顺序约束**：`lowerUnion → lowerPub → lowerSig`。union 必须先于 pubonly——守卫 panic 消息用原始函数名（如 `Show` 而非 `p_Show`）；pubonly 再先于 sig——pub 提升影响声明名，sig 引用调用化在其后按最终名字判定。三种 pass 的混合用例（`sigunion`）已对拍验证顺序正确。
+**pass 顺序约束**：`lowerUnion → lowerQuestion → lowerPub → lowerSig`。union 必须先于 pubonly——守卫 panic 消息用原始函数名（如 `Show` 而非 `p_Show`）；question 先于 pubonly——被调函数形态按原始名查表、零值按原始签名；pubonly 再先于 sig——pub 提升影响声明名，sig 引用调用化在其后按最终名字判定。混合用例已对拍验证顺序正确。
 
 ## 覆盖语法子集
 
 - `package` / `import`
 - `var` / `sig` 声明、`func` 声明（参数、返回类型、函数体）
 - `type T struct { ... }` 声明（含 `pub type` / `pub` 字段 / 字段联合类型）
-- 语句：`return` / 赋值 / 表达式语句 / 块 / `if`（含 `else if` / `else` 链）/ `for`（三段式 / 条件 / 无限 / range）
+- 语句：`return` / 赋值 / 表达式语句 / 块 / `if`（含 `else if` / `else` 链）/ `for`（三段式 / 条件 / 无限 / range）/ 错误传播 `f()?`（`x := f()?` 与语句形式 `f()?`）
+- 返回类型：单类型 / 联合 `A|B` / 括号元组 `(T, error)` / 多返回 `(int, string, error)`
 - 表达式：标识符、字面量、二元运算（含优先级）、调用、选择器、括号
 - trivia：空格、换行、行/块注释
 
 ## 当前阶段边界（如实说明）
 
-**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union 三个降级 pass（均字节对拍）。语法面覆盖 package/import/var/sig/func/type struct/if/for/表达式。`if`（含 else-if 链）/ `for`（三段式 / 条件 / 无限 / range）已建成语义节点（`NIf`/`NFor`/`NForHeader`），条件为表达式节点、then/else/body 为 `NBlock`，对 pubonly 降级透明。struct 字段联合只做 `any` 擦除（无入口可注入 union 守卫，与现有编译器一致）。
+**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union / question 四个降级 pass（均字节对拍）。语法面覆盖 package/import/var/sig/func/type struct/if/for/错误传播/表达式。`if`（含 else-if 链）/ `for`（三段式 / 条件 / 无限 / range）已建成语义节点（`NIf`/`NFor`/`NForHeader`），条件为表达式节点、then/else/body 为 `NBlock`，对 pubonly 降级透明。错误传播 `f()?` 已建成语句级语义节点（`HasQuestion`/`QMarkFrom`/`NResultList`），desugar 在树上构造取错赋值 + if 提前 return，12 例对拍全绿。struct 字段联合只做 `any` 擦除（无入口可注入 union 守卫，与现有编译器一致）。
 
-**未落地（下一步）**：
-- 其余约 27 个 transform（question / enum / jsx / collections / lambda / objectlit …）尚未迁移。
+**已知边界（如实说明）**：
+- **sig × question 混合不对拍**：编译器里 sig 降级在 question 之前执行，`sig name = expr` → `var name = Signal.New(expr)` 与 import 注入会令 token 流下标漂移，编译器据此生成漂移后的 `__gx_err_N`。frontast 树上用 `?` 的原始下标（天然不漂移），故两者混合时 err 变量名不同。这是 compiler「token 下标漂移」固有问题在产物契约上的残留；单独 question 与 question×pub/union/if/for 均对拍一致。
+- **question 复杂类型零值**：编译器对指针/struct 返回位做类型推断后生成零值（如推断成匿名 struct），frontast 切片不做类型推断，仅覆盖基础类型（int/string/bool/error/nilable）零值，与编译器 questionZero 的基础分支一致。
+- typeguard（`is` 守卫）尚未迁移：它依赖 Analysis 的联合类型收窄状态机（recv 声明类型的成员排除、CondUsesRecv/ThenUsesRecv 分析、else-shadow 排除法收窄），是比 question 更重的语义层；且当前 parser 把 `if x is T {` 的条件拆散（`is`/`T`/`{` 落到块层），需先升级 if 条件解析才能承载。
 - `for` 头部目前以 `NForHeader` 承载 token 无损透传（三类形态均已 round-trip 对拍），尚未把 init/cond/post 各自拆成独立表达式节点；对只依赖 body 的语句级 transform 无影响。
 
 **明确不做的路**：fork Go parser/scanner——GX 语法（union/JSX/sig/`?`）在降级前不是合法 Go，fork 会连带绑定 3.5 万行 `go/types` 与整条工具链，年年 rebase 冲突，且破坏当前「出口边界复用 Go AST」的最大优势。
 
 ## 下一步建议
 
-1. ~~把 `if` / `for` 从 token 透传升级为 NIf/NFor 语义节点~~ **已完成**：`NIf`/`NFor`/`NForHeader` 已落地并全量对拍。可选细化：把 `for` 头部的 init/cond/post 拆成独立表达式节点。
-2. 优先迁移语句级 transform（question / typeguard）——它们依赖 Analysis 状态机，是树上表达的最大考验；现在语句已有 `NIf`/`NFor`/`NAssign`/`NExprStmt` 结构，可在其上落地。
-3. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
+1. ~~把 `if` / `for` 从 token 透传升级为 NIf/NFor 语义节点~~ **已完成**。
+2. ~~迁移语句级 transform question~~ **已完成**：树上 desugar 12 例对拍全绿。
+3. 迁移 typeguard（`is` 守卫）：先升级 if 条件解析（让 `is` 守卫与 `&&` 条件完整进入 NIf 节点），再在树上复现联合收窄状态机；这是当前最大的语义层考验。可选并行：把 `for` 头部的 init/cond/post 拆成独立表达式节点。
+4. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
 
 一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。

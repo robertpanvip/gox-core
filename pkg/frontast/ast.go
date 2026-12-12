@@ -35,30 +35,32 @@ import (
 type NodeKind int
 
 const (
-	NFile     NodeKind = iota // 文件根
-	NPackage                  // package 子句
-	NImport                   // import 声明
-	NVar                      // var / sig 声明
-	NFunc                     // func 声明
-	NType                     // type 声明（type T struct { ... }）
-	NField                    // struct 字段声明
-	NBlock                    // { ... }
-	NReturn                   // return 语句
-	NAssign                   // 赋值语句
-	NExprStmt                 // 表达式语句
-	NIf                       // if 语句（条件 + then 块 + else/else-if 链）
-	NFor                      // for 语句（header + body 块）
-	NForHeader                // for 头部（init/cond/post 或 range，token 透传）
-	NIdent                    // 标识符叶
-	NLit                      // 字面量叶（数字/字符串/rune/模板）
-	NBinary                   // 二元表达式
-	NCall                     // 调用表达式
-	NSelector                 // 选择器 a.b
-	NParen                    // 括号表达式
-	NUnion                    // 联合类型 A|B
-	NTrivia                   // 空白/换行/注释叶
-	NPunct                    // 标点叶（{ } ( ) , ; 等）
-	NKeyword                  // 关键字叶
+	NFile       NodeKind = iota // 文件根
+	NPackage                    // package 子句
+	NImport                     // import 声明
+	NVar                        // var / sig 声明
+	NFunc                       // func 声明
+	NType                       // type 声明（type T struct { ... }）
+	NField                      // struct 字段声明
+	NBlock                      // { ... }
+	NReturn                     // return 语句
+	NAssign                     // 赋值语句
+	NExprStmt                   // 表达式语句
+	NIf                         // if 语句（条件 + then 块 + else/else-if 链）
+	NFor                        // for 语句（header + body 块）
+	NForHeader                  // for 头部（init/cond/post 或 range，token 透传）
+	NResultList                 // 函数结果列表 (T, error) / 单结果
+	NQuestion                   // 错误传播后缀 f()?（语句级 desugar 锚点）
+	NIdent                      // 标识符叶
+	NLit                        // 字面量叶（数字/字符串/rune/模板）
+	NBinary                     // 二元表达式
+	NCall                       // 调用表达式
+	NSelector                   // 选择器 a.b
+	NParen                      // 括号表达式
+	NUnion                      // 联合类型 A|B
+	NTrivia                     // 空白/换行/注释叶
+	NPunct                      // 标点叶（{ } ( ) , ; 等）
+	NKeyword                    // 关键字叶
 )
 
 func (k NodeKind) String() string {
@@ -91,6 +93,10 @@ func (k NodeKind) String() string {
 		return "for"
 	case NForHeader:
 		return "forheader"
+	case NResultList:
+		return "resultlist"
+	case NQuestion:
+		return "question"
 	case NIdent:
 		return "ident"
 	case NLit:
@@ -152,6 +158,11 @@ type Node struct {
 	// CallConverted 标记标识符已被 sig 读调用化（name → name()），避免二次包裹。
 	// 用独立布尔字段而非复用 Name，防止干扰 pub/sig 按名字判定。
 	CallConverted bool
+
+	// HasQuestion / QMarkFrom 标记语句带错误传播后缀 `?`（f(args)?）。
+	// QMarkFrom 是 `?` 的原始 token 下标，用于生成与编译器一致的 __gx_err_N 变量名。
+	HasQuestion bool
+	QMarkFrom   int
 }
 
 // Text 返回节点的输出文本（叶节点）。
@@ -211,6 +222,9 @@ func tokSpace(s string, off int) compiler.Token {
 func tokString(s string, off int) compiler.Token {
 	return compiler.Token{Kind: compiler.String, Text: s, Pos: compiler.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
+func tokNumber(s string, off int) compiler.Token {
+	return compiler.Token{Kind: compiler.Number, Text: s, Pos: compiler.Pos{Offset: off, Line: 1, Col: off + 1}}
+}
 func tokNewline(off int) compiler.Token {
 	return compiler.Token{Kind: compiler.Newline, Text: "\n", Pos: compiler.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
@@ -224,6 +238,27 @@ func replaceSelf(n, repl *Node) {
 		if c == n {
 			n.Parent.Children[i] = repl
 			repl.Parent = n.Parent
+			return
+		}
+	}
+}
+
+// replaceSelfWithMany 在父节点中把 n 换成一串节点 repl（供语句级 desugar 用，
+// 如 question 的一条语句展开成「取错赋值 + if 提前 return」多条语句）。
+func replaceSelfWithMany(n *Node, repl []*Node) {
+	if n == nil || n.Parent == nil || len(repl) == 0 {
+		return
+	}
+	for i, c := range n.Parent.Children {
+		if c == n {
+			next := make([]*Node, 0, len(n.Parent.Children)-1+len(repl))
+			next = append(next, n.Parent.Children[:i]...)
+			for _, r := range repl {
+				r.Parent = n.Parent
+				next = append(next, r)
+			}
+			next = append(next, n.Parent.Children[i+1:]...)
+			n.Parent.Children = next
 			return
 		}
 	}
