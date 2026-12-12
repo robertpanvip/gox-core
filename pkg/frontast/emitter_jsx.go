@@ -1,0 +1,323 @@
+// emitter_jsx.go —— JSX 原生元素 → scene opcode 模板降级（对齐 compiler.jsxscene.walkScene）。
+//
+//	<div class="a">{n}</div>
+//	→ scene.Render(scene.Template{Ops:[]scene.Op{
+//	      scene.Op{Code:scene.OpElem,Arg:"div",},
+//	      scene.Op{Code:scene.OpAttr,Key:"class",Arg:"a",},
+//	      scene.Op{Code:scene.OpDynChild,Slot:0,},
+//	      scene.Op{Code:scene.OpClose,},
+//	  },N:1,}, func() any{ return n })
+//
+// 严格只读：JsxInfo 是 NJsx 的旁挂结构化视图（见 jsx_tree.go），emit 只读取它、
+// 另建文本，不改主树；插值 {expr} 复用模板的 tokenize + sig/pub 横切。
+//
+// 本轮覆盖基础场景树：原生元素（含嵌套/自闭合）、静态字符串/布尔属性、{expr}
+// 属性（OpDynAttr/OpOptAttr）、事件 on*（OpEvent）、ref={expr}（OpRef）、
+// 文本子节点（OpChildText）、{expr} 子节点（OpDynChild）。进阶方言（For 列表 /
+// if 条件分支 / 复合组件 / style 对象强类型 / transition/animation）为后续切片。
+package frontast
+
+import (
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+)
+
+// sceneImportLine 是 JSX 降级所需注入的 scene 包 import（别名与默认包名同名，省略别名）。
+const sceneImportLine = `import "github.com/robertpanvip/gox-core/runtime/scene"`
+
+// jsxSceneOp 是一条待输出的 opcode（对齐 compiler.sceneOp）。
+type jsxSceneOp struct {
+	code     string // OpElem / OpClose / ...
+	argQuote string // 已 quote 的 Arg（空=无）
+	key      string // Key（空=无）
+	slot     int    // Slot（-1=无）
+}
+
+// jsxSceneGetter 是一个动态插槽的取值表达式源码（插值 expr 原文）。
+type jsxSceneGetter struct {
+	expr string
+}
+
+// emitJsx 为一个 NJsx 节点生成完整 scene.Render 表达式。
+func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
+	root := n.JsxInfo
+	if root == nil || root.Name == "" {
+		// 无结构化信息：原样透传（保护 round-trip / 未知形态）。
+		b.WriteString(n.Tok.Text)
+		return
+	}
+	// 复合组件 / For / 条件分支等进阶方言本轮未覆盖，原样透传避免产出错误 opcode。
+	if jsxHasUnsupported(root) {
+		b.WriteString(n.Tok.Text)
+		return
+	}
+
+	var ops []jsxSceneOp
+	var getters []jsxSceneGetter
+	slot := 0
+	e.walkJsxScene(root, &ops, &getters, &slot, n)
+
+	e.ctx.needImport(sceneImportLine)
+	b.WriteString("scene.Render(scene.Template{Ops:[]scene.Op{")
+	for _, op := range ops {
+		b.WriteString(jsxSceneOpText(op))
+		b.WriteString(",")
+	}
+	b.WriteString("},N:")
+	b.WriteString(itoa(len(getters)))
+	b.WriteString(",}")
+	for _, g := range getters {
+		b.WriteString(",func() any{return ")
+		b.WriteString(e.jsxExprText(g.expr, n))
+		b.WriteString("}")
+	}
+	b.WriteString(")")
+}
+
+// jsxHasUnsupported 检测本轮 emit 未覆盖的方言，命中则整块透传。
+func jsxHasUnsupported(root *JsxNode) bool {
+	if root.Component || root.Name == "For" {
+		return true
+	}
+	for _, a := range root.Attrs {
+		if a.Kind == JsxAttrString && a.Name == "style" && jsxIsObjectLit(a.Value) {
+			return true // style 对象强类型（后续切片）
+		}
+	}
+	for _, c := range root.Children {
+		if c.Kind == JsxChildElement && jsxHasUnsupported(c.Node) {
+			return true
+		}
+	}
+	return false
+}
+
+func jsxIsObjectLit(raw string) bool {
+	t := strings.TrimSpace(raw)
+	return len(t) >= 2 && (t[0] == '{' && t[len(t)-1] == '}')
+}
+
+// walkJsxScene 递归生成 opcode（对齐 compiler.walkScene / walkSceneChildren）。
+func (e *Emitter) walkJsxScene(node *JsxNode, ops *[]jsxSceneOp, getters *[]jsxSceneGetter, slot *int, ctxNode *Node) {
+	*ops = append(*ops, jsxSceneOp{code: "OpElem", argQuote: strconv.Quote(node.Name), slot: -1})
+	for _, a := range node.Attrs {
+		key := jsxCamelToKebab(a.Name)
+		// 事件属性 on*：无条件 OpEvent + getter（对齐 compiler 前端不设白名单）。
+		if jsxIsEventAttr(a.Name) {
+			expr := jsxNormalizeEventHandler(a)
+			*ops = append(*ops, jsxSceneOp{code: "OpEvent", key: a.Name, slot: *slot})
+			*getters = append(*getters, jsxSceneGetter{expr: expr})
+			*slot++
+			continue
+		}
+		// ref={expr}：OpRef + getter。
+		if a.Name == "ref" && a.Kind == JsxAttrExpr {
+			*ops = append(*ops, jsxSceneOp{code: "OpRef", slot: *slot})
+			*getters = append(*getters, jsxSceneGetter{expr: a.Value})
+			*slot++
+			continue
+		}
+		switch a.Kind {
+		case JsxAttrBool:
+			*ops = append(*ops, jsxSceneOp{code: "OpAttr", key: key, argQuote: strconv.Quote("true"), slot: -1})
+		case JsxAttrString:
+			*ops = append(*ops, jsxSceneOp{code: "OpAttr", key: key, argQuote: jsxNormalizeStringLit(a.Value), slot: -1})
+		case JsxAttrExpr:
+			code := "OpDynAttr"
+			if a.Optional {
+				code = "OpOptAttr"
+			}
+			*ops = append(*ops, jsxSceneOp{code: code, key: key, slot: *slot})
+			*getters = append(*getters, jsxSceneGetter{expr: a.Value})
+			*slot++
+		}
+	}
+
+	for _, c := range node.Children {
+		switch c.Kind {
+		case JsxChildText:
+			txt := normalizeJsxText(c.Text)
+			if txt == "" {
+				continue
+			}
+			*ops = append(*ops, jsxSceneOp{code: "OpChildText", argQuote: strconv.Quote(txt), slot: -1})
+		case JsxChildExpr:
+			*ops = append(*ops, jsxSceneOp{code: "OpDynChild", slot: *slot})
+			*getters = append(*getters, jsxSceneGetter{expr: c.Text})
+			*slot++
+		case JsxChildElement:
+			e.walkJsxScene(c.Node, ops, getters, slot, ctxNode)
+		}
+	}
+	*ops = append(*ops, jsxSceneOp{code: "OpClose", slot: -1})
+}
+
+// jsxAttrExprValue 返回事件属性表达式源码（字符串字面量原样、expr 取 {} 内）。
+func jsxAttrExprValue(a JsxAttr) string {
+	if a.Kind == JsxAttrExpr {
+		return a.Value
+	}
+	return a.Value
+}
+
+// jsxSceneOpText 生成一条 scene.Op{...} 文本，字段顺序 Code/Arg/Key/Slot 对齐 compiler。
+func jsxSceneOpText(op jsxSceneOp) string {
+	var b strings.Builder
+	b.WriteString("scene.Op{Code:scene.")
+	b.WriteString(op.code)
+	b.WriteString(",")
+	if op.argQuote != "" {
+		b.WriteString("Arg:")
+		b.WriteString(op.argQuote)
+		b.WriteString(",")
+	}
+	if op.key != "" {
+		b.WriteString("Key:")
+		b.WriteString(strconv.Quote(op.key))
+		b.WriteString(",")
+	}
+	if op.slot >= 0 {
+		b.WriteString("Slot:")
+		b.WriteString(itoa(op.slot))
+		b.WriteString(",")
+	}
+	b.WriteString("}")
+	return b.String()
+}
+
+// jsxExprText 把插值 expr tokenize 后逐 token 输出：标识符按作用域查绑定做 sig 读补 ()
+// 与 pub 改名，其余原样保序。token 之间补一个空格，避免相邻标识符/关键字被拼成一个
+// （如事件参数 `e scene.EventContext` 丢空格会变成 `escene`）；normGo 对拍忽略空格，
+// 故补空格不影响等价判定，只保证词法边界正确。
+func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
+	if strings.TrimSpace(text) == "" {
+		return "nil"
+	}
+	toks := compiler.New(text).AllTokens()
+	var parts []string
+	for _, t := range toks {
+		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+			continue
+		}
+		if t.Kind == compiler.Ident {
+			if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil {
+				mapped := t.Text
+				if m, ok := e.ctx.nameCase[t.Text]; ok {
+					mapped = m
+				}
+				if b.IsSig() {
+					mapped += "()"
+				}
+				parts = append(parts, mapped)
+				continue
+			}
+		}
+		parts = append(parts, t.Text)
+	}
+	return strings.Join(parts, " ")
+}
+
+// jsxNormalizeStringLit 对齐 compiler.normalizeStringLit：反引号/单引号去壳、双引号 Unquote 后 Quote。
+func jsxNormalizeStringLit(raw string) string {
+	if raw == "" {
+		return strconv.Quote("")
+	}
+	switch raw[0] {
+	case '"':
+		if v, err := strconv.Unquote(raw); err == nil {
+			return strconv.Quote(v)
+		}
+	case '`', '\'':
+		if len(raw) >= 2 {
+			return strconv.Quote(raw[1 : len(raw)-1])
+		}
+	}
+	return strconv.Quote(raw)
+}
+
+// jsxCamelToKebab 对齐 compiler.styleKeyCamelToKebab（含 '-' / ':' 幂等）。
+func jsxCamelToKebab(s string) string {
+	if s == "" || strings.ContainsAny(s, "-:") {
+		return s
+	}
+	var b strings.Builder
+	runes := []rune(s)
+	for i, r := range runes {
+		if unicode.IsUpper(r) {
+			if i > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(unicode.ToLower(r))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func jsxIsEventAttr(name string) bool {
+	return len(name) > 2 && name[0] == 'o' && name[1] == 'n' && name[2] >= 'A' && name[2] <= 'Z'
+}
+
+// jsxNormalizeEventHandler 对齐 compiler.normalizeEventHandlerExpr：
+// 顶层箭头 `params => body` 展开成 func 字面量（单标识符参数补 scene.EventContext）；
+// 其余原样（含具名函数 / scene.Handler(...)）。
+func jsxNormalizeEventHandler(a JsxAttr) string {
+	if a.Kind != JsxAttrExpr {
+		if a.Kind == JsxAttrString {
+			return jsxNormalizeStringLit(a.Value)
+		}
+		return "true"
+	}
+	s := strings.TrimSpace(a.Value)
+	arrow := jsxTopLevelArrow(s)
+	if arrow < 0 {
+		return a.Value
+	}
+	params := strings.TrimSpace(s[:arrow])
+	body := strings.TrimSpace(s[arrow+2:])
+	params = strings.TrimPrefix(params, "(")
+	params = strings.TrimSuffix(params, ")")
+	params = strings.TrimSpace(params)
+	if params != "" && !strings.ContainsAny(params, " \t") && jsxIsGoIdent(params) {
+		params += " scene.EventContext"
+	}
+	if body == "" {
+		body = " _ = nil "
+	}
+	return "func(" + params + ") { " + body + " }"
+}
+
+// jsxTopLevelArrow 找顶层 `=>` 下标（跳过括号/花括号/方括号内部）。
+func jsxTopLevelArrow(s string) int {
+	depth := 0
+	for i := 0; i+1 < len(s); i++ {
+		switch s[i] {
+		case '(', '{', '[':
+			depth++
+		case ')', '}', ']':
+			depth--
+		case '=':
+			if s[i+1] == '>' && depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func jsxIsGoIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}

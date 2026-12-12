@@ -109,6 +109,8 @@ func (p *parser) parsePrimary() *Node {
 	case compiler.JSX:
 		// JSX 整块单 token → NJsx 薄包装（叶子文本/From 不变，round-trip 无损）。
 		base = Leaf(NJsx, t, idx)
+		// 旁挂结构化视图（不进 Children，不影响无损打印），供 emit 生成 scene opcode。
+		base.JsxInfo = parseJsxTree(t.Text)
 		p.pos++
 	case compiler.Ident:
 		// 函数字面量 `func(...) {...}`：只有 func 后紧跟 '(' 才是字面量；

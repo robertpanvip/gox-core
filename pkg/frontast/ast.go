@@ -311,6 +311,10 @@ type Node struct {
 	// 类型推断与 emit 精确取用；block body 时为 nil。
 	LambdaBodyExpr *Node
 
+	// JsxInfo 是 NJsx 单 token 的结构化旁挂（元素/属性/子节点），由 parseJsxTree 从
+	// JSX 原文解析得到；不进 Children，故 Print(Parse(src)) 无损。emit 据此生成 scene opcode。
+	JsxInfo *JsxNode
+
 	// FuncNeedsReturnInfer 标记函数声明省略了返回类型（NFunc）——lower 阶段从 return 语句推断补全。
 	FuncNeedsReturnInfer bool
 

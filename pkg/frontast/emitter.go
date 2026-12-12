@@ -212,6 +212,11 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	}
 	// 叶子：统一横切（pub 改名 + sig 读）在此组合。
 	if len(n.Children) == 0 {
+		// JSX 单 token 叶子：旁挂结构化视图已在 Parse 建好，降级为 scene opcode。
+		if n.Kind == NJsx && n.JsxInfo != nil {
+			e.emitJsx(n, b)
+			return
+		}
 		// 含 ${...} 的模板先降级为字符串拼接（纯静态反引号原样透传，与 compiler 门控一致）。
 		if isTemplateLit(n) && strings.Contains(n.Tok.Text, "${") {
 			e.emitTemplate(n, b)
@@ -245,6 +250,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		return
 	case n.Kind == NEnum:
 		e.emitEnum(n, b)
+		return
+	case n.Kind == NJsx:
+		e.emitJsx(n, b)
 		return
 	case n.Kind == NIf && isTypeGuardIf(n) != nil:
 		e.emitTypeGuardIf(n, b)
