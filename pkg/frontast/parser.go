@@ -248,6 +248,14 @@ func (p *parser) parseField() *Node {
 		p.pos++
 		p.eatTrivia(f)
 	}
+	// sig 字段前缀：`sig count int` → IsSig 标记 + 字段名 count + 类型 int。
+	if p.isIdentText("sig") {
+		sigIdx := p.pos
+		f.Add(Leaf(NKeyword, p.cur(), sigIdx))
+		f.IsSig = true
+		p.pos++
+		p.eatTrivia(f)
+	}
 	if !p.atEnd() && p.cur().Kind == compiler.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)

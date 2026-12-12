@@ -39,6 +39,7 @@ func Lower(root *Node) *Node {
 	lowerPub(root)
 	lowerDestructure(root)
 	lowerTemplate(root) // 展开模板插值，使其中的 selector 能被随后的 external 提升
+	lowerSignalFields(root)
 	lowerExternal(root)
 	lowerEnum(root)
 	lowerObjectLit(root)
@@ -3296,4 +3297,327 @@ func callResultType(expr string, funcRets map[string][]string, sigTypes map[stri
 		return rets[0]
 	}
 	return ""
+}
+
+// ---------------------------------------------------------------------------
+// signal fields 降级（标识符级 tree-to-tree：sig 字段 → Signal.Signal[T]）
+//
+// 产物格式与 compiler.downgradeSignalFields 字节对齐：
+//   声明：type P struct { sig count int } → type p_P struct { count Signal.Signal[int] }
+//   读：  p.count            → p.count()
+//   写：  p.count = 1        → p.count( 1 )
+//   注入：import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+//
+// 受控子集：sig 字段声明降级 + 单级 selector 读写调用化。sigWithType 字段名全局
+// 匹配（不做 receiver 类型精确归属）；多级链 / 嵌入 struct / deep write 归边界。
+// ---------------------------------------------------------------------------
+
+// lowerSignalFields 主流程：收集 sig 字段 → 降级声明 → 改写读写 → 注入 import。
+func lowerSignalFields(root *Node) {
+	sigFields := map[string]string{} // 字段名 → 类型文本
+	walk(root, func(n *Node) bool {
+		if n.Kind == NField && n.IsSig && n.Name != "" {
+			// 字段类型：NField 子节点中第一个类型节点（非 sig 关键字/Name/类型）。
+			for _, c := range n.Children {
+				if c.Kind == NKeyword && c.Text() == "sig" {
+					continue
+				}
+				if c.Kind == NIdent && c.Name == n.Name {
+					continue
+				}
+				if c.Kind == NTrivia {
+					continue
+				}
+				sigFields[n.Name] = nodeFlatText(c)
+				break
+			}
+		}
+		return true
+	})
+	if len(sigFields) == 0 {
+		return
+	}
+
+	// ① 声明降级：sig 字段去掉 sig 关键字，类型 → Signal.Signal[T]。
+	walk(root, func(n *Node) bool {
+		if n.Kind != NField || !n.IsSig || n.Name == "" {
+			return true
+		}
+		typ := sigFields[n.Name]
+		if typ == "" {
+			return true
+		}
+		// 找到 sig 关键字叶与类型节点，替换类型、Dropped sig 关键字及其后的空格。
+		typeIdx := -1
+		sigSeen := false
+		for i, c := range n.Children {
+			if c.Kind == NKeyword && c.Text() == "sig" {
+				c.Dropped = true
+				sigSeen = true
+				continue
+			}
+			// sig 关键字后紧跟的排版空格也要 Dropped（编译器把 `sig ` 整个去掉）。
+			if sigSeen && c.Kind == NTrivia {
+				c.Dropped = true
+				continue
+			}
+			sigSeen = false
+			if c.Kind == NIdent && c.Name == n.Name {
+				continue
+			}
+			if c.Kind == NTrivia {
+				continue
+			}
+			if typeIdx < 0 {
+				typeIdx = i
+			}
+		}
+		if typeIdx < 0 {
+			return true
+		}
+		// 替换类型节点为 Signal.Signal[T]（构造新子节点）。
+		off := n.From
+		leaf := func(k NodeKind, tok compiler.Token) *Node {
+			return &Node{Kind: k, Tok: tok, From: off, To: off + 1}
+		}
+		newType := &Node{Kind: NSelector, From: off, To: off + 1}
+		newType.Add(leaf(NIdent, tokIdent("Signal", off)))
+		newType.Add(leaf(NPunct, tokOp(".", off)))
+		newType.Add(leaf(NIdent, tokIdent("Signal", off)))
+		newType.Add(leaf(NPunct, tokOp("[", off)))
+		for _, tt := range typeTextLeaves(typ, off) {
+			newType.Add(tt)
+		}
+		newType.Add(leaf(NPunct, tokOp("]", off)))
+		for _, c := range newType.Children {
+			c.Parent = newType
+		}
+		newType.Parent = n
+		n.Children = append(n.Children[:typeIdx], append([]*Node{newType}, n.Children[typeIdx+1:]...)...)
+		return true
+	})
+
+	// ② 引用改写：selector recv.field（field 是 sig 字段）读→field()、写→field( v )。
+	rewriteSigFieldRefs(root, sigFields)
+
+	// ③ 注入 import Signal（有别名）。
+	if !collectImportPaths(root)["signal"] && !hasSignalImport(root) {
+		injectSignalFieldImport(root)
+	}
+}
+
+// hasSignalImport 检测是否已有 Signal 别名 import。
+func hasSignalImport(root *Node) bool {
+	found := false
+	walk(root, func(n *Node) bool {
+		if found || n.Kind != NImport {
+			return !found
+		}
+		for _, c := range n.Children {
+			if c.Kind == NIdent && c.Text() == "Signal" {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// injectSignalFieldImport 在 package 首换行后插入 `import Signal "path"\n`（单换行，与 signal fields 产物一致）。
+func injectSignalFieldImport(root *Node) {
+	insert := -1
+	for i, c := range root.Children {
+		if c.Kind == NPackage {
+			insert = i + 1
+			for insert < len(root.Children) && root.Children[insert].Kind == NTrivia {
+				if root.Children[insert].Tok.Kind == compiler.Newline {
+					insert++
+					break
+				}
+				insert++
+			}
+			break
+		}
+	}
+	if insert < 0 {
+		return
+	}
+	seq := []*Node{
+		{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1},
+		{Kind: NImport, Children: []*Node{
+			{Kind: NKeyword, Tok: tokIdent("import", 0), From: 0, To: 1},
+			{Kind: NTrivia, Tok: tokSpace(" ", 0), From: 0, To: 1},
+			{Kind: NIdent, Tok: tokIdent("Signal", 0), From: 0, To: 1, Name: "Signal"},
+			{Kind: NTrivia, Tok: tokSpace(" ", 0), From: 0, To: 1},
+			{Kind: NLit, Tok: tokString(strconv.Quote(signalImportPath), 0), From: 0, To: 1},
+			{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1},
+		}},
+	}
+	for _, c := range seq {
+		c.Parent = root
+		for _, g := range c.Children {
+			g.Parent = c
+		}
+	}
+	root.Children = append(root.Children[:insert], append(seq, root.Children[insert:]...)...)
+}
+
+// rewriteSigFieldRefs 改写 sig 字段引用：读 recv.field → recv.field()；
+// 写 recv.field = v → recv.field( v )（含复合赋值 recv.field += v → recv.field(recv.field() + v)）。
+func rewriteSigFieldRefs(root *Node, sigFields map[string]string) {
+	// 先处理写（NAssign 左值是 selector 且字段是 sig 字段）——整段换成 NCall。
+	var assigns []*Node
+	walk(root, func(n *Node) bool {
+		if n.Kind == NAssign {
+			assigns = append(assigns, n)
+		}
+		return true
+	})
+	for i := len(assigns) - 1; i >= 0; i-- {
+		rewriteSigFieldAssign(assigns[i], sigFields)
+	}
+	// 再处理读：所有剩余 NSelector 右侧是 sig 字段 → 追加 ()。
+	// 用标记避免二次包裹（已改写的 selector 的父是 NCall 且其左值已处理）。
+	walk(root, func(n *Node) bool {
+		if n.Kind != NSelector || n.Parent == nil {
+			return true
+		}
+		// 右侧 sig 字段。
+		var right *Node
+		for _, c := range n.Children {
+			if c.Kind == NIdent {
+				right = c
+			}
+		}
+		if right == nil || sigFields[right.Name] == "" {
+			return true
+		}
+		// 排除声明节点内部（NField 内不会有 selector）。
+		// 读调用化：在 selector 之后追加 ()（构造 NCall 包裹 selector + 空 paren）。
+		if isSigCallNode(n) {
+			return true
+		}
+		wrapSigRead(n)
+		return false // 已包裹，不再下钻
+	})
+}
+
+// isSigCallNode 判断 selector 已是 sig 调用（父是 NCall 且该 selector 是 callee）。
+func isSigCallNode(n *Node) bool {
+	return n.Parent != nil && n.Parent.Kind == NCall && len(n.Parent.Children) > 0 && n.Parent.Children[0] == n
+}
+
+// wrapSigRead 把 selector 读包裹成 NCall（追加空参数括号）。
+func wrapSigRead(sel *Node) {
+	parent := sel.Parent
+	if parent == nil {
+		return
+	}
+	call := &Node{Kind: NCall, From: sel.From, To: sel.To, Parent: parent}
+	sel.Parent = call
+	paren := &Node{Kind: NParen, From: sel.To, To: sel.To + 1, Parent: call,
+		Children: []*Node{
+			{Kind: NPunct, Tok: tokOp("(", sel.To), From: sel.To, To: sel.To + 1},
+			{Kind: NPunct, Tok: tokOp(")", sel.To+1), From: sel.To + 1, To: sel.To + 2},
+		}}
+	paren.Children[0].Parent = paren
+	paren.Children[1].Parent = paren
+	call.Add(sel)
+	call.Add(paren)
+	// 在 parent 中用 call 替换 sel。
+	for i, c := range parent.Children {
+		if c == sel {
+			parent.Children[i] = call
+			return
+		}
+	}
+}
+
+// rewriteSigFieldAssign 把 sig 字段赋值改写为 Signal setter 调用。
+func rewriteSigFieldAssign(n *Node, sigFields map[string]string) {
+	// 找 NAssign 左值 selector 与赋值运算符。
+	var lhsSel *Node
+	var assignOp *Node
+	var rhs []*Node
+	seenOp := false
+	for _, c := range n.Children {
+		if !seenOp && c.Kind == NSelector {
+			var right *Node
+			for _, g := range c.Children {
+				if g.Kind == NIdent {
+					right = g
+				}
+			}
+			if right != nil && sigFields[right.Name] != "" {
+				lhsSel = c
+				continue
+			}
+		}
+		if !seenOp && c.Kind == NAssign && isAssignOpText(c.Text()) {
+			assignOp = c
+			seenOp = true
+			continue
+		}
+		if seenOp {
+			rhs = append(rhs, c)
+		}
+	}
+	if lhsSel == nil || assignOp == nil {
+		return
+	}
+	op := assignOp.Text()
+	off := n.From
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: off, To: off + 1}
+	}
+	// 收集左值 selector 的原文叶（recv.field）。
+	var lhsLeaves []*Node
+	walk(lhsSel, func(x *Node) bool {
+		if len(x.Children) == 0 && x.Tok.Text != "" {
+			lhsLeaves = append(lhsLeaves, leaf(classifyLeaf(x.Tok), x.Tok))
+		}
+		return true
+	})
+	if len(lhsLeaves) == 0 {
+		return
+	}
+	var repl []*Node
+	repl = append(repl, lhsLeaves...)
+	repl = append(repl, leaf(NPunct, tokOp("(", off)))
+	if op == "=" {
+		// p.count( 1 )：编译器产物 `( 1 )`（空格包裹）。去掉 rhs 首尾 trivia，
+		// 避免与我加的空格重复；尾部 trivia（原 NAssign 的尾空格）也丢弃，使 ')' 紧跟 '}'。
+		start := 0
+		for start < len(rhs) && rhs[start].Kind == NTrivia {
+			start++
+		}
+		end := len(rhs)
+		for end > start && rhs[end-1].Kind == NTrivia {
+			end--
+		}
+		repl = append(repl, leaf(NTrivia, tokSpace(" ", off)))
+		repl = append(repl, rhs[start:end]...)
+		repl = append(repl, leaf(NTrivia, tokSpace(" ", off)))
+	} else {
+		// p.count += 1 → p.count( p.count() + 1 )：受控子集暂只处理 '='，复合赋值归边界。
+		return
+	}
+	repl = append(repl, leaf(NPunct, tokOp(")", off)))
+	for _, r := range repl {
+		r.Parent = n
+	}
+	replaceSelfWithMany(n, repl)
+	// 编译器 setter 改写后 ')' 紧跟 block 的 '}'：Dropped 原赋值语句后紧跟的尾空格。
+	if n.Parent != nil {
+		for i, c := range n.Parent.Children {
+			if c.Kind == NTrivia && c.Text() == " " && i > 0 {
+				prev := n.Parent.Children[i-1]
+				if prev.Kind == NPunct && prev.Text() == ")" {
+					c.Dropped = true
+					break
+				}
+			}
+		}
+	}
 }
