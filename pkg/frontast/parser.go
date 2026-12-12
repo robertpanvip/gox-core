@@ -302,7 +302,7 @@ func (p *parser) parseVar() *Node {
 
 // isTypeStart 判断当前 token 是否可能是类型起始（受控子集只认标识符）。
 func (p *parser) isTypeStart(t compiler.Token) bool {
-	return t.Kind == compiler.Ident && !isStmtBoundary(t)
+	return (t.Kind == compiler.Ident || t.Text == "[") && !isStmtBoundary(t)
 }
 
 func isStmtBoundary(t compiler.Token) bool {
@@ -405,6 +405,17 @@ func (p *parser) parseParenGroup() *Node {
 			n.Add(p.parseType())
 			continue
 		}
+		// 切片类型 []T 在括号内（如参数 xs []int）：'[' 后紧跟 ']' 时按类型解析。
+		if depth == 1 && t.Text == "[" {
+			j := idx + 1
+			for j < len(p.toks) && isTrivia(p.toks[j]) {
+				j++
+			}
+			if j < len(p.toks) && p.toks[j].Text == "]" {
+				n.Add(p.parseType())
+				continue
+			}
+		}
 		// 逗号/其他标点作为叶
 		n.Add(Leaf(NPunct, t, idx))
 		p.pos++
@@ -414,6 +425,20 @@ func (p *parser) parseParenGroup() *Node {
 
 // parseType 解析类型（标识符，或 A|B|C 联合类型）。
 func (p *parser) parseType() *Node {
+	// 切片类型 []T：'[' ']' 后跟元素类型。
+	if !p.atEnd() && p.cur().Text == "[" {
+		st := &Node{Kind: NSliceType}
+		p.eatText(st, "[", NPunct)
+		p.eatTrivia(st)
+		if !p.atEnd() && p.cur().Text == "]" {
+			p.eatText(st, "]", NPunct)
+		}
+		p.eatTrivia(st)
+		if !p.atEnd() && p.isTypeStart(p.cur()) {
+			st.Add(p.parseType())
+		}
+		return st
+	}
 	// 先取第一个标识符
 	idx := p.pos
 	first := Leaf(NIdent, p.cur(), idx)
@@ -842,6 +867,13 @@ func (p *parser) parsePrimary() *Node {
 	case compiler.Operator:
 		if t.Text == "(" {
 			base = p.parseParenGroup()
+		} else if t.Text == "[" {
+			if comp := p.tryParseCompositeLit(); comp != nil {
+				base = comp
+			} else {
+				base = Leaf(NPunct, t, idx)
+				p.pos++
+			}
 		} else {
 			base = Leaf(NPunct, t, idx)
 			p.pos++
@@ -1245,5 +1277,78 @@ func (p *parser) parseEnum() *Node {
 			p.eatText(n, "}", NPunct)
 		}
 	}
+	return n
+}
+
+// tryParseCompositeLit 尝试解析切片复合字面量 `[]T{ elem, ... }`。
+// 命中时构造 NCompositeLit（首个子节点为 NSliceType，其余为 '{' 到匹配 '}' 的叶子），
+// 保留全部 token 无损；否则回退 p.pos 并返回 nil。
+func (p *parser) tryParseCompositeLit() *Node {
+	start := p.pos
+	toks := p.toks
+	// '[' ']'（允许中间 trivia）
+	if start >= len(toks) || toks[start].Text != "[" {
+		return nil
+	}
+	k := start + 1
+	for k < len(toks) && isTrivia(toks[k]) {
+		k++
+	}
+	if k >= len(toks) || toks[k].Text != "]" {
+		return nil
+	}
+	k++
+	// 元素类型：用 parseType 解析（p.pos 指向类型起点）。
+	typeStart := k
+	p.pos = k
+	typeNode := p.parseType()
+	if typeNode == nil {
+		p.pos = start
+		return nil
+	}
+	k = p.pos
+	// 跳过类型后 trivia，期待 '{'
+	for k < len(toks) && isTrivia(toks[k]) {
+		k++
+	}
+	if k >= len(toks) || toks[k].Text != "{" {
+		p.pos = start
+		return nil
+	}
+	// 构造节点：'[' .. ']'（到类型起点前）+ 类型节点 + '{' .. '}'。
+	n := &Node{Kind: NCompositeLit}
+	for t := start; t < typeStart; t++ {
+		n.Add(Leaf(classifyLeaf(toks[t]), toks[t], t))
+	}
+	n.Add(typeNode)
+	// 类型与 '{' 之间可能有 trivia，也要保留。
+	for t := p.pos; t < k; t++ {
+		n.Add(Leaf(NTrivia, toks[t], t))
+	}
+	// 从 '{' 起加到匹配 '}'。
+	depth := 0
+	for ; k < len(toks); k++ {
+		t := toks[k]
+		if t.Kind == compiler.EOF {
+			break
+		}
+		n.Add(Leaf(classifyLeaf(t), t, k))
+		switch t.Text {
+		case "{":
+			depth++
+		case "}":
+			depth--
+			if depth == 0 {
+				k++
+				goto done
+			}
+		}
+	}
+done:
+	if depth != 0 {
+		p.pos = start
+		return nil
+	}
+	p.pos = k
 	return n
 }

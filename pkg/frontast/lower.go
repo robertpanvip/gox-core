@@ -37,6 +37,7 @@ func Lower(root *Node) *Node {
 	lowerTemplate(root) // 展开模板插值，使其中的 selector 能被随后的 external 提升
 	lowerExternal(root)
 	lowerEnum(root)
+	lowerCollections(root)
 	if hasSig(root) {
 		lowerSig(root)
 	}
@@ -2267,4 +2268,222 @@ func rewriteEnumDottedInChildren(cs []*Node, refs map[string]*enumRef) {
 		b.node.Dropped = true
 		i += 2
 	}
+}
+
+// ---------------------------------------------------------------------------
+// collections 降级（标识符级 tree-to-tree：按需 []T → list.List[T]）
+//
+// 对应 compiler.transformCollections：当文件用到链式方法（xs.len()/xs.map(...) 等），
+// 全局把所有切片类型 []T 提升为 list.List[T]，注入 runtime/list import；
+// 方法名大小写由 external pass 处理（小写 chainMethods → 大写）。
+//
+// 触发判定：NCall 的 callee 是 NSelector 且右侧方法名（小写）在 chainMethods。
+// 受控子集：简单切片类型 []T / 复合字面量 []T{...}（parser 已建成 NSliceType/NCompositeLit）。
+// 复杂 receiver（list.Of 包裹）、map/filter 融合、嵌套复杂类型归边界。
+// ---------------------------------------------------------------------------
+
+// chainMethods GX 小写方法名集合（对应 compiler.chainMethods 的键）。
+var chainMethods = map[string]string{
+	"map": "Map", "filter": "Filter", "reduce": "Reduce", "forEach": "Each",
+	"find": "Find", "findLast": "FindLast", "findIndex": "FindIndex", "findLastIndex": "FindLastIndex",
+	"some": "Some", "every": "Every", "includes": "Includes", "indexOf": "IndexOf", "lastIndexOf": "LastIndexOf",
+	"reduceRight": "ReduceRight", "flatMap": "FlatMap", "join": "Join", "concat": "Concat", "slice": "Slice",
+	"at": "At", "toSorted": "ToSorted", "toReversed": "ToReversed", "with": "With", "len": "Len",
+}
+
+const listImportPath = "github.com/robertpanvip/gox-core/runtime/list"
+
+// lowerCollections 主流程：检测链式方法 → 提升切片类型 → 注入 list import。
+func lowerCollections(root *Node) {
+	if hasNoCollectionsPragma(root) || !hasChainMethod(root) {
+		return
+	}
+	// 改写链式方法名为 chainMethods 的目标值（external 的机械 upperFirst 对 forEach→Each 等不准）。
+	rewriteChainMethodNames(root)
+	// 提升所有 NSliceType 与 NCompositeLit 内的 [] 前缀。
+	walk(root, func(n *Node) bool {
+		switch n.Kind {
+		case NSliceType:
+			promoteSliceTypeNode(n)
+			return true // 继续下钻，元素类型可能还是切片（[][]int）
+		case NCompositeLit:
+			promoteCompositeLit(n)
+			return true
+		}
+		return true
+	})
+	if !collectImportPaths(root)["list"] {
+		injectTemplateImports(root, []string{listImportPath})
+	}
+}
+
+// hasChainMethod 判断文件是否用到链式方法调用。
+func hasChainMethod(root *Node) bool {
+	found := false
+	importPkgs := collectImportPaths(root)
+	walk(root, func(n *Node) bool {
+		if found || n.Kind != NCall || len(n.Children) == 0 {
+			return !found
+		}
+		callee := n.Children[0]
+		if callee.Kind != NSelector {
+			return true
+		}
+		// 右侧方法名 = selector 的最后一个 NIdent（左侧 receiver 可能是 ident/复合字面量/调用）。
+		var method string
+		var left *Node
+		var idents []*Node
+		for _, c := range callee.Children {
+			if c.Kind == NIdent {
+				idents = append(idents, c)
+			}
+		}
+		if len(idents) >= 1 {
+			method = idents[len(idents)-1].Name
+			if len(idents) >= 2 {
+				left = idents[len(idents)-2]
+			}
+		}
+		if method == "" {
+			return true
+		}
+		// 方法名可能是小写（external 之前）或大写（external 已提升为 Go 方法名）。
+		if _, ok := chainMethods[method]; !ok && !isUpperChainMethod(method) {
+			return true
+		}
+		// import 包名排除（fmt.println 等，虽 external 已大写，双保险）。
+		if left != nil && importPkgs[left.Name] {
+			return true
+		}
+		found = true
+		return false
+	})
+	return found
+}
+
+// promoteSliceTypeNode 把 NSliceType 节点 `[]T` 的 Children 改成 `list . List [ T ]`。
+func promoteSliceTypeNode(n *Node) {
+	// 原 Children: '[' (trivia) ']' (trivia) T...。保留元素类型子树（最后一个非 trivia 子节点）。
+	var elem *Node
+	for _, c := range n.Children {
+		if c.Kind != NTrivia && c.Text() != "[" && c.Text() != "]" {
+			elem = c
+			break
+		}
+	}
+	if elem == nil {
+		return
+	}
+	off := n.From
+	leaf := func(k NodeKind, t compiler.Token) *Node {
+		return &Node{Kind: k, Tok: t, From: off, To: off + 1}
+	}
+	n.Children = []*Node{
+		leaf(NIdent, tokIdent("list", off)), leaf(NPunct, tokOp(".", off)),
+		leaf(NIdent, tokIdent("List", off)), leaf(NPunct, tokOp("[", off)),
+		elem, leaf(NPunct, tokOp("]", off)),
+	}
+	for _, c := range n.Children {
+		c.Parent = n
+	}
+}
+
+// promoteCompositeLit 把 NCompositeLit 的 `[]T{...}` 前缀改为 `list.List[T]{...}`。
+func promoteCompositeLit(n *Node) {
+	// 原 Children: '[' (trivia) ']' (trivia) T '{' ... '}'。
+	// 找第一个 '[' 与 ']' 的下标、元素类型节点、以及 '{' 的下标。
+	lb, rb, brace := -1, -1, -1
+	for i, c := range n.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		if lb < 0 && c.Text() == "[" {
+			lb = i
+		} else if lb >= 0 && rb < 0 && c.Text() == "]" {
+			rb = i
+		} else if rb >= 0 && brace < 0 && c.Text() == "{" {
+			brace = i
+			break
+		}
+	}
+	if lb < 0 || rb < 0 || brace < 0 {
+		return
+	}
+	off := n.From
+	leaf := func(k NodeKind, t compiler.Token) *Node {
+		return &Node{Kind: k, Tok: t, From: off, To: off + 1}
+	}
+	// 新 Children = '[' ']' 区间前保留 + list.List[ + 类型节点(rb+1..brace) + ] + '{' 后保留。
+	prefix := []*Node{}
+	for i := 0; i < lb; i++ {
+		prefix = append(prefix, n.Children[i])
+	}
+	prefix = append(prefix,
+		leaf(NIdent, tokIdent("list", off)), leaf(NPunct, tokOp(".", off)),
+		leaf(NIdent, tokIdent("List", off)), leaf(NPunct, tokOp("[", off)))
+	for i := rb + 1; i < brace; i++ {
+		prefix = append(prefix, n.Children[i])
+	}
+	prefix = append(prefix, leaf(NPunct, tokOp("]", off)))
+	for i := brace; i < len(n.Children); i++ {
+		prefix = append(prefix, n.Children[i])
+	}
+	n.Children = prefix
+	for _, c := range n.Children {
+		c.Parent = n
+	}
+}
+
+// isUpperChainMethod 判断大写方法名是否是 chainMethods 的 Go 方法名（external 提升后形态）。
+func isUpperChainMethod(s string) bool {
+	for _, goName := range chainMethods {
+		if goName == s {
+			return true
+		}
+	}
+	return s == "MapFilter"
+}
+
+// hasNoCollectionsPragma 检测源码里的 gx:nocollections 注释（跳过集合变换）。
+func hasNoCollectionsPragma(root *Node) bool {
+	found := false
+	walk(root, func(n *Node) bool {
+		if found || n.Kind != NTrivia {
+			return !found
+		}
+		if strings.Contains(n.Text(), "gx:nocollections") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// rewriteChainMethodNames 把链式调用的方法名改写成 chainMethods 的目标值。
+// external 的机械 upperFirst 对 forEach→Each 等非机械映射不准，这里按映射覆盖。
+func rewriteChainMethodNames(root *Node) {
+	walk(root, func(n *Node) bool {
+		if n.Kind != NCall || len(n.Children) == 0 {
+			return true
+		}
+		callee := n.Children[0]
+		if callee.Kind != NSelector {
+			return true
+		}
+		var idents []*Node
+		for _, c := range callee.Children {
+			if c.Kind == NIdent {
+				idents = append(idents, c)
+			}
+		}
+		if len(idents) == 0 {
+			return true
+		}
+		methodNode := idents[len(idents)-1]
+		if goName, ok := chainMethods[methodNode.Name]; ok {
+			setText(methodNode, goName)
+		}
+		return true
+	})
 }

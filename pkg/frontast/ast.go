@@ -35,36 +35,38 @@ import (
 type NodeKind int
 
 const (
-	NFile        NodeKind = iota // 文件根
-	NPackage                     // package 子句
-	NImport                      // import 声明
-	NVar                         // var / sig 声明
-	NFunc                        // func 声明
-	NType                        // type 声明（type T struct { ... }）
-	NField                       // struct 字段声明
-	NBlock                       // { ... }
-	NReturn                      // return 语句
-	NAssign                      // 赋值语句
-	NExprStmt                    // 表达式语句
-	NIf                          // if 语句（条件 + then 块 + else/else-if 链）
-	NFor                         // for 语句（header + body 块）
-	NForHeader                   // for 头部（init/cond/post 或 range，token 透传）
-	NResultList                  // 函数结果列表 (T, error) / 单结果
-	NQuestion                    // 错误传播后缀 f()?（语句级 desugar 锚点）
-	NTypeGuard                   // if 条件中的 is 守卫（x is T），语义节点
-	NDestructure                 // 对象解构 { a, b } := rhs / var { a, b } = rhs（语句级 desugar 锚点）
-	NEnum                        // enum 声明（enum name { members }）
-	NEnumMember                  // enum 成员（name 或 name = value）
-	NIdent                       // 标识符叶
-	NLit                         // 字面量叶（数字/字符串/rune/模板）
-	NBinary                      // 二元表达式
-	NCall                        // 调用表达式
-	NSelector                    // 选择器 a.b
-	NParen                       // 括号表达式
-	NUnion                       // 联合类型 A|B
-	NTrivia                      // 空白/换行/注释叶
-	NPunct                       // 标点叶（{ } ( ) , ; 等）
-	NKeyword                     // 关键字叶
+	NFile         NodeKind = iota // 文件根
+	NPackage                      // package 子句
+	NImport                       // import 声明
+	NVar                          // var / sig 声明
+	NFunc                         // func 声明
+	NType                         // type 声明（type T struct { ... }）
+	NField                        // struct 字段声明
+	NBlock                        // { ... }
+	NReturn                       // return 语句
+	NAssign                       // 赋值语句
+	NExprStmt                     // 表达式语句
+	NIf                           // if 语句（条件 + then 块 + else/else-if 链）
+	NFor                          // for 语句（header + body 块）
+	NForHeader                    // for 头部（init/cond/post 或 range，token 透传）
+	NResultList                   // 函数结果列表 (T, error) / 单结果
+	NQuestion                     // 错误传播后缀 f()?（语句级 desugar 锚点）
+	NTypeGuard                    // if 条件中的 is 守卫（x is T），语义节点
+	NDestructure                  // 对象解构 { a, b } := rhs / var { a, b } = rhs（语句级 desugar 锚点）
+	NEnum                         // enum 声明（enum name { members }）
+	NEnumMember                   // enum 成员（name 或 name = value）
+	NSliceType                    // 切片类型 []T（含 [] 两叶 + 元素类型子树）
+	NCompositeLit                 // 复合字面量 []T{...} / T{...}（类型 + 花括号元素）
+	NIdent                        // 标识符叶
+	NLit                          // 字面量叶（数字/字符串/rune/模板）
+	NBinary                       // 二元表达式
+	NCall                         // 调用表达式
+	NSelector                     // 选择器 a.b
+	NParen                        // 括号表达式
+	NUnion                        // 联合类型 A|B
+	NTrivia                       // 空白/换行/注释叶
+	NPunct                        // 标点叶（{ } ( ) , ; 等）
+	NKeyword                      // 关键字叶
 )
 
 func (k NodeKind) String() string {
@@ -109,6 +111,10 @@ func (k NodeKind) String() string {
 		return "enum"
 	case NEnumMember:
 		return "enummember"
+	case NSliceType:
+		return "slicetype"
+	case NCompositeLit:
+		return "compositelit"
 	case NIdent:
 		return "ident"
 	case NLit:
