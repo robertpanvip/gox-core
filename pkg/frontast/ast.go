@@ -19,7 +19,7 @@
 // 覆盖语法子集（垂直切片）：
 //   - package / import
 //   - var / sig 声明、func 声明（含参数、返回类型、函数体）
-//   - 语句：return / 赋值 / 表达式语句 / 块
+//   - 语句：return / if / else / for / 赋值 / 表达式语句 / 块
 //   - 表达式：标识符、字面量、二元运算、调用、选择器、括号、联合类型 A|B
 //   - trivia：空格、换行、行/块注释（无损保留）
 //
@@ -46,6 +46,9 @@ const (
 	NReturn                   // return 语句
 	NAssign                   // 赋值语句
 	NExprStmt                 // 表达式语句
+	NIf                       // if 语句（条件 + then 块 + else/else-if 链）
+	NFor                      // for 语句（header + body 块）
+	NForHeader                // for 头部（init/cond/post 或 range，token 透传）
 	NIdent                    // 标识符叶
 	NLit                      // 字面量叶（数字/字符串/rune/模板）
 	NBinary                   // 二元表达式
@@ -82,6 +85,12 @@ func (k NodeKind) String() string {
 		return "assign"
 	case NExprStmt:
 		return "exprstmt"
+	case NIf:
+		return "if"
+	case NFor:
+		return "for"
+	case NForHeader:
+		return "forheader"
 	case NIdent:
 		return "ident"
 	case NLit:

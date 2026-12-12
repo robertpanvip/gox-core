@@ -469,7 +469,7 @@ func (p *parser) parseBlock() *Node {
 	return n
 }
 
-// parseStmt 解析 return 语句；其他关键字语句保守按表达式语句处理。
+// parseStmt 解析语句：return / if / for；其他关键字语句保守按表达式语句处理。
 func (p *parser) parseStmt() *Node {
 	if p.isIdentText("return") {
 		n := &Node{Kind: NReturn}
@@ -481,8 +481,114 @@ func (p *parser) parseStmt() *Node {
 		}
 		return n
 	}
-	// 非 return：当表达式语句
+	if p.isIdentText("if") {
+		return p.parseIfStmt()
+	}
+	if p.isIdentText("for") {
+		return p.parseForStmt()
+	}
+	// 其他：当表达式语句
 	return p.parseExprStmt()
+}
+
+// parseIfStmt 解析 `if cond { ... } [else if cond { ... }]* [else { ... }]`。
+// 条件用表达式解析成语义节点；then/else 块为 NBlock；`else if` 以嵌套 NIf 表示。
+// 所有 trivia（含 `}` 与 else 之间的空白/换行）按源码顺序挂进节点，保证无损。
+func (p *parser) parseIfStmt() *Node {
+	n := &Node{Kind: NIf}
+	p.eatText(n, "if", NKeyword)
+	p.eatTrivia(n)
+	// 条件表达式：解析到 then 块 '{' 前。parseExpr 遇到 '{'（非二元运算）会停。
+	if !p.atEnd() && p.cur().Text != "{" && p.cur().Text != "\n" {
+		n.Add(p.parseExpr(0))
+	}
+	p.eatTrivia(n)
+	if !p.atEnd() && p.cur().Text == "{" {
+		n.Add(p.parseBlock())
+	}
+
+	// else 链：`}` 后的 trivia 可能是 then 块与 else 之间的间隔，也可能是语句
+	// 结束后的换行——先观察，确认是 else 才纳入本 if 节点，否则回退给外层块。
+	saved := p.pos
+	var gap []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		gap = append(gap, Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
+	if !p.isIdentText("else") {
+		p.pos = saved
+		return n
+	}
+	for _, g := range gap {
+		n.Add(g)
+	}
+	ek := Leaf(NKeyword, p.cur(), p.pos) // else
+	p.pos++
+	n.Add(ek)
+
+	// else 之后：else if（嵌套 NIf）或 else 块（NBlock）。
+	var et []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		et = append(et, Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
+	if p.isIdentText("if") {
+		for _, t := range et {
+			n.Add(t)
+		}
+		n.Add(p.parseIfStmt()) // 嵌套 NIf（含其 if 关键字）
+		return n
+	}
+	if !p.atEnd() && p.cur().Text == "{" {
+		for _, t := range et {
+			n.Add(t)
+		}
+		n.Add(p.parseBlock())
+		return n
+	}
+	// 保守：else 后无 if/块，把 trivia 作为叶透传（切片外形态）。
+	for _, t := range et {
+		n.Add(t)
+	}
+	return n
+}
+
+// parseForStmt 解析 `for <header> { ... }`。header 承载到 body '{' 前的全部 token
+// （三类形态：空 / 条件 / 三段式 init;cond;post / range），以独立 NForHeader 节点
+// 保留语义边界，内部 token 无损透传；body 为 NBlock。括号/方括号深度用于避免在
+// 嵌套调用或索引里把 '{' 误判为 body 起点。
+func (p *parser) parseForStmt() *Node {
+	n := &Node{Kind: NFor}
+	p.eatText(n, "for", NKeyword)
+	p.eatTrivia(n)
+	h := &Node{Kind: NForHeader}
+	depth := 0
+	for !p.atEnd() {
+		t := p.cur()
+		idx := p.pos
+		if depth == 0 && t.Text == "{" {
+			break
+		}
+		switch t.Text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			depth--
+		}
+		k := NPunct
+		if isTrivia(t) {
+			k = NTrivia
+		} else if t.Kind == compiler.Ident {
+			k = NIdent // 循环变量/range 变量，保留名字语义供降级遍历
+		}
+		h.Add(Leaf(k, t, idx))
+		p.pos++
+	}
+	n.Add(h)
+	if !p.atEnd() && p.cur().Text == "{" {
+		n.Add(p.parseBlock())
+	}
+	return n
 }
 
 // parseExprStmt 解析赋值或表达式语句，吃到换行或 } 为止。
