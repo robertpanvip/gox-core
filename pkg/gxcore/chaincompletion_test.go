@@ -76,3 +76,36 @@ func TestCompletionChainWithPrefix(t *testing.T) {
 		t.Fatalf("带前缀的字段链补全应含 DoWork，得到 %+v", items)
 	}
 }
+
+// ccStructFieldsSrc —— struct 字段含 sig / 普通 / pub 三种修饰符（§11.1）。
+// line0 package,1 空,2 type Runner struct{,3 sig onOutput,4 name,5 pub onPick,6 },
+// 7 空,8 func run{,9 r := Runner{},10 }.
+const ccStructFieldsSrc = "package app\n\npub type Runner struct {\n    sig onOutput func(string)\n    name string\n    pub onPick func(int) string\n}\n\nfunc run() {\n    r := Runner{}\n    _ = r\n}\n"
+
+// TestCompletionStructSigPubFields 点号补全应给出真实字段名与类型，
+// 且不得把修饰符 sig / pub 当成成员名、也不得把修饰符拼进类型文本。
+func TestCompletionStructSigPubFields(t *testing.T) {
+	w := NewWorkspace([]WSDoc{{URI: "file:///cc_fields.gx", Src: ccStructFieldsSrc}})
+	g := w.groupFor("file:///cc_fields.gx")
+	idx := buildTypeIndex(g)
+	fields := idx.types["Runner"].fields
+	want := map[string]string{
+		"onOutput": "func(string)",
+		"name":     "string",
+		"onPick":   "func(int) string",
+	}
+	if len(fields) != len(want) {
+		t.Fatalf("字段表应为 %v，得到 %v", want, fields)
+	}
+	for n, ty := range want {
+		if got := fields[n]; got != ty {
+			t.Errorf("字段 %q 类型应为 %q，得到 %q", n, ty, got)
+		}
+	}
+	if _, ok := fields["sig"]; ok {
+		t.Error("修饰符 sig 不应成为字段名")
+	}
+	if _, ok := fields["pub"]; ok {
+		t.Error("修饰符 pub 不应成为字段名")
+	}
+}

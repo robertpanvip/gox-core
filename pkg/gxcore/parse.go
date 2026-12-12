@@ -341,6 +341,14 @@ func (b *builder) parseType(parent, i, hi int) int {
 					k++
 					continue
 				}
+				// sig 修饰符（§11.1 struct sig 字段）：`sig name TYPE`。
+				// sig 是响应式修饰符，不是字段名——必须跳过它，让下一个
+				// 标识符成为字段名，否则字段表会解析成 name="sig"、
+				// type="name TYPE"，补全/悬停/跳转会把修饰符当成成员。
+				if isStruct && b.is(k, "sig") {
+					k++
+					continue
+				}
 				if b.toks[k].Kind == compiler.Ident {
 					fnameTok := k
 					fname := b.toks[k].Text

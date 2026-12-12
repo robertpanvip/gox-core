@@ -160,11 +160,30 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		if len(toks) < 2 {
 			continue
 		}
-		// 字段文本形如 `inner f.Thing`：第 0 个 token 是字段名，其后为类型文本。
+		// 字段文本形如 `inner f.Thing`，可能带 `pub` / `sig` 修饰符（n.Start
+		// 经 closeNodeRanges 后可能并入 pubOff，故不能假定第 0 个 token 是字段名）。
+		// 按字段名文本定位锚点，取其后的 token 作为类型文本，跳过修饰符/空白/换行。
+		nameAt := -1
+		for ti, t := range toks {
+			if t.Kind == compiler.Ident && t.Text == n.Name {
+				nameAt = ti
+				break
+			}
+		}
+		if nameAt < 0 {
+			continue
+		}
 		var b strings.Builder
-		for _, t := range toks[1:] {
+		for _, t := range toks[nameAt+1:] {
 			if t.Kind == compiler.Newline {
 				break
+			}
+			if t.Kind == compiler.Space {
+				b.WriteString(" ")
+				continue
+			}
+			if t.Kind == compiler.Ident && (t.Text == "pub" || t.Text == "sig") {
+				continue
 			}
 			b.WriteString(t.Text)
 		}
