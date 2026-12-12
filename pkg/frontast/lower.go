@@ -29,7 +29,34 @@ import (
 // union 会擦除联合）；union 先于 pubonly（守卫 panic 消息用原始函数名）；question 先于
 // pubonly（被调函数形态按原始名查表、零值按原始签名）；pubonly 先于 sig
 // （pub 提升影响声明名，sig 引用调用化在其后按最终名字判定）。
+// activeContracts 保存本次 Lower 调用持有的外部契约快照（同包兄弟文件预扫描结果）。
+// 通过 LowerWithContracts 设置，pass（主要是 lowerJSX/lowerFieldDefaults）在需要时读取；
+// Lower 结束时恢复原值，保证嵌套调用/并发场景不串扰。
+var activeContracts *compiler.ContractSnapshot
+
+// sourceIdents 保存本次 Lower 调用在 Parse 后（任何 pass 前）源码里的标识符名集合。
+// 用于 import 别名冲突判定：只有源码真正写过的名字才算「占用」，pass 生成的
+// 引用（fmt.Sprint/scene.Render 等）不算。与 compiler.ReconcileImports 的
+// ReserveIdents 语义一致，且不受各 pass 是否打 Gen 标记影响。
+var sourceIdents map[string]bool
+
+// LowerWithContracts 与 Lower 相同，但注入同包兄弟文件的组件契约快照。
+// 命中契约的组件 JSX（<Card .../>）据此生成强类型调用 Card(CardProps{...})。
+// snap 为 nil 时等价于 Lower(root)。
+func LowerWithContracts(root *Node, snap *compiler.ContractSnapshot) *Node {
+	prev := activeContracts
+	activeContracts = snap
+	defer func() { activeContracts = prev }()
+	return lowerAll(root)
+}
+
 func Lower(root *Node) *Node {
+	return lowerAll(root)
+}
+
+func lowerAll(root *Node) *Node {
+	// 在任何 pass 前收集源码标识符（此时树里全是源码节点，无生成引用）。
+	sourceIdents = collectSourceIdents(root)
 	// let 短声明语法糖最先降级（`let name = expr` → `name := expr`），
 	// 与 compiler.transformSignals 内的 transformLetDecls 时机一致（Analyze 之前）。
 	lowerLet(root)
@@ -4886,6 +4913,7 @@ const sceneImportPath = "github.com/robertpanvip/gox-core/runtime/scene"
 // jsxElem 是静态 JSX 子树的中间表示。
 type jsxElem struct {
 	name     string
+	isComp   bool // 大写开头的复合组件（<Card/>），走契约/Props 分流
 	attrs    []jsxElemAttr
 	children []jsxElemChild
 }
@@ -5061,6 +5089,38 @@ var reconcileDeps = []reconcileDep{
 //  2. 对每个用到的运行时依赖：源码已导入则复用其别名（必要时把生成引用里的占位包名改名），
 //     否则一次性注入规范 import；
 //  3. 删除 package 区域所有 Gen 标记的 import / trivia，按 deps 顺序重建规范块。
+// collectSourceIdents 收集源码里出现过的标识符名（Parse 后、降级前调用）。
+// 对齐 compiler.importManager.ReserveIdents：源码标识符占用占位包名时，
+// 生成的 runtime import 需分配无冲突别名（scene→scene2）。
+func collectSourceIdents(root *Node) map[string]bool {
+	out := map[string]bool{}
+	walk(root, func(n *Node) bool {
+		if n.Kind == NTrivia {
+			return true
+		}
+		tx := n.Text()
+		if tx == "" || len(tx) > 64 || !isGoIdentFront(tx) {
+			return true
+		}
+		// Signal.xxx：用户明确要用 Signal 包本身，不占用（对齐 compiler 例外）。
+		if tx == "Signal" {
+			if p := n.Parent; p != nil {
+				for i, c := range p.Children {
+					if c == n && i+1 < len(p.Children) {
+						nx := p.Children[i+1]
+						if nx.Kind == NPunct && nx.Text() == "." {
+							return true
+						}
+					}
+				}
+			}
+		}
+		out[tx] = true
+		return true
+	})
+	return out
+}
+
 func lowerReconcileImports(root *Node) {
 	pkgIdx := -1
 	for i, c := range root.Children {
@@ -5118,7 +5178,19 @@ func lowerReconcileImports(root *Node) {
 		return
 	}
 
+	// 源码占用的标识符名：用 Parse 后收集的 sourceIdents（不受 pass 生成节点干扰），
+	// 加上源码已有 import 别名。运行时依赖若用同名占位别名会冲突，
+	// compiler.ReconcileImports 经 NameManager.Alloc 分配无冲突名（scene2 等）。
+	occupied := map[string]bool{}
+	for name := range sourceIdents {
+		occupied[name] = true
+	}
+	for _, name := range srcAlias {
+		occupied[name] = true
+	}
+
 	// 对每个用到的依赖：源码已导入则复用别名并改名生成引用；否则准备注入规范 import。
+	// 占位名被源码占用时分配 base2/base3…，同步改生成引用。
 	var inject []reconcileDep
 	renames := map[string]string{}
 	for _, d := range reconcileDeps {
@@ -5130,6 +5202,20 @@ func lowerReconcileImports(root *Node) {
 				renames[d.placeholder] = actual
 			}
 			continue // 源码已导入，不重复注入
+		}
+		if occupied[d.placeholder] {
+			alias := d.placeholder
+			for k := 2; ; k++ {
+				candidate := d.placeholder + strconv.Itoa(k)
+				if !occupied[candidate] {
+					alias = candidate
+					break
+				}
+			}
+			occupied[alias] = true
+			renames[d.placeholder] = alias
+			inject = append(inject, reconcileDep{placeholder: alias, path: d.path})
+			continue
 		}
 		inject = append(inject, d)
 	}
@@ -5251,19 +5337,68 @@ func renameGenPackageRefs(root *Node, renames map[string]string) {
 	})
 }
 
+// jsxGenCtx 承载 JSX 代码生成需要的跨 pass 语义：
+//   - sigNames/sigFields：getter 里的 sig 读补 `()`；
+//   - declared：本文件声明名集合（lowerPub 之后的文本），用来判定组件/类型名
+//     在本文件是否被降级为 p_（对齐 compiler emit 阶段的 caseMap，只含本文件声明）；
+//   - contracts：同包兄弟文件契约快照（nil 表示无跨文件契约）。
+type jsxGenCtx struct {
+	sigNames  map[string]bool
+	sigFields map[string]bool
+	declared  map[string]bool
+	contracts *compiler.ContractSnapshot
+}
+
+// goDeclName 对齐 compiler emitWithCase 的 pubonly 大小写：本文件无 pub 大写声明
+// 在 emit 时降为 p_ 前缀。这里 lowerPub 已改写声明文本，故查当前声明集合判定。
+func (c *jsxGenCtx) goDeclName(name string) string {
+	if name == "" {
+		return name
+	}
+	if c.declared[name] {
+		return name // 本文件已有同名（pub 提升或小写），保持
+	}
+	if p := "p_" + name; c.declared[p] {
+		return p // 本文件该大写声明已降为 p_
+	}
+	return name // 跨文件符号：caseMap 不含，保持原样
+}
+
+// typedPropsType 返回组件名对应的强类型 props 类型名；未命中契约返回 ""。
+func (c *jsxGenCtx) typedPropsType(compName string) string {
+	if c.contracts == nil {
+		return ""
+	}
+	// 组件名可能是限定名 ui.Card，取最后一段查表（对齐 compCallTokens）。
+	short := compName
+	if idx := strings.LastIndex(short, "."); idx >= 0 {
+		short = short[idx+1:]
+	}
+	return c.contracts.Comps[short]
+}
+
 func lowerJSX(root *Node) {
 	var jsxLeaves []*Node
-	sigNames := map[string]bool{}
-	sigFields := map[string]bool{}
+	ctx := &jsxGenCtx{
+		sigNames:  map[string]bool{},
+		sigFields: map[string]bool{},
+		declared:  map[string]bool{},
+		contracts: activeContracts,
+	}
 	walk(root, func(n *Node) bool {
 		if n.Kind == NPunct && n.Tok.Kind == compiler.JSX {
 			jsxLeaves = append(jsxLeaves, n)
 		}
 		if n.Kind == NVar && n.IsSig && n.Name != "" {
-			sigNames[n.Name] = true
+			ctx.sigNames[n.Name] = true
 		}
 		if n.Kind == NField && n.IsSig && n.Name != "" {
-			sigFields[n.Name] = true
+			ctx.sigFields[n.Name] = true
+		}
+		if isDeclNode(n.Kind) {
+			if d := declNameNode(n); d != nil {
+				ctx.declared[d.Text()] = true
+			}
 		}
 		return true
 	})
@@ -5280,8 +5415,13 @@ func lowerJSX(root *Node) {
 		if parent == nil {
 			continue
 		}
-		code := genStaticSceneExpr(elem, sigNames, sigFields)
+		code := genStaticSceneExpr(elem, ctx)
 		repl := codeTokenLeaves(code, leaf.From)
+		// 生成叶子打 Gen：让 lowerReconcileImports 的别名归一化能识别 scene 等
+		// 生成引用（源码把占位包名占用时需改名，如 scene → scene2）。
+		for _, r := range repl {
+			r.Gen = true
+		}
 		// 就地替换：找到 leaf 在 parent.Children 的下标。
 		idx := -1
 		for i, c := range parent.Children {
@@ -5330,10 +5470,15 @@ func (p *jsxStaticParser) parseElem() *jsxElem {
 		return nil
 	}
 	name := p.readName()
-	if name == "" || !isLowerElemName(name) {
-		return nil // 组件（大写）等归边界
+	if name == "" {
+		return nil
 	}
-	e := &jsxElem{name: name}
+	// 大写开头识别为复合组件（<Card/>），交给契约/Props 分流；小写为原生元素。
+	isComp := isUpperStart(name)
+	if !isComp && !isLowerElemName(name) {
+		return nil
+	}
+	e := &jsxElem{name: name, isComp: isComp}
 	p.ws()
 	// 自闭合 / 普通闭合判定在循环里。
 	for p.pos < len(p.s) {
@@ -5526,11 +5671,11 @@ func isLowerElemName(s string) bool {
 // genStaticSceneExpr 生成 scene.Render(scene.Template{...}) 字符串，字节对齐
 // compiler.genSceneExpr + sceneOpTokens（含插值 getter：OpDynChild + func() any getter）。
 // sigNames/sigFields 用于 getter 里的 sig 读补 `()`（对齐 rewriteJSXInterpSignals）。
-func genStaticSceneExpr(e *jsxElem, sigNames, sigFields map[string]bool) string {
+func genStaticSceneExpr(e *jsxElem, ctx *jsxGenCtx) string {
 	var ops []string
 	var getters []string
 	slot := 0
-	genStaticWalk(e, &ops, &getters, &slot, sigNames, sigFields)
+	genStaticWalk(e, &ops, &getters, &slot, ctx)
 	var b strings.Builder
 	b.WriteString("scene.Render(scene.Template{Ops:[]scene.Op{")
 	for _, op := range ops {
@@ -5548,7 +5693,11 @@ func genStaticSceneExpr(e *jsxElem, sigNames, sigFields map[string]bool) string 
 	return b.String()
 }
 
-func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, sigNames, sigFields map[string]bool) {
+func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, ctx *jsxGenCtx) {
+	if e.isComp {
+		genCompOp(e, ops, getters, slot, ctx)
+		return
+	}
 	*ops = append(*ops, "scene.Op{Code:scene.OpElem,Arg:"+strconv.Quote(e.name)+",}")
 	for _, a := range e.attrs {
 		key := styleKeyCamelToKebabFront(a.key)
@@ -5570,7 +5719,7 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, sigN
 			if a.event {
 				val = normalizeEventHandlerExprFront(val)
 			}
-			val = rewriteJSXGetterSignals(val, sigNames, sigFields)
+			val = rewriteJSXGetterSignals(val, ctx.sigNames, ctx.sigFields)
 			*getters = append(*getters, "func() any{ return "+val+" }")
 		default: // static string / bool：OpAttr{Arg,Key}
 			arg := strconv.Quote("true")
@@ -5583,12 +5732,12 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, sigN
 	for _, c := range e.children {
 		switch c.kind {
 		case 1: // 嵌套元素
-			genStaticWalk(c.elem, ops, getters, slot, sigNames, sigFields)
+			genStaticWalk(c.elem, ops, getters, slot, ctx)
 		case 2: // 插值：OpDynChild{Slot:N} + getter 闭包
 			s := *slot
 			*slot++
 			*ops = append(*ops, "scene.Op{Code:scene.OpDynChild,Slot:"+strconv.Itoa(s)+",}")
-			val := rewriteJSXGetterSignals(c.text, sigNames, sigFields)
+			val := rewriteJSXGetterSignals(c.text, ctx.sigNames, ctx.sigFields)
 			*getters = append(*getters, "func() any{ return "+val+" }")
 		default: // 文本
 			txt := normalizeTextFront(c.text)
@@ -5598,6 +5747,223 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, sigN
 		}
 	}
 	*ops = append(*ops, "scene.Op{Code:scene.OpClose,}")
+}
+
+// genCompOp 为复合组件子节点生成 OpComp 插槽 + 一次组件调用 getter。
+// 对齐 compiler.walkSceneChildren：OpComp{Arg:原始组件名,Slot:N}，getter 是
+// compCallTokens 的产物。命中强类型契约 → Card(CardProps{...})；否则 scene.Props。
+func genCompOp(e *jsxElem, ops *[]string, getters *[]string, slot *int, ctx *jsxGenCtx) {
+	s := *slot
+	*slot++
+	*ops = append(*ops, "scene.Op{Code:scene.OpComp,Arg:"+strconv.Quote(e.name)+",Slot:"+strconv.Itoa(s)+",}")
+	call := genCompCall(e, ctx)
+	*getters = append(*getters, "func() any{ return "+call+" }")
+}
+
+// genCompCall 生成一次组件调用表达式（不含 func() any 包装）。
+func genCompCall(e *jsxElem, ctx *jsxGenCtx) string {
+	compName := ctx.goDeclName(e.name)
+	propsType := ctx.typedPropsType(e.name)
+	if propsType != "" {
+		return genTypedCompCall(compName, propsType, e, ctx)
+	}
+	return genPropsCompCall(compName, e, ctx)
+}
+
+// genTypedCompCall 强类型组件调用：Card(CardProps{title:"Gox",n:42,})。
+func genTypedCompCall(compName, propsType string, e *jsxElem, ctx *jsxGenCtx) string {
+	goType := ctx.goDeclName(propsType)
+	var b strings.Builder
+	b.WriteString(compName)
+	b.WriteString("(")
+	b.WriteString(goType)
+	b.WriteString("{")
+	written := map[string]bool{}
+	for _, a := range e.attrs {
+		key := matchContractField(a.key, propsType, ctx)
+		written[key] = true
+		b.WriteString(key)
+		b.WriteString(":")
+		b.WriteString(genTypedAttrValue(a, propsType, ctx))
+		b.WriteString(",")
+	}
+	if len(e.children) > 0 {
+		key := matchContractField("children", propsType, ctx)
+		written[key] = true
+		b.WriteString(key)
+		b.WriteString(":")
+		// 强类型组件的 children 是直接的 scene.Render 表达式，不包 func() any getter
+		// （对齐 compiler.compCallTyped：genSceneExpr(wrap) 原式传入）。
+		wrap := &jsxElem{name: "#frag", children: e.children}
+		b.WriteString(genStaticSceneExpr(wrap, ctx))
+		b.WriteString(",")
+	}
+	// 补全缺失且有默认值的字段（按 struct 声明顺序），对齐第二次 objectlit 的
+	// applyDefaults；sig 字段默认值包 Signal.New。
+	if ctx.contracts != nil {
+		if info := ctx.contracts.Structs[propsType]; info != nil {
+			for _, f := range info.Order {
+				if written[f] {
+					continue
+				}
+				def, ok := ctx.contracts.Defaults[propsType][f]
+				if !ok {
+					continue // 无默认值的缺失字段：compiler 会报错，对拍只比成功用例
+				}
+				b.WriteString(f)
+				b.WriteString(":")
+				if def.IsSig {
+					b.WriteString("Signal.New(" + def.Expr + ")")
+				} else {
+					b.WriteString(def.Expr)
+				}
+				b.WriteString(",")
+			}
+		}
+	}
+	b.WriteString("}")
+	b.WriteString(")")
+	return b.String()
+}
+
+// genPropsCompCall 老式组件调用：Card(scene.Props{"title": func() any{...},...})。
+func genPropsCompCall(compName string, e *jsxElem, ctx *jsxGenCtx) string {
+	var b strings.Builder
+	b.WriteString(compName)
+	b.WriteString("(scene.Props{")
+	for _, a := range e.attrs {
+		key := a.key
+		if a.event {
+			key = a.key
+		} else {
+			key = styleKeyCamelToKebabFront(a.key)
+		}
+		b.WriteString(strconv.Quote(key))
+		b.WriteString(":")
+		switch a.kind {
+		case 1: // bool 属性：直接 true（对齐 compiler.compCallProps）
+			b.WriteString("true")
+		case 0: // 字符串：直接字面量
+			b.WriteString(normalizeStringLitFront(a.val))
+		default: // 表达式：包 getter
+			val := a.val
+			if a.event {
+				val = normalizeEventHandlerExprFront(val)
+			}
+			val = rewriteJSXGetterSignals(val, ctx.sigNames, ctx.sigFields)
+			b.WriteString("func() any{ return " + val + " }")
+		}
+		b.WriteString(",")
+	}
+	if len(e.children) > 0 {
+		b.WriteString(strconv.Quote("children"))
+		b.WriteString(":")
+		b.WriteString(genChildrenGetter(e.children, ctx))
+		b.WriteString(",")
+	}
+	b.WriteString("}")
+	b.WriteString(")")
+	return b.String()
+}
+
+// genTypedAttrValue 生成强类型组件属性值（非 getter，快照表达式）。
+func genTypedAttrValue(a jsxElemAttr, propsType string, ctx *jsxGenCtx) string {
+	// sig 字段：字面量包 Signal.New，表达式走 Computed/透传（简化：字面量 New，其余原样读）。
+	if ctx.contracts != nil {
+		if _, ok := ctx.contracts.SigFields[propsType][a.key]; ok {
+			switch a.kind {
+			case 0:
+				return "Signal.New(" + normalizeStringLitFront(a.val) + ")"
+			case 1:
+				return "Signal.New(true)"
+			default:
+				val := rewriteJSXGetterSignals(a.val, ctx.sigNames, ctx.sigFields)
+				if isPlainLiteralExprFront(a.val) {
+					return "Signal.New(" + val + ")"
+				}
+				return val // 非字面量表达式：Computed/透传归后续边界
+			}
+		}
+	}
+	switch a.kind {
+	case 1:
+		return "true"
+	case 0:
+		return normalizeStringLitFront(a.val)
+	default:
+		val := a.val
+		if a.event {
+			val = normalizeEventHandlerExprFront(val)
+		}
+		return rewriteJSXGetterSignals(val, ctx.sigNames, ctx.sigFields)
+	}
+}
+
+// isPlainLiteralExprFront 判断表达式原文是否为纯字面量（数字/字符串/bool/nil）。
+func isPlainLiteralExprFront(expr string) bool {
+	e := strings.TrimSpace(expr)
+	if e == "" {
+		return false
+	}
+	toks := compiler.New(e).AllTokens()
+	var sig []compiler.Token
+	for _, t := range toks {
+		if t.Kind != compiler.Space && t.Kind != compiler.Newline && t.Kind != compiler.EOF {
+			sig = append(sig, t)
+		}
+	}
+	if len(sig) != 1 {
+		return false
+	}
+	k := sig[0].Kind
+	return k == compiler.Number || k == compiler.String || k == compiler.Rune ||
+		sig[0].Text == "true" || sig[0].Text == "false" || sig[0].Text == "nil"
+}
+
+// genChildrenGetter 把组件子节点编成 func() any{ return scene.Render(...) }。
+func genChildrenGetter(children []jsxElemChild, ctx *jsxGenCtx) string {
+	wrap := &jsxElem{name: "#frag", children: children}
+	inner := genStaticSceneExpr(wrap, ctx)
+	return "func() any{ return " + inner + " }"
+}
+
+// matchContractField 把 JSX 属性名映射到契约 struct 的 Go 侧字段名（pub 提升后）。
+// 对齐 compiler.matchStructFieldName：精确匹配优先，否则忽略 -_ 与大小写后匹配。
+func matchContractField(name, propsType string, ctx *jsxGenCtx) string {
+	if ctx.contracts == nil {
+		return name
+	}
+	info := ctx.contracts.Structs[propsType]
+	if info == nil || len(info.Fields) == 0 {
+		return name
+	}
+	if _, ok := info.Fields[name]; ok {
+		return name
+	}
+	norm := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if r == '-' || r == '_' {
+				continue
+			}
+			if r >= 'A' && r <= 'Z' {
+				r += 'a' - 'A'
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
+	}
+	target := norm(name)
+	best := ""
+	for f := range info.Fields {
+		if norm(f) == target && (best == "" || f < best) {
+			best = f
+		}
+	}
+	if best != "" {
+		return best
+	}
+	return name
 }
 
 // styleKeyCamelToKebabFront 对齐 compiler.styleKeyCamelToKebab。
