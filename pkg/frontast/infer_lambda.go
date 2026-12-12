@@ -66,6 +66,12 @@ func inferLambdaSemantics(n *Node, e *inferEngine) {
 		return
 	}
 	be := n.LambdaBodyExpr
+	// 复合字面量 body（x => T{...} / []T{...}）：compiler.inferExprType 不识别，
+	// 一律降级 any。此处对齐（否则 exprType 会推出精确类型，与 compiler 产物不符）。
+	if be != nil && be.Kind == NCompositeLit {
+		n.LambdaResult = "any"
+		return
+	}
 	result := e.exprType(be)
 	if !known(result) {
 		result = lambdaResultLiteralFallback(be)

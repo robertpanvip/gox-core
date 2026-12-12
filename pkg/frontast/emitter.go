@@ -32,6 +32,12 @@ type EmitCtx struct {
 
 	// nameCase 是 pub 可见性降级的书写名→产物名映射（pre-pass 收集，全局联动）。
 	nameCase map[string]string
+
+	// collectionsActive 标记源码是否含链式小写集合方法调用（.map(/.filter(...）。
+	// compiler.transformCollections 以此门控全部集合变换，无链调用时 []T 原样保留。
+	collectionsActive bool
+	// listVars 是声明类型为切片（提升为 list.List）的变量名集合——这些接收者无需再包 list.Of。
+	listVars map[string]bool
 }
 
 // signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
@@ -40,8 +46,9 @@ const signalImportLine = `import Signal "github.com/robertpanvip/gox-core/runtim
 // NewEmitCtx 复用 Parse 时投影好的绑定（若树未解析则补做一次，保证独立可用）。
 func NewEmitCtx(root *Node) *EmitCtx {
 	r := Resolve(root)
-	c := &EmitCtx{resolver: r, importSeen: map[string]bool{}}
+	c := &EmitCtx{resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{}}
 	c.nameCase = buildNameCase(root, r)
+	c.collectionsActive, c.listVars = detectCollections(root)
 	return c
 }
 
@@ -215,6 +222,17 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		return
 	case n.Kind == NLambda:
 		e.emitLambda(n, b)
+		return
+	case n.Kind == NSliceType && e.ctx.collectionsActive:
+		e.emitSliceType(n, b)
+		return
+	case n.Kind == NCompositeLit && e.ctx.collectionsActive && isSliceCompositeLit(n):
+		e.emitSliceCompositeLit(n, b)
+		return
+	case n.Kind == NCall && e.ctx.collectionsActive && e.emitChainCall(n, b):
+		return
+	case n.Kind == NSelector && e.ctx.collectionsActive && chainSelectorUpper(n) != "":
+		e.emitChainSelector(n, b)
 		return
 	case n.Kind == NBlock && n.Parent != nil && n.Parent.Kind == NFunc && len(funcUnionParams(n.Parent)) > 0:
 		e.emitUnionGuardBlock(n, b)

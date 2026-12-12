@@ -212,6 +212,12 @@ func inferTypeFromValue(v *Node) TypeInfo {
 	// 复合字面量 T{...} / pkg.T{...} → 类型。类型节点是首个非 trivia 子节点
 	// （parser 把 composite lit 的类型建成首子，后接 '{' 与元素）。
 	if v.Kind == NCompositeLit {
+		// 切片字面量 []T{...}：类型部分是散叶 '[' ']' + 元素类型（tryParseCompositeLit 建的
+		// NCompositeLit 首子是 '['、']'，再接类型节点）。首个 isTypeKind 子节点会是元素类型
+		// （如 int），直接取会得到 int（错）——这里识别 [] 前缀并包成 TSlice。
+		if t := sliceLitType(v); known(t) {
+			return t
+		}
 		for i, c := range v.Children {
 			if isTypeKind(c.Kind) {
 				// 包限定名 pkg.T 在具名复合字面量里是散叶 `Ident . Ident`：
@@ -248,6 +254,37 @@ func inferTypeFromValue(v *Node) TypeInfo {
 		return TypeInfo{Kind: TNamed, Name: "bool", Text: "bool", Inferred: true}
 	}
 	return TypeInfo{Kind: TInferred, Unknown: true}
+}
+
+// sliceLitType 识别切片字面量 []T{...} 的类型部分，返回 TSlice。
+// 非切片字面量（T{} / pkg.T{} / map[K]V{}）返回 Unknown，交回常规推断。
+func sliceLitType(v *Node) TypeInfo {
+	if v == nil || v.Kind != NCompositeLit {
+		return unknownType()
+	}
+	// 跳过开头 trivia，期待 '[' ']'（紧邻或含 trivia）。
+	i := 0
+	for i < len(v.Children) && v.Children[i].Kind == NTrivia {
+		i++
+	}
+	if i+1 >= len(v.Children) {
+		return unknownType()
+	}
+	c0, c1 := v.Children[i], v.Children[i+1]
+	if !(c0.Kind == NPunct && c0.Text() == "[") || !(c1.Kind == NPunct && c1.Text() == "]") {
+		return unknownType()
+	}
+	// ']' 后（跳过 trivia）是元素类型节点。
+	j := i + 2
+	for j < len(v.Children) && v.Children[j].Kind == NTrivia {
+		j++
+	}
+	if j >= len(v.Children) || !isTypeKind(v.Children[j].Kind) {
+		return unknownType()
+	}
+	elem := TypeOf(v.Children[j])
+	text := "[]" + elem.String()
+	return TypeInfo{Kind: TSlice, Elem: []TypeInfo{elem}, Text: text}
 }
 
 // childType 返回类型容器（指针/切片/数组/chan）中的元素类型子节点（跳过 trivia 与括号标点）。
