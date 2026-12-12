@@ -50,6 +50,7 @@ type Emitter struct {
 // NewEmitter 创建 emitter，内置默认规则集（sig 读/写 + 基础 passthrough）。
 func NewEmitter(ctx *EmitCtx) *Emitter {
 	return &Emitter{ctx: ctx, rules: []emitRule{
+		ruleLetDecl,     // let 声明：let n = e → n := e；let n T = e → var n T = e
 		ruleSigAssign,   // sig 写：n = e → n(e)；selector p.f = e → p.f(e)
 		ruleSigSelector, // sig 字段读：p.f → p.f()
 		ruleSigIdent,    // sig 变量读：n → n()
@@ -83,6 +84,61 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	for _, c := range n.Children {
 		e.emitNode(c, b)
 	}
+}
+
+// ---------- let 声明规则：let n = e → n := e；let n T = e → var n T = e ----------
+
+// emitSubtree 用当前 emitter 的同一套规则生成子树（供改写型规则递归消费子节点，
+// 使表达式里的 sig 读写等规则仍生效）。
+func (e *Emitter) emitSubtree(n *Node, out *strings.Builder) {
+	e.emitNode(n, out)
+}
+
+// ruleLetDecl 降级 let 声明。命中 NVar{IsLet} 后逐 Children 输出：
+//   - 关键字 let：无类型时丢弃、有类型时改写成 var；
+//   - 赋值符 =：无类型时改写成 :=（短声明）、有类型时保留 =；
+//   - 名字/类型/trivia/初始化表达式：原样递归（表达式仍走 sig 读写等规则）。
+//
+// 无 = 的非声明形态（let n，下游报错）不改，原样透传交默认遍历。
+func ruleLetDecl(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
+	if n.Kind != NVar || !n.IsLet {
+		return false
+	}
+	v, ok := n.View.(*VarView)
+	if !ok || len(v.Names) == 0 {
+		return false
+	}
+	// 找顶层赋值符 '='（跳过 trivia 与名字/类型子树内部）；无 '=' 则非声明形态。
+	eqIdx := -1
+	for i, c := range n.Children {
+		if c.Kind == NPunct && c.Text() == "=" {
+			eqIdx = i
+			break
+		}
+	}
+	if eqIdx < 0 {
+		return false
+	}
+	e := NewEmitter(ctx)
+	for i, c := range n.Children {
+		if c.Kind == NKeyword && c.Text() == "let" {
+			if v.Type == nil {
+				continue // let n = e：丢弃 let，'=→:=' 在后处理
+			}
+			out.WriteString("var") // let n T = e → var n T = e
+			continue
+		}
+		if i == eqIdx {
+			if v.Type == nil {
+				out.WriteString(":=")
+			} else {
+				out.WriteString("=")
+			}
+			continue
+		}
+		e.emitSubtree(c, out)
+	}
+	return true
 }
 
 // ---------- sig 读写规则：用户例子「读加 ()，写改 name(v)」的直接实现 ----------
