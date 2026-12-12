@@ -6465,6 +6465,20 @@ func styleObjToExprFront(raw string, ctx *jsxGenCtx) (string, bool) {
 				return "", false
 			}
 			val = "&" + sub
+		} else if fname == "Transition" && isObjectLitTextFront(valText) {
+			// transition 对象形式 → CSS 简写字符串（对齐 compiler.transitionObjLower）。
+			lowered, ok := transitionObjLowerFront(valText)
+			if !ok {
+				return "", false
+			}
+			val = strconv.Quote(lowered)
+		} else if fname == "Animation" {
+			// animation 对象/字符串形式 → &scene.AnimationStyle{...}。
+			anim, ok := animationValueExprFront(valText, ctx)
+			if !ok {
+				return "", false
+			}
+			val = anim
 		} else {
 			if isNumericLiteralFront(valText) {
 				val = strconv.Quote(valText)
@@ -6483,6 +6497,358 @@ func styleObjToExprFront(raw string, ctx *jsxGenCtx) (string, bool) {
 	}
 	b.WriteString("}")
 	return b.String(), true
+}
+
+// ---------------------------------------------------------------------------
+// transition / animation 对象形式 lower（对齐 compiler.styleobj.go）。
+// ---------------------------------------------------------------------------
+
+// transitionEasingsFront 与后端 parse_transition 对齐的五档缓动白名单。
+var transitionEasingsFront = map[string]bool{
+	"linear": true, "ease": true, "ease-in": true, "ease-out": true, "ease-in-out": true,
+}
+
+// unquoteTrimFront 取标识符/字符串字面量的纯文本（对齐 compiler.unquoteIdent）。
+func unquoteTrimFront(v string) string {
+	v = strings.TrimSpace(v)
+	if u, err := strconv.Unquote(v); err == nil {
+		v = u
+	}
+	return strings.TrimSpace(v)
+}
+
+// transitionDurationFront 把 duration 值转成 CSS 时长字符串。
+func transitionDurationFront(val string) (string, bool) {
+	v := strings.TrimSpace(val)
+	if isNumericLiteralFront(v) {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f <= 0 {
+			return "", false
+		}
+		return strconv.FormatFloat(f, 'g', -1, 64) + "ms", true
+	}
+	if u, err := strconv.Unquote(v); err == nil {
+		if strings.TrimSpace(u) != "" {
+			return u, true
+		}
+	}
+	return "", false
+}
+
+// transitionEasingFront 校验 easing 为五档白名单之一。
+func transitionEasingFront(val string) (string, bool) {
+	v := strings.ToLower(unquoteTrimFront(val))
+	if transitionEasingsFront[v] {
+		return v, true
+	}
+	return "", false
+}
+
+// transitionSpecLowerFront 解析单个属性的 { duration, easing } 配置。
+func transitionSpecLowerFront(raw, prop string) (string, string, bool) {
+	t := strings.TrimSpace(raw)
+	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
+		return "", "", false
+	}
+	segs := splitTopLevelSegsFront(t[1 : len(t)-1])
+	var dur, eas string
+	for _, seg := range segs {
+		colon := topLevelColonFront(seg)
+		if colon < 0 {
+			return "", "", false
+		}
+		key := strings.ToLower(unquoteTrimFront(seg[:colon]))
+		val := strings.TrimSpace(seg[colon+1:])
+		switch key {
+		case "duration":
+			if dur == "" {
+				d, ok := transitionDurationFront(val)
+				if !ok {
+					return "", "", false
+				}
+				dur = d
+			}
+		case "easing":
+			if eas == "" {
+				e, ok := transitionEasingFront(val)
+				if !ok {
+					return "", "", false
+				}
+				eas = e
+			}
+		default:
+			return "", "", false
+		}
+	}
+	if dur == "" {
+		return "", "", false
+	}
+	if eas == "" {
+		eas = "ease"
+	}
+	return dur, eas, true
+}
+
+// transitionObjLowerFront 把 transition 对象 lower 成 CSS 简写字符串。
+func transitionObjLowerFront(raw string) (string, bool) {
+	t := strings.TrimSpace(raw)
+	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
+		return "", false
+	}
+	segs := splitTopLevelSegsFront(t[1 : len(t)-1])
+	var parts []string
+	for _, seg := range segs {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		colon := topLevelColonFront(seg)
+		if colon < 0 {
+			return "", false
+		}
+		prop := styleKeyCamelToKebabFront(unquoteTrimFront(seg[:colon]))
+		if prop == "" || prop == "all" {
+			return "", false
+		}
+		dur, eas, ok := transitionSpecLowerFront(strings.TrimSpace(seg[colon+1:]), prop)
+		if !ok {
+			return "", false
+		}
+		parts = append(parts, prop+" "+dur+" "+eas)
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, ", "), true
+}
+
+// animationIterationsFront 迭代次数 → 协议文本（-1/infinite → infinite，正整数 → 数字）。
+func animationIterationsFront(val string) (string, bool) {
+	v := strings.ToLower(unquoteTrimFront(val))
+	if v == "infinite" || v == "-1" {
+		return "infinite", true
+	}
+	if isNumericLiteralFront(v) {
+		f, err := strconv.ParseFloat(v, 64)
+		if err == nil && f > 0 && f == float64(int64(f)) {
+			return strconv.FormatInt(int64(f), 10), true
+		}
+	}
+	return "", false
+}
+
+// buildAnimationStyleFront 组装 &scene.AnimationStyle{...} 表达式。
+func buildAnimationStyleFront(name, dur, iter, keyframes string) string {
+	var b strings.Builder
+	b.WriteString("&scene.AnimationStyle{")
+	if name != "" {
+		b.WriteString("Name:")
+		b.WriteString(strconv.Quote(name))
+		b.WriteString(",")
+	}
+	b.WriteString("Duration:")
+	b.WriteString(strconv.Quote(dur))
+	b.WriteString(",")
+	b.WriteString("Iterations:")
+	b.WriteString(strconv.Quote(iter))
+	b.WriteString(",")
+	if keyframes != "" {
+		b.WriteString("Keyframes:")
+		b.WriteString(keyframes)
+		b.WriteString(",")
+	}
+	b.WriteString("}")
+	return b.String()
+}
+
+// keyframeArrayFront 把 keyframes 数组 lower 成 []scene.Keyframe{...}。
+func keyframeArrayFront(raw string, ctx *jsxGenCtx) (string, bool) {
+	t := strings.TrimSpace(raw)
+	if len(t) < 2 || t[0] != '[' || t[len(t)-1] != ']' {
+		return "", false
+	}
+	segs := splitTopLevelSegsFront(t[1 : len(t)-1])
+	var b strings.Builder
+	b.WriteString("[]scene.Keyframe{")
+	count := 0
+	for _, seg := range segs {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		obj, ok := keyframeObjFront(seg, ctx)
+		if !ok {
+			return "", false
+		}
+		b.WriteString(obj)
+		b.WriteString(",")
+		count++
+	}
+	if count == 0 {
+		return "", false
+	}
+	b.WriteString("}")
+	return b.String(), true
+}
+
+// keyframeObjFront 把单个关键帧 { offset, props } lower 成 scene.Keyframe{...}。
+func keyframeObjFront(raw string, ctx *jsxGenCtx) (string, bool) {
+	t := strings.TrimSpace(raw)
+	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
+		return "", false
+	}
+	segs := splitTopLevelSegsFront(t[1 : len(t)-1])
+	var offset, props string
+	hasProps := false
+	for _, seg := range segs {
+		colon := topLevelColonFront(seg)
+		if colon < 0 {
+			return "", false
+		}
+		key := strings.ToLower(unquoteTrimFront(seg[:colon]))
+		valText := strings.TrimSpace(seg[colon+1:])
+		switch key {
+		case "offset":
+			v := unquoteTrimFront(valText)
+			if !isNumericLiteralFront(v) {
+				return "", false
+			}
+			offset = v
+		case "props":
+			if !isObjectLitTextFront(valText) {
+				return "", false
+			}
+			sub, ok := styleObjToExprFront(valText, ctx)
+			if !ok {
+				return "", false
+			}
+			props = sub
+			hasProps = true
+		default:
+			return "", false
+		}
+	}
+	if offset == "" {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("scene.Keyframe{Offset:")
+	b.WriteString(strconv.Quote(offset))
+	b.WriteString(",")
+	if hasProps {
+		b.WriteString("Props:")
+		b.WriteString(props)
+		b.WriteString(",")
+	}
+	b.WriteString("}")
+	return b.String(), true
+}
+
+// animationObjFront 把 animation 对象 lower 成 &scene.AnimationStyle{...}。
+func animationObjFront(raw string, ctx *jsxGenCtx) (string, bool) {
+	t := strings.TrimSpace(raw)
+	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
+		return "", false
+	}
+	segs := splitTopLevelSegsFront(t[1 : len(t)-1])
+	var name, dur, iter, keyframes string
+	hasKeyframes := false
+	for _, seg := range segs {
+		colon := topLevelColonFront(seg)
+		if colon < 0 {
+			return "", false
+		}
+		key := strings.ToLower(unquoteTrimFront(seg[:colon]))
+		val := strings.TrimSpace(seg[colon+1:])
+		switch key {
+		case "name":
+			v := unquoteTrimFront(val)
+			if v == "" {
+				return "", false
+			}
+			name = v
+		case "duration":
+			d, ok := transitionDurationFront(val)
+			if !ok {
+				return "", false
+			}
+			dur = d
+		case "iterations":
+			i, ok := animationIterationsFront(val)
+			if !ok {
+				return "", false
+			}
+			iter = i
+		case "keyframes":
+			kfs, ok := keyframeArrayFront(val, ctx)
+			if !ok {
+				return "", false
+			}
+			keyframes = kfs
+			hasKeyframes = true
+		default:
+			return "", false
+		}
+	}
+	if name == "" && !hasKeyframes {
+		return "", false
+	}
+	if dur == "" {
+		return "", false
+	}
+	if iter == "" {
+		iter = "infinite"
+	}
+	return buildAnimationStyleFront(name, dur, iter, keyframes), true
+}
+
+// animationStringFront 把字符串简写 "blink 1.06s infinite" lower 成静态结构。
+func animationStringFront(raw string) (string, bool) {
+	v := unquoteTrimFront(raw)
+	fields := strings.Fields(strings.ToLower(v))
+	if len(fields) == 0 {
+		return "", false
+	}
+	name := fields[0]
+	var dur, iter string
+	var ints []string
+	for _, tok := range fields[1:] {
+		if tok == "infinite" {
+			iter = "infinite"
+			continue
+		}
+		if strings.HasSuffix(tok, "ms") || strings.HasSuffix(tok, "s") {
+			unit := strings.TrimSuffix(strings.TrimSuffix(tok, "ms"), "s")
+			if _, err := strconv.ParseFloat(unit, 64); err == nil {
+				if dur == "" {
+					dur = tok
+				}
+				continue
+			}
+		}
+		if _, err := strconv.Atoi(tok); err == nil {
+			ints = append(ints, tok)
+		}
+	}
+	for _, it := range ints {
+		if dur == "" {
+			dur = it
+		} else if iter == "" {
+			iter = it
+		}
+	}
+	if dur == "" {
+		return "", false
+	}
+	return buildAnimationStyleFront(name, dur, iter, ""), true
+}
+
+// animationValueExprFront 分派 animation 对象/字符串形式到 &scene.AnimationStyle{...}。
+func animationValueExprFront(raw string, ctx *jsxGenCtx) (string, bool) {
+	if isObjectLitTextFront(raw) {
+		return animationObjFront(raw, ctx)
+	}
+	return animationStringFront(raw)
 }
 
 // splitTopLevelSegsFront 按顶层逗号切分对象字面量内容（跳过括号/字符串内逗号）。
