@@ -275,6 +275,26 @@ func (p *parser) parseTypeDecl() *Node {
 		p.pos++
 	}
 	p.eatTrivia(n)
+	// 泛型参数列表 [T any, U comparable]：原样纳入节点（保留无损）。
+	if !p.atEnd() && p.cur().Text == "[" {
+		close := p.matchDelimAt(p.pos, "[", "]")
+		if close > p.pos {
+			for i := p.pos; i <= close; i++ {
+				leaf := Leaf(NPunct, p.toks[i], i)
+				if p.toks[i].Kind == compiler.Ident {
+					leaf.Kind = NIdent
+					leaf.Name = p.toks[i].Text
+				}
+				if isTrivia(p.toks[i]) {
+					leaf.Kind = NTrivia
+				}
+				leaf.Parent = n
+				n.Add(leaf)
+			}
+			p.pos = close + 1
+			p.eatTrivia(n)
+		}
+	}
 	// struct 关键字
 	if !p.atEnd() && p.cur().Kind == compiler.Ident && p.cur().Text == "struct" {
 		p.eatText(n, "struct", NKeyword)
@@ -282,6 +302,16 @@ func (p *parser) parseTypeDecl() *Node {
 		if !p.atEnd() && p.cur().Text == "{" {
 			n.Add(p.parseStructBody())
 		}
+		return n
+	}
+	// 类型别名 `type T = A|B|C` 或底层类型 `type T A|B|C`：
+	// '=' 原样纳入，之后按类型解析（含联合），使 lowerUnion 能擦除。
+	if !p.atEnd() && p.cur().Text == "=" {
+		p.eatText(n, "=", NPunct)
+		p.eatTrivia(n)
+	}
+	if !p.atEnd() && p.isTypeStart(p.cur()) {
+		n.Add(p.parseType())
 	}
 	return n
 }
@@ -370,6 +400,13 @@ func (p *parser) parseVar() *Node {
 	n.IsSig = kw == "sig"
 	n.IsLet = kw == "let"
 	p.eatTrivia(n)
+	// var 分组声明 `var ( name Type; ... )`：逐条解析为子声明，类型走 parseType
+	// （使联合建成 NUnion，供 lowerUnion 擦除）。整块由本 NVar 消费到 ')'。
+	if !p.atEnd() && p.cur().Text == "(" {
+		p.eatText(n, "(", NPunct)
+		p.parseVarGroupBody(n)
+		return n
+	}
 	// 名称
 	if !p.atEnd() && p.cur().Kind == compiler.Ident {
 		idx := p.pos
@@ -394,6 +431,63 @@ func (p *parser) parseVar() *Node {
 		}
 	}
 	return n
+}
+
+// parseVarGroupBody 解析 `var (` 分组内的声明，直到匹配的 ')'。
+// 每条 `name Type` 序列化为一个子 NVar（名字 NIdent + parseType 结果），
+// trivia（换行/缩进）原样挂到分组节点，保证无损 round-trip。
+func (p *parser) parseVarGroupBody(group *Node) {
+	for !p.atEnd() {
+		t := p.cur()
+		if t.Text == ")" {
+			p.eatText(group, ")", NPunct)
+			return
+		}
+		if isTrivia(t) {
+			p.eatTrivia(group)
+			continue
+		}
+		if t.Kind == compiler.Ident {
+			decl := &Node{Kind: NVar}
+			id := Leaf(NIdent, t, p.pos)
+			id.Name = t.Text
+			decl.Name = t.Text
+			decl.Add(id)
+			decl.From, decl.To = p.pos, p.pos+1
+			p.pos++
+			p.eatTrivia(decl)
+			if !p.atEnd() && p.isTypeStart(p.cur()) {
+				decl.Add(p.parseType())
+				p.eatTrivia(decl)
+			}
+			// `= expr`（分组内少见）：原样消费到换行或 ')'
+			if !p.atEnd() && p.cur().Text == "=" {
+				for !p.atEnd() && p.cur().Text != ")" && p.cur().Kind != compiler.Newline {
+					decl.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
+					p.pos++
+				}
+			}
+			decl.Parent = group
+			group.Add(decl)
+			continue
+		}
+		group.Add(Leaf(NPunct, t, p.pos))
+		p.pos++
+	}
+}
+
+// classifyTok 根据 token 类别返回叶节点 Kind。
+func classifyTok(t compiler.Token) NodeKind {
+	if isTrivia(t) {
+		return NTrivia
+	}
+	switch t.Kind {
+	case compiler.Ident:
+		return NIdent
+	case compiler.String, compiler.Number, compiler.Rune, compiler.Template:
+		return NLit
+	}
+	return NPunct
 }
 
 // isTypeStart 判断当前 token 是否可能是类型起始（受控子集认标识符/切片/指针）。
@@ -430,6 +524,26 @@ func (p *parser) parseFunc() *Node {
 		p.pos++
 	}
 	p.eatTrivia(n)
+	// 泛型参数列表 [T any, U comparable]：无损纳入节点，位于函数名与参数括号之间。
+	if !p.atEnd() && p.cur().Text == "[" {
+		close := p.matchDelimAt(p.pos, "[", "]")
+		if close > p.pos {
+			g := &Node{Kind: NTypeParams}
+			for i := p.pos; i <= close; i++ {
+				leaf := Leaf(classifyTok(p.toks[i]), p.toks[i], i)
+				if leaf.Kind == NIdent {
+					leaf.Name = p.toks[i].Text
+				}
+				leaf.Parent = g
+				g.Add(leaf)
+			}
+			g.From, g.To = p.pos, close+1
+			g.Parent = n
+			n.Add(g)
+			p.pos = close + 1
+			p.eatTrivia(n)
+		}
+	}
 	// 参数列表
 	if !p.atEnd() && p.cur().Text == "(" {
 		n.Add(p.parseParenGroup())
@@ -535,6 +649,11 @@ func (p *parser) parseParenGroup() *Node {
 				continue
 			}
 		}
+		// 指针类型 *T 在括号内（如参数 v *int | *string）：按类型解析（含联合）。
+		if depth == 1 && t.Text == "*" {
+			n.Add(p.parseType())
+			continue
+		}
 		// 逗号/其他标点作为叶
 		n.Add(Leaf(NPunct, t, idx))
 		p.pos++
@@ -542,29 +661,256 @@ func (p *parser) parseParenGroup() *Node {
 	return n
 }
 
-// parseType 解析类型（标识符，或 A|B|C 联合类型）。
+// parseType 解析类型（标识符 / 复合类型 / A|B|C 联合类型）。
+//
+// 联合检测对齐 compiler.unionSpan + typeEnd：先用 token 级 typeEnd 消费一个
+// 完整类型原子（支持 selector `pkg.Type`、指针 `*T`、切片/数组 `[]T`/`[N]T`、
+// map[K]V、泛型 `T[Args]` 等），再检测顶层 `|` 组成联合。含联合时把整段区间
+// 的叶子原样纳入 NUnion（无损 + unionMembers 可提取复合成员）；无联合时保留
+// 原有 NSliceType/NPtrType 结构（collections 等 pass 依赖），简单标识符仍返回
+// NIdent（下游 pub 降名依赖其 Name）。
 func (p *parser) parseType() *Node {
+	start := p.pos
+	atomEnd := p.typeEndAt(start)
+	// 检测后续顶层 '|'：从第一个类型原子的结束处跳过 trivia。
+	cur := atomEnd
+	for cur < len(p.toks) && isTrivia(p.toks[cur]) {
+		cur++
+	}
+	if cur >= len(p.toks) || p.toks[cur].Text != "|" {
+		// 无联合：走原子解析，保持既有节点结构与无损。
+		return p.parseTypeAtom()
+	}
+	// 含联合：让 unionSpan 扩展到最后一个成员终点。
+	end := atomEnd
+	hasUnion := false
+	for cur < len(p.toks) && p.toks[cur].Text == "|" {
+		next := cur + 1
+		for next < len(p.toks) && isTrivia(p.toks[next]) {
+			next++
+		}
+		if next >= len(p.toks) || !p.isTypeStartTok(p.toks[next]) {
+			break
+		}
+		end = p.typeEndAt(next)
+		hasUnion = true
+		cur = end
+		for cur < len(p.toks) && isTrivia(p.toks[cur]) {
+			cur++
+		}
+	}
+	if !hasUnion {
+		return p.parseTypeAtom()
+	}
+	un := &Node{Kind: NUnion, IsUnion: true, From: start, To: end}
+	for i := start; i < end; i++ {
+		k := NPunct
+		switch p.toks[i].Kind {
+		case compiler.Ident:
+			k = NIdent
+		case compiler.String, compiler.Number, compiler.Rune, compiler.Template:
+			k = NLit
+		}
+		if isTrivia(p.toks[i]) {
+			k = NTrivia
+		}
+		leaf := Leaf(k, p.toks[i], i)
+		if k == NIdent {
+			leaf.Name = p.toks[i].Text
+		}
+		leaf.Parent = un
+		un.Add(leaf)
+	}
+	p.pos = end
+	return un
+}
+
+// isTypeStartTok 判断 token 是否可能是类型起始（对齐 compiler.isTypeStartTok）。
+func (p *parser) isTypeStartTok(t compiler.Token) bool {
+	if t.Kind == compiler.Operator {
+		switch t.Text {
+		case "*", "[", "<-", "(":
+			return true
+		}
+		return false
+	}
+	if t.Kind != compiler.Ident {
+		return false
+	}
+	switch t.Text {
+	case "return", "if", "else", "for", "break", "continue", "goto", "defer",
+		"go", "switch", "case", "default", "range", "var", "const", "import", "package":
+		return false
+	}
+	return true
+}
+
+// typeEndAt 返回从 p.toks[start] 开始的一个完整类型原子的结束下标（不含），
+// 复刻 compiler.typeEnd 的复合类型边界识别。
+func (p *parser) typeEndAt(start int) int {
+	i := start
+	for i < len(p.toks) && isTrivia(p.toks[i]) {
+		i++
+	}
+	if i >= len(p.toks) {
+		return maxInt(start, i)
+	}
+	t := p.toks[i]
+	if t.Text == "*" { // 指针 *T
+		return p.typeEndAt(i + 1)
+	}
+	if t.Text == "<-" { // 通道方向 <-chan T
+		j := i + 1
+		for j < len(p.toks) && isTrivia(p.toks[j]) {
+			j++
+		}
+		if j < len(p.toks) && p.toks[j].Text == "chan" {
+			return p.typeEndAt(j + 1)
+		}
+		return i + 1
+	}
+	if t.Text == "chan" {
+		j := i + 1
+		for j < len(p.toks) && isTrivia(p.toks[j]) {
+			j++
+		}
+		if j < len(p.toks) && p.toks[j].Text == "<-" {
+			j++
+			for j < len(p.toks) && isTrivia(p.toks[j]) {
+				j++
+			}
+		}
+		if j < len(p.toks) {
+			return p.typeEndAt(j)
+		}
+		return i + 1
+	}
+	if t.Text == "map" {
+		j := i + 1
+		for j < len(p.toks) && isTrivia(p.toks[j]) {
+			j++
+		}
+		if j < len(p.toks) && p.toks[j].Text == "[" {
+			close := p.matchDelimAt(j, "[", "]")
+			if close > j {
+				return p.typeEndAt(close + 1)
+			}
+		}
+		return i + 1
+	}
+	if t.Text == "func" {
+		j := i + 1
+		for j < len(p.toks) && isTrivia(p.toks[j]) {
+			j++
+		}
+		if j < len(p.toks) && p.toks[j].Text == "(" {
+			close := p.matchDelimAt(j, "(", ")")
+			if close <= j {
+				return close + 1
+			}
+			r := close + 1
+			for r < len(p.toks) && isTrivia(p.toks[r]) {
+				r++
+			}
+			if r < len(p.toks) && p.toks[r].Text == "{" {
+				return close + 1 // 函数类型无结果，body 是字面量
+			}
+			if r < len(p.toks) && p.toks[r].Text == "(" {
+				return p.matchDelimAt(r, "(", ")") + 1
+			}
+			return p.typeEndAt(r)
+		}
+		return i + 1
+	}
+	// []T / [N]T / [k]T：'[' ... ']' 后跟元素类型。
+	if t.Text == "[" {
+		close := p.matchDelimAt(i, "[", "]")
+		if close > i {
+			return p.typeEndAt(close + 1)
+		}
+		return i + 1
+	}
+	// 标识符及其后缀：. ident（selector）、[Args]（泛型实例化）。
+	end := i + 1
+	for end < len(p.toks) {
+		j := end
+		for j < len(p.toks) && isTrivia(p.toks[j]) {
+			j++
+		}
+		if j+1 < len(p.toks) && p.toks[j].Text == "." && p.toks[j+1].Kind == compiler.Ident {
+			end = j + 2
+			continue
+		}
+		if j < len(p.toks) && p.toks[j].Text == "[" {
+			close := p.matchDelimAt(j, "[", "]")
+			if close > j {
+				end = close + 1
+				continue
+			}
+		}
+		break
+	}
+	return end
+}
+
+// matchDelimAt 在 p.toks 上找 open 处 l 的配对 r 下标（考虑嵌套，跳过 trivia 无关）。
+func (p *parser) matchDelimAt(open int, l, r string) int {
+	depth := 0
+	for i := open; i < len(p.toks); i++ {
+		if p.toks[i].Text == l {
+			depth++
+		}
+		if p.toks[i].Text == r {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// parseTypeAtom 解析单个类型原子（无联合），保留既有节点结构。
+func (p *parser) parseTypeAtom() *Node {
 	// 指针类型 *T：'*' 后跟元素类型（元素标识符叶子带 Name，供 pub 降名）。
 	if !p.atEnd() && p.cur().Text == "*" {
 		pt := &Node{Kind: NPtrType}
 		p.eatText(pt, "*", NPunct)
 		p.eatTrivia(pt)
 		if !p.atEnd() && p.isTypeStart(p.cur()) {
-			pt.Add(p.parseType())
+			pt.Add(p.parseTypeAtom())
 		}
 		return pt
 	}
-	// 切片类型 []T：'[' ']' 后跟元素类型。
+	// 切片/数组类型 []T / [N]T：'[' ... ']' 后跟元素类型。
 	if !p.atEnd() && p.cur().Text == "[" {
 		st := &Node{Kind: NSliceType}
 		p.eatText(st, "[", NPunct)
 		p.eatTrivia(st)
-		if !p.atEnd() && p.cur().Text == "]" {
-			p.eatText(st, "]", NPunct)
+		depth := 1
+		for !p.atEnd() && depth > 0 {
+			if p.cur().Text == "[" {
+				depth++
+			} else if p.cur().Text == "]" {
+				depth--
+			}
+			if depth == 0 {
+				p.eatText(st, "]", NPunct)
+				break
+			}
+			st.Add(Leaf(NPunct, p.cur(), p.pos))
+			p.pos++
 		}
 		p.eatTrivia(st)
 		if !p.atEnd() && p.isTypeStart(p.cur()) {
-			st.Add(p.parseType())
+			st.Add(p.parseTypeAtom())
 		}
 		return st
 	}
@@ -572,49 +918,6 @@ func (p *parser) parseType() *Node {
 	idx := p.pos
 	first := Leaf(NIdent, p.cur(), idx)
 	p.pos++
-	// 检查后续 | 分隔
-	var un *Node
-	for !p.atEnd() {
-		// 观察 | 前是否有 trivia：为无损，先纳入
-		saved := p.pos
-		// 跳过 trivia 找 '|'（但要把 trivia 暂存）
-		var pending []*Node
-		for !p.atEnd() && isTrivia(p.cur()) {
-			pi := p.pos
-			pending = append(pending, Leaf(NTrivia, p.cur(), pi))
-			p.pos++
-		}
-		if p.atEnd() || p.cur().Text != "|" {
-			// 不是联合，回退，pending trivia 交还主循环（下一个 parseTopLevel 会处理）
-			p.pos = saved
-			break
-		}
-		// 确认是联合类型
-		if un == nil {
-			un = &Node{Kind: NUnion, IsUnion: true}
-			un.Add(first)
-		}
-		for _, tr := range pending {
-			un.Add(tr)
-		}
-		bi := p.pos
-		un.Add(Leaf(NPunct, p.cur(), bi)) // '|'
-		p.pos++
-		for !p.atEnd() && isTrivia(p.cur()) {
-			ti := p.pos
-			un.Add(Leaf(NTrivia, p.cur(), ti))
-			p.pos++
-		}
-		if !p.atEnd() && p.cur().Kind == compiler.Ident {
-			mi := p.pos
-			m := Leaf(NIdent, p.cur(), mi)
-			un.Add(m)
-			p.pos++
-		}
-	}
-	if un != nil {
-		return un
-	}
 	return first
 }
 

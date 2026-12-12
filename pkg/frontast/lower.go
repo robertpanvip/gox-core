@@ -906,8 +906,89 @@ type unionGuard struct {
 	param     string   // 参数名
 	members   []string // 联合成员文本（用于 case 与 panic 消息）
 	funcName  string   // 所属函数名（原始名，pub 降级前）
-	block     *Node    // 函数体 NBlock，守卫插入目标
+	block     *Node    // 函数体 NBlock，守卫插入目标（具名/方法函数）
+	braceNode *Node    // 匿名 func 的 body '{' 叶（散叶子形态，直接定位注入点）
 	braceFrom int      // 函数体 '{' 的 From，作为生成 token 的锚点
+}
+
+// collectAnonFuncUnionGuards 收集匿名 func 字面量 `func(v A|B) {...}` 的联合参数守卫。
+// parser 把匿名 func 建成 NCall{ident "func", NParen(含 NUnion)}，body 的 '{' 是
+// 散叶子，位于该 NCall 所在语句之后。守卫插到该 '{' 之后。
+func collectAnonFuncUnionGuards(root *Node) []unionGuard {
+	var guards []unionGuard
+	walk(root, func(n *Node) bool {
+		if n.Kind != NCall || len(n.Children) == 0 {
+			return true
+		}
+		head := n.Children[0]
+		if head.Kind != NIdent || head.Text() != "func" {
+			return true
+		}
+		// 找参数 paren（含 NUnion）
+		var params *Node
+		for _, c := range n.Children {
+			if c.Kind == NParen {
+				params = c
+				break
+			}
+		}
+		if params == nil {
+			return true
+		}
+		// 找 NCall 所在语句节点（向上到 NAssign/NExprStmt），再在其父 Children
+		// 中定位紧随其后的 punct '{'（跳过 trivia）。
+		stmt := n
+		for stmt.Parent != nil && stmt.Parent.Kind != NBlock && stmt.Parent.Kind != NFile {
+			stmt = stmt.Parent
+		}
+		if stmt.Parent == nil {
+			return true
+		}
+		siblings := stmt.Parent.Children
+		idx := -1
+		for i, c := range siblings {
+			if c == stmt {
+				idx = i
+				break
+			}
+		}
+		// 从语句节点内部找 NCall 的直接位置：NCall 可能在 stmt 内嵌较深，
+		// 但若 stmt 本身含 func 字面量，其后的 '{' 仍在 siblings 里紧邻 stmt。
+		brace := -1
+		if idx >= 0 {
+			for j := idx + 1; j < len(siblings); j++ {
+				c := siblings[j]
+				if c.Kind == NTrivia {
+					continue
+				}
+				if c.Kind == NPunct && c.Text() == "{" {
+					brace = j
+				}
+				break // 第一个显著节点即判定
+			}
+		}
+		if brace < 0 {
+			return true
+		}
+		braceNode := siblings[brace]
+		for i, c := range params.Children {
+			if c.Kind != NUnion {
+				continue
+			}
+			members := unionMembers(c)
+			if len(members) < 2 {
+				continue
+			}
+			for _, pname := range paramNamesBefore(params, i) {
+				guards = append(guards, unionGuard{
+					param: pname, members: members, funcName: "anonymous",
+					braceNode: braceNode, braceFrom: braceNode.From,
+				})
+			}
+		}
+		return true
+	})
+	return guards
 }
 
 // lowerUnion 主流程：先收集守卫（擦除前），再擦除所有 union → any，最后注入守卫。
@@ -918,13 +999,25 @@ func lowerUnion(root *Node) {
 		if n.Kind != NFunc {
 			return true
 		}
+		// 泛型函数（func f[T any](...)）的联合参数编译器不生成守卫（绑定层无法
+		// 可靠解析类型参数），保持纯擦除即可，跳过守卫收集。
+		hasTypeParams := false
+		for _, c := range n.Children {
+			if c.Kind == NTypeParams {
+				hasTypeParams = true
+				break
+			}
+		}
+		if hasTypeParams {
+			return true
+		}
 		fnName := n.Name
 		if fnName == "" {
 			fnName = "anonymous"
 		}
 		var params, body *Node
 		for _, c := range n.Children {
-			if c.Kind == NParen && params == nil {
+			if c.Kind == NParen && !c.IsRecv && params == nil {
 				params = c
 			}
 			if c.Kind == NBlock && body == nil {
@@ -953,6 +1046,9 @@ func lowerUnion(root *Node) {
 		}
 		return true
 	})
+	// 1b) 匿名 func 字面量 `func(v int|string) {...}`：parser 建成 NCall{func, paren}
+	// + 散叶子 body '{'，不在 NFunc 里，单独收集守卫。
+	guards = append(guards, collectAnonFuncUnionGuards(root)...)
 
 	// 2) 擦除所有 union 节点为 any（参数/返回值/var/字段一视同仁）。
 	var unions []*Node
@@ -968,22 +1064,36 @@ func lowerUnion(root *Node) {
 		replaceSelf(u, anyId)
 	}
 
-	// 3) 注入守卫：按函数体聚合，从后往前插入避免区间漂移（树上无下标，仅顺序稳定）。
+	// 3) 注入守卫：按注入锚点聚合（具名/方法按 NBlock，匿名 func 按 '{' 叶），
+	//    从后往前插入避免区间漂移（树上无下标，仅顺序稳定）。
 	if len(guards) == 0 {
 		return
 	}
+	// 3a) 具名/方法函数：按 NBlock 聚合，插到块首 '{' 之后。
 	byBlock := map[*Node][]unionGuard{}
-	var order []*Node
+	var blockOrder []*Node
+	// 3b) 匿名 func：按 '{' 叶聚合，插到该叶在父 Children 中位置之后。
+	byBrace := map[*Node][]unionGuard{}
+	var braceOrder []*Node
 	for _, g := range guards {
+		if g.braceNode != nil {
+			if _, ok := byBrace[g.braceNode]; !ok {
+				braceOrder = append(braceOrder, g.braceNode)
+			}
+			byBrace[g.braceNode] = append(byBrace[g.braceNode], g)
+			continue
+		}
+		if g.block == nil {
+			continue
+		}
 		if _, ok := byBlock[g.block]; !ok {
-			order = append(order, g.block)
+			blockOrder = append(blockOrder, g.block)
 		}
 		byBlock[g.block] = append(byBlock[g.block], g)
 	}
-	for _, blk := range order {
+	for _, blk := range blockOrder {
 		gs := byBlock[blk]
 		block := buildUnionGuardBlock(gs)
-		// 插到 '{' 之后（'{' 是 NBlock 的第一个 NPunct 子节点）。
 		braceIdx := -1
 		for i, c := range blk.Children {
 			if c.Kind == NPunct && c.Text() == "{" {
@@ -1000,6 +1110,29 @@ func lowerUnion(root *Node) {
 		}
 		blk.Children = append(append(append([]*Node{}, blk.Children[:braceIdx+1]...), block...), tail...)
 	}
+	for _, brace := range braceOrder {
+		gs := byBrace[brace]
+		block := buildUnionGuardBlock(gs)
+		parent := brace.Parent
+		if parent == nil {
+			continue
+		}
+		idx := -1
+		for i, c := range parent.Children {
+			if c == brace {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			continue
+		}
+		tail := append([]*Node{}, parent.Children[idx+1:]...)
+		for _, n := range block {
+			n.Parent = parent
+		}
+		parent.Children = append(append(append([]*Node{}, parent.Children[:idx+1]...), block...), tail...)
+	}
 }
 
 // blockBraceFrom 返回块节点 '{' 的 From。
@@ -1013,6 +1146,7 @@ func blockBraceFrom(blk *Node) int {
 }
 
 // unionMembers 提取联合节点的成员文本（跳过 trivia 与 '|'，拼标识符/符号）。
+// 用 nodeFlatText 递归取子树文本，支持复合成员 pkg.Type / []T / *T / map[K]V / T[Args]。
 func unionMembers(u *Node) []string {
 	var members []string
 	var cur strings.Builder
@@ -1027,7 +1161,7 @@ func unionMembers(u *Node) []string {
 			}
 			continue
 		}
-		cur.WriteString(c.Text())
+		cur.WriteString(nodeFlatText(c))
 	}
 	if cur.Len() > 0 {
 		members = append(members, cur.String())
@@ -7043,7 +7177,13 @@ func paramSegType(children []*Node, from, to int) string {
 		if c.Kind == NTrivia {
 			continue
 		}
-		sigs = append(sigs, c.Text())
+		// 复合类型节点（NPtrType/NSliceType 等）用 flatText 展开其文本，
+		// 保持与旧叶子序列（'*' punct + ident）一致的提取结果。
+		if len(c.Children) > 0 {
+			sigs = append(sigs, nodeFlatText(c))
+		} else {
+			sigs = append(sigs, c.Text())
+		}
 	}
 	if len(sigs) == 0 {
 		return ""

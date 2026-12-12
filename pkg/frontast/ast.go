@@ -50,6 +50,7 @@ const (
 	NFor                          // for 语句（header + body 块）
 	NForHeader                    // for 头部（init/cond/post 或 range，token 透传）
 	NResultList                   // 函数结果列表 (T, error) / 单结果
+	NTypeParams                   // 泛型参数列表 [T any, U comparable]（无损透传）
 	NQuestion                     // 错误传播后缀 f()?（语句级 desugar 锚点）
 	NTypeGuard                    // if 条件中的 is 守卫（x is T），语义节点
 	NDestructure                  // 对象解构 { a, b } := rhs / var { a, b } = rhs（语句级 desugar 锚点）
@@ -103,6 +104,8 @@ func (k NodeKind) String() string {
 		return "forheader"
 	case NResultList:
 		return "resultlist"
+	case NTypeParams:
+		return "typeparams"
 	case NQuestion:
 		return "question"
 	case NTypeGuard:
