@@ -22,7 +22,10 @@ GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower�
 
 ## 已验证（对拍字节一致）
 
-`TestLowerParity` 把 `Print(Lower(Parse(src)))` 与 `compiler.Compile(src).GoSource` 逐字节对拍，覆盖：无 pub 大写函数私有化（`p_` 前缀）、pub 小写函数提升导出、跨函数调用的引用改写、var 声明、注释保留、二元优先级链、selector 调用。全部一致。
+- `TestLowerParity`：pubonly 降级。覆盖无 pub 大写函数私有化（`p_` 前缀）、pub 小写函数提升导出、跨函数调用的引用改写、var 声明、注释保留、二元优先级链、selector 调用。全部一致。
+- `TestLowerSigParity`：sig 降级（代码生成型）。覆盖 sig 声明→`var`+`Signal.New`+import 注入、sig 读调用化 `n`→`n()`、简单赋值 `n = e`→`n(e)`、复合赋值 `n += e`→`n(n() + e)`、多 sig、表达式初值、跨函数引用。8 种形态全部字节一致。
+
+sig pass 证明了**代码生成型降级也能在树上完成**：import、Signal.New 子树、调用后缀全部通过构造/改写节点产出，无 token 下标补丁、无 side table 反查。这是从「标识符级降级」到「完整前端 AST」的关键一步。
 
 ## 覆盖语法子集
 
@@ -34,19 +37,18 @@ GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower�
 
 ## 当前阶段边界（如实说明）
 
-**已落地**：parser + printer（无损 round-trip）+ pubonly 降级（字节对拍）。
+**已落地**：parser + printer（无损 round-trip）+ pubonly 降级 + sig 降级（均字节对拍）。
 
 **未落地（下一步）**：
-- sig 降级：`sig x = v` → `var x = Signal.New(v)` + 注入 `import Signal` + sig 读写调用化。这是代码生成型（产物含新语句、新 import），需要 tree-to-tree 变换。
-- union 降级：`A|B` → `any` + 在参数位置注入 `switch x.(type)` 守卫。同样是代码生成型。
+- union 降级：`A|B` → `any` + 在参数位置注入 `switch x.(type)` 守卫。代码生成型。
 - 其余约 27 个 transform（question / enum / jsx / collections / lambda / objectlit …）尚未迁移。
 
 **明确不做的路**：fork Go parser/scanner——GX 语法（union/JSX/sig/`?`）在降级前不是合法 Go，fork 会连带绑定 3.5 万行 `go/types` 与整条工具链，年年 rebase 冲突，且破坏当前「出口边界复用 Go AST」的最大优势。
 
 ## 下一步建议
 
-1. 先补 sig 降级（tree-to-tree 变换 + import 注入），继续用对拍字节兜底——这是从「标识符级降级」跨到「代码生成型降级」的关键一步。
-2. 再补 union 守卫注入。
-3. 逐步扩语法面，每扩一类就加对拍用例；只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
+1. 补 union 守卫注入（`A|B` → `any` + `switch` 守卫），继续用对拍字节兜底。
+2. 逐步扩语法面（if/for、更多表达式、更多 transform），每扩一类就加对拍用例。
+3. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
 
 一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。

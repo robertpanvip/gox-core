@@ -133,6 +133,10 @@ type Node struct {
 	IsSig   bool
 	IsPub   bool
 	IsUnion bool
+
+	// CallConverted 标记标识符已被 sig 读调用化（name → name()），避免二次包裹。
+	// 用独立布尔字段而非复用 Name，防止干扰 pub/sig 按名字判定。
+	CallConverted bool
 }
 
 // Text 返回节点的输出文本（叶节点）。
@@ -156,9 +160,13 @@ func (n *Node) Add(c *Node) {
 	n.To = c.To
 }
 
-// Leaf 构造叶节点。
+// Leaf 构造叶节点。标识符叶自动带 Name，便于降级阶段按名字判定（sig/pub 引用）。
 func Leaf(k NodeKind, tok compiler.Token, idx int) *Node {
-	return &Node{Kind: k, Tok: tok, From: idx, To: idx + 1}
+	n := &Node{Kind: k, Tok: tok, From: idx, To: idx + 1}
+	if k == NIdent {
+		n.Name = tok.Text
+	}
+	return n
 }
 
 // newText 返回指向 s 副本的指针，供 TextOverride 使用。
@@ -171,5 +179,37 @@ func walk(n *Node, fn func(*Node) bool) {
 	}
 	for _, c := range n.Children {
 		walk(c, fn)
+	}
+}
+
+// --- token 构造 helper（供降级时生成子树）---
+
+func tokIdent(s string, off int) compiler.Token {
+	return compiler.Token{Kind: compiler.Ident, Text: s, Pos: compiler.Pos{Offset: off, Line: 1, Col: off + 1}}
+}
+func tokOp(s string, off int) compiler.Token {
+	return compiler.Token{Kind: compiler.Operator, Text: s, Pos: compiler.Pos{Offset: off, Line: 1, Col: off + 1}}
+}
+func tokSpace(s string, off int) compiler.Token {
+	return compiler.Token{Kind: compiler.Space, Text: s, Pos: compiler.Pos{Offset: off, Line: 1, Col: off + 1}}
+}
+func tokString(s string, off int) compiler.Token {
+	return compiler.Token{Kind: compiler.String, Text: s, Pos: compiler.Pos{Offset: off, Line: 1, Col: off + 1}}
+}
+func tokNewline(off int) compiler.Token {
+	return compiler.Token{Kind: compiler.Newline, Text: "\n", Pos: compiler.Pos{Offset: off, Line: 1, Col: off + 1}}
+}
+
+// replaceSelf 在父节点中把 n 换成 repl。
+func replaceSelf(n, repl *Node) {
+	if n == nil || n.Parent == nil {
+		return
+	}
+	for i, c := range n.Parent.Children {
+		if c == n {
+			n.Parent.Children[i] = repl
+			repl.Parent = n.Parent
+			return
+		}
 	}
 }
