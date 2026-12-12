@@ -33,6 +33,7 @@ func Lower(root *Node) *Node {
 	lowerQuestion(root)
 	lowerPub(root)
 	lowerDestructure(root)
+	lowerTemplate(root) // 展开模板插值，使其中的 selector 能被随后的 external 提升
 	lowerExternal(root)
 	if hasSig(root) {
 		lowerSig(root)
@@ -1647,4 +1648,327 @@ func destructureRhsTokens(n *Node, off int) []compiler.Token {
 		}
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// template 降级（标识符/字面量级 tree-to-tree：反引号模板 → 字符串拼接）
+//
+// 产物格式（与 compiler.Compile 字节对齐，见 compiler/template.go）：
+//   `hello ${name}`  →  "hello "+fmt.Sprint(name)
+//   `n=${x}` 且 x 静态可判为 int  →  "n="+strconv.Itoa(x)
+//   纯静态段用 strconv.Quote 生成双引号字面量；段间用 '+' 连接；全插值退化为单段。
+//   import "fmt"/"strconv" 由编译器 ReconcileImports 注入：package 首换行后补 '\n'
+//   + 每个 `import "path"\n`；源码已导入则复用不重复。
+//
+// int 特化受控子集：扫描 `x := <整数字面量>` 声明的 x 视为 int，插值若为单个此类
+// 标识符或整数字面量用 strconv.Itoa，其余用 fmt.Sprint。复杂类型推断不在切片内。
+// ---------------------------------------------------------------------------
+
+// lowerTemplate 主流程：展开所有模板 lit，收集并注入 fmt/strconv import。
+func lowerTemplate(root *Node) {
+	intVars := collectIntVars(root)
+	existing := collectImportPaths(root)
+	needFmt, needStrconv := false, false
+
+	// 先展开所有模板 lit。
+	walk(root, func(n *Node) bool {
+		if n.Kind == NLit && n.Tok.Kind == compiler.Template {
+			expanded, usesFmt, usesStrconv := expandTemplateLit(n, intVars)
+			needFmt = needFmt || usesFmt
+			needStrconv = needStrconv || usesStrconv
+			if len(expanded) > 0 && n.Parent != nil {
+				for _, r := range expanded {
+					r.Parent = n.Parent
+				}
+				replaceSelfWithMany(n, expanded)
+			}
+		}
+		return true
+	})
+
+	// 注入 import（编译器 deps 顺序 strconv 在 fmt 之前）。
+	var paths []string
+	if needStrconv && !existing["strconv"] {
+		paths = append(paths, "strconv")
+	}
+	if needFmt && !existing["fmt"] {
+		paths = append(paths, "fmt")
+	}
+	if len(paths) > 0 {
+		injectTemplateImports(root, paths)
+	}
+}
+
+// collectIntVars 收集 `x := <整数字面量>` 声明的 x（int 特化受控子集）。
+func collectIntVars(root *Node) map[string]bool {
+	out := map[string]bool{}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NAssign {
+			return true
+		}
+		var lhs string
+		var rhsInt bool
+		for _, c := range n.Children {
+			if c.Kind == NIdent && lhs == "" && c.Name != "_" {
+				lhs = c.Name
+			}
+			if c.Kind == NLit && c.Tok.Kind == compiler.Number {
+				rhsInt = true
+			}
+		}
+		if lhs != "" && rhsInt {
+			out[lhs] = true
+		}
+		return true
+	})
+	return out
+}
+
+// collectImportPaths 收集源码已导入的包路径末段（fmt/strconv 判重复用）。
+func collectImportPaths(root *Node) map[string]bool {
+	out := map[string]bool{}
+	walk(root, func(n *Node) bool {
+		if n.Kind == NImport {
+			if p := importPackageName(n); p != "" {
+				out[p] = true
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// expandTemplateLit 把一个模板 lit 展开成字符串拼接节点序列，返回 (节点, 用fmt, 用strconv)。
+func expandTemplateLit(n *Node, intVars map[string]bool) ([]*Node, bool, bool) {
+	body := n.Tok.Text
+	if len(body) >= 2 && body[0] == '`' && body[len(body)-1] == '`' {
+		body = body[1 : len(body)-1]
+	}
+	parts := splitTemplateParts(body)
+	off := n.From
+
+	var segs [][]*Node
+	needFmt, needStrconv := false, false
+	for _, part := range parts {
+		if part.isExpr {
+			inner := compiler.New(part.text).AllTokens()
+			if len(inner) > 0 && inner[len(inner)-1].Kind == compiler.EOF {
+				inner = inner[:len(inner)-1]
+			}
+			pkg, fn := "fmt", "Sprint"
+			if templateExprIsInt(inner, intVars) {
+				pkg, fn = "strconv", "Itoa"
+			}
+			if pkg == "fmt" {
+				needFmt = true
+			} else {
+				needStrconv = true
+			}
+			leaf := func(k NodeKind, t compiler.Token) *Node {
+				return &Node{Kind: k, Tok: t, From: off, To: off + 1}
+			}
+			seg2 := []*Node{
+				leaf(NIdent, tokIdent(pkg, off)), leaf(NPunct, tokOp(".", off)),
+				leaf(NIdent, tokIdent(fn, off)), leaf(NPunct, tokOp("(", off)),
+			}
+			// 用 parser 建内插表达式树（selector 建成 NSelector），使后续 external
+			// 能提升其中字段大小写；round-trip 有损时回退到散叶子（受控边界）。
+			if expr := parseInnerExpr(inner); expr != nil {
+				seg2 = append(seg2, expr)
+			} else {
+				for _, it := range inner {
+					seg2 = append(seg2, leaf(classifyLeaf(it), it))
+				}
+			}
+			seg2 = append(seg2, leaf(NPunct, tokOp(")", off)))
+			segs = append(segs, seg2)
+		} else if part.text != "" {
+			leaf := func(k NodeKind, t compiler.Token) *Node {
+				return &Node{Kind: k, Tok: t, From: off, To: off + 1}
+			}
+			segs = append(segs, []*Node{leaf(NLit, tokString(strconv.Quote(part.text), off))})
+		}
+	}
+
+	// 用 + 连接。
+	var out []*Node
+	leaf := func(k NodeKind, t compiler.Token) *Node {
+		return &Node{Kind: k, Tok: t, From: off, To: off + 1}
+	}
+	for i, seg := range segs {
+		if i > 0 {
+			out = append(out, leaf(NPunct, tokOp("+", off)))
+		}
+		out = append(out, seg...)
+	}
+	if len(out) == 0 {
+		out = []*Node{leaf(NLit, tokString(`""`, off))}
+	}
+	return out, needFmt, needStrconv
+}
+
+// templateExprIsInt 受控判定：整数字面量，或单个被 collectIntVars 判为 int 的标识符。
+func templateExprIsInt(inner []compiler.Token, intVars map[string]bool) bool {
+	sig := make([]compiler.Token, 0, len(inner))
+	for _, t := range inner {
+		if t.Kind != compiler.Space && t.Kind != compiler.Comment && t.Kind != compiler.Newline {
+			sig = append(sig, t)
+		}
+	}
+	if len(sig) == 1 {
+		if sig[0].Kind == compiler.Number {
+			return true
+		}
+		if sig[0].Kind == compiler.Ident && intVars[sig[0].Text] {
+			return true
+		}
+	}
+	return false
+}
+
+// tplPart 模板段（静态文本或 ${...} 表达式）。
+type tplPart struct {
+	text   string
+	isExpr bool
+}
+
+// splitTemplateParts 按 ${...} 把模板 body 切成静态段与表达式段（与 compiler.parseTemplateParts 一致）。
+func splitTemplateParts(body string) []tplPart {
+	var parts []tplPart
+	var lit strings.Builder
+	for i := 0; i < len(body); {
+		if body[i] == '$' && i+1 < len(body) && body[i+1] == '{' {
+			parts = append(parts, tplPart{text: lit.String()})
+			lit.Reset()
+			exprStart := i + 2
+			j := exprStart
+			depth := 1
+			for j < len(body) && depth > 0 {
+				c := body[j]
+				switch c {
+				case '"', '\'', '`':
+					q := c
+					j++
+					for j < len(body) {
+						if q != '`' && body[j] == '\\' {
+							j += 2
+							continue
+						}
+						if body[j] == q {
+							j++
+							break
+						}
+						j++
+					}
+					continue
+				case '{':
+					depth++
+				case '}':
+					depth--
+				}
+				j++
+			}
+			if depth == 0 {
+				parts = append(parts, tplPart{text: body[exprStart : j-1], isExpr: true})
+				i = j
+			} else {
+				lit.WriteString(body[i:])
+				i = len(body)
+			}
+			continue
+		}
+		lit.WriteByte(body[i])
+		i++
+	}
+	parts = append(parts, tplPart{text: lit.String()})
+	return parts
+}
+
+// injectTemplateImports 在 package 首换行后插入额外空行 + import 行（与 compiler.injectImportSpecs 一致）。
+func injectTemplateImports(root *Node, paths []string) {
+	insert := -1
+	for i, c := range root.Children {
+		if c.Kind == NPackage {
+			// package 节点之后的第一个换行 trivia 之后插入。
+			insert = i + 1
+			for insert < len(root.Children) && root.Children[insert].Kind == NTrivia {
+				if root.Children[insert].Tok.Kind == compiler.Newline {
+					insert++
+					break
+				}
+				insert++
+			}
+			break
+		}
+	}
+	if insert < 0 {
+		return
+	}
+	seq := []*Node{}
+	seq = append(seq, &Node{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1})
+	for _, p := range paths {
+		seq = append(seq, &Node{Kind: NImport, Children: []*Node{
+			{Kind: NKeyword, Tok: tokIdent("import", 0), From: 0, To: 1},
+			{Kind: NTrivia, Tok: tokSpace(" ", 0), From: 0, To: 1},
+			{Kind: NLit, Tok: tokString(strconv.Quote(p), 0), From: 0, To: 1},
+			{Kind: NTrivia, Tok: tokNewline(0), From: 0, To: 1},
+		}})
+	}
+	for _, c := range seq {
+		c.Parent = root
+		for _, g := range c.Children {
+			g.Parent = c
+		}
+	}
+	root.Children = append(root.Children[:insert], append(seq, root.Children[insert:]...)...)
+}
+
+// parseInnerExpr 用 frontast parser 把插值 token 序列解析为表达式节点。
+// 这样 selector（p.name）建成 NSelector，供 external pass 提升字段大小写。
+// 仅当解析后 Print 无损还原原文时才采用，否则返回 nil 回退到散叶子。
+func parseInnerExpr(toks []compiler.Token) *Node {
+	if len(toks) == 0 {
+		return nil
+	}
+	// 去 EOF。
+	trimmed := make([]compiler.Token, 0, len(toks))
+	for _, t := range toks {
+		if t.Kind != compiler.EOF {
+			trimmed = append(trimmed, t)
+		}
+	}
+	if len(trimmed) == 0 {
+		return nil
+	}
+	p := &parser{toks: trimmed}
+	expr := p.parseExpr(0)
+	// 验证无损：把整棵子树按 Children 顺序拼文本（跳过 nil Tok 的内部节点递归）。
+	if nodeFlatText(expr) != rawTokenText(trimmed) {
+		return nil
+	}
+	return expr
+}
+
+// nodeFlatText 返回节点子树拼接的文本（printer 语义）。
+func nodeFlatText(n *Node) string {
+	if n == nil {
+		return ""
+	}
+	if len(n.Children) == 0 {
+		return n.Text()
+	}
+	var b strings.Builder
+	for _, c := range n.Children {
+		b.WriteString(nodeFlatText(c))
+	}
+	return b.String()
+}
+
+// rawTokenText 拼接 token 文本。
+func rawTokenText(toks []compiler.Token) string {
+	var b strings.Builder
+	for _, t := range toks {
+		b.WriteString(t.Text)
+	}
+	return b.String()
 }
