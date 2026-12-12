@@ -404,6 +404,123 @@ done:
 	return n
 }
 
+// finishCompositeFromType 在已解析出类型节点（p.pos 指向类型之后）时，
+// 若其后紧跟 '{' 则把类型节点 + 花括号元素包成 NCompositeLit（叶子保序无损）。
+// 用于匿名 struct/interface 复合字面量 `struct{...}{...}`。
+func (p *parser) finishCompositeFromType(typeNode *Node) *Node {
+	start := p.pos
+	toks := p.toks
+	k := start
+	for k < len(toks) && isTrivia(toks[k]) {
+		k++
+	}
+	if k >= len(toks) || toks[k].Text != "{" {
+		return nil
+	}
+	n := &Node{Kind: NCompositeLit}
+	n.Add(typeNode)
+	for t := start; t < k; t++ {
+		n.Add(Leaf(NTrivia, toks[t], t))
+	}
+	depth := 0
+	for ; k < len(toks); k++ {
+		tk := toks[k]
+		if tk.Kind == compiler.EOF {
+			break
+		}
+		n.Add(Leaf(classifyLeaf(tk), tk, k))
+		switch tk.Text {
+		case "{":
+			depth++
+		case "}":
+			depth--
+			if depth == 0 {
+				k++
+				goto finishDone
+			}
+		}
+	}
+finishDone:
+	if depth != 0 {
+		return nil
+	}
+	p.pos = k
+	return n
+}
+
+// tryParseNamedCompositeLit 解析具名复合字面量 `T{...}` / `pkg.T{...}`，建成 NCompositeLit。
+// 入口 p.pos 指向类型名标识符。仅当类型名（可含 '.' 链）之后紧跟 '{' 时成立；
+// 把类型叶子与花括号元素整体收进 NCompositeLit（叶子保序、round-trip 无损），
+// 使 `t := T{}` 的右值是 NCompositeLit、短声明能推断出类型 T。
+func (p *parser) tryParseNamedCompositeLit() *Node {
+	start := p.pos
+	toks := p.toks
+	// 类型名：Ident ('.' Ident)*，允许其中 trivia。
+	k := start
+	expectIdent := true
+	for k < len(toks) {
+		t := toks[k]
+		if isTrivia(t) {
+			k++
+			continue
+		}
+		if expectIdent && t.Kind == compiler.Ident {
+			expectIdent = false
+			k++
+			continue
+		}
+		if !expectIdent && t.Text == "." {
+			expectIdent = true
+			k++
+			continue
+		}
+		break
+	}
+	if expectIdent || k >= len(toks) { // 必须以完整类型名结束
+		return nil
+	}
+	// 类型名之后（跳过 trivia）必须是 '{'。
+	b := k
+	for b < len(toks) && isTrivia(toks[b]) {
+		b++
+	}
+	if b >= len(toks) || toks[b].Text != "{" {
+		return nil
+	}
+	// 构造节点：类型名叶子（start..k）+ 类型与 '{' 间 trivia（k..b）+ '{'..'}'。
+	n := &Node{Kind: NCompositeLit}
+	for t := start; t < k; t++ {
+		n.Add(Leaf(classifyLeaf(toks[t]), toks[t], t))
+	}
+	for t := k; t < b; t++ {
+		n.Add(Leaf(NTrivia, toks[t], t))
+	}
+	depth := 0
+	for ; b < len(toks); b++ {
+		tk := toks[b]
+		if tk.Kind == compiler.EOF {
+			break
+		}
+		n.Add(Leaf(classifyLeaf(tk), tk, b))
+		switch tk.Text {
+		case "{":
+			depth++
+		case "}":
+			depth--
+			if depth == 0 {
+				b++
+				goto namedDone
+			}
+		}
+	}
+namedDone:
+	if depth != 0 {
+		return nil
+	}
+	p.pos = b
+	return n
+}
+
 // tryParseMapCompositeLit 解析 map[K]V{...} 复合字面量，建成 NCompositeLit。
 // 入口 p.pos 指向 'map'。先用 parseTypeAtom 解析 map 类型（NCompositeType），
 // 若其后紧跟 '{' 则把类型叶 + 花括号元素整体收进 NCompositeLit（叶子保序、round-trip 无损）。

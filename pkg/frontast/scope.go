@@ -131,6 +131,7 @@ func Resolve(root *Node) *Resolver {
 	r.nodeScope[root] = fs
 	r.collect(root, fs, false)
 	r.collectMethods(root)
+	r.collectAnonymousStructs(root)
 	r.resolveRefs(root)
 	// 名字解析完成后立刻做递归类型推断：省略返回类型的函数、var x = fn() 的
 	// 非字面量初值都在这里定下来，并旁挂回树（见 infer.go）。
@@ -193,13 +194,51 @@ func (r *Resolver) MethodBinding(typeName, method string) *Binding {
 	return r.methodTable[typeName][method]
 }
 
-// MemberBinding 按 receiver 类型名查选择器尾字段：先字段（属性）后方法。
+// MemberBinding 按 receiver 类型名查选择器尾字段：先字段（属性）后方法，
+// 都找不到时再沿嵌入字段（promoted field/method）递归查找。
 // 返回的 Binding.Kind 是区分「属性 vs 方法」的事实依据：BField → 属性，BFunc → 方法。
 func (r *Resolver) MemberBinding(typeName, name string) *Binding {
+	return r.memberBinding(typeName, name, nil)
+}
+
+func (r *Resolver) memberBinding(typeName, name string, seen map[string]bool) *Binding {
+	if typeName == "" {
+		return nil
+	}
 	if b := r.FieldBinding(typeName, name); b != nil {
 		return b
 	}
-	return r.MethodBinding(typeName, name)
+	if b := r.MethodBinding(typeName, name); b != nil {
+		return b
+	}
+	// 嵌入字段提升：`type Outer struct{ Inner }` 的 o.v / o.V() 来自 Inner。
+	// 嵌入字段以类型为名（fieldTable[type][嵌入类型名]）且无显式类型节点。
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	if seen[typeName] {
+		return nil
+	}
+	seen[typeName] = true
+	for emb := range r.fieldTable[typeName] {
+		if emb == name {
+			continue
+		}
+		// 嵌入候选：该字段名对应一个已知类型（struct/interface 声明）。
+		if _, ok := r.fieldTable[emb]; !ok {
+			if _, ok := r.methodTable[emb]; !ok {
+				continue
+			}
+		}
+		fb := r.fieldTable[typeName][emb]
+		if fb == nil || fb.Kind != BField {
+			continue
+		}
+		if b := r.memberBinding(emb, name, seen); b != nil {
+			return b
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -414,6 +453,48 @@ func (r *Resolver) methodPut(typeName, name string, b *Binding) {
 	methods[name] = b
 }
 
+// collectAnonymousStructs 为匿名 struct{...} 类型按【结构文本】建字段表，
+// 使 `x := struct{ inner struct{ v int } }{}; x.inner.v` 这类链式选择能逐段解析。
+// 内层匿名 struct 同样登记（递归 walk 会覆盖每个 NStructType 节点）。
+func (r *Resolver) collectAnonymousStructs(root *Node) {
+	walk(root, func(n *Node) bool {
+		if n.Kind != NStructType {
+			return true
+		}
+		key := typeKey(TypeOf(n))
+		if key == "" {
+			return true
+		}
+		fields := r.fieldTable[key]
+		if fields == nil {
+			fields = map[string]*Binding{}
+			r.fieldTable[key] = fields
+		}
+		// 从 struct body（NBlock）逐字段登记。
+		var body *Node
+		for _, c := range n.Children {
+			if c.Kind == NBlock {
+				body = c
+				break
+			}
+		}
+		if body == nil {
+			return true
+		}
+		for _, f := range body.Children {
+			if f.Kind != NField {
+				continue
+			}
+			fv, _ := f.View.(*FieldView)
+			if fv == nil || fv.Name == nil || fv.Name.Name == "" {
+				continue
+			}
+			fields[fv.Name.Name] = &Binding{Name: fv.Name.Name, Kind: BField, Decl: f, Type: TypeOf(f), Sig: f.IsSig}
+		}
+		return true
+	})
+}
+
 // collectFuncBindings 把 receiver / 参数 / 命名返回值登记进函数作用域。
 func (r *Resolver) collectFuncBindings(fn *Node, scope *Scope) {
 	if fn.Kind == NFunc {
@@ -598,6 +679,26 @@ func derefTypeName(t TypeInfo) string {
 		t = t.Elem[0]
 	}
 	return t.Name
+}
+
+// typeKey 返回类型在字段/方法表中的键：具名类型取 Name；匿名结构类型取结构文本。
+// 匿名 struct{...} 无名字，但同一结构文本的类型共享成员表（见 collectAnonymousStructs）。
+func typeKey(t TypeInfo) string {
+	t = derefTypeInfo(t)
+	if t.Name != "" {
+		return t.Name
+	}
+	if (t.Kind == TStruct || t.Kind == TInterface) && t.Text != "" {
+		return t.Text
+	}
+	return t.Name
+}
+
+func derefTypeInfo(t TypeInfo) TypeInfo {
+	for t.Kind == TPointer && len(t.Elem) > 0 {
+		t = t.Elem[0]
+	}
+	return t
 }
 
 // typeNameOf 求表达式的静态类型名（受控子集：标识符/链式选择器/调用取返回）。

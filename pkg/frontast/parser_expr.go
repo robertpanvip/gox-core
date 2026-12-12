@@ -125,10 +125,25 @@ func (p *parser) parsePrimary() *Node {
 				base.Name = t.Text
 				p.pos++
 			}
+		} else if (t.Text == "struct" || t.Text == "interface") && !p.atEnd() && p.toks[p.pos+1].Text == "{" {
+			// 匿名 struct/interface 复合字面量 `struct{...}{...}`：
+			// 先用 parseTypeAtom 建成 NStructType/NInterfaceType，若其后紧跟 '{' 则包成 NCompositeLit。
+			typeNode := p.parseTypeAtom()
+			if comp := p.finishCompositeFromType(typeNode); comp != nil {
+				base = comp
+			} else {
+				base = typeNode
+			}
 		} else {
-			base = Leaf(NIdent, t, idx)
-			base.Name = t.Text
-			p.pos++
+			// 具名复合字面量 `T{...}` / `pkg.T{...}`：整块建成 NCompositeLit，
+			// 否则 `t := T{}` 的右值会被拆成裸 NIdent{T} + 空 NBlock，短声明推不出类型。
+			if comp := p.tryParseNamedCompositeLit(); comp != nil {
+				base = comp
+			} else {
+				base = Leaf(NIdent, t, idx)
+				base.Name = t.Text
+				p.pos++
+			}
 		}
 	case compiler.Number, compiler.String, compiler.Rune, compiler.Template:
 		base = Leaf(NLit, t, idx)

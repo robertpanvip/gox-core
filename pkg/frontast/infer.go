@@ -184,10 +184,36 @@ func InferTypes(root *Node, r *Resolver) {
 		return true
 	})
 
+	// 3.5) range 变量：从容器类型推断 key/value 类型并刷新循环变量的绑定。
+	// `for k, v := range col` 中 k/v 在 collectForInit 登记为空类型，这里补齐，
+	// 使 `v.field` 这类选择器能按元素类型精确判定。
+	walk(root, func(n *Node) bool {
+		if n.Kind != NForHeader {
+			return true
+		}
+		e.inferRangeVars(n)
+		return true
+	})
+
 	// 4) 任意表达式节点旁挂类型：遍历到 node 就能读到它是什么。
 	walk(root, func(n *Node) bool {
 		if inferExprNodeKind(n.Kind) && !n.HasInferredType {
 			e.setNodeType(n, e.exprType(n))
+		}
+		return true
+	})
+
+	// 5) 用推断完成的强类型【重新绑定】每个选择器尾字段。
+	// resolveRefs（pass2 之前）用的是弱 typeNameOf，只认裸标识符 base；链式/调用/索引/
+	// 类型断言 base 在那时判不出。这里在类型推断完成后重挂，使 b.Bind.Kind 成为
+	// 「属性 vs 方法」的可靠事实（见 selectorMember）。
+	walk(root, func(n *Node) bool {
+		if n.Kind == NSelector {
+			if v, ok := n.View.(*SelectorView); ok && v.Field != nil {
+				if b := e.selectorMember(n); b != nil {
+					v.Field.Bind = b
+				}
+			}
 		}
 		return true
 	})
@@ -483,7 +509,7 @@ func (e *inferEngine) callReturn(call *Node) TypeInfo {
 	}
 	if c.Kind == NSelector {
 		if sv, ok := c.View.(*SelectorView); ok && sv.Field != nil {
-			b := sv.Field.Bind
+			b := e.selectorMember(c) // 强类型：链式/调用返回/索引 base 都能解析
 			if b == nil {
 				if fn := e.findMethod(sv.Base, sv.Field.Name); fn != nil {
 					return e.funcReturn(fn)
@@ -597,15 +623,112 @@ func (e *inferEngine) unaryType(n *Node) TypeInfo {
 	}
 }
 
+// inferRangeVars 从 `for k, v := range col` 的容器类型推断 key/value 类型，
+// 刷新 LHS 变量绑定（collectForInit 阶段只有名字、无类型）。
+// 规则：slice/array → k:int, v:elem；map → k:key, v:value；string → k:int, v:rune(int)；
+// chan → v:elem；单变量 `for v := range col` → v 取 value。
+func (e *inferEngine) inferRangeVars(h *Node) {
+	sig := significantChildren(h)
+	eq, rangeAt := -1, -1
+	for i, c := range sig {
+		if (c.Kind == NPunct || c.Kind == NAssign) && c.Text() == ":=" && eq < 0 {
+			eq = i
+		}
+		if c.Kind == NIdent && c.Text() == "range" {
+			rangeAt = i
+		}
+	}
+	if eq < 0 || rangeAt < 0 || rangeAt <= eq {
+		return
+	}
+	// 变量名（:= 之前）与容器（range 之后第一个表达式叶）。
+	var names []*Node
+	for i := 0; i < eq; i++ {
+		if sig[i].Kind == NIdent && sig[i].Name != "" && sig[i].Text() != "_" {
+			names = append(names, sig[i])
+		}
+	}
+	var container *Node
+	for i := rangeAt + 1; i < len(sig); i++ {
+		if inferExprNodeKind(sig[i].Kind) {
+			container = sig[i]
+			break
+		}
+	}
+	if len(names) == 0 || container == nil {
+		return
+	}
+	ct := e.exprType(container)
+	keyT, valT := unknownType(), unknownType()
+	switch ct.Kind {
+	case TSlice, TArray:
+		keyT = namedType("int")
+		if len(ct.Elem) > 0 {
+			valT = ct.Elem[len(ct.Elem)-1]
+		}
+	case TMap:
+		if len(ct.Elem) >= 1 {
+			keyT = ct.Elem[0]
+		}
+		if len(ct.Elem) >= 2 {
+			valT = ct.Elem[1]
+		}
+	case TChan:
+		if len(ct.Elem) > 0 {
+			valT = ct.Elem[0]
+		}
+	case TNamed:
+		if ct.Name == "string" {
+			keyT = namedType("int")
+			valT = namedType("int") // rune
+		}
+	}
+	assign := func(leaf *Node, t TypeInfo) {
+		if leaf != nil && leaf.Bind != nil && known(t) {
+			leaf.Bind.Type = t
+			e.setNodeType(leaf, t)
+		}
+	}
+	if len(names) == 1 {
+		assign(names[0], valT)
+	} else {
+		assign(names[0], keyT)
+		assign(names[1], valT)
+	}
+}
+
+// selectorMember 以【强类型】解析选择器尾字段的成员绑定：先递归推断 base 的
+// 静态类型名（支持链式 selector / 调用返回 / 索引元素 / 类型断言 / 指针解引用），
+// 再按 receiver 类型查成员表。查不到时退回 resolveRefs 的弱绑定（如包限定选择器）。
+// 这是「遍历到 a.b 就知道 b 是属性还是方法」的统一事实入口。
+func (e *inferEngine) selectorMember(sel *Node) *Binding {
+	sv, _ := sel.View.(*SelectorView)
+	if sv == nil || sv.Field == nil || e.r == nil {
+		return nil
+	}
+	if name := e.baseTypeName(sv.Base); name != "" {
+		if b := e.r.MemberBinding(name, sv.Field.Name); b != nil {
+			return b
+		}
+	}
+	return sv.Field.Bind // 弱绑定兜底
+}
+
+// baseTypeName 求选择器 base 表达式的具名类型（去指针），供成员表查表。
+// 复用 exprType 的递归能力：NIdent/链式 NSelector/NCall/NIndex/NTypeAssert/指针全覆盖。
+func (e *inferEngine) baseTypeName(base *Node) string {
+	if base == nil {
+		return ""
+	}
+	return typeKey(e.exprType(base))
+}
+
 func (e *inferEngine) selectorType(n *Node) TypeInfo {
 	sv, _ := n.View.(*SelectorView)
 	if sv == nil || sv.Field == nil {
 		return unknownType()
 	}
-	b := sv.Field.Bind
-	if b == nil {
-		b = e.r.MemberBinding(e.r.typeNameOf(sv.Base), sv.Field.Name)
-	}
+	b := e.selectorMember(n)
 	if b == nil {
 		return unknownType()
 	}
@@ -649,11 +772,18 @@ func (b *Binding) TypeOrUnknown() TypeInfo {
 }
 
 func (e *inferEngine) typeAssertType(n *Node) TypeInfo {
+	// x.(T)：断言对象 x 在 '(' 之前，目标类型 T 在括号内。必须先跳过对象，
+	// 否则第一个 isTypeKind 子节点是 x 本身（NIdent），会误返回对象的类型。
+	seenOpen := false
 	for _, c := range n.Children {
-		if c.Kind == NTrivia || c.Kind == NPunct {
+		if c.Kind == NPunct && c.Text() == "(" {
+			seenOpen = true
 			continue
 		}
-		if isTypeKind(c.Kind) {
+		if c.Kind == NPunct && c.Text() == ")" {
+			break
+		}
+		if seenOpen && isTypeKind(c.Kind) {
 			return TypeOf(c)
 		}
 	}
