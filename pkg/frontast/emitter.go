@@ -223,6 +223,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NLambda:
 		e.emitLambda(n, b)
 		return
+	case n.Kind == NDestructure:
+		e.emitDestructure(n, b)
+		return
 	case n.Kind == NSliceType && e.ctx.collectionsActive:
 		e.emitSliceType(n, b)
 		return
@@ -508,6 +511,77 @@ func (e *Emitter) emitTypeText(t string) string {
 		return "any"
 	}
 	return t
+}
+
+// ---------- destructure：{ a, b } := rhs → a := rhs.a; b := rhs.b ----------
+
+// emitDestructure 降级对象解构（对齐 compiler.expandDestructures）：
+//
+//	{ A, B } := p        → A := p.A\nB := p.B\n
+//	var { A, B } = p     → var A = p.A\nvar B = p.B\n
+//
+// 复杂右值（非单个标识符）先存临时 __gx_ds_<rhsFrom>_<n>，各字段从临时变量取（只求值一次）。
+func (e *Emitter) emitDestructure(n *Node, b *strings.Builder) {
+	if len(n.DsNames) == 0 {
+		for _, c := range n.Children {
+			e.emitNode(c, b)
+		}
+		return
+	}
+	// 找顶层赋值符（:= 或 =）与其后的右值节点（跳过 trivia）。
+	assignIdx := -1
+	for i, c := range n.Children {
+		if c.Kind == NPunct && (c.Text() == ":=" || c.Text() == "=") {
+			assignIdx = i
+			break
+		}
+	}
+	if assignIdx < 0 {
+		for _, c := range n.Children {
+			e.emitNode(c, b)
+		}
+		return
+	}
+	var rhsNodes []*Node
+	for _, c := range n.Children[assignIdx+1:] {
+		if c.Kind == NTrivia || (c.Kind == NPunct && (c.Text() == ";" || c.Text() == "}")) {
+			continue
+		}
+		rhsNodes = append(rhsNodes, c)
+	}
+	// 判断简单右值：单个 NIdent（无副作用，直接复用）。
+	simple := len(rhsNodes) == 1 && rhsNodes[0].Kind == NIdent
+	base := func() {
+		for _, c := range rhsNodes {
+			e.emitNode(c, b)
+		}
+	}
+	if !simple && len(rhsNodes) > 0 {
+		// 复杂右值：先存临时变量。
+		tmp := "__gx_ds_" + itoa(n.DsRhsFrom) + "_" + itoa(len(n.DsNames))
+		b.WriteString(tmp)
+		b.WriteString(" := ")
+		base()
+		b.WriteString("\n")
+		base = func() {
+			b.WriteString(tmp)
+		}
+	}
+	for _, name := range n.DsNames {
+		if n.DsUseVar {
+			b.WriteString("var ")
+		}
+		b.WriteString(name)
+		if n.DsUseVar {
+			b.WriteString(" = ")
+		} else {
+			b.WriteString(" := ")
+		}
+		base()
+		b.WriteString(".")
+		b.WriteString(name)
+		b.WriteString("\n")
+	}
 }
 
 // ---------- union：类型擦除 + 函数参数守卫 ----------

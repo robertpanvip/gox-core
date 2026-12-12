@@ -219,9 +219,10 @@ func (p *parser) tryParseDestructure() *Node {
 	}
 	rhsFrom := sig[i]
 
-	// 语句结束位置：rhsFrom 之后到换行/`}`/EOF（不含 trivia 尾部换行）。
+	// 语句结束位置：rhsFrom 之后到换行/`;`/`}`/EOF（不含 trivia 尾部）。
+	// 与开头 sig 扫描的边界一致：分号必须终止解构，否则会把后续语句吞进节点。
 	end := k
-	for end < len(toks) && toks[end].Kind != compiler.EOF && toks[end].Text != "\n" && toks[end].Text != "}" {
+	for end < len(toks) && toks[end].Kind != compiler.EOF && toks[end].Text != "\n" && toks[end].Text != ";" && toks[end].Text != "}" {
 		end++
 	}
 
