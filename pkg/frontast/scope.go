@@ -2,8 +2,9 @@
 //
 // 为什么需要它：之前的 EmitCtx 把整棵树里所有 sig 名字扫进一个 map[string]bool，
 // 判 sig 只读「名字在不在这个集合」。这在遮蔽场景下全错：
-//   sig n = 0; func f(n int) { n = 5 }   // 参数遮蔽，n 不是 sig
-//   sig n = 0; func f() { n := 1; n=5 }  // 局部遮蔽，n 不是 sig
+//
+//	sig n = 0; func f(n int) { n = 5 }   // 参数遮蔽，n 不是 sig
+//	sig n = 0; func f() { n := 1; n=5 }  // 局部遮蔽，n 不是 sig
 //
 // 本文件在【不修改树结构】的前提下，给每个标识符节点挂上 Bind——按词法作用域解析
 // 到的声明实体。声明名叶 Bind 指向自身声明，引用叶 Bind 指向最近的同名声明。
@@ -21,18 +22,18 @@ package frontast
 type BindKind int
 
 const (
-	BUnknown BindKind = iota
-	BVar              // var / let / := 声明
-	BSig              // sig 声明（响应式信号）
-	BParam            // 函数/方法/lambda 参数
-	BRecv             // 方法接收者
-	BResult           // 命名返回值
-	BField            // struct 字段
-	BConst            // 常量
-	BFunc             // 函数/方法名
-	BType             // 类型名
-	BTypeParam        // 泛型类型参数
-	BImport           // import 别名
+	BUnknown   BindKind = iota
+	BVar                // var / let / := 声明
+	BSig                // sig 声明（响应式信号）
+	BParam              // 函数/方法/lambda 参数
+	BRecv               // 方法接收者
+	BResult             // 命名返回值
+	BField              // struct 字段
+	BConst              // 常量
+	BFunc               // 函数/方法名
+	BType               // 类型名
+	BTypeParam          // 泛型类型参数
+	BImport             // import 别名
 )
 
 func (k BindKind) String() string {
@@ -67,7 +68,7 @@ func (k BindKind) String() string {
 type Binding struct {
 	Name  string
 	Kind  BindKind
-	Decl  *Node   // 声明所在节点（NVar / NFunc / NField / ...）
+	Decl  *Node    // 声明所在节点（NVar / NFunc / NField / ...）
 	Type  TypeInfo // 声明的规范化类型（sig 已包成 Signal[T]）
 	Scope *Scope   // 声明所在作用域
 	Sig   bool     // 是否响应式信号（BSig 或 sig 字段）
@@ -114,11 +115,11 @@ func (s *Scope) insert(b *Binding) *Binding {
 // Resolver 是一次解析的结果。nodeScope 记录每个节点所处的查找作用域；
 // fieldTable 按「类型名 → 字段名」索引 struct 字段，供选择器尾部精确查表。
 type Resolver struct {
-	File         *Scope
-	nodeScope    map[*Node]*Scope
-	fieldTable   map[string]map[string]*Binding
-	methodTable  map[string]map[string]*Binding // receiver 类型名 → 方法名 → BFunc 绑定（属性/方法判定的事实源）
-	declLeaves   map[*Node]bool // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
+	File        *Scope
+	nodeScope   map[*Node]*Scope
+	fieldTable  map[string]map[string]*Binding
+	methodTable map[string]map[string]*Binding // receiver 类型名 → 方法名 → BFunc 绑定（属性/方法判定的事实源）
+	declLeaves  map[*Node]bool                 // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
 
 	// project 是跨包语义入口（见 project.go）。单文件 Parse 时为 nil；
 	// 被 Project.Link 接管后指向所属项目，使本文件查不到的符号/成员能跨包解析。
@@ -438,13 +439,52 @@ func (r *Resolver) collectStructFields(typeNode *Node, tv *TypeView) {
 	}
 	for _, f := range tv.Fields {
 		fv, _ := f.View.(*FieldView)
-		if fv == nil || fv.Name == nil || fv.Name.Name == "" {
+		if fv == nil {
 			continue
 		}
-		b := &Binding{Name: fv.Name.Name, Kind: BField, Decl: f, Type: TypeOf(f), Sig: f.IsSig}
-		fields[fv.Name.Name] = b
-		r.attach(fv.Name, b)
+		// 同行多名字（A, B int）每个名字都登记同一字段类型；嵌入字段（io.Reader）
+		// 以其类型末段名登记，供 promoted 成员查找。
+		names := fv.Names
+		if len(names) == 0 && fv.Name != nil {
+			names = []*Node{fv.Name}
+		}
+		if f.IsEmbedded && fv.Type != nil && len(names) == 0 {
+			// 嵌入字段：取类型文本末段（io.Reader → Reader，*T → T）。
+			tn := typeKey(TypeOf(fv.Type))
+			if tn == "" {
+				tn = fv.Type.Text()
+			}
+			if nm := lastIdentText(tn); nm != "" {
+				names = []*Node{fv.Type}
+				b := &Binding{Name: nm, Kind: BField, Decl: f, Type: TypeOf(fv.Type)}
+				fields[nm] = b
+			}
+		}
+		ft := TypeOf(f)
+		for _, nm := range names {
+			if nm == nil || nm.Name == "" {
+				continue
+			}
+			b := &Binding{Name: nm.Name, Kind: BField, Decl: f, Type: ft, Sig: f.IsSig}
+			fields[nm.Name] = b
+			r.attach(nm, b)
+		}
 	}
+}
+
+// lastIdentText 取限定名/类型的最后一段标识符（io.Reader → Reader，*T → T）。
+// 从后向前扫出末尾连续的标识符字节（字母/数字/下划线/UTF-8 高位字节）。
+func lastIdentText(s string) string {
+	i := len(s)
+	for i > 0 {
+		c := s[i-1]
+		if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80 {
+			i--
+			continue
+		}
+		break
+	}
+	return s[i:]
 }
 
 // collectMethods 建「receiver 类型名 → 方法名 → BFunc 绑定」表，

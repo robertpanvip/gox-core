@@ -334,6 +334,16 @@ type Node struct {
 	// 见 infer.go。
 	InferredType    TypeInfo
 	HasInferredType bool
+
+	// NField 的结构化旁挂（parseField 填入，projectField/字段表消费）：
+	//   MemberNames —— 同行全部声明名叶（A, B int → [A,B]）
+	//   MemberType  —— 类型子树；MemberTag —— 末尾结构标签字符串叶
+	//   IsEmbedded  —— 嵌入字段（io.Reader / *T / pkg.T，无独立字段名）
+	// 与 View/Bind 一样只读旁挂，不参与打印。
+	MemberNames []*Node
+	MemberType  *Node
+	MemberTag   *Node
+	IsEmbedded  bool
 }
 
 // LambdaParamInfo 是 lambda 参数的语义（名 + 显式类型源码文本，空表示需推断）。

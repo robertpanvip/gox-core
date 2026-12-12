@@ -72,41 +72,37 @@ func (p *parser) parseTypeDecl() *Node {
 	return n
 }
 
-// parseStructBody 解析 struct 字段块 `{ ... }`，字段名带 Name，pub 前缀记 IsPub。
+// parseStructBody 解析 struct 字段块 `{ ... }`。字段按【声明】为单位解析：
+// 一条声明从首个显著 token 到换行 / ';' / '}' 为止，整体交给 parseField 一次消费。
+// 这样 `A, B int`、`io.Reader`、`F func(int) string` 各建成【一个】NField，
+// 不会把类型里的标识符误建成新字段（旧实现按 token 类别逐个起字段，树是错的）。
 func (p *parser) parseStructBody() *Node {
 	blk := &Node{Kind: NBlock}
 	p.eatText(blk, "{", NPunct)
-	prevSig := "" // 上一个显著（非 trivia）token 文本，用于识别 `= expr` 默认值里的标识符
 	for !p.atEnd() {
 		t := p.cur()
-		idx := p.pos
 		if t.Text == "}" {
 			p.eatText(blk, "}", NPunct)
 			break
 		}
 		if isTrivia(t) {
-			blk.Add(Leaf(NTrivia, t, idx))
+			blk.Add(Leaf(NTrivia, t, p.pos))
 			p.pos++
 			continue
 		}
-		if t.Kind == compiler.Ident {
-			if prevSig == "=" {
-				// `= expr` 默认值里的标识符（true/false/nil/常量）是表达式叶子，
-				// 不是新字段；建成 NIdent 叶子让 collectFieldDefaults 能读到文本。
-				id := Leaf(NIdent, t, idx)
-				id.Name = t.Text
-				blk.Add(id)
-				p.pos++
-			} else {
-				blk.Add(p.parseField())
-			}
-			prevSig = t.Text
+		if t.Text == ";" {
+			blk.Add(Leaf(NPunct, t, p.pos))
+			p.pos++
 			continue
 		}
-		// 其他标点保守透传
-		blk.Add(Leaf(NPunct, t, idx))
-		prevSig = t.Text
-		p.pos++
+		// 一条字段声明：parseField 消费到本条边界（换行/';'/'}'/块尾）。
+		// 防御性进度保护：若 parseField 未推进（异常 token），单列透传避免死循环。
+		before := p.pos
+		blk.Add(p.parseField())
+		if p.pos <= before {
+			blk.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
+			p.pos++
+		}
 	}
 	return blk
 }
@@ -173,37 +169,176 @@ func (p *parser) parseInterfaceMethod() *Node {
 	return m
 }
 
-// parseField 解析单个字段 `[pub] Name Type`。
+// parseField 解析【一条完整字段声明】：
+//
+//	[pub] [sig] Name ("," Name)* [ Type ] [ = expr ] [ `tag` ]
+//
+// 嵌入字段形态（无独立名字）：`io.Reader` / `*Embedded` / `pkg.T`，标 IsEmbedded。
+// 类型用 typeEndAt 定位到完整子树（func/chan/map/selector/泛型实例化均可），
+// 避免旧实现把类型内部的标识符误建成新字段。所有 token 按原序挂进 Children，
+// Print 字节无损。
 func (p *parser) parseField() *Node {
 	f := &Node{Kind: NField}
-	if p.isIdentText("pub") {
-		pubIdx := p.pos
-		f.Add(Leaf(NKeyword, p.cur(), pubIdx))
-		f.IsPub = true
-		p.pos++
-		p.eatTrivia(f)
+	fieldStart := p.pos
+
+	// 声明边界：换行 / ';' / '}' / EOF（不消费边界本身，'}' 由 parseStructBody 收尾）。
+	// 括号/花括号内的换行与 '}' 属于类型内部（匿名 struct{...}/interface{...}），
+	// 用深度跟踪跳过，避免把嵌套结构的收尾误当本字段声明结束。
+	end := fieldStart
+	depth := 0
+scanLoop:
+	for end < len(p.toks) && p.toks[end].Kind != compiler.EOF {
+		t := p.toks[end]
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]":
+			if depth > 0 {
+				depth--
+			}
+		case "}":
+			if depth > 0 {
+				depth--
+			} else {
+				break scanLoop // 浅层 '}'：本字段声明结束
+			}
+		}
+		if depth == 0 && (t.Kind == compiler.Newline || t.Text == ";") {
+			break
+		}
+		end++
 	}
-	// sig 字段前缀：`sig count int` → IsSig 标记 + 字段名 count + 类型 int。
-	if p.isIdentText("sig") {
-		sigIdx := p.pos
-		f.Add(Leaf(NKeyword, p.cur(), sigIdx))
-		f.IsSig = true
-		p.pos++
-		p.eatTrivia(f)
+	if end == fieldStart {
+		return f
 	}
-	if !p.atEnd() && p.cur().Kind == compiler.Ident {
-		idx := p.pos
-		id := Leaf(NIdent, p.cur(), idx)
-		id.Name = p.cur().Text
-		f.Add(id)
-		f.Name = p.cur().Text
-		p.pos++
+
+	// 本条声明内的显著 token 下标（跳过 trivia）。
+	var sig []int
+	for i := fieldStart; i < end; i++ {
+		if !isTrivia(p.toks[i]) {
+			sig = append(sig, i)
+		}
 	}
-	p.eatTrivia(f)
-	// 字段类型：标识符/联合 A|B/指针 *T/切片 []T/数组 [N]T/map/chan/func 等。
-	// 用 isTypeStart（认 Ident、*、[），排除 pub/sig（下一个字段的前缀）与边界符。
-	if !p.atEnd() && p.isTypeStart(p.cur()) && p.cur().Text != "pub" && p.cur().Text != "sig" {
-		f.Add(p.parseType())
+
+	// 1) 前缀 pub / sig。
+	k := 0
+	for k < len(sig) && (p.toks[sig[k]].Text == "pub" || p.toks[sig[k]].Text == "sig") {
+		if p.toks[sig[k]].Text == "pub" {
+			f.IsPub = true
+		} else {
+			f.IsSig = true
+		}
+		k++
+	}
+
+	// 2) 名字列表 Name ("," Name)*。名字判定：Ident 且【后跟 ',' 或类型起点】；
+	//    若首名后紧跟 '.'（selector）或声明以 '*' 开头 → 嵌入字段，无独立名字。
+	nameIdx := map[int]bool{} // 显著序号中属于名字的下标
+	namesEnd := k
+	if k < len(sig) && p.toks[sig[k]].Text != "*" {
+		j := k
+		for j < len(sig) && p.toks[sig[j]].Kind == compiler.Ident {
+			if j+1 < len(sig) && p.toks[sig[j+1]].Text == "." {
+				break // selector → 嵌入字段
+			}
+			nameIdx[j] = true
+			j++
+			if j < len(sig) && p.toks[sig[j]].Text == "," {
+				j++ // 逗号后继续收下一个名字
+				continue
+			}
+			break
+		}
+		namesEnd = j
+	}
+
+	// 3) 类型起点：名字列表之后的第一个显著 token（嵌入时从 sig[k] 起）。
+	typeStartTok := -1
+	if len(nameIdx) > 0 {
+		if namesEnd < len(sig) {
+			typeStartTok = sig[namesEnd]
+		}
+	} else if k < len(sig) {
+		typeStartTok = sig[k]
+	}
+	// 类型终点由 typeEndAt 给出；类型起点前若有 trivia，起点前移由 typeEndAt 内部跳过。
+	typeEndTok := typeStartTok
+	if typeStartTok >= 0 {
+		typeEndTok = p.typeEndAt(typeStartTok)
+		if typeEndTok > end {
+			typeEndTok = end // 不越过本条声明边界
+		}
+	}
+
+	// 4) 按 token 原序一次成序构造 Children。
+	f.From, f.To = fieldStart, end
+	i := fieldStart
+	// 段 A：类型起点之前的 token（前缀/名字/逗号/trivia 全逐叶输出）。
+	for i < end && (typeStartTok < 0 || i < typeStartTok) {
+		t := p.toks[i]
+		switch {
+		case isTrivia(t):
+			f.Add(Leaf(NTrivia, t, i))
+		case t.Kind == compiler.Ident && (t.Text == "pub" || t.Text == "sig") && i < typeStartTok && len(nameIdx) == 0 && i != fieldStart:
+			f.Add(Leaf(NKeyword, t, i))
+		case t.Kind == compiler.Ident:
+			id := Leaf(NIdent, t, i)
+			f.Add(id)
+		default:
+			f.Add(Leaf(classifyTok(t), t, i))
+		}
+		i++
+	}
+	// 段 B：类型子树。p.pos 定位到类型起点，parseType 解析完整类型。
+	if typeStartTok >= 0 && typeEndTok > typeStartTok {
+		// 类型起点前可能有 trivia（已在段 A 输出完到 typeStartTok-1），直接从 typeStartTok 解析。
+		p.pos = typeStartTok
+		tn := p.parseType()
+		if tn != nil {
+			f.Add(tn)
+			f.MemberType = tn
+		}
+		i = p.pos
+		if i > typeEndTok { // parseType 若越界，信任其边界
+			typeEndTok = i
+		}
+	}
+	// 段 C：剩余 token（= expr 默认值 / tag / trivia）保守逐叶透传。
+	for i < end {
+		t := p.toks[i]
+		switch {
+		case isTrivia(t):
+			f.Add(Leaf(NTrivia, t, i))
+		case t.Kind == compiler.String || t.Kind == compiler.Template || t.Kind == compiler.Rune:
+			tl := Leaf(NLit, t, i)
+			f.Add(tl)
+			if f.MemberTag == nil {
+				f.MemberTag = tl // 首个字面量视为结构标签
+			}
+		default:
+			f.Add(Leaf(classifyTok(t), t, i))
+		}
+		i++
+	}
+	p.pos = end
+
+	// 5) 名字叶旁挂（按显著序号升序遍历，保证 Names 顺序与源码一致）。
+	for ji := 0; ji < len(sig); ji++ {
+		if !nameIdx[ji] {
+			continue
+		}
+		ti := sig[ji]
+		for _, c := range f.Children {
+			if c.Kind == NIdent && c.From == ti {
+				f.MemberNames = append(f.MemberNames, c)
+				break
+			}
+		}
+	}
+	if len(f.MemberNames) > 0 {
+		f.Name = f.MemberNames[0].Name
+	} else {
+		f.IsEmbedded = true
 	}
 	return f
 }

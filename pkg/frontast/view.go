@@ -151,9 +151,15 @@ type VarView struct {
 }
 
 // FieldView 是 NField 的视图。
+// Name 为首个字段名（兼容既有单名字访问）；Names 为同行全部名字（A, B int → [A,B]）；
+// Type 为类型子树；Tag 为末尾结构标签字符串叶（`json:"x"`）；IsEmbedded 标记嵌入字段
+// （io.Reader / *Embedded / pkg.T，无独立字段名）。
 type FieldView struct {
-	Name *Node
-	Type *Node
+	Name       *Node
+	Names      []*Node
+	Type       *Node
+	Tag        *Node
+	IsEmbedded bool
 }
 
 // TypeView 是 NType 的视图。Kind 为 struct/interface/alias；Name 为类型名叶；
@@ -452,7 +458,22 @@ func projectVar(n *Node) *VarView {
 }
 
 func projectField(n *Node) *FieldView {
-	v := &FieldView{}
+	v := &FieldView{IsEmbedded: n.IsEmbedded}
+	// 优先用 parseField 填入的结构化旁挂（多名字/嵌入/tag 场景），缺失时回退
+	// 到旧的 significantChildren 探测（兼容手工构造的节点）。
+	if mf := n.MemberNames; len(mf) > 0 {
+		v.Names = mf
+		v.Name = mf[0]
+	}
+	if n.MemberType != nil {
+		v.Type = n.MemberType
+	}
+	if n.MemberTag != nil {
+		v.Tag = n.MemberTag
+	}
+	if v.Name != nil && v.Type != nil {
+		return v
+	}
 	sig := significantChildren(n)
 	// 跳过 pub/sig 关键字前缀。
 	i := 0
@@ -462,6 +483,9 @@ func projectField(n *Node) *FieldView {
 	// 字段名。
 	if i < len(sig) && sig[i].Kind == NIdent {
 		v.Name = sig[i]
+		if len(v.Names) == 0 {
+			v.Names = []*Node{sig[i]}
+		}
 		i++
 	}
 	// 字段类型。
