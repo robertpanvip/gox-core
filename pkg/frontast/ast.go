@@ -1,0 +1,175 @@
+// Package frontast 是 GX 的「前端语法树」最小垂直切片（架构验证版）。
+//
+// 目标：验证「源码 → 语法树 → 降级变换 → 从树打印 Go」这条新管线可行，且产物
+// 与现有 token-transform 管线字节一致。它与 pkg/compiler 平行存在，不改动后者
+// 任何行为；仅覆盖一个受控语法子集（见下），用于证明架构，不是替换实现。
+//
+// 与 compiler 的关键差异：
+//   - compiler：扁平 token 流 + 30 个按序 transform + side table（Bindings/Analysis），
+//     transform 靠 token 下标和区间补丁改写，脆弱且代码膨胀。
+//   - frontast：真正的树。每个语法节点持有 [From,To) token 区间与父子指针，叶节点
+//     直接挂 trivia（空白/换行/注释）。降级是在树上做的一次性变换，sourcemap 天然
+//     从节点产出，不依赖 token 下标漂移。
+//
+// 设计原则（对应之前 E3/E4 暴露的问题）：
+//  1. 节点持有区间与父子关系 → 消除 replaceRange 下标漂移与遮蔽补丁。
+//  2. trivia 挂在叶节点 → printer 无损还原格式，不必逐 token 拼字符串。
+//  3. 降级决策读节点语义，不反复扫 token → 消除「识别 N 遍」重复代码。
+//
+// 覆盖语法子集（垂直切片）：
+//   - package / import
+//   - var / sig 声明、func 声明（含参数、返回类型、函数体）
+//   - 语句：return / 赋值 / 表达式语句 / 块
+//   - 表达式：标识符、字面量、二元运算、调用、选择器、括号、联合类型 A|B
+//   - trivia：空格、换行、行/块注释（无损保留）
+//
+// 当前阶段：parser + printer 已能无损 round-trip；降级 passes 逐步补齐，每个 pass
+// 用对拍测试（新管线 vs compiler.Compile）保证字节等价。
+package frontast
+
+import (
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+)
+
+// NodeKind 是语法节点类别。
+type NodeKind int
+
+const (
+	NFile     NodeKind = iota // 文件根
+	NPackage                  // package 子句
+	NImport                   // import 声明
+	NVar                      // var / sig 声明
+	NFunc                     // func 声明
+	NBlock                    // { ... }
+	NReturn                   // return 语句
+	NAssign                   // 赋值语句
+	NExprStmt                 // 表达式语句
+	NIdent                    // 标识符叶
+	NLit                      // 字面量叶（数字/字符串/rune/模板）
+	NBinary                   // 二元表达式
+	NCall                     // 调用表达式
+	NSelector                 // 选择器 a.b
+	NParen                    // 括号表达式
+	NUnion                    // 联合类型 A|B
+	NTrivia                   // 空白/换行/注释叶
+	NPunct                    // 标点叶（{ } ( ) , ; 等）
+	NKeyword                  // 关键字叶
+)
+
+func (k NodeKind) String() string {
+	switch k {
+	case NFile:
+		return "file"
+	case NPackage:
+		return "package"
+	case NImport:
+		return "import"
+	case NVar:
+		return "var"
+	case NFunc:
+		return "func"
+	case NBlock:
+		return "block"
+	case NReturn:
+		return "return"
+	case NAssign:
+		return "assign"
+	case NExprStmt:
+		return "exprstmt"
+	case NIdent:
+		return "ident"
+	case NLit:
+		return "lit"
+	case NBinary:
+		return "binary"
+	case NCall:
+		return "call"
+	case NSelector:
+		return "selector"
+	case NParen:
+		return "paren"
+	case NUnion:
+		return "union"
+	case NTrivia:
+		return "trivia"
+	case NPunct:
+		return "punct"
+	case NKeyword:
+		return "keyword"
+	}
+	return "?"
+}
+
+// Node 是语法树节点。内部节点有 Children、区间 [From,To)；叶节点有 Tok。
+// 降级 passes 通过改写 Text/TextOverride 或替换 Children 工作，不改原始 Tok。
+type Node struct {
+	Kind NodeKind
+
+	// Tok 是叶节点对应的原始 token（内部节点为零值）。
+	Tok compiler.Token
+
+	// TextOverride 非 nil 时 printer 用它替代 Tok.Text（降级改写用）。
+	TextOverride *string
+
+	// Dropped 标记该节点在打印时跳过（如 pub 关键字被消除）。
+	Dropped bool
+
+	// Children 是有序子节点；打印时按序输出，天然保留源码顺序与 trivia。
+	Children []*Node
+
+	// Parent 指向父节点，便于降级时就近定位上下文。
+	Parent *Node
+
+	// From/To 是原始 token 下标区间 [From,To)，指代该节点覆盖的源码范围。
+	// 叶节点 From==Idx、To==Idx+1。区间用于降级时的邻位插入与 sourcemap。
+	From, To int
+
+	// 语义标注（降级 passes 填充，printer 消费）：
+	//   Name   —— 声明/引用的标识符名
+	//   IsSig  —— sig 声明（NVar）
+	//   IsPub  —— pub 声明（NFunc/NVar）
+	//   IsUnion—— 含 A|B 的类型（NUnion）
+	Name    string
+	IsSig   bool
+	IsPub   bool
+	IsUnion bool
+}
+
+// Text 返回节点的输出文本（叶节点）。
+func (n *Node) Text() string {
+	if n.TextOverride != nil {
+		return *n.TextOverride
+	}
+	return n.Tok.Text
+}
+
+// Add 追加子节点并设置父指针与区间。
+func (n *Node) Add(c *Node) {
+	if c == nil {
+		return
+	}
+	c.Parent = n
+	n.Children = append(n.Children, c)
+	if len(n.Children) == 1 {
+		n.From = c.From
+	}
+	n.To = c.To
+}
+
+// Leaf 构造叶节点。
+func Leaf(k NodeKind, tok compiler.Token, idx int) *Node {
+	return &Node{Kind: k, Tok: tok, From: idx, To: idx + 1}
+}
+
+// newText 返回指向 s 副本的指针，供 TextOverride 使用。
+func newText(s string) *string { return &s }
+
+// walk 前序遍历整棵树，回调 fn；fn 返回 false 时跳过子树。
+func walk(n *Node, fn func(*Node) bool) {
+	if n == nil || !fn(n) {
+		return
+	}
+	for _, c := range n.Children {
+		walk(c, fn)
+	}
+}

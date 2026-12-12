@@ -1,0 +1,52 @@
+# frontast：GX 前端语法树（垂直切片验证）
+
+本包是「重建完整前端 AST」方向的**最小垂直切片**，目的是验证一条新管线可行、且产物与现有编译器字节一致：
+
+```
+GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower（树上降级）→ Print（从树打印 Go）
+```
+
+它与 `pkg/compiler` **平行存在、不改动后者任何行为**，当前不是替换实现。
+
+## 为什么要做这个切片
+
+`pkg/compiler` 的现状是：扁平 token 流 + 约 30 个按序 transform + side table（`Bindings`/`Analysis`）。transform 靠 token 下标和区间补丁（`replaceRange`）改写，带来了三类已知问题（见 `CODE_QA_REPORT.md`）：sourcemap 坐标错位、作用域反复打补丁、代码膨胀（核心 3.8 万行）。
+
+前几轮 E3/E4 已在 token 层加了 AST 区间树（sig/union/defaults 切到区间驱动），但那仍是「挂在扁平流上的 side table」，无法覆盖语句级、符号级、代码生成类 transform。本切片验证**真正建树**是否可行。
+
+## 设计原则（对应上述痛点）
+
+1. **所有 token 作为叶节点进树**：`Space`/`Newline`/`Comment` trivia 也保留。`Print` 按 `Children` 顺序输出叶文本，天然无损——`TestRoundTrip` 验证 `Print(Parse(src)) == src` 逐字节成立。这从根本上避免了 emit 逐 token 拼接 + sourcemap 线性叠加的错位。
+2. **节点持有区间 `[From,To)` 与父子指针**：降级读节点语义、就地改节点，不靠全局扫描 + 下标回退，消除遮蔽补丁与下标漂移。
+3. **降级是一次树遍历**：`lowerPub` 一次收集声明名、一次改写声明与引用。相对 compiler 的 `buildCaseMap` + emit 阶段按文本查表 + `NoLower` 防冲突补丁，树上按节点判定天然无「pub 提升名与无 pub 大写名同名」的冲突。
+
+## 已验证（对拍字节一致）
+
+`TestLowerParity` 把 `Print(Lower(Parse(src)))` 与 `compiler.Compile(src).GoSource` 逐字节对拍，覆盖：无 pub 大写函数私有化（`p_` 前缀）、pub 小写函数提升导出、跨函数调用的引用改写、var 声明、注释保留、二元优先级链、selector 调用。全部一致。
+
+## 覆盖语法子集
+
+- `package` / `import`
+- `var` / `sig` 声明、`func` 声明（参数、返回类型、函数体）
+- 语句：`return` / 赋值 / 表达式语句 / 块
+- 表达式：标识符、字面量、二元运算（含优先级）、调用、选择器、括号
+- trivia：空格、换行、行/块注释
+
+## 当前阶段边界（如实说明）
+
+**已落地**：parser + printer（无损 round-trip）+ pubonly 降级（字节对拍）。
+
+**未落地（下一步）**：
+- sig 降级：`sig x = v` → `var x = Signal.New(v)` + 注入 `import Signal` + sig 读写调用化。这是代码生成型（产物含新语句、新 import），需要 tree-to-tree 变换。
+- union 降级：`A|B` → `any` + 在参数位置注入 `switch x.(type)` 守卫。同样是代码生成型。
+- 其余约 27 个 transform（question / enum / jsx / collections / lambda / objectlit …）尚未迁移。
+
+**明确不做的路**：fork Go parser/scanner——GX 语法（union/JSX/sig/`?`）在降级前不是合法 Go，fork 会连带绑定 3.5 万行 `go/types` 与整条工具链，年年 rebase 冲突，且破坏当前「出口边界复用 Go AST」的最大优势。
+
+## 下一步建议
+
+1. 先补 sig 降级（tree-to-tree 变换 + import 注入），继续用对拍字节兜底——这是从「标识符级降级」跨到「代码生成型降级」的关键一步。
+2. 再补 union 守卫注入。
+3. 逐步扩语法面，每扩一类就加对拍用例；只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
+
+一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。
