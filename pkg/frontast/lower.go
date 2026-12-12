@@ -4740,9 +4740,11 @@ type jsxElem struct {
 	children []jsxElemChild
 }
 type jsxElemAttr struct {
-	key  string
-	val  string // 已 strip 引号的原始内容
-	kind int    // 0=string 1=bool
+	key      string
+	val      string // 已 strip 引号的原始内容 / kind=2 时是 expr 原文
+	kind     int    // 0=string 1=bool 2=expr
+	optional bool   // ?= 可选属性（→ OpOptAttr）
+	event    bool   // on* 事件属性（→ OpEvent）
 }
 type jsxElemChild struct {
 	text string   // kind=0 文本 / kind=2 插值表达式原文
@@ -4849,10 +4851,17 @@ func (p *jsxStaticParser) parseElem() *jsxElem {
 		if key == "" {
 			return nil
 		}
-		if strings.HasPrefix(strings.ToLower(key), "on") || key == "ref" || key == "style" {
-			return nil // 事件/style/ref 归边界
+		isEvent := strings.HasPrefix(strings.ToLower(key), "on") && len(key) > 2
+		if key == "ref" || key == "style" {
+			return nil // style 对象/ref 归边界（需专门语义）
 		}
 		p.ws()
+		optional := false
+		if p.peek('?') && p.pos+1 < len(p.s) && p.s[p.pos+1] == '=' {
+			optional = true
+			p.pos++ // 只跳过 '?'，保留 '=' 交给下面的 eat('=')
+			p.ws()
+		}
 		if p.eat('=') {
 			p.ws()
 			if p.pos < len(p.s) && (p.s[p.pos] == '"' || p.s[p.pos] == '\'' || p.s[p.pos] == '`') {
@@ -4860,12 +4869,21 @@ func (p *jsxStaticParser) parseElem() *jsxElem {
 				if !ok {
 					return nil
 				}
-				e.attrs = append(e.attrs, jsxElemAttr{key: key, val: val, kind: 0})
+				e.attrs = append(e.attrs, jsxElemAttr{key: key, val: val, kind: 0, optional: optional})
+			} else if p.peek('{') {
+				expr, ok := p.readBracedExpr()
+				if !ok {
+					return nil
+				}
+				if isEvent && strings.Contains(expr, "=>") {
+					return nil // 箭头事件体需规范化成 func(){}，归边界
+				}
+				e.attrs = append(e.attrs, jsxElemAttr{key: key, val: expr, kind: 2, optional: optional, event: isEvent})
 			} else {
-				return nil // 表达式属性 {expr} / 裸标识符 归边界
+				return nil // 裸标识符表达式属性 归边界
 			}
 		} else {
-			e.attrs = append(e.attrs, jsxElemAttr{key: key, kind: 1})
+			e.attrs = append(e.attrs, jsxElemAttr{key: key, kind: 1, optional: optional})
 		}
 		p.ws()
 	}
@@ -4887,47 +4905,9 @@ func (p *jsxStaticParser) parseChildren(e *jsxElem) {
 			continue
 		}
 		if p.s[p.pos] == '{' {
-			// 插值：按括号深度找匹配的 '}'，expr 原文去掉首尾空白。
-			p.pos++ // '{'
-			depth := 1
-			start := p.pos
-			for p.pos < len(p.s) && depth > 0 {
-				c := p.s[p.pos]
-				// 跳过字符串/字符/模板字面量内的括号（如 {"a}b"}）。
-				if c == '"' || c == '\'' || c == '`' {
-					q := c
-					p.pos++
-					for p.pos < len(p.s) {
-						if p.s[p.pos] == '\\' && p.pos+1 < len(p.s) {
-							p.pos += 2
-							continue
-						}
-						if p.s[p.pos] == q {
-							p.pos++
-							break
-						}
-						p.pos++
-					}
-					continue
-				}
-				if c == '{' {
-					depth++
-				} else if c == '}' {
-					depth--
-					if depth == 0 {
-						break
-					}
-				}
-				p.pos++
-			}
-			if depth != 0 {
+			expr, ok := p.readBracedExpr()
+			if !ok {
 				p.ok = false
-				return
-			}
-			expr := strings.TrimSpace(p.s[start:p.pos])
-			p.pos++ // '}'
-			if expr == "" {
-				p.ok = false // 空插值（编译器报错）
 				return
 			}
 			e.children = append(e.children, jsxElemChild{text: expr, kind: 2})
@@ -4985,6 +4965,53 @@ func (p *jsxStaticParser) readQuoted() (string, bool) {
 	return val, true
 }
 
+// readBracedExpr 读 {expr}，按括号深度找匹配的 '}'，跳过字符串/字符/模板字面量内的
+// 括号；返回 TrimSpace 后的 expr 原文。p.pos 指向 '{' 入口。
+func (p *jsxStaticParser) readBracedExpr() (string, bool) {
+	if !p.eat('{') {
+		return "", false
+	}
+	depth := 1
+	start := p.pos
+	for p.pos < len(p.s) && depth > 0 {
+		c := p.s[p.pos]
+		if c == '"' || c == '\'' || c == '`' {
+			q := c
+			p.pos++
+			for p.pos < len(p.s) {
+				if p.s[p.pos] == '\\' && p.pos+1 < len(p.s) {
+					p.pos += 2
+					continue
+				}
+				if p.s[p.pos] == q {
+					p.pos++
+					break
+				}
+				p.pos++
+			}
+			continue
+		}
+		if c == '{' {
+			depth++
+		} else if c == '}' {
+			depth--
+			if depth == 0 {
+				break
+			}
+		}
+		p.pos++
+	}
+	if depth != 0 {
+		return "", false
+	}
+	expr := strings.TrimSpace(p.s[start:p.pos])
+	p.pos++ // '}'
+	if expr == "" {
+		return "", false
+	}
+	return expr, true
+}
+
 func isLowerElemName(s string) bool {
 	if s == "" {
 		return false
@@ -5021,11 +5048,28 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int) {
 	*ops = append(*ops, "scene.Op{Code:scene.OpElem,Arg:"+strconv.Quote(e.name)+",}")
 	for _, a := range e.attrs {
 		key := styleKeyCamelToKebabFront(a.key)
-		arg := strconv.Quote("true")
-		if a.kind == 0 {
-			arg = normalizeStringLitFront(a.val)
+		if a.event {
+			key = a.key // 事件名不做 camelToKebab（onClick 保持原样）
 		}
-		*ops = append(*ops, "scene.Op{Code:scene.OpAttr,Arg:"+arg+",Key:"+strconv.Quote(key)+",}")
+		switch a.kind {
+		case 2: // 表达式属性：OpDynAttr/OpOptAttr/OpEvent {Key,Slot} + getter
+			s := *slot
+			*slot++
+			code := "OpDynAttr"
+			if a.event {
+				code = "OpEvent"
+			} else if a.optional {
+				code = "OpOptAttr"
+			}
+			*ops = append(*ops, "scene.Op{Code:scene."+code+",Key:"+strconv.Quote(key)+",Slot:"+strconv.Itoa(s)+",}")
+			*getters = append(*getters, "func() any{ return "+a.val+" }")
+		default: // static string / bool：OpAttr{Arg,Key}
+			arg := strconv.Quote("true")
+			if a.kind == 0 {
+				arg = normalizeStringLitFront(a.val)
+			}
+			*ops = append(*ops, "scene.Op{Code:scene.OpAttr,Arg:"+arg+",Key:"+strconv.Quote(key)+",}")
+		}
 	}
 	for _, c := range e.children {
 		switch c.kind {

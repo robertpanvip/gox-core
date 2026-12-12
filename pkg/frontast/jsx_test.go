@@ -143,3 +143,34 @@ func TestJSXRoundTripWithInterp(t *testing.T) {
 		}
 	}
 }
+
+// TestJSXAttrExprLowerParity JSX 属性表达式档字节对拍：
+// k={expr} → OpDynAttr{Key,Slot}；k?={expr} → OpOptAttr；onX={expr} → OpEvent
+// （事件名不做 camelToKebab）；属性与子节点插值共享 slot 递增。
+// 边界：style/ref 对象、箭头事件体（=> 需规范化成 func(){}）保留原文。
+func TestJSXAttrExprLowerParity(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"dynattr", "package main\nfunc main() { w := 10; _ = <div width={w}>x</div>; _ = w }\n"},
+		{"two-dynattr", "package main\nfunc main() { _ = <input value={\"a\"} disabled={true}/> }\n"},
+		{"optattr", "package main\nfunc main() { title := \"t\"; _ = <div title?={title}>x</div>; _ = title }\n"},
+		{"dynattr-multi", "package main\nfunc main() { w := 1; h := 2; _ = <div width={w} height={h}>x</div>; _,_=w,h }\n"},
+		{"mixed-attr", "package main\nfunc main() { w:=1; _ = <div class=\"c\" width={w} id=\"i\">x</div>; _=w }\n"},
+		{"attr-and-child-interp", "package main\nfunc main() { w:=1; n:=2; _ = <div width={w}>{n}</div>; _,_=w,n }\n"},
+		{"kebab-dynattr", "package main\nfunc main() { x:=1; _ = <div fontSize={x}>t</div>; _=x }\n"},
+		{"event-ident", "package main\nfunc handler() {}\nfunc main() { _ = <div onClick={handler}>x</div> }\n"},
+		{"event-funclit", "package main\nfunc main() { _ = <input onInput={func(){}} /> }\n"},
+		{"event-num", "package main\nfunc main() { _ = <div onClick={1}>x</div> }\n"},
+		{"event-and-dyn", "package main\nfunc handler(){}; w:=1; _ = <div onClick={handler} width={w}>x</div>; _=w }\n"},
+	}
+	for _, c := range cases {
+		res, err := compiler.Compile(c.name+".gx", c.src)
+		if err != nil {
+			t.Errorf("[%s] compiler 报错：%v", c.name, err)
+			continue
+		}
+		got := Print(Lower(Parse(c.src)))
+		if got != res.GoSource {
+			t.Errorf("[%s] 字节不对拍\n got =%q\nwant=%q", c.name, got, res.GoSource)
+		}
+	}
+}
