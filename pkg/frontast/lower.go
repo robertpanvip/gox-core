@@ -427,6 +427,14 @@ func lowerSig(root *Node) {
 	//      叶子序列扫描（++ / -- 是散叶子，非 NAssign），必须在读调用化之前。
 	lowerSigIncDec(root, sigNames)
 
+	// 4.8) 字段名位置保护：复合字面量 `T{x: v}` 里 `:` 左边的标识符是字段名，
+	//      不是 sig 变量读，不能调用化（对齐 compiler：caseMap 只作用于引用位）。
+	protectFieldKeyLeaves(root)
+
+	// 4.9) 形参遮蔽保护：`sig count = 0` 全局，但 `func f(count int)` 的形参遮蔽它，
+	//      函数体内 `count` 是局部参数，不应调用化（对齐 compiler Bindings 作用域）。
+	protectShadowedParamRefs(root, sigNames)
+
 	// 5) 读调用化：其余 sig 标识符引用 → name()。
 	//    跳过声明名与已调用化标记（赋值左值、复合赋值插入的 read）。
 	//    注意不能跳过整棵赋值子树——RHS 里的 sig 读仍需调用化。
@@ -436,6 +444,106 @@ func lowerSig(root *Node) {
 		}
 		return true
 	})
+}
+
+// protectShadowedParamRefs 把函数体内被形参遮蔽的 sig 同名引用标记 CallConverted。
+// 例如 `sig count = 0; func f(count int) { return count }`——函数体里的 count 是局部
+// 形参，不是全局 sig，不应调用化（对齐 compiler 的 Bindings 作用域判定）。
+func protectShadowedParamRefs(root *Node, sigNames map[string]bool) {
+	walk(root, func(n *Node) bool {
+		if n.Kind != NFunc {
+			return true
+		}
+		// 收集本函数形参名（含 receiver）——只关心与 sig 同名的。
+		shadowed := map[string]bool{}
+		for _, ch := range n.Children {
+			if ch.Kind != NParen {
+				continue
+			}
+			for _, seg := range fdParenSegs(ch.Children) {
+				name, _ := objParamNameType(ch.Children, seg[0], seg[1])
+				if name != "" && sigNames[name] {
+					shadowed[name] = true
+				}
+			}
+		}
+		if len(shadowed) == 0 {
+			return true
+		}
+		// 标记函数体内（排除形参声明节点自身）所有同名 NIdent。
+		walk(n, func(x *Node) bool {
+			if x != n && x.Kind == NIdent && shadowed[x.Name] && !isDeclName(x) {
+				x.CallConverted = true
+			}
+			return true
+		})
+		return false // 已处理本函数，避免嵌套函数重复
+	})
+}
+
+// protectFieldKeyLeaves 把 struct 字面量字段名位置（Type{x: v} 中 ':' 左边的 x）
+// 标记 CallConverted，避免 lowerSig 读调用化把字段 x 误补成 x()（compiler 只改写引用位）。
+// 只针对已知 struct 类型的字面量：map[int]int{n:2} 的 key、switch case n:、slice s[a:b]
+// 的 ':' 左边是表达式，不在 struct 字面量内，须正常调用化。
+func protectFieldKeyLeaves(root *Node) {
+	ctx := activeLowerCtx
+	if ctx == nil || len(ctx.structFields) == 0 {
+		return
+	}
+	var leaves []*Node
+	walk(root, func(n *Node) bool {
+		if len(n.Children) == 0 && n.Text() != "" && n.Kind != NTrivia {
+			leaves = append(leaves, n)
+		}
+		return true
+	})
+	sortLeavesByFrom(leaves)
+	for k, l := range leaves {
+		if l.Kind != NIdent {
+			continue
+		}
+		nx := nextSigLeaf(leaves, k+1)
+		if nx < 0 || nx >= len(leaves) || leaves[nx].Text() != ":" {
+			continue
+		}
+		// 向前找最近的未匹配 '{'（跳过内层配对），其前显著 token 须是已知 struct 类型名。
+		depth := 0
+		openIdx := -1
+		for j := k - 1; j >= 0; j-- {
+			tx := leaves[j].Text()
+			if leaves[j].Kind == NTrivia {
+				continue
+			}
+			if tx == "}" || tx == ")" || tx == "]" {
+				depth++
+			} else if tx == "{" || tx == "(" || tx == "[" {
+				if depth == 0 {
+					if tx == "{" {
+						openIdx = j
+					}
+					break
+				}
+				depth--
+			}
+		}
+		if openIdx < 0 || openIdx == 0 {
+			continue
+		}
+		// '{' 前显著 token。
+		prev := -1
+		for j := openIdx - 1; j >= 0; j-- {
+			if leaves[j].Kind != NTrivia {
+				prev = j
+				break
+			}
+		}
+		if prev < 0 || leaves[prev].Kind != NIdent {
+			continue
+		}
+		if _, ok := ctx.structFields[leaves[prev].Text()]; ok {
+			l.CallConverted = true
+		}
+	}
 }
 
 // sigDeclHasType 判断 sig 声明是否带显式类型标注（`sig n int = 1`）。

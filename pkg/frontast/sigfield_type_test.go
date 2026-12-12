@@ -15,6 +15,10 @@ var sigfieldTypeCases = []struct {
 }{
 	{"recv-type", "package main\ntype Box struct { sig value int }\ntype Other struct { value int }\nfunc main() {\n    b := Box{value: 1}\n    o := Other{value: 2}\n    println(b.value, o.value)\n}\n"},
 	{"composite-snapshot", "package main\ntype Inner struct { sig v string }\ntype Outer struct { sig inner Inner; sig other string }\nfunc main() {\n\tsig n = \"x\"\n\tp := Outer{inner: Inner{v: n}, other: n}\n\t_ = p\n}\n"},
+	{"struct-field-key", "package main\ntype P struct { x int }\nsig x = 9\nfunc f() P { return P{x: 1} }\n"},
+	{"map-key-is-expr", "package main\nsig n = 1\nfunc f() { m := map[int]int{n: 2}; _ = m }\n"},
+	{"param-shadow", "package main\nsig count = 0\nfunc f(count int) int { return count }\n"},
+	{"param-shadow-expr", "package main\nsig count = 0\nfunc getCount(count int) int { return count + 1 }\n"},
 }
 
 // TestSigfieldTypeRoundTrip 验证解析无损。
