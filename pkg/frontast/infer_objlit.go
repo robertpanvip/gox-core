@@ -224,7 +224,12 @@ func (e *inferEngine) selectorArgExpectType(call, paren, arg *Node) TypeInfo {
 	if idx < 0 {
 		return unknownType()
 	}
-	pt := compiler.ExternalMethodParamType(importPath, ctorFn, method, idx)
+	// 优先用建树阶段的真实类型查询（go/types，磁盘/wasm 虚拟 FS 同源）；
+	// 查不到或不可信时回退文本签名法，保证零行为回归。
+	pt, ok := queryExternalType(importPath, ctorFn, method, idx)
+	if !ok || pt == "" {
+		pt = compiler.ExternalMethodParamType(importPath, ctorFn, method, idx)
+	}
 	if pt == "" {
 		return unknownType()
 	}
