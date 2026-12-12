@@ -169,10 +169,12 @@ type Node struct {
 	// 语义标注（降级 passes 填充，printer 消费）：
 	//   Name   —— 声明/引用的标识符名
 	//   IsSig  —— sig 声明（NVar）
+	//   IsLet  —— let 声明（NVar），降级为短声明 / var
 	//   IsPub  —— pub 声明（NFunc/NVar）
 	//   IsUnion—— 含 A|B 的类型（NUnion）
 	Name    string
 	IsSig   bool
+	IsLet   bool
 	IsPub   bool
 	IsUnion bool
 

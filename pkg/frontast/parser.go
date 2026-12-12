@@ -74,7 +74,7 @@ func (p *parser) parseTopLevel() *Node {
 			switch p.cur().Text {
 			case "func":
 				decl = p.parseFunc()
-			case "var", "sig":
+			case "var", "sig", "let":
 				decl = p.parseVar()
 			case "type":
 				decl = p.parseTypeDecl()
@@ -94,7 +94,7 @@ func (p *parser) parseTopLevel() *Node {
 		all = append(all, decl.Children...)
 		decl.Children = all
 		return decl
-	case t.Kind == compiler.Ident && (t.Text == "var" || t.Text == "sig"):
+	case t.Kind == compiler.Ident && (t.Text == "var" || t.Text == "sig" || t.Text == "let"):
 		return p.parseVar()
 	case t.Kind == compiler.Ident && t.Text == "func":
 		return p.parseFunc()
@@ -322,6 +322,7 @@ func (p *parser) parseVar() *Node {
 	n.Add(leaf)
 	p.pos++
 	n.IsSig = kw == "sig"
+	n.IsLet = kw == "let"
 	p.eatTrivia(n)
 	// 名称
 	if !p.atEnd() && p.cur().Kind == compiler.Ident {
@@ -602,7 +603,7 @@ func (p *parser) parseBlock() *Node {
 		}
 		// 语句起始
 		if t.Kind == compiler.Ident && (t.Text == "return" || t.Text == "if" || t.Text == "for" ||
-			((t.Text == "var" || t.Text == "sig") && p.stmtIsVarDecl())) {
+			((t.Text == "var" || t.Text == "sig" || t.Text == "let") && p.stmtIsVarDecl())) {
 			n.Add(p.parseStmt())
 			if p.pos <= blockBefore { // 保护
 				panic("parseStmt 无进度 at " + p.toks[blockBefore].Text)
@@ -639,7 +640,7 @@ func (p *parser) parseStmt() *Node {
 	// 函数体内的 var/sig 声明：`var x = 1` / `sig count = 1` / `sig n int = 1`。
 	// 需前瞻确认 `var|sig` 后（仅跳过同行 trivia）紧跟标识符，避免把 `sig := 1`
 	// 这类 sig 作普通标识符的用法误判成声明。
-	if p.isIdentText("var") || p.isIdentText("sig") {
+	if p.isIdentText("var") || p.isIdentText("sig") || p.isIdentText("let") {
 		if p.stmtIsVarDecl() {
 			return p.parseVar()
 		}

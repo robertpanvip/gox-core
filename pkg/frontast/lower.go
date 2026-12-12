@@ -30,6 +30,9 @@ import (
 // pubonly（被调函数形态按原始名查表、零值按原始签名）；pubonly 先于 sig
 // （pub 提升影响声明名，sig 引用调用化在其后按最终名字判定）。
 func Lower(root *Node) *Node {
+	// let 短声明语法糖最先降级（`let name = expr` → `name := expr`），
+	// 与 compiler.transformSignals 内的 transformLetDecls 时机一致（Analyze 之前）。
+	lowerLet(root)
 	// lambda 先展开为 func 字面量：body 里的联合/is/引用需被后续 pass 处理。
 	lowerLambda(root)
 	// return infer 补全省略的返回类型（签名收集/错误传播依赖它）。
@@ -85,6 +88,82 @@ func markGen(n *Node) {
 	}
 }
 
+// lowerLet 把 let 声明降级为标准 Go（对应 compiler.transformLetDecls）：
+//   - `let name = expr`  → `name := expr`（丢弃 let 关键字与其后空白，'=' 改 ':='）
+//   - `let name T = expr` → `var name T = expr`（let 关键字改 var，其余原样）
+func lowerLet(root *Node) {
+	walk(root, func(n *Node) bool {
+		if n.Kind != NVar || !n.IsLet {
+			return true
+		}
+		// 找 '='；无 '=' 的非声明形态放行。
+		eq := -1
+		for i, c := range n.Children {
+			if c.Kind == NPunct && c.Tok.Text == "=" {
+				eq = i
+				break
+			}
+		}
+		if eq < 0 {
+			return true
+		}
+		// 名字之后到 '=' 之间有非 trivia → 带类型标注。
+		hasType := false
+		nameSeen := false
+		for i, c := range n.Children {
+			if nameSeen && i >= eq {
+				break
+			}
+			if c.Kind == NKeyword && c.Tok.Text == "let" {
+				continue
+			}
+			if !nameSeen {
+				if c.Kind == NIdent {
+					nameSeen = true
+				}
+				continue
+			}
+			if c.Kind != NTrivia {
+				hasType = true
+				break
+			}
+		}
+		if hasType {
+			for _, c := range n.Children {
+				if c.Kind == NKeyword && c.Tok.Text == "let" {
+					setText(c, "var")
+				}
+			}
+			return true
+		}
+		// 无类型：`let name = expr` → `name := expr`。
+		// compiler 产物 = 名字 token + " " + ":=" + 原 '=' 之后的全部子节点（含空白与表达式）。
+		nameIdx := -1
+		for i, c := range n.Children {
+			if c.Kind == NIdent {
+				nameIdx = i
+				break
+			}
+		}
+		if nameIdx < 0 {
+			return true
+		}
+		pos := n.Children[nameIdx].From
+		// compiler 产物 = name + " " + ":=" + eq 之后的原样（含空白与表达式）。
+		out := []*Node{n.Children[nameIdx]}
+		out = append(out, &Node{Kind: NTrivia, Tok: tokSpace(" ", pos), From: pos, To: pos + 1})
+		out = append(out, &Node{Kind: NPunct, Tok: tokOp(":=", pos), From: pos, To: pos + 1})
+		for i := eq + 1; i < len(n.Children); i++ {
+			out = append(out, n.Children[i])
+		}
+		for _, c := range out {
+			c.Parent = n
+		}
+		n.Children = out
+		return true
+	})
+}
+
 func hasSig(root *Node) bool {
 	found := false
 	walk(root, func(n *Node) bool {
@@ -110,8 +189,19 @@ func lowerSig(root *Node) {
 		return true
 	})
 
-	// 2) 注入 import Signal（在 package 后、第一个声明前）
-	injectSignalImport(root)
+	// 2) 注入 import Signal（在 package 后、第一个声明前）。
+	// 仅当存在「无类型」sig 声明时注入——带类型 sig 走 var any 分支，不产生 Signal.New。
+	needSignalImport := false
+	walk(root, func(n *Node) bool {
+		if n.Kind == NVar && n.IsSig && !sigDeclHasType(n) {
+			needSignalImport = true
+			return false
+		}
+		return true
+	})
+	if needSignalImport {
+		injectSignalImport(root)
+	}
 
 	// 3) 声明改写：sig → var + Signal.New 包裹
 	walk(root, func(n *Node) bool {
@@ -141,13 +231,61 @@ func lowerSig(root *Node) {
 	})
 }
 
+// sigDeclHasType 判断 sig 声明是否带显式类型标注（`sig n int = 1`）。
+// 名字之后、'=' 之前存在非 trivia 子节点即视为带类型。
+func sigDeclHasType(n *Node) bool {
+	nameSeen := false
+	for _, c := range n.Children {
+		if c.Kind == NKeyword && c.Tok.Text == "sig" {
+			continue
+		}
+		if !nameSeen {
+			if c.Kind == NIdent {
+				nameSeen = true
+			}
+			continue
+		}
+		if c.Kind == NPunct && c.Tok.Text == "=" {
+			return false
+		}
+		if c.Kind != NTrivia {
+			return true
+		}
+	}
+	return false
+}
+
 // lowerSigDecl 把 sig 声明改写为 var + Signal.New(expr)。
+// 带类型形态（`sig n int = 1`）走 compiler 的历史分支：`var n any int = expr`——
+// 名字后插 ` any`，不包 Signal.New、不注入 Signal import（与 compiler.rewriteSignalsByTree 对齐）。
 func lowerSigDecl(n *Node) {
 	// sig 关键字 → var
 	for _, c := range n.Children {
 		if c.Kind == NKeyword && c.Tok.Text == "sig" {
 			setText(c, "var")
 		}
+	}
+	// 带类型 sig：`var n any <type> = expr`，在名字节点后插 ` any `。
+	if sigDeclHasType(n) {
+		nameIdx := -1
+		for i, c := range n.Children {
+			if c.Kind == NIdent && i > 0 {
+				nameIdx = i
+				break
+			}
+		}
+		if nameIdx >= 0 {
+			pos := n.Children[nameIdx].From
+			ins := []*Node{
+				{Kind: NTrivia, Tok: tokSpace(" ", pos), From: pos, To: pos + 1},
+				{Kind: NIdent, Tok: tokIdent("any", pos), Name: "any", From: pos, To: pos + 1},
+			}
+			for _, c := range ins {
+				c.Parent = n
+			}
+			n.Children = append(n.Children[:nameIdx+1], append(ins, n.Children[nameIdx+1:]...)...)
+		}
+		return
 	}
 	// 找到 '=' 后第一个非 trivia 子节点，包一层 Signal.New(...)
 	eq := -1
