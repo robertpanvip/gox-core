@@ -17,6 +17,7 @@ package frontast
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -43,6 +44,7 @@ func Lower(root *Node) *Node {
 	lowerSignalFields(root)
 	lowerFieldDefaults(root)
 	lowerExternal(root)
+	lowerCompositeFields(root)
 	lowerEnum(root)
 	lowerObjectLit(root)
 	lowerCollections(root)
@@ -3487,8 +3489,8 @@ func wrapExplicitSigFieldValues(root *Node) {
 			depth := 0
 			for k := j; k < len(ch); k++ {
 				switch ch[k].Text() {
-			case "{", "(", "[":
-				depth++
+				case "{", "(", "[":
+					depth++
 				case "}", ")", "]":
 					depth--
 					if depth == 0 && ch[k].Text() == "}" {
@@ -4572,4 +4574,141 @@ func expandDefaultCalls(root *Node, defs map[string][]pdParam) {
 		paren.Children = next
 		return true
 	})
+}
+
+// ---------------------------------------------------------------------------
+// 复合字段提升（对应 compiler.transformCompositeFields 的 Go 来源档）。
+//
+// `pkg.Type{field: v}` 的复合字面量字段名首字母大写（value→Value、url→Url，
+// 全大写 URL 原样）。external pass 只处理 selector 右侧 x.sel，不覆盖复合字面量
+// 字段名，这里补上。只识别 import 包名 . Type{...} 形态；本包类型 point{x:1}、
+// map 字面量、匿名结构一律不碰。
+//
+// 受控子集：Go 来源包（标准库/runtime）的 upperFirst；外部 GX 模块按导出表
+// 还原（promoteGXFields）、泛型实例化 Type[T]{...} 归边界。
+// ---------------------------------------------------------------------------
+
+// lowerCompositeFields 主流程：提升 import 包复合字面量的顶层字段名。
+func lowerCompositeFields(root *Node) {
+	imports := collectImportPaths(root)
+	if len(imports) == 0 {
+		return
+	}
+	// parser 把 `pkg.Type{...}` 拆散：selector 在一个节点内、body '{...}' 是
+	// 兄弟节点。故用按 From 排序的全局叶子序列做模式匹配，不受节点分组影响。
+	var leaves []*Node
+	walk(root, func(n *Node) bool {
+		if len(n.Children) == 0 && n.Text() != "" {
+			leaves = append(leaves, n)
+		}
+		return true
+	})
+	sortLeavesByFrom(leaves)
+	for i := 0; i < len(leaves); i++ {
+		// 模式：Ident(pkg) . Ident(Type) {  （pkg 是 import 名）。
+		if leaves[i].Kind != NIdent || !imports[leaves[i].Name] {
+			continue
+		}
+		p1 := nextSigLeaf(leaves, i+1)
+		if p1 < 0 || leaves[p1].Text() != "." {
+			continue
+		}
+		p2 := nextSigLeaf(leaves, p1+1)
+		if p2 < 0 || leaves[p2].Kind != NIdent {
+			continue
+		}
+		open := nextSigLeaf(leaves, p2+1)
+		if open < 0 || leaves[open].Text() != "{" {
+			continue
+		}
+		// 匹配 body 的 '}'（顶层括号深度，从 '{' 起）。
+		close, depth := -1, 0
+		for k := open; k < len(leaves); k++ {
+			switch leaves[k].Text() {
+			case "{", "(", "[":
+				depth++
+			case "}", ")", "]":
+				depth--
+				if depth == 0 && leaves[k].Text() == "}" {
+					close = k
+				}
+			}
+			if close >= 0 {
+				break
+			}
+		}
+		if close < 0 {
+			continue
+		}
+		// body 顶层字段名 `ident :` 提升（传子切片，深度从 0 重新计）。
+		// 不跳过 close：嵌套的 pkg.Type{...}（如 y.Inner{...}）会被循环单独识别，
+		// 各自提升其顶层字段；外层的 promote 只看深度 0，不会重复处理内层字段。
+		promoteCompositeFieldLeaves(leaves[open+1 : close])
+	}
+}
+
+// sortLeavesByFrom 按 From 下标升序排列叶子（stable）。
+func sortLeavesByFrom(leaves []*Node) {
+	sort.SliceStable(leaves, func(i, j int) bool { return leaves[i].From < leaves[j].From })
+}
+
+// nextSigLeaf 返回 leaves 中 idx 之后最近的非 trivia 叶下标。
+func nextSigLeaf(leaves []*Node, idx int) int {
+	for k := idx; k < len(leaves); k++ {
+		if leaves[k].Kind != NTrivia {
+			return k
+		}
+	}
+	return -1
+}
+
+// flattenLeaves 递归收集节点子树的所有叶节点（非空文本），保持顺序。
+func flattenLeaves(n *Node) []*Node {
+	if n == nil {
+		return nil
+	}
+	if len(n.Children) == 0 {
+		if n.Text() != "" {
+			return []*Node{n}
+		}
+		return nil
+	}
+	var out []*Node
+	for _, c := range n.Children {
+		out = append(out, flattenLeaves(c)...)
+	}
+	return out
+}
+
+// promoteCompositeFieldLeaves 在叶子序列里找顶层（括号深度 0）的 `ident :`，
+// 把字段名叶 upperFirst（setText 用 TextOverride，不改 Name/原始 Tok）。
+func promoteCompositeFieldLeaves(leaves []*Node) {
+	depth := 0
+	for i := 0; i < len(leaves); i++ {
+		c := leaves[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		switch c.Text() {
+		case "{", "(", "[":
+			depth++
+			continue
+		case "}", ")", "]":
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth != 0 || c.Kind != NIdent {
+			continue
+		}
+		// 跳 trivia 观察下一个显著叶是否为 ':'。
+		j := i + 1
+		for j < len(leaves) && leaves[j].Kind == NTrivia {
+			j++
+		}
+		if j < len(leaves) && leaves[j].Text() == ":" {
+			setText(c, upperFirst(c.Name))
+		}
+	}
 }
