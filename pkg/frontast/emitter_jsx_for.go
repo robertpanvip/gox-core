@@ -75,6 +75,8 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 			elemType = inferred
 		}
 	}
+	// 保留源码类型名（未 pub 降级），供字段链推断查 resolver.fieldTable（key 是源码名）。
+	elemTypeSrc := elemType
 	// pub 类型降级：compiler 在下游 token pass 统一把大写类型名改成 p_ 前缀；
 	// frontast 是一次性 emit、无下游 pass，故在各写入点自己查 nameCase。
 	// 基础类型（int/string…）不在表里，查不到原样返回。
@@ -86,8 +88,9 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 	// item 进 sig 字段 = 信号传信号，透传保鲜，不算逃逸；进普通字段 = 求值成死值，逃逸。
 	escaped := e.itemEscapesForFront(rBody, paramName)
 
-	// 零装箱快路径：key lambda body 是单标识符且元素类型 comparable 时，
-	// 用 ForGetterOfSignalTyped[T,K]（key 返回具体 K 而非 any），对齐 compiler。
+	// 零装箱快路径：从 key lambda body 沿 `.field` 链推断具体 K，且 elemType 与 K
+	// 都 comparable 时，用 ForGetterOfSignalTyped[T,K]（key 返回具体 K 而非 any），
+	// 对齐 compiler.inferForKeyType + isComparableType。任一环节推不出即回退通用版。
 	factory := "ForGetterOfSignal"
 	typedKeyType := ""
 	keyRetType := "any"
@@ -95,22 +98,23 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 		factory = "ForGetterOf"
 	} else if keyLambda != "" {
 		kParams, kBody, kOK := parseJsxForLambda(keyLambda)
-		kName, kType := paramName, elemType
+		kName, kTypeSrc := paramName, elemTypeSrc
 		if kOK {
 			if kParams.name != "" {
 				kName = kParams.name
 			}
 			if kParams.typ != "" {
-				kType = e.pubType(kParams.typ)
+				kTypeSrc = kParams.typ
 			}
 		}
-		// body 是单标识符（通常是 key 参数自身，如 v => v）：K = 参数类型。
-		if kOK && jsxIsGoIdent(strings.TrimSpace(kBody)) && isComparableGoType(kType) {
-			factory = "ForGetterOfSignalTyped"
-			typedKeyType = kType
-			keyRetType = kType
+		if kOK {
+			if kt := e.inferForKeyTypeFront(kBody, kName, kTypeSrc); kt != "" &&
+				e.isComparableTypeFront(kt, 0) && e.isComparableTypeFront(elemTypeSrc, 0) {
+				factory = "ForGetterOfSignalTyped"
+				typedKeyType = e.pubType(kt)
+				keyRetType = typedKeyType
+			}
 		}
-		_ = kName
 	}
 
 	var b strings.Builder
@@ -385,6 +389,109 @@ func (e *Emitter) pubType(name string) string {
 		return mapped
 	}
 	return n
+}
+
+// inferForKeyTypeFront 从 <For key={...}> 的 body 推断具体 key 类型 K（对齐
+// compiler.inferForKeyType）。只认「参数名(.字段)*」纯 selector 链：首 token 必须是
+// kName，其后必须是 .Ident；每级用 Resolver.FieldBinding 沿链查字段声明类型。
+// 任一环节查不到 / 非 selector / 落到 any 就返回 ""，调用方回退通用 func(T) any，
+// 绝不误判导致生成的 Go 代码编译失败。
+//
+// 与 compiler 的差异：compiler 在局部 token 流查不到 struct 字段（声明在全局流），
+// 故用全局 toks；frontast 直接读 AST resolver.fieldTable（key 为源码类型名），
+// 因此传入的 kType 必须是未 pub 降级的源码名。
+func (e *Emitter) inferForKeyTypeFront(kBody, kName, kTypeSrc string) string {
+	var idxs []int
+	bodyToks := compiler.New(kBody).AllTokens()
+	for i, t := range bodyToks {
+		switch t.Kind {
+		case compiler.Space, compiler.Comment, compiler.Newline, compiler.EOF:
+			continue
+		}
+		idxs = append(idxs, i)
+	}
+	if len(idxs) == 0 || bodyToks[idxs[0]].Text != kName {
+		return ""
+	}
+	base := strings.TrimSpace(kTypeSrc)
+	for p := 1; p < len(idxs); {
+		if bodyToks[idxs[p]].Text != "." {
+			return ""
+		}
+		p++
+		if p >= len(idxs) || bodyToks[idxs[p]].Kind != compiler.Ident {
+			return ""
+		}
+		field := bodyToks[idxs[p]].Text
+		if e.ctx.resolver == nil {
+			return ""
+		}
+		b := e.ctx.resolver.FieldBinding(base, field)
+		if b == nil {
+			return ""
+		}
+		ft := strings.TrimSpace(tiForBinding(b))
+		if ft == "" {
+			return ""
+		}
+		base = strings.TrimSpace(strings.TrimPrefix(ft, "*"))
+		p++
+	}
+	if base == "" || base == "any" || base == "interface{}" {
+		return ""
+	}
+	return base
+}
+
+// isComparableTypeFront 报告源码类型文本 t 是否满足 Go comparable 约束（对齐
+// compiler.isComparableType）。比 isComparableGoType 多一步：具名类型查 resolver
+// 的 struct 字段表，递归判定每个字段——这样 `type User struct{id int; name string}`
+// 能被认出 comparable，从而打开 For key 的零装箱快路径。查不到声明 / map / slice /
+// func / interface / any 一律 false（保守回退，绝不误切导致编译失败）。
+func (e *Emitter) isComparableTypeFront(t string, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	s := strings.TrimSpace(t)
+	if s == "" {
+		return false
+	}
+	// 基础可比较类型 / 指针 / channel / 数组：现有白名单已覆盖前两类。
+	if isComparableGoType(s) {
+		return true
+	}
+	if strings.HasPrefix(s, "[") {
+		close := strings.Index(s, "]")
+		if close <= 0 {
+			return false
+		}
+		return e.isComparableTypeFront(s[close+1:], depth+1)
+	}
+	// map / func / interface / anonymous struct / any / error：不可比较。
+	if strings.HasPrefix(s, "map[") || strings.HasPrefix(s, "func(") ||
+		strings.HasPrefix(s, "interface{") || strings.HasPrefix(s, "struct{") ||
+		strings.HasPrefix(s, "struct {") || s == "any" || s == "error" {
+		return false
+	}
+	// 具名类型（含限定名末段）：查 struct 字段表，递归每个字段。
+	name := s
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		name = name[i+1:]
+	}
+	if e.ctx.resolver == nil {
+		return false
+	}
+	fields := e.ctx.resolver.fieldTable[name]
+	if len(fields) == 0 {
+		return false
+	}
+	for _, b := range fields {
+		ft := tiForBinding(b)
+		if ft == "" || !e.isComparableTypeFront(ft, depth+1) {
+			return false
+		}
+	}
+	return true
 }
 
 // exprMentionsIdentFront 判断表达式源码里是否出现标识符 name（对齐 compiler.exprMentionsIdent）。

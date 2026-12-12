@@ -182,10 +182,16 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 				continue
 			}
 			// 复合组件（大写/含 '.'）：OpComp + 组件调用 getter（对齐 compiler.compCallProps）。
-			// OpComp getter 非 raw：由 emitJsx 统一包 func() any{return ...}。
+			// 组件调用是已成型的 Go 代码（内部 sig 字段已补 ()），若走普通 expr 通道会被
+			// jsxExprText 二次 tokenize、把内部 u 再补一次 ()（u()().name）。对齐 compiler：
+			// 组件调用走 call 通道不改写、但包 func() any{return ...}。frontast 用 raw=true
+			// 表示「expr 已是完整 getter，原样发射」，故在此就地包好整段 getter。
 			if c.Node != nil && c.Node.IsComponent() {
 				*ops = append(*ops, jsxSceneOp{code: "OpComp", argQuote: strconv.Quote(c.Node.ElemName()), slot: *slot})
-				*getters = append(*getters, jsxSceneGetter{expr: e.jsxCompCall(c.Node, ctxNode)})
+				*getters = append(*getters, jsxSceneGetter{
+					expr: "func() any{return " + e.jsxCompCall(c.Node, ctxNode) + "}",
+					raw:  true,
+				})
 				*slot++
 				continue
 			}

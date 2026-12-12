@@ -88,3 +88,59 @@ func main() {
 		})
 	}
 }
+
+// TestEmitterJSXForTypedKey 验证 <For key> 的零装箱快路径（对齐 compiler.inferForKeyType）：
+//   - key body 是「参数(.字段)*」selector 链时，沿 resolver.fieldTable 推断具体 K；
+//     elemType 与 K 都 comparable → ForGetterOfSignalTyped[T,K]（K 写死，不进 any 盒子）。
+//   - 单标识符 key（u=>u）、多级 selector 链（u.inner.code）同样走快路径。
+//   - 元素类型含不可比较字段（[]string）时保守回退通用 ForGetterOfSignal，绝不误切。
+//   - 叠加组件 sig 字段场景，同时锁定「成型表达式被二次 tokenize 多补 ()」的修复。
+//
+// 四个场景全部 token 级对拍 compiler。
+func TestEmitterJSXForTypedKey(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"selector推断int+组件sig字段", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type User struct { id int; name string }
+type CardProps struct { sig name string }
+func Card(props CardProps) *scene.Instance { return nil }
+func main() {
+	sig users = []User{{1,"Tom"}}
+	_ = <ul><For each={users} key={(u)=>u.id}>{(u User) => <li><Card name={u.name}/></li>}</For></ul>
+}
+`},
+		{"单标识符key快路径", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type User struct { id int }
+func main() {
+	sig users = []User{{1}}
+	_ = <ul><For each={users} key={(u)=>u}>{(u User) => <li>{u.id}</li>}</For></ul>
+}
+`},
+		{"多级selector链", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type Inner struct { code string }
+type User struct { inner Inner }
+func main() {
+	sig users = []User{}
+	_ = <ul><For each={users} key={(u)=>u.inner.code}>{(u User) => <li>{u.inner.code}</li>}</For></ul>
+}
+`},
+		{"不可比较元素保守回退", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type User struct { tags []string }
+func main() {
+	sig users = []User{}
+	_ = <ul><For each={users} key={(u)=>u.tags}>{(u User) => <li>x</li>}</For></ul>
+}
+`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assertGoParity(t, c.src)
+		})
+	}
+}
