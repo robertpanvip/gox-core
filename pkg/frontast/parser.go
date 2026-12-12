@@ -601,7 +601,8 @@ func (p *parser) parseBlock() *Node {
 			}
 		}
 		// 语句起始
-		if t.Kind == compiler.Ident && (t.Text == "return" || t.Text == "if" || t.Text == "for") {
+		if t.Kind == compiler.Ident && (t.Text == "return" || t.Text == "if" || t.Text == "for" ||
+			((t.Text == "var" || t.Text == "sig") && p.stmtIsVarDecl())) {
 			n.Add(p.parseStmt())
 			if p.pos <= blockBefore { // 保护
 				panic("parseStmt 无进度 at " + p.toks[blockBefore].Text)
@@ -635,8 +636,32 @@ func (p *parser) parseStmt() *Node {
 	if p.isIdentText("for") {
 		return p.parseForStmt()
 	}
+	// 函数体内的 var/sig 声明：`var x = 1` / `sig count = 1` / `sig n int = 1`。
+	// 需前瞻确认 `var|sig` 后（仅跳过同行 trivia）紧跟标识符，避免把 `sig := 1`
+	// 这类 sig 作普通标识符的用法误判成声明。
+	if p.isIdentText("var") || p.isIdentText("sig") {
+		if p.stmtIsVarDecl() {
+			return p.parseVar()
+		}
+	}
 	// 其他：当表达式语句
 	return p.parseExprStmt()
+}
+
+// stmtIsVarDecl 判断当前 `var`/`sig` 是否是声明形态：向后跳空格/注释（不跨换行），
+// 下一个显著 token 是标识符即视为声明。
+func (p *parser) stmtIsVarDecl() bool {
+	for k := p.pos + 1; k < len(p.toks); k++ {
+		t := p.toks[k]
+		if t.Kind == compiler.EOF || t.Text == "\n" || t.Text == ";" {
+			return false
+		}
+		if t.Kind == compiler.Space || t.Kind == compiler.Comment {
+			continue
+		}
+		return t.Kind == compiler.Ident
+	}
+	return false
 }
 
 // parseIfStmt 解析 `if cond { ... } [else if cond { ... }]* [else { ... }]`。
