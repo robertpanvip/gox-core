@@ -596,12 +596,26 @@ mapDone:
 // 从 '{' 到匹配 '}' 的全部 token 作为叶保序挂进节点，round-trip 无损；p.pos 推进到 '}' 之后。
 // 期望类型不在解析期定（此时尚无 resolver），由 InferTypes 依据父上下文旁挂。
 func (p *parser) tryParseObjectLit() *Node {
-	start := p.pos
-	toks := p.toks
-	if start >= len(toks) || toks[start].Text != "{" {
+	n, end := p.buildObjectLitAt(p.pos)
+	if n == nil {
 		return nil
 	}
-	// 先用独立的深度扫描确认花括号闭合，避免半途失败污染 p.pos。
+	p.pos = end + 1
+	return n
+}
+
+// buildObjectLitAt 从 toks[start]=='{' 建一个匿名对象字面量 NCompositeLit，
+// 返回节点与闭合 '}' 的下标；未闭合返回 (nil, -1)。
+//
+// 字段值位置的嵌套 `{...}` 递归建成内层 NCompositeLit 子节点（而非散叶），
+// 这样推断阶段能按「父期望类型 + 字段名」给内层旁挂类型，emit 只读旁挂。
+// 所有 token 仍按原文顺序作为叶子/子树挂入，Print(Parse(src))==src 无损。
+func (p *parser) buildObjectLitAt(start int) (*Node, int) {
+	toks := p.toks
+	if start >= len(toks) || toks[start].Text != "{" {
+		return nil, -1
+	}
+	// 先用独立的深度扫描确认花括号闭合，避免半途失败污染调用方位置。
 	depth := 0
 	end := -1
 	for k := start; k < len(toks); k++ {
@@ -622,14 +636,22 @@ func (p *parser) tryParseObjectLit() *Node {
 	}
 found:
 	if end < 0 {
-		return nil // 未闭合，回退给调用方当普通标点
+		return nil, -1 // 未闭合，回退给调用方当普通标点
 	}
 	n := &Node{Kind: NCompositeLit}
 	for k := start; k <= end; k++ {
+		// 除起始括号外，内部的 '{' 必是字段值位置的嵌套对象字面量。
+		// 递归建节点，叶子保序，内层可独立旁挂期望类型。
+		if k > start && toks[k].Text == "{" {
+			if inner, iend := p.buildObjectLitAt(k); inner != nil {
+				n.Add(inner)
+				k = iend // 跳过内层闭合括号，下一轮从其后继续
+				continue
+			}
+		}
 		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
 	}
-	p.pos = end + 1
-	return n
+	return n, end
 }
 
 // parseLambdaTail 在 parseExpr 观察到 '=>' 时构造 NLambda 节点。

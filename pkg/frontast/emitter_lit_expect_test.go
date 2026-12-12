@@ -104,3 +104,56 @@ func TestEmitterLitExpectAnonObjectDetect(t *testing.T) {
 		}
 	}
 }
+
+// TestEmitterNestedObjectParity 对拍嵌套对象字面量：内层 {...} 的期望类型从
+// 外层期望类型 + 字段名查结构体字段表得到（f({in:{a:1}}) → in 的字段类型 Inner）。
+// 覆盖调用/return/var/赋值/多字段兄弟/三层嵌套。
+func TestEmitterNestedObjectParity(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"call", "package main\ntype Inner struct{ a int }\ntype Outer struct{ in Inner }\nfunc f(o Outer){}\nfunc main(){ f({in:{a:1}}) }\n"},
+		{"return", "package main\ntype Inner struct{ a int }\ntype Outer struct{ in Inner }\nfunc make() Outer { return {in:{a:1}} }\n"},
+		{"var", "package main\ntype Inner struct{ a int }\ntype Outer struct{ in Inner }\nfunc main(){ var o Outer = {in:{a:1}}; _ = o }\n"},
+		{"assign", "package main\ntype Inner struct{ a int }\ntype Outer struct{ in Inner }\nfunc main(){ var o Outer; o = {in:{a:1}}; _ = o }\n"},
+		{"sibling", "package main\ntype Inner struct{ a int }\ntype Outer struct{ x int; in Inner }\nfunc f(o Outer){}\nfunc main(){ f({x:9,in:{a:1}}) }\n"},
+		{"deep", "package main\ntype C struct{ v int }\ntype B struct{ c C }\ntype A struct{ b B }\nfunc f(a A){}\nfunc main(){ f({b:{c:{v:1}}}) }\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assertGoParity(t, c.src)
+		})
+	}
+}
+
+// TestNestedObjectLitTreeShape 确认嵌套内层 {...} 建成独立 NCompositeLit 节点，
+// 且旁挂的是字段名对应的字段类型（Outer.in → Inner），不是散叶、也不误挂外层类型。
+func TestNestedObjectLitTreeShape(t *testing.T) {
+	src := "package main\ntype Inner struct{ a int }\ntype Outer struct{ in Inner }\nfunc f(o Outer){}\nfunc main(){ f({in:{a:1}}) }\n"
+	root := Parse(src)
+	var outer, inner *Node
+	walk(root, func(n *Node) bool {
+		if n.Kind != NCompositeLit || !isAnonObjectLit(n) {
+			return true
+		}
+		if n.HasInferredType && n.InferredType.String() == "Outer" {
+			outer = n
+		}
+		if n.HasInferredType && n.InferredType.String() == "Inner" {
+			inner = n
+		}
+		return true
+	})
+	if outer == nil {
+		t.Fatalf("未找到旁挂 Outer 的外层匿名对象字面量节点")
+	}
+	if inner == nil {
+		t.Fatalf("未找到旁挂 Inner 的内层匿名对象字面量节点（内层是否被拍平成散叶？）")
+	}
+	if inner.Parent != outer {
+		t.Errorf("内层节点父不是外层节点：parent=%v", inner.Parent)
+	}
+	// 只读：嵌套生成不污染树。
+	_ = GenerateGoFromTree(root)
+	if got := Print(root); got != src {
+		t.Errorf("嵌套生成污染了树：\n got=%q\nwant=%q", got, src)
+	}
+}

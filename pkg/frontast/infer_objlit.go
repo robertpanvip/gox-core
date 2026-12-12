@@ -66,8 +66,47 @@ func (e *inferEngine) objectLitExpectType(n *Node) TypeInfo {
 		if v, ok := p.View.(*AssignView); ok && len(v.LHS) > 0 {
 			return expectableType(e.exprType(v.LHS[0]))
 		}
+	case NCompositeLit:
+		// 嵌套对象字面量 f({in:{a:1}})：内层 {...} 的父是外层匿名对象字面量。
+		// 从父的期望类型（前序遍历已先旁挂）+ 本字段的字段名查结构体字段表。
+		if !p.HasInferredType || !known(p.InferredType) {
+			return unknownType()
+		}
+		field := anonLitFieldName(p, n)
+		if field == "" {
+			return unknownType()
+		}
+		b := e.r.FieldBinding(typeKey(p.InferredType), field)
+		if b == nil {
+			return unknownType()
+		}
+		return expectableType(b.Type)
 	}
 	return unknownType()
+}
+
+// anonLitFieldName 在对象字面量 parent 的 Children 里找值节点 val 对应的字段名。
+// 建树后字段形如：ident("in") punct(":") [trivia] val；从 val 往前跳过 trivia/标点，
+// 最近的标识符叶即字段名。找不到（如值是数组元素）返回空串，内层走默认原样输出。
+func anonLitFieldName(parent, val *Node) string {
+	for i := len(parent.Children) - 1; i >= 0; i-- {
+		c := parent.Children[i]
+		if c != val {
+			continue
+		}
+		for j := i - 1; j >= 0; j-- {
+			cj := parent.Children[j]
+			if cj.Kind == NTrivia || cj.Kind == NPunct {
+				continue
+			}
+			if cj.Kind == NIdent {
+				return cj.Name
+			}
+			return "" // 值不在直接字段位置（如数组元素）
+		}
+		return ""
+	}
+	return ""
 }
 
 // callArgExpectType 在调用节点上按实参序号取被调函数的形参类型。
