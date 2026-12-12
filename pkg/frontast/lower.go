@@ -6474,6 +6474,26 @@ func itemEscapesFront(e *jsxElem, param string, ctx *jsxGenCtx) bool {
 	return false
 }
 
+// exprHasItemGetterCall 判断 sig 字段 props 的值表达式是否含「item/变量 sig 读参与的
+// 复合表达式」（含某个 sigName，且表达式不止该单个标识符）。纯单个 sig 读走透传，
+// 复合读（u.name / n+1 / f(n)）走 Computed（对齐 compiler buildSignalFieldValue 派生档）。
+func exprHasItemGetterCall(expr string, sigNames map[string]bool) bool {
+	toks := compiler.New(expr).AllTokens()
+	var sig []compiler.Token
+	for _, t := range toks {
+		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+			continue
+		}
+		sig = append(sig, t)
+	}
+	for _, t := range sig {
+		if t.Kind == compiler.Ident && sigNames[t.Text] {
+			return len(sig) > 1 // 纯单个 sig 标识符 → 透传，不走 Computed
+		}
+	}
+	return false
+}
+
 // exprMentionsIdentFront 判断表达式文本里是否出现标识符 name（词法判定，按 Ident token）。
 func exprMentionsIdentFront(expr, name string) bool {
 	for _, t := range compiler.New(expr).AllTokens() {
@@ -6728,11 +6748,22 @@ func genTypedAttrValue(a jsxElemAttr, propsType string, ctx *jsxGenCtx) string {
 			case 1:
 				return "Signal.New(true)"
 			default:
-				val := rewriteJSXGetterSignals(a.val, ctx.sigNames, ctx.sigFields)
 				if isPlainLiteralExprFront(a.val) {
+					val := rewriteJSXGetterSignals(a.val, ctx.sigNames, ctx.sigFields)
 					return "Signal.New(" + val + ")"
 				}
-				return val // 非字面量表达式：Computed/透传归后续边界
+				// 含 item sig 读（u().field 等）的表达式 → Computed（对齐 compiler
+				// signalFieldPropTokens 的 forItemParam 特判）：item getter 不在
+				// Bindings 里，统一分档认不出，强制走 Computed 登记依赖、保鲜。
+				if exprHasItemGetterCall(a.val, ctx.sigNames) {
+					body := rewriteJSXGetterSignalsComputed(a.val, ctx.sigNames, ctx.sigFields)
+					ftype := ctx.contracts.SigFields[propsType][a.key]
+					if ftype == "" {
+						ftype = "any"
+					}
+					return "Signal.Computed(func() " + ftype + " { return " + body + " })"
+				}
+				return rewriteJSXGetterSignals(a.val, ctx.sigNames, ctx.sigFields)
 			}
 		}
 	}
@@ -7547,6 +7578,17 @@ func lowerJSXInExpr(expr string, ctx *jsxGenCtx) (string, bool) {
 // sig 字段读 `p.count` → `p.count()`。按 token 级改写，跳过已是调用形态（后跟 `(`）、
 // 赋值左值（后跟 `=` 的 sig 写归边界，这里不补读调用以免产坏码）。
 func rewriteJSXGetterSignals(expr string, sigNames, sigFields map[string]bool) string {
+	return rewriteJSXGetterSignalsWith(expr, sigNames, sigFields, false)
+}
+
+// rewriteJSXGetterSignalsComputed 只补变量/item sig 读的 `()`，不补 sig 字段 selector
+// 的 `()`。用于 sig 字段 props 的 Computed body：其中 `u().name` 的 name 是 receiver
+// 的普通字段（全局 sigFields 同名会误补），应按 receiver 类型判定而非全局字段名。
+func rewriteJSXGetterSignalsComputed(expr string, sigNames, sigFields map[string]bool) string {
+	return rewriteJSXGetterSignalsWith(expr, sigNames, sigFields, true)
+}
+
+func rewriteJSXGetterSignalsWith(expr string, sigNames, sigFields map[string]bool, skipFields bool) string {
 	if len(sigNames) == 0 && len(sigFields) == 0 {
 		return expr
 	}
@@ -7570,7 +7612,7 @@ func rewriteJSXGetterSignals(expr string, sigNames, sigFields map[string]bool) s
 		addCall := false
 		if t.Kind == compiler.Ident && sigNames[t.Text] {
 			addCall = true
-		} else if k >= 2 && t.Kind == compiler.Ident && sigFields[t.Text] && sig[k-1].t.Text == "." {
+		} else if !skipFields && k >= 2 && t.Kind == compiler.Ident && sigFields[t.Text] && sig[k-1].t.Text == "." {
 			addCall = true
 		}
 		if addCall {
