@@ -5886,6 +5886,10 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, ctx 
 			*slot++
 			*ops = append(*ops, "scene.Op{Code:scene.OpDynChild,Slot:"+strconv.Itoa(s)+",}")
 			val := rewriteJSXGetterSignals(c.text, ctx.sigNames, ctx.sigFields)
+			// 条件块插值（{if ...}）里的 JSX 子节点递归降级，对齐 compiler.lexExprScene。
+			if lowered, ok := lowerJSXInExpr(val, ctx); ok {
+				val = lowered
+			}
 			*getters = append(*getters, "func() any{ return "+val+" }")
 		default: // 文本
 			txt := normalizeTextFront(c.text)
@@ -6429,6 +6433,48 @@ func normalizeStringLitFront(raw string) string {
 		return strconv.Quote(v)
 	}
 	return strconv.Quote(raw)
+}
+
+// lowerJSXInExpr 降级一个表达式文本里内嵌的 JSX token（对齐 compiler.lexExprScene
+// 末尾的 transformJSXScene 调用）。典型形态是 JSX 条件块里的子节点：
+//
+//	if ok { <span>yes</span> } else { <span>no</span> }
+//
+// compiler 把 `{if ...}` 整个当插值表达式词化，再对其中的 JSX token 递归降级、
+// 其余骨架 token（if/else/{/}/条件表达式）原样保留。这里按 token 的 Pos.Offset
+// 切原文片段拼接：遇到 JSX token 就用 parseStaticJSX + genStaticSceneExpr 生成
+// opcode 替换，其余原样。返回是否发生过替换（无 JSX 时原样返回，零开销）。
+func lowerJSXInExpr(expr string, ctx *jsxGenCtx) (string, bool) {
+	toks := compiler.New(expr).AllTokens()
+	var out strings.Builder
+	last := 0
+	changed := false
+	for _, t := range toks {
+		if t.Kind == compiler.EOF {
+			break
+		}
+		if t.Kind != compiler.JSX {
+			continue
+		}
+		elem, ok := parseStaticJSX(t.Text)
+		if !ok {
+			// 无法解析的 JSX（边界形态）：保留原文，不改动。
+			continue
+		}
+		off := t.Pos.Offset
+		if off < last || off > len(expr) {
+			continue
+		}
+		out.WriteString(expr[last:off])
+		out.WriteString(genStaticSceneExpr(elem, ctx))
+		last = off + len(t.Text)
+		changed = true
+	}
+	if !changed {
+		return expr, false
+	}
+	out.WriteString(expr[last:])
+	return out.String(), true
 }
 
 // rewriteJSXGetterSignals 对齐 compiler.rewriteJSXInterpSignals +
