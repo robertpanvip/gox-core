@@ -111,7 +111,15 @@ func (e *Emitter) emitExternalSelector(n *Node, b *strings.Builder) {
 		}
 		return
 	}
-	e.emitNode(v.Base, b)
+	// Signal 占位包名 rename：源码已 import runtime/signal 时，用户写的 Signal.xxx
+	// 与生成的 Signal.New 指的是同一包，对齐 compiler.ReconcileImports 把占位符
+	// Signal rename 成实际别名（signal 或自定义别名）。未 import 时保持 Signal
+	// （会由 needSignalImport 注入）。
+	if v.Base.Kind == NIdent && v.Base.Name == "Signal" && e.ctx.signalAlias != "" {
+		b.WriteString(e.ctx.signalAlias)
+	} else {
+		e.emitNode(v.Base, b)
+	}
 	b.WriteString(".")
 	b.WriteString(e.externalFieldName(v.Field, v.Base))
 }
@@ -165,4 +173,73 @@ func (e *Emitter) emitExternalCompositeLit(n *Node, b *strings.Builder) bool {
 		e.emitNode(c, b)
 	}
 	return true
+}
+
+// flatSelectorField 处理「散叶 selector」右侧标识符的大小写还原。箭头 block lambda
+// 的 body 是平铺 token 流（fmt / . / println 各自为叶子，未投影成 NSelector），
+// emitExternalSelector 覆盖不到。这里在叶子横切层识别「前一有效兄弟是 '.'」的 ident，
+// 用其左侧叶子作 base 走 externalFieldName，对齐 compiler 对 token 流的统一还原。
+// 返回 (还原文本, true)；非散叶 selector 右侧返回 ("", false)。
+func (e *Emitter) flatSelectorField(n *Node) (string, bool) {
+	if n == nil || n.Kind != NIdent || n.Parent == nil {
+		return "", false
+	}
+	kids := n.Parent.Children
+	// 找 n 在 parent 中的位置。
+	at := -1
+	for i, c := range kids {
+		if c == n {
+			at = i
+			break
+		}
+	}
+	if at < 1 {
+		return "", false
+	}
+	// 前一个有效子节点必须是 '.'。
+	j := at - 1
+	for j >= 0 && kids[j].Kind == NTrivia {
+		j--
+	}
+	if j < 0 || kids[j].Tok.Text != "." {
+		return "", false
+	}
+	// '.' 前一个有效子节点是 base（标识符/paren/call 等）。仅 base 是 NIdent 时还原。
+	k := j - 1
+	for k >= 0 && kids[k].Kind == NTrivia {
+		k--
+	}
+	if k < 0 || kids[k].Kind != NIdent {
+		return "", false
+	}
+	// 若父是真正的 NSelector，则该字段已由 emitExternalSelector 直接写出，不走这里。
+	if n.Parent.Kind == NSelector {
+		return "", false
+	}
+	return e.externalFieldName(n, kids[k]), true
+}
+
+// flatCompoundOps 与 compiler.compoundAssignOps 同口径（sig 复合写需展开的运算符）。
+var flatCompoundOps = map[string]bool{
+	"+=": true, "-=": true, "*=": true, "/=": true, "%=": true,
+	"&=": true, "|=": true, "^=": true, "<<=": true, ">>=": true, "&^=": true,
+}
+
+// fieldFollowedByColon 判断 parent 的 Children 里 field 之后（跳过 trivia）紧跟 ':'，
+// 即它是复合字面量的字段名而非值。
+func fieldFollowedByColon(parent, field *Node) bool {
+	for i, c := range parent.Children {
+		if c != field {
+			continue
+		}
+		for k := i + 1; k < len(parent.Children); k++ {
+			nk := parent.Children[k]
+			if nk.Kind == NTrivia {
+				continue
+			}
+			return nk.Tok.Text == ":"
+		}
+		return false
+	}
+	return false
 }

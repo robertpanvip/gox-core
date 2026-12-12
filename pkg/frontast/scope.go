@@ -128,6 +128,9 @@ type Resolver struct {
 	fieldTable  map[string]map[string]*Binding
 	methodTable map[string]map[string]*Binding // receiver 类型名 → 方法名 → BFunc 绑定（属性/方法判定的事实源）
 	declLeaves  map[*Node]bool                 // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
+	// lambdaScope 记录每个 NLambda 的参数作用域（collect 时创建），供旁挂
+	// LambdaBodyBlock 的结构化子树解析复用（散叶块本身无结构化节点、无法解析）。
+	lambdaScope map[*Node]*Scope
 
 	// project 是跨包语义入口（见 project.go）。单文件 Parse 时为 nil；
 	// 被 Project.Link 接管后指向所属项目，使本文件查不到的符号/成员能跨包解析。
@@ -143,11 +146,13 @@ func Resolve(root *Node) *Resolver {
 		fieldTable:  map[string]map[string]*Binding{},
 		methodTable: map[string]map[string]*Binding{},
 		declLeaves:  map[*Node]bool{},
+		lambdaScope: map[*Node]*Scope{},
 	}
 	fs := newScope(nil, root)
 	r.File = fs
 	r.nodeScope[root] = fs
 	r.collect(root, fs, false)
+	r.resolveLambdaBodyBlocks(root)
 	r.collectMethods(root)
 	r.collectAnonymousStructs(root)
 	r.resolveRefs(root)
@@ -331,6 +336,7 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 		}
 	case NLambda:
 		childScope = newScope(scope, n)
+		r.lambdaScope[n] = childScope
 		r.collectLambdaParams(n, childScope)
 	case NAssign:
 		// 普通语句块里的短声明 `x := v`：登记左侧标识符为遮蔽变量（非 sig），
@@ -346,6 +352,29 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 	}
 }
 
+// isComputedBinding 判定 var/let 声明是否为派生信号 `x = Signal.computed(...)` /
+// `x = Signal.Computed(...)`。对齐 compiler.computedAssignTarget：右侧首个值的调用
+// 接收者必须是 Signal、方法名 computed/Computed。只读 View/Children，不改树。
+func isComputedBinding(n *Node, v *VarView) bool {
+	if n == nil || v == nil || len(v.Values) == 0 {
+		return false
+	}
+	call := v.Values[0]
+	if call == nil || call.Kind != NCall {
+		return false
+	}
+	cv, ok := call.View.(*CallView)
+	if !ok || cv.Callee == nil || cv.Callee.Kind != NSelector {
+		return false
+	}
+	sel, ok := cv.Callee.View.(*SelectorView)
+	if !ok || sel.Base == nil || sel.Base.Kind != NIdent || sel.Base.Name != "Signal" {
+		return false
+	}
+	name := sel.Field.Name
+	return name == "computed" || name == "Computed"
+}
+
 // collectDecl 登记节点自身声明的名字（不含函数参数，那在 collectFuncBindings）。
 func (r *Resolver) collectDecl(n *Node, scope *Scope) {
 	switch n.Kind {
@@ -356,14 +385,23 @@ func (r *Resolver) collectDecl(n *Node, scope *Scope) {
 		}
 		t := TypeOf(n)
 		kind := BVar
-		if n.IsSig {
+		isSig := n.IsSig
+		// let/var x = Signal.computed(...) 派生信号：compiler.collectSignalVars 把
+		// computed 赋值目标也登记为信号（BkComputed），读时补 ()。这里等价地把该
+		// 声明的 binding 标为 Sig，使裸读（含 JSX getter、block lambda 散叶）补 ()。
+		// 声明名位置由 IsDeclName 保护、显式调用由 CallConverted/Callee 保护，不会二次包裹。
+		if !isSig && isComputedBinding(n, v) {
+			isSig = true
+			kind = BSig
+		}
+		if isSig {
 			kind = BSig
 		}
 		for _, leaf := range v.Names {
 			if leaf == nil {
 				continue
 			}
-			b := &Binding{Name: leaf.Name, Kind: kind, Decl: n, Type: t, Scope: scope, Sig: n.IsSig}
+			b := &Binding{Name: leaf.Name, Kind: kind, Decl: n, Type: t, Scope: scope, Sig: isSig}
 			r.attach(leaf, scope.insert(b))
 		}
 	case NConst:
@@ -793,6 +831,81 @@ func (r *Resolver) IsDeclName(n *Node) bool {
 // ---------------------------------------------------------------------------
 // Pass 2：解析引用（自顶向下）
 // ---------------------------------------------------------------------------
+
+// resolveLambdaBodyBlocks 解析箭头 block body 的旁挂结构化子树 LambdaBodyBlock。
+// 散叶 Children 只供无损打印，其内语句无结构化节点、不在 nodeScope；结构化子树
+// 需要单独 collect（声明/短声明遮蔽）+ resolveRefs（引用绑定），复用 lambda 的
+// 参数作用域（adopted=true，block 与参数同层，对齐函数体口径）。这样 emit 用结构化
+// 子树时，sig 复合赋值/读、external、嵌套箭头都能按既有横切机制工作。
+func (r *Resolver) resolveLambdaBodyBlocks(root *Node) {
+	// 收集所有带 block body 的 lambda：主树里的用 walk，旁挂子树里的嵌套 lambda
+	// 需递归进 LambdaBodyBlock 才能找到（它们不在主树 Children 上）。
+	var pending []*Node
+	seen := map[*Node]bool{}
+	collectLambdas := func(sub *Node) {
+		walk(sub, func(n *Node) bool {
+			if n.Kind == NLambda && n.LambdaBodyBlock != nil && !seen[n] {
+				seen[n] = true
+				pending = append(pending, n)
+			}
+			return true
+		})
+	}
+	collectLambdas(root)
+	// pending 在遍历中增长（嵌套 lambda 的 block 子树里还有 lambda）。
+	for len(pending) > 0 {
+		n := pending[0]
+		pending = pending[1:]
+		ls := r.lambdaScope[n]
+		if ls == nil {
+			continue
+		}
+		blk := n.LambdaBodyBlock
+		blk.Parent = n
+		r.collect(blk, ls, true)
+		walk(blk, func(c *Node) bool {
+			if r.nodeScope[c] == nil {
+				r.nodeScope[c] = ls
+			}
+			return true
+		})
+		r.resolveRefsIn(blk)
+		// 嵌套 lambda 的参数作用域：它们的 collect 尚未跑（在主树 walk 里不覆盖旁挂子树），
+		// 这里补收集参数并把作用域记入 lambdaScope，供下一轮解析其 block。
+		walk(blk, func(c *Node) bool {
+			if c.Kind == NLambda {
+				if r.lambdaScope[c] == nil {
+					cs := newScope(ls, c)
+					r.lambdaScope[c] = cs
+					r.collectLambdaParams(c, cs)
+				}
+				if c.LambdaBodyBlock != nil && !seen[c] {
+					seen[c] = true
+					pending = append(pending, c)
+				}
+			}
+			return true
+		})
+	}
+}
+
+// resolveRefsIn 对一个子树做引用解析（与 resolveRefs 主 walk 同逻辑），供旁挂的
+// LambdaBodyBlock 使用——它不在 Children 上，主 resolveRefs 遍历不到。
+func (r *Resolver) resolveRefsIn(sub *Node) {
+	walk(sub, func(n *Node) bool {
+		if n.Kind != NIdent || n.Name == "" || n.Bind != nil {
+			return true
+		}
+		if sel, ok := n.Parent.View.(*SelectorView); ok && sel.Field == n {
+			n.Bind = r.MemberBinding(r.typeNameOf(sel.Base), n.Name)
+			return true
+		}
+		if s := r.nodeScope[n]; s != nil {
+			n.Bind = s.Lookup(n.Name)
+		}
+		return true
+	})
+}
 
 func (r *Resolver) resolveRefs(root *Node) {
 	walk(root, func(n *Node) bool {

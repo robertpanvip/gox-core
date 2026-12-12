@@ -23,11 +23,17 @@ func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 	if i := strings.LastIndex(short, "."); i >= 0 {
 		short = short[i+1:]
 	}
-	// 组件名 pub 改名（未声明的组件名保持原样）。
-	callName := short
-	if mapped, ok := e.ctx.nameCase[short]; ok {
-		callName = mapped
+
+	// 组件调用名保留完整限定名（含命名空间前缀），对齐 compiler.componentNameTokens：
+	// `widgets.ThemeProvider` 调用时写全名，只按最后一段 short 查契约表。
+	// 每段走 pub 改名（未声明的段保持原样）；命名空间前缀通常是 import 别名，原样保留。
+	parts := strings.Split(name, ".")
+	for i, part := range parts {
+		if mapped, ok := e.ctx.nameCase[part]; ok {
+			parts[i] = mapped
+		}
 	}
+	callName := strings.Join(parts, ".")
 
 	// 强类型契约路径。
 	if cc := compContract(e.ctx.comps, short); cc != nil {
@@ -126,12 +132,12 @@ func (e *Emitter) jsxPropValue(cc *CompContract, a JsxAttr, ctxNode *Node) strin
 func (e *Emitter) jsxSigFieldValue(T string, a JsxAttr, ctxNode *Node) string {
 	// 静态字面量属性（string/bool）恒为独立值档。
 	if a.Kind == JsxAttrString {
-		e.ctx.needImport(signalImportLine)
-		return "Signal.New(" + jsxNormalizeStringLit(a.Value) + ")"
+		e.ctx.needSignalImport()
+		return e.ctx.signalPrefix() + ".New(" + jsxNormalizeStringLit(a.Value) + ")"
 	}
 	if a.Kind == JsxAttrBool {
-		e.ctx.needImport(signalImportLine)
-		return "Signal.New(" + a.Value + ")"
+		e.ctx.needSignalImport()
+		return e.ctx.signalPrefix() + ".New(" + a.Value + ")"
 	}
 	expr := a.Value
 	trim := strings.TrimSpace(expr)
@@ -162,12 +168,12 @@ func (e *Emitter) jsxSigFieldValue(T string, a JsxAttr, ctxNode *Node) string {
 
 	// 判断是否含 sig 读（决定档2 vs 档3）。
 	if e.exprHasSigRead(expr, ctxNode) {
-		e.ctx.needImport(signalImportLine)
-		return "Signal.Computed(func() " + T + " {return " + rewritten + "})"
+		e.ctx.needSignalImport()
+		return e.ctx.signalPrefix() + ".Computed(func() " + T + " {return " + rewritten + "})"
 	}
 	// 档3：纯字面量/普通表达式。
-	e.ctx.needImport(signalImportLine)
-	return "Signal.New(" + rewritten + ")"
+	e.ctx.needSignalImport()
+	return e.ctx.signalPrefix() + ".New(" + rewritten + ")"
 }
 
 // sigCallIdent 识别 `name()` 形态，返回 name；否则返回空。

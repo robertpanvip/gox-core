@@ -311,6 +311,12 @@ type Node struct {
 	// 类型推断与 emit 精确取用；block body 时为 nil。
 	LambdaBodyExpr *Node
 
+	// LambdaBodyBlock 是 block body `=> { ... }` 的结构化语句块子树（旁挂，不进
+	// Children，故 Print 无损）。由 parseLambdaTail/parseParenLambda 在 body token
+	// 区间复用 parseBlock 建出。散叶 Children 保留原文供打印；emit/resolver 用这棵
+	// 结构化子树，使 sig 复合赋值、external、嵌套箭头等横切自动生效（对齐 compiler）。
+	LambdaBodyBlock *Node
+
 	// JsxInfo 是 NJsx 单 token 的结构化旁挂（元素/属性/子节点），由 parseJsxTree 从
 	// JSX 原文解析得到；不进 Children，故 Print(Parse(src)) 无损。emit 据此生成 scene opcode。
 	// 建树期按 tag 名直接构造具体节点类型（*DivNode / *PathNode …，携带编译期强类型 Props）。

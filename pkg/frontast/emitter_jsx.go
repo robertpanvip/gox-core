@@ -52,16 +52,25 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 		b.WriteString(n.Tok.Text)
 		return
 	}
+	// 箭头函数体内的 JSX 由 LambdaBodyExpr 单独 parse，其 NJsx 叶虽带源偏移，
+	// 但不在主 resolver 的 nodeScope 映射里，直接 LookupFrom 查不到 sig binding。
+	// emitLambda 设的 scopeAnchor 是主树 lambda 节点（作用域正确），优先用它做
+	// 插值 Binding 查找，保证 sig/computed 读补 ()。非 lambda 内的 JSX 无锚点，
+	// 仍用 n 自身，行为不变。
+	ctxNode := n
+	if e.scopeAnchor != nil {
+		ctxNode = e.scopeAnchor
+	}
 	// 空名是内置 Fragment（<>）：正常走 scene.Render，输出 OpElem{Arg:""} + OpClose。
 	// 根是 <For>：直接产出 ForGetter 工厂调用（对齐 compiler.genSceneExpr 的 For 分支）。
 	if root.ElemName() == "For" {
 		e.ctx.needSceneImport()
-		b.WriteString(e.jsxForGetter(root, n))
+		b.WriteString(e.jsxForGetter(root, ctxNode))
 		return
 	}
 	// 根是复合组件：直接产出组件调用（对齐 compiler.genSceneExpr 的 component 分支）。
 	if root.IsComponent() {
-		b.WriteString(e.jsxCompCall(root, n))
+		b.WriteString(e.jsxCompCall(root, ctxNode))
 		return
 	}
 	// 本轮未覆盖的方言原样透传，避免产出错误 opcode。
@@ -73,7 +82,7 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 	var ops []jsxSceneOp
 	var getters []jsxSceneGetter
 	slot := 0
-	e.walkJsxScene(root, &ops, &getters, &slot, n)
+	e.walkJsxScene(root, &ops, &getters, &slot, ctxNode)
 
 	e.ctx.needSceneImport()
 	b.WriteString("scene.Render(scene.Template{Ops:[]scene.Op{")
@@ -91,7 +100,7 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 			continue
 		}
 		b.WriteString(",func() any{return ")
-		b.WriteString(e.jsxExprText(g.expr, n))
+		b.WriteString(e.jsxExprText(g.expr, ctxNode))
 		b.WriteString("}")
 	}
 	b.WriteString(")")

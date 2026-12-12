@@ -705,12 +705,33 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 	// block body：body 首 token 是 '{' 且非对象字面量（{ x: a } 形态保留为返回值）。
 	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
 		n.LambdaBlock = true
+		// 旁挂结构化语句块：Children 散叶原文照旧（Print 无损），另用 parseBlock
+		// 在 body 区间建 NBlock 子树供 resolver/emit 精确取用。这样 block 内的
+		// sig 复合赋值、external selector、嵌套箭头都能走既有横切机制，无需 emit 打补丁。
+		n.LambdaBodyBlock = p.parseLambdaBodyBlock(bodyFrom, bodyEnd)
 	} else {
 		// 表达式体：复用 parseExpr 从 bodyFrom 建结构化子树（旁挂，不动 Children）。
 		n.LambdaBodyExpr = p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
 	}
 	p.pos = bodyEnd
 	return n
+}
+
+// parseLambdaBodyBlock 从 token 区间 [from,to) 复用 parseBlock 建一棵结构化 NBlock
+// 子树（旁挂，不进 Children）。只在临时 pos 上解析并恢复，叶子引用同批 token，
+// 故不影响无损打印。解析后把子树根 Parent 指向 lambda（由调用方设置）。
+func (p *parser) parseLambdaBodyBlock(from, to int) *Node {
+	saved := p.pos
+	p.pos = from
+	var blk *Node
+	if !p.atEnd() && p.cur().Text == "{" {
+		blk = p.parseBlock()
+	}
+	p.pos = saved
+	if blk != nil {
+		annotate(blk)
+	}
+	return blk
 }
 
 // parseLambdaBodyExpr 从 token 区间 [from,to) 复用 parseExpr 建一棵表达式子树。
@@ -941,6 +962,7 @@ func (p *parser) parseParenLambda() *Node {
 	n.LambdaBody = bodyText.String()
 	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
 		n.LambdaBlock = true
+		n.LambdaBodyBlock = p.parseLambdaBodyBlock(bodyFrom, bodyEnd)
 	} else {
 		n.LambdaBodyExpr = p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
 	}

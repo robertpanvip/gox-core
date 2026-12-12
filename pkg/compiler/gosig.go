@@ -348,3 +348,49 @@ func importPathOf(toks []Token, pkg string) string {
 	}
 	return ""
 }
+
+// ExternalMethodParamType 是 externalMethodParamType 的导出薄包装，供基于 AST 的
+// 前端（pkg/frontast）在对象字面量期望类型推断中查询外部包方法实参类型。
+// importPath 是 receiver 变量构造函数所属包的完整导入路径（如
+// github.com/robertpanvip/gox-core/runtime/app）；ctorFn/method 为源码书写的
+// 构造函数名与调用方法名（大小写不敏感，内部 upperFirst），argIdx 为实参序号。
+// 查不到返回空串。不改任何既有查询路径。
+func ExternalMethodParamType(importPath, ctorFn, method string, argIdx int) string {
+	if importPath == "" || ctorFn == "" || method == "" || argIdx < 0 {
+		return ""
+	}
+	dir := goListPkgDir(importPath, "")
+	info := parsePkgTypeInfo(dir)
+	ret, ok := info.funcReturns[upperFirst(ctorFn)]
+	if !ok || ret == "" {
+		return ""
+	}
+	recv := strings.TrimPrefix(ret, "*")
+	if i := strings.Index(recv, "."); i >= 0 {
+		recv = recv[i+1:]
+	}
+	methods, ok := info.methodParams[recv]
+	if !ok {
+		return ""
+	}
+	params, ok := methods[upperFirst(method)]
+	if !ok || argIdx >= len(params) || params[argIdx] == "" {
+		return ""
+	}
+	return params[argIdx]
+}
+
+// ExternalFuncParamType 是 externalFuncParamType 的导出薄包装（包级函数实参类型），
+// 同样供 AST 前端查询。importPath 为包完整路径，fn 为源码书写函数名。
+func ExternalFuncParamType(importPath, fn string, argIdx int) string {
+	if importPath == "" || fn == "" || argIdx < 0 {
+		return ""
+	}
+	dir := goListPkgDir(importPath, "")
+	info := parsePkgTypeInfo(dir)
+	params, ok := info.funcParams[upperFirst(fn)]
+	if !ok || argIdx >= len(params) || params[argIdx] == "" {
+		return ""
+	}
+	return params[argIdx]
+}

@@ -16,7 +16,11 @@
 
 package frontast
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+)
 
 // isAnonObjectLit 判断 NCompositeLit 是否为匿名对象字面量 `{...}`（首有效叶是 '{'）。
 // 区别于具名 T{...}（首叶是类型标识）、[]T{...}（首叶 '['）、map[K]V{...}（首叶 'map'）。
@@ -113,7 +117,14 @@ func anonLitFieldName(parent, val *Node) string {
 // 只处理直接标识符 callee（f({...})）；selector 调用（pkg.f / x.m）暂不处理。
 func (e *inferEngine) callArgExpectType(call, paren, arg *Node) TypeInfo {
 	cv, ok := call.View.(*CallView)
-	if !ok || cv.Callee == nil || cv.Callee.Kind != NIdent || cv.Callee.Name == "" {
+	if !ok || cv.Callee == nil {
+		return unknownType()
+	}
+	// selector 方法调用（recv.method({...})）：从 receiver 构造调用查外部包方法签名。
+	if cv.Callee.Kind == NSelector {
+		return e.selectorArgExpectType(call, paren, arg)
+	}
+	if cv.Callee.Kind != NIdent || cv.Callee.Name == "" {
 		return unknownType()
 	}
 	bd := e.r.LookupFrom(cv.Callee, cv.Callee.Text())
@@ -173,4 +184,98 @@ func expectableType(t TypeInfo) TypeInfo {
 		return unknownType()
 	}
 	return t
+}
+
+// selectorArgExpectType 处理 selector 方法调用的裸对象字面量实参期望类型：
+// `handle.render(() => ..., {title:...})` → 找 handle 的构造调用 `handle := app.use(...)`
+// → 查外部包 app 的 Use 返回类型 Handle → Handle.Render 的第 argIdx 参数类型。
+// 对齐 compiler.objectlit.inferArgExpectType 的 selector/varCtorCall 分支。
+func (e *inferEngine) selectorArgExpectType(call, paren, arg *Node) TypeInfo {
+	cv, ok := call.View.(*CallView)
+	if !ok || cv.Callee == nil || cv.Callee.Kind != NSelector {
+		return unknownType()
+	}
+	sel, ok := cv.Callee.View.(*SelectorView)
+	if !ok || sel.Base == nil || sel.Base.Kind != NIdent || sel.Field == nil {
+		return unknownType()
+	}
+	recvName, method := sel.Base.Name, sel.Field.Name
+	if recvName == "" || method == "" {
+		return unknownType()
+	}
+	// receiver 变量的构造调用：沿 Bind.Decl 找 `recv := pkg.ctor(...)`。
+	pkgAlias, ctorFn := recvCtorCall(recvName, sel.Base, e.r)
+	if pkgAlias == "" || ctorFn == "" {
+		return unknownType()
+	}
+	// pkg 别名 → import path。
+	importPath := ""
+	root := astRoot(call)
+	for _, sp := range importSpecs(root) {
+		if sp.alias == pkgAlias {
+			importPath = sp.path
+			break
+		}
+	}
+	if importPath == "" {
+		return unknownType()
+	}
+	idx := anonArgIndex(paren, arg)
+	if idx < 0 {
+		return unknownType()
+	}
+	pt := compiler.ExternalMethodParamType(importPath, ctorFn, method, idx)
+	if pt == "" {
+		return unknownType()
+	}
+	// 限定结果类型：WindowConfig → app.WindowConfig（源码包别名）。
+	if !strings.Contains(pt, ".") && !strings.HasPrefix(pt, "[]") && !strings.HasPrefix(pt, "*") {
+		pt = pkgAlias + "." + pt
+	}
+	return namedType(pt)
+}
+
+// recvCtorCall 找 receiver 变量 recv 的构造调用 `recv := pkg.ctor(...)`：
+// 从引用节点沿 Bind.Decl（NVar/NAssign）取右侧首个调用，解析 pkg.ctor。
+func recvCtorCall(recv string, ref *Node, r *Resolver) (pkg, ctor string) {
+	b := r.LookupFrom(ref, recv)
+	if b == nil || b.Decl == nil {
+		return "", ""
+	}
+	d := b.Decl
+	// 收集 decl 节点右侧的调用：优先 VarView.Values / AssignView.RHS。
+	var vals []*Node
+	switch d.Kind {
+	case NVar:
+		if v, ok := d.View.(*VarView); ok {
+			vals = v.Values
+		}
+	case NAssign:
+		if v, ok := d.View.(*AssignView); ok {
+			vals = v.RHS
+		}
+	}
+	for _, val := range vals {
+		if val == nil || val.Kind != NCall {
+			continue
+		}
+		cv, ok := val.View.(*CallView)
+		if !ok || cv.Callee == nil || cv.Callee.Kind != NSelector {
+			continue
+		}
+		sel, ok := cv.Callee.View.(*SelectorView)
+		if !ok || sel.Base == nil || sel.Base.Kind != NIdent || sel.Field == nil {
+			continue
+		}
+		return sel.Base.Name, sel.Field.Name
+	}
+	return "", ""
+}
+
+// astRoot 返回节点所属 AST 根（沿 Parent 链）。
+func astRoot(n *Node) *Node {
+	for n != nil && n.Parent != nil {
+		n = n.Parent
+	}
+	return n
 }

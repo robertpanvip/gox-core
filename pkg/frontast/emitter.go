@@ -57,6 +57,11 @@ type EmitCtx struct {
 	// privateFields 是本文件私有 struct 字段名 + 方法名（小写开头，排除 nameCase
 	// 中的 pub/降级名），供 external 大小写还原保护 selector 右侧的自身私有符号。
 	privateFields map[string]bool
+
+	// signalAlias 是源码已 import 的 runtime/signal 包别名（可能带别名或默认 signal）。
+	// 对齐 compiler.ReconcileImports：源码已导入该路径则复用其别名、不重复注入 import；
+	// 否则用占位名 Signal 并注入 signalImportLine。空串表示源码未导入。
+	signalAlias string
 }
 
 // signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
@@ -75,7 +80,64 @@ func NewEmitCtx(root *Node) *EmitCtx {
 	c.collectEnums(root)
 	c.comps = collectCompContracts(root, r)
 	c.privateFields = collectExternalPrivateFields(root, c.nameCase)
+	c.signalAlias = collectSignalAlias(root)
 	return c
+}
+
+// signalPath 是 runtime/signal 包的稳定后缀（compiler.isSignalImportPath 同口径）。
+const signalPathSuffix = "/runtime/signal"
+
+// collectSignalAlias 扫描源码 NImport，返回 runtime/signal 包的实际别名：
+// 有显式别名则取别名，否则取路径末段 signal；未导入返回空串。
+func collectSignalAlias(root *Node) string {
+	out := ""
+	if root == nil {
+		return out
+	}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NImport {
+			return true
+		}
+		alias, path := "", ""
+		for _, c := range n.Children {
+			switch c.Kind {
+			case NIdent:
+				if alias == "" && c.Name != "" {
+					alias = c.Name
+				}
+			case NLit:
+				if path == "" && strings.HasPrefix(c.Text(), "\"") {
+					path = strings.Trim(c.Text(), "\"`")
+				}
+			}
+		}
+		if path != "" && strings.HasSuffix(path, signalPathSuffix) {
+			if alias != "" {
+				out = alias
+			} else {
+				out = "signal"
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// signalPrefix 返回生成代码里 Signal 包限定名应使用的别名：
+// 源码已导入用其别名（对齐 compiler rename），否则用占位名 Signal（会注入 import）。
+func (c *EmitCtx) signalPrefix() string {
+	if c.signalAlias != "" {
+		return c.signalAlias
+	}
+	return "Signal"
+}
+
+// needSignalImport 登记 Signal import：源码已导入该包时跳过（避免重复），否则注入。
+func (c *EmitCtx) needSignalImport() {
+	if c.signalAlias != "" {
+		return
+	}
+	c.needImport(signalImportLine)
 }
 
 // buildNameCase 是 pub 可见性降级的 pre-pass：收集"书写名→产物名"映射，对齐
@@ -182,6 +244,12 @@ type Emitter struct {
 	// 非空时 jsxExprText 对该标识符的读补 ()（对齐 compiler.forItemParam），
 	// 进入/退出 render body 前后保存恢复以支持嵌套 For。
 	forItemParam string
+
+	// scopeAnchor 是 JSX 插值查作用域的锚点节点。箭头 `() => <div>` 的 JSX body
+	// 被单独 parse 成 NJsx 叶子、源码坐标丢失（Line=0），直接用它 LookupFrom 会
+	// 查不到 sig binding。emitLambda 进入 body 前把锚点设为 lambda 节点（坐标
+	// 正确），emitJsx 优先用它。纯 emit 期状态，不改树。
+	scopeAnchor *Node
 }
 
 // NewEmitter 创建 emitter。
@@ -322,10 +390,26 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		e.emitSliceCompositeLit(n, b)
 		return
 	case n.Kind == NCompositeLit && isAnonObjectLit(n) && n.HasInferredType && known(n.InferredType):
-		// 匿名对象字面量：建树阶段已把期望类型旁挂到节点，这里只读结果输出类型前缀，
-		// 花括号内容原样递归（叶子横切照常生效）——不再在 emit 偷看 token。
-		b.WriteString(e.coerceTypeName(n.InferredType.String()))
+		// 匿名对象字面量：建树阶段已把期望类型旁挂到节点，这里只读结果输出类型前缀。
+		// 期望类型是外部包限定名（如 app.WindowConfig）时，顶层字段名按 external 口径
+		// 大写（title→Title），对齐 compiler.transformCompositeFields；本包类型原样。
+		typText := e.coerceTypeName(n.InferredType.String())
+		b.WriteString(typText)
+		externalType := strings.Contains(typText, ".")
+		depth := 0
 		for _, c := range n.Children {
+			if c.Tok.Text == "{" {
+				depth++
+			} else if c.Tok.Text == "}" {
+				depth--
+			}
+			if externalType && depth == 1 && c.Kind == NIdent && isLowerStartFront(c.Name) {
+				// 字段名（后跟 ':'）→ 大写。
+				if fieldFollowedByColon(n, c) {
+					b.WriteString(upperFirst(c.Name))
+					continue
+				}
+			}
 			e.emitNode(c, b)
 		}
 		return
@@ -374,6 +458,14 @@ func (e *Emitter) leafEmitted(n *Node) string {
 	if n.Kind == NIdent {
 		if text == "pub" && n.Parent != nil && n.Parent.Kind == NField {
 			return "" // 字段 pub 修饰符
+		}
+		// 散叶 selector 右侧（箭头 block lambda body 等平铺 token 流）：
+		// 先按 external 口径还原大小写，与真正的 NSelector 分支等价。
+		if ext, ok := e.flatSelectorField(n); ok {
+			if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) {
+				ext += "()"
+			}
+			return ext
 		}
 		base := e.identName(n)
 		if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) {
@@ -493,8 +585,10 @@ func (e *Emitter) emitSigDecl(n *Node, b *strings.Builder) {
 			if hasType {
 				b.WriteString(c.Text())
 			} else {
-				b.WriteString("= Signal.New(")
-				e.ctx.needImport(signalImportLine)
+				b.WriteString("= ")
+				b.WriteString(e.ctx.signalPrefix())
+				b.WriteString(".New(")
+				e.ctx.needSignalImport()
 				skipSpaceAfterEq = true
 			}
 			continue
@@ -529,14 +623,15 @@ func (e *Emitter) emitSigFieldDecl(n *Node, b *strings.Builder) {
 		}
 		return
 	}
-	e.ctx.needImport(signalImportLine)
+	e.ctx.needSignalImport()
 	for _, c := range n.Children {
 		// 丢弃 sig 修饰符（NIdent("sig")，位于 NField 内）。
 		if c.Kind == NIdent && c.Text() == "sig" {
 			continue
 		}
 		if c == v.Type {
-			b.WriteString("Signal.Signal[")
+			b.WriteString(e.ctx.signalPrefix())
+			b.WriteString(".Signal[")
 			e.emitNode(c, b)
 			b.WriteString("]")
 			continue
@@ -592,6 +687,15 @@ func (e *Emitter) emitFuncInferredReturn(n *Node, b *strings.Builder) bool {
 //
 // body 表达式走 emitNode，故 sig 读/pub 改名等横切仍生效。
 func (e *Emitter) emitLambda(n *Node, b *strings.Builder) {
+	// JSX body（尤其 `() => <div>`）被单独 parse、坐标丢失，用 lambda 节点本身
+	// 作作用域锚点，保证插值里的 sig/computed 读能被 LookupFrom 命中补 ()。
+	// 保存旧锚点以支持嵌套 lambda。
+	oldAnchor := e.scopeAnchor
+	if oldAnchor == nil {
+		e.scopeAnchor = n
+	}
+	defer func() { e.scopeAnchor = oldAnchor }()
+
 	b.WriteString("func(")
 	for i, lp := range n.LambdaParams {
 		if i > 0 {
@@ -616,24 +720,30 @@ func (e *Emitter) emitLambda(n *Node, b *strings.Builder) {
 
 	isVoid := n.LambdaResult == "void" || n.LambdaResult == ""
 	if n.LambdaBlock {
-		// 花括号体：把 '=>' 之后的 { ... } 原文透传（走 emitNode 保横切）。
+		// 花括号体：优先用旁挂的结构化 NBlock 子树（建树期 parseBlock 建、已解析
+		// 作用域/Bind），使 sig 复合赋值、external selector、嵌套箭头按既有横切
+		// 降级。无结构化子树（手工构造的树）时回退散叶原文透传。
 		b.WriteString(" ")
-		arrow := -1
-		for i, c := range n.Children {
-			if c.Kind == NPunct && c.Text() == "=>" {
-				arrow = i
-				break
-			}
-		}
-		started := arrow < 0
-		for _, c := range n.Children {
-			if !started {
+		if n.LambdaBodyBlock != nil {
+			e.emitNode(n.LambdaBodyBlock, b)
+		} else {
+			arrow := -1
+			for i, c := range n.Children {
 				if c.Kind == NPunct && c.Text() == "=>" {
-					started = true
+					arrow = i
+					break
 				}
-				continue
 			}
-			e.emitNode(c, b)
+			started := arrow < 0
+			for _, c := range n.Children {
+				if !started {
+					if c.Kind == NPunct && c.Text() == "=>" {
+						started = true
+					}
+					continue
+				}
+				e.emitNode(c, b)
+			}
 		}
 		return
 	}
@@ -890,20 +1000,41 @@ func isSigLValue(n *Node, ctx *EmitCtx) bool {
 	return false
 }
 
-// isSigAssignNode 判断 NAssign 是否为 sig 左值的简单 `=` 写。
+// isSigAssignNode 判断 NAssign 是否为 sig 左值的写：简单 `=` 或复合赋值 `+=` 等
+// （对齐 compiler.IsWriteOp 的复合赋值口径；++ / -- 单独由 NExprStmt 处理）。
 func isSigAssignNode(n *Node, ctx *EmitCtx) bool {
 	v, ok := n.View.(*AssignView)
-	if !ok || v.Op == nil || v.Op.Text() != "=" || len(v.LHS) != 1 || len(v.RHS) != 1 {
+	if !ok || v.Op == nil || len(v.LHS) != 1 || len(v.RHS) != 1 {
+		return false
+	}
+	op := v.Op.Text()
+	if op != "=" && !flatCompoundOps[op] {
 		return false
 	}
 	return isSigLValue(v.LHS[0], ctx)
 }
 
-// emitSigAssign 输出 `n(e)` / `p.f(e)`，左值用 identName（pub 改名、不加读 ()）。
+// emitSigAssign 输出 sig 写：
+//
+//	n = e     → n(e)
+//	n += e    → n(n() + e)     （对齐 compiler.signal.go 复合写展开）
+//	p.f += e  → p.f(p.f() + e)
 func (e *Emitter) emitSigAssign(n *Node, b *strings.Builder) {
 	v := n.View.(*AssignView)
+	op := v.Op.Text()
 	e.emitSigCallTarget(v.LHS[0], b)
+	if op == "=" {
+		b.WriteString("(")
+		e.emitNode(v.RHS[0], b)
+		b.WriteString(")")
+		return
+	}
+	// 复合赋值：n(n() binop e)。binop = op 去掉尾部 '='。
 	b.WriteString("(")
+	e.emitSigCallTarget(v.LHS[0], b)
+	b.WriteString("() ")
+	b.WriteString(strings.TrimSuffix(op, "="))
+	b.WriteString(" ")
 	e.emitNode(v.RHS[0], b)
 	b.WriteString(")")
 }
