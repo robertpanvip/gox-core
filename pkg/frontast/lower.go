@@ -32,6 +32,7 @@ func Lower(root *Node) *Node {
 	lowerUnion(root)
 	lowerQuestion(root)
 	lowerPub(root)
+	lowerExternal(root)
 	if hasSig(root) {
 		lowerSig(root)
 	}
@@ -1418,4 +1419,120 @@ func rewriteChainReads(block *Node, recvToks []string, vName string, off int) {
 			}
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// external 降级（标识符级 tree-to-tree：selector 右侧大小写还原）
+//
+// 对应 compiler.transformExternal：GX 书写与 Go 大小写解耦，selector 右侧的
+// 小写标识符按下述规则还原（产物与 compiler.Compile 字节对齐）：
+//   - 左侧是 import 包（含别名）：Go 包符号机械 upperFirst（http.get→http.Get）；
+//     GX 来源包按导出表查（受控子集无跨文件契约，走 upperFirst 兜底）。
+//   - 右侧是自己的私有字段（小写 NField，非 pub）：保持原样（p.name）。
+//   - 右侧是自己的 pub 字段/符号：还原为导出名（p.age→p.Age，对应 pub Age）。
+//   - 左侧是变量的其它小写字段/方法（含链尾）：机械 upperFirst（p.foo→p.Foo）。
+//   - 已是大写：不动。
+//
+// 该 pass 与 pubonly 的分工：pubonly 改声明名与普通引用（p_ 前缀 / pub 提升），
+// external 只改 selector 右侧字段；必须在 pubonly 之后执行，此时字段声明的
+// 原始 IsPub/Name 语义仍保留在节点上（pubonly 只改 TextOverride，不改 Name）。
+// ---------------------------------------------------------------------------
+
+// lowerExternal 主流程：收集私有字段/pub 名/包名，改写所有 NSelector 右侧。
+func lowerExternal(root *Node) {
+	privateFields := map[string]bool{}
+	pubNames := map[string]bool{}
+	importPkgs := map[string]bool{}
+
+	walk(root, func(n *Node) bool {
+		switch n.Kind {
+		case NField:
+			if !n.IsPub && n.Name != "" {
+				privateFields[n.Name] = true
+			}
+		case NImport:
+			pkg := importPackageName(n)
+			if pkg != "" {
+				importPkgs[pkg] = true
+			}
+		}
+		if isDeclNode(n.Kind) && n.IsPub && n.Name != "" {
+			pubNames[upperFirst(n.Name)] = true
+		}
+		return true
+	})
+
+	walk(root, func(n *Node) bool {
+		if n.Kind != NSelector {
+			return true
+		}
+		// 右侧标识符：取最后一个 NIdent 子节点（链 p.name.inner 的 inner）。
+		var sel *Node
+		for _, c := range n.Children {
+			if c.Kind == NIdent {
+				sel = c
+			}
+		}
+		if sel == nil || sel.Name == "" || !isLowerStart(sel.Name) {
+			return true
+		}
+		// 左侧：第一个子节点是标识符 / NSelector / NParen 等。
+		var left *Node
+		if len(n.Children) > 0 {
+			left = n.Children[0]
+		}
+		if left != nil && left.Kind == NIdent && importPkgs[left.Name] {
+			// import 包符号：机械 upperFirst。
+			setText(sel, upperFirst(sel.Name))
+			return true
+		}
+		// 自己的私有字段：保持小写。
+		if privateFields[sel.Name] {
+			return true
+		}
+		// 自己的 pub 字段/符号：用导出名。
+		if pubNames[upperFirst(sel.Name)] {
+			setText(sel, upperFirst(sel.Name))
+			return true
+		}
+		// 变量 receiver 的其它小写字段/方法：机械 upperFirst。
+		setText(sel, upperFirst(sel.Name))
+		return true
+	})
+}
+
+// importPackageName 从 NImport 节点取包名：有别名用别名，否则取路径最后一段
+// （去掉引号，net/http → http；github.com/x/y → y）。
+func importPackageName(n *Node) string {
+	alias := ""
+	path := ""
+	for _, c := range n.Children {
+		if c.Kind == NIdent && c.Name != "" && alias == "" {
+			alias = c.Name
+		}
+		if c.Kind == NLit && strings.HasPrefix(c.Text(), "\"") {
+			path = strings.Trim(c.Text(), "\"`")
+		}
+	}
+	if alias != "" {
+		return alias
+	}
+	if path == "" {
+		return ""
+	}
+	seg := path
+	if i := strings.LastIndex(seg, "/"); i >= 0 {
+		seg = seg[i+1:]
+	}
+	return seg
+}
+
+// isLowerStart 判断首字符是否小写字母/下划线。
+func isLowerStart(s string) bool {
+	if s == "" {
+		return false
+	}
+	r := []rune(s)
+	c := r[0]
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 0x4e00 && c <= 0x9fff)
 }
