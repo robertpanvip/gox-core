@@ -23,8 +23,16 @@ package compiler
 //     再把 transformSignals 切到树驱动改写（rewriteSignalsByTree）——字节等价由
 //     TestExprTreeRewriteParity + 全量 golden 保证。现有 byOffset/Nodes API 与字段
 //     语义全部保留，旧 rewriteSignals 留作对拍参照与回退路径。
+//   - E4（更多 transform 迁移）：把纯 token 改写的 transform 逐个切到 AST 区间驱动。
+//     首个迁移是 union（A|B → any）：ParseUnionExprs 复用 findTypeRoots+unionSpan
+//     识别语义产出带区间节点，rewriteUnionsByTree 按节点区间整段回写；字节等价由
+//     TestUnionTreeRewriteParity + 全量 golden 保证。选 union 因其边界清晰、纯 token
+//     改写、不依赖 Analysis/Bindings，且识别逻辑本身就是「锚点→区间」与 AST 同构。
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // ExprKind 是 GX 扩展表达式 AST 节点的语义类别。
 type ExprKind uint8
@@ -36,6 +44,7 @@ const (
 	ExSignalCompound                 // 复合写：name += expr → name(name()+expr)
 	ExSignalIncDec                   // 自增自减：name++ → name(name()+1)
 	ExTemplate                       // 模板字符串：`...${expr}...`
+	ExUnion                          // 联合类型：A|B|C → any（类型位置，整段擦除）
 )
 
 func (k ExprKind) String() string {
@@ -52,6 +61,8 @@ func (k ExprKind) String() string {
 		return "sig-incdec"
 	case ExTemplate:
 		return "template"
+	case ExUnion:
+		return "union"
 	}
 	return "?"
 }
@@ -341,6 +352,81 @@ func (a *TemplateAST) TemplateAt(off int) *GXExpr {
 
 // Nodes 返回全体模板节点（稳定顺序）。
 func (a *TemplateAST) Nodes() []*GXExpr {
+	if a == nil {
+		return nil
+	}
+	return a.nodes
+}
+
+// ---- E4：联合类型 AST（A|B → any）----
+//
+// 与 SignalAST/TemplateAST 在 lex 后构建不同，UnionAST 直接复用 union.go 的
+// findTypeRoots + unionSpan 识别语义——它们本就是「类型锚点 → 区间」的同构判定。
+// 这样迁移不重新发明识别规则，字节等价由对拍保证。
+
+// UnionAST 是一份源码里全部「类型位置联合」节点的集合。
+// 节点区间 [From,To) 覆盖整段 A|B|C（含各成员与 |），改写时整段塌缩为 any。
+type UnionAST struct {
+	nodes []*GXExpr // 按 From 升序、已去重并剔除重叠（与 transformUnion 的 filtered 一致）
+}
+
+// ParseUnionExprs 在 token 流上解析全部类型位置联合，产出带区间的节点。
+// 识别与筛选逻辑逐行对齐 transformUnion：
+//  1. findTypeRoots 收集显式类型标注起点；
+//  2. unionSpan 解析每个起点含顶层联合的区间 [s,e)；
+//  3. seen 去重 → 起点升序 → 重叠剔除（后一个 s < 前一个 e 则丢弃）。
+//
+// 因此 rewriteUnionsByTree 消费本树时，替换序列与原实现完全一致。
+func ParseUnionExprs(toks []Token) *UnionAST {
+	a := &UnionAST{}
+	roots := findTypeRoots(toks)
+	if len(roots) == 0 {
+		return a
+	}
+
+	type repl struct{ s, e int }
+	seen := map[int]bool{}
+	var reps []repl
+	for _, r := range roots {
+		if r <= 0 || r >= len(toks) || seen[r] {
+			continue
+		}
+		seen[r] = true
+		s, e, ok := unionSpan(toks, r)
+		if ok && e > s {
+			reps = append(reps, repl{s, e})
+		}
+	}
+	if len(reps) == 0 {
+		return a
+	}
+
+	sort.Slice(reps, func(i, j int) bool { return reps[i].s < reps[j].s })
+	var filtered []repl
+	for _, rp := range reps {
+		if len(filtered) > 0 && rp.s < filtered[len(filtered)-1].e {
+			continue
+		}
+		filtered = append(filtered, rp)
+	}
+
+	for _, rp := range filtered {
+		a.nodes = append(a.nodes, &GXExpr{
+			Kind:    ExUnion,
+			Name:    "any",
+			Idx:     rp.s,
+			Pos:     toks[rp.s].Pos, // 位置取联合起点（sourcemap 可回投，与原实现一致）
+			RhsFrom: -1,
+			RhsTo:   -1,
+			From:    rp.s,
+			To:      rp.e,
+		})
+	}
+	return a
+}
+
+// Nodes 返回全体联合节点（按起点升序）。
+func (a *UnionAST) Nodes() []*GXExpr {
 	if a == nil {
 		return nil
 	}

@@ -38,10 +38,33 @@ type unionGuard struct {
 }
 
 // runUnion 执行完整的 union 处理：收集守卫 → 擦除 → 插入守卫。
+//
+// E4：擦除已切到 AST 区间驱动 rewriteUnionsByTree（ParseUnionExprs 复用的识别语义
+// 与 transformUnion 逐行对齐，对拍 TestUnionTreeRewriteParity 保证字节等价）。
+// transformUnion 保留作对拍参照与回退路径。
 func runUnion(in []Token) []Token {
 	guards := collectUnionGuards(in)
-	out := transformUnion(in)
+	out := rewriteUnionsByTree(in, ParseUnionExprs(in))
 	return insertUnionGuards(out, guards)
+}
+
+// rewriteUnionsByTree 是 E4 树驱动版本的联合擦除，字节等价于 transformUnion。
+// ParseUnionExprs 产出的节点已完成去重/升序/重叠剔除，故替换序列与原实现一致：
+// 按节点区间 [From,To) 整段塌缩为一个 any token，位置取区间起点，从后往前回写
+// 避免下标失效（与 insertUnionGuards 的下标依赖保持兼容）。
+func rewriteUnionsByTree(in []Token, ast *UnionAST) []Token {
+	nodes := ast.Nodes()
+	if len(nodes) == 0 {
+		return in
+	}
+	out := append([]Token(nil), in...)
+	for i := len(nodes) - 1; i >= 0; i-- {
+		n := nodes[i]
+		p := n.Pos
+		anyTok := Token{Kind: Ident, Text: n.Name, Pos: p, IsGen: true}
+		out = replaceRange(out, n.From, n.To, []Token{anyTok})
+	}
+	return out
 }
 
 // collectUnionGuards 在擦除前扫描函数声明，收集联合参数的守卫信息。
