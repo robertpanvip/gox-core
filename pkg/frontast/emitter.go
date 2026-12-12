@@ -71,11 +71,13 @@ type Emitter struct {
 // NewEmitter 创建 emitter，内置默认规则集（sig 读/写 + 基础 passthrough）。
 func NewEmitter(ctx *EmitCtx) *Emitter {
 	return &Emitter{ctx: ctx, rules: []emitRule{
-		ruleLetDecl,     // let 声明：let n = e → n := e；let n T = e → var n T = e
-		ruleSigDecl,     // sig 声明：sig n = e → var n = Signal.New(e) 等三分支
-		ruleSigAssign,   // sig 写：n = e → n(e)；selector p.f = e → p.f(e)
-		ruleSigSelector, // sig 字段读：p.f → p.f()
-		ruleSigIdent,    // sig 变量读：n → n()
+		ruleLetDecl,         // let 声明：let n = e → n := e；let n T = e → var n T = e
+		ruleSigDecl,         // sig 声明：sig n = e → var n = Signal.New(e) 等三分支
+		ruleUnionGuardBlock, // union 参数守卫：函数体 { 后插入 switch 类型守卫
+		ruleUnion,           // 联合类型擦除：A|B → any（参数/返回/var/type/字段）
+		ruleSigAssign,       // sig 写：n = e → n(e)；selector p.f = e → p.f(e)
+		ruleSigSelector,     // sig 字段读：p.f → p.f()
+		ruleSigIdent,        // sig 变量读：n → n()
 	}}
 }
 
@@ -260,6 +262,89 @@ func ruleSigDecl(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
 		out.WriteString(")")
 	} else if eqIdx < 0 {
 		out.WriteString(" any")
+	}
+	return true
+}
+
+// ---------- union 规则：类型擦除 + 函数参数守卫 ----------
+
+// ruleUnion 擦除联合类型：NUnion（A|B）→ any。成员节点与 trivia 不再输出。
+// 覆盖函数参数、结果、var、type 别名、struct 字段等所有出现 NUnion 的位置。
+func ruleUnion(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
+	if n.Kind != NUnion {
+		return false
+	}
+	out.WriteString("any")
+	return true
+}
+
+// unionParam 是一个需要守卫的联合参数：名字叶 + 成员类型文本（如 "int|string"）。
+type unionParam struct {
+	name    *Node
+	members string
+}
+
+// funcUnionParams 收集函数声明参数里的联合类型参数（含共享类型回填后的视图）。
+// 返回 nil 表示无联合参数。
+func funcUnionParams(fn *Node) []unionParam {
+	if fn == nil || fn.Kind != NFunc {
+		return nil
+	}
+	v, ok := fn.View.(*FuncView)
+	if !ok {
+		return nil
+	}
+	var out []unionParam
+	for _, p := range v.ParamsList {
+		if p.Name == nil || p.Type == nil || p.Type.Kind != NUnion {
+			continue
+		}
+		out = append(out, unionParam{name: p.Name, members: TypeText(p.Type)})
+	}
+	return out
+}
+
+// ruleUnionGuardBlock 在函数体块开头插入联合参数守卫。签名里的 NUnion 由 ruleUnion
+// 擦成 any；这里只在 '{' 之后插入 compiler 一致形态的 switch 类型守卫：
+//
+//	switch x.(type) {
+//	    case int, string:
+//	    default:
+//	        panic("gx: f: x expects int|string, got a non-matching type")
+//	 }
+//
+// 函数名取 FuncView.Name，参数名/成员取 funcUnionParams。仅当父节点是 NFunc 且有
+// 联合参数时命中；其余块走默认遍历。
+func ruleUnionGuardBlock(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
+	if n.Kind != NBlock || n.Parent == nil || n.Parent.Kind != NFunc {
+		return false
+	}
+	params := funcUnionParams(n.Parent)
+	if len(params) == 0 {
+		return false
+	}
+	fv, ok := n.Parent.View.(*FuncView)
+	if !ok || fv.Name == nil {
+		return false
+	}
+	e := NewEmitter(ctx)
+	for i, c := range n.Children {
+		e.emitSubtree(c, out)
+		// 在 '{' 之后插入全部守卫。
+		if i == 0 && c.Kind == NPunct && c.Text() == "{" {
+			for _, p := range params {
+				name := p.name.Text()
+				members := p.members
+				// 成员文本里的 '|' 在 case 中改为逗号。
+				caseTypes := strings.ReplaceAll(members, "|", ", ")
+				out.WriteString("\nswitch " + name + ".(type) {\n")
+				out.WriteString("    case " + caseTypes + ":\n")
+				out.WriteString("    default:\n")
+				out.WriteString("        panic(\"gx: " + fv.Name.Name + ": " + name +
+					" expects " + members + ", got a non-matching type\")\n")
+				out.WriteString(" }")
+			}
+		}
 	}
 	return true
 }

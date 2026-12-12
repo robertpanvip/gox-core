@@ -323,6 +323,9 @@ func projectFunc(n *Node) *FuncView {
 
 // projectParams 把参数括号按顶层逗号切成 ParamView 列表。
 // 每段形如 `name Type [= Default]` 或 `name, name2 Type`（共享类型）。
+// 共享类型场景（func f(a, b string|int)）逗号切段后 a 段无类型、b 段带类型；
+// compiler 为每个名字都做守卫/类型判定，故把无类型段回填后面最近一段的类型
+// （仍指向同一类型节点指针，不改树、不自造节点）。
 func projectParams(paren *Node) []ParamView {
 	var out []ParamView
 	segs := splitTopParenSegs(paren)
@@ -349,6 +352,12 @@ func projectParams(paren *Node) []ParamView {
 		}
 		if p.Name != nil {
 			out = append(out, p)
+		}
+	}
+	// 共享类型回填：从后往前，无类型段继承右侧最近的非空类型。
+	for i := len(out) - 2; i >= 0; i-- {
+		if out[i].Type == nil {
+			out[i].Type = out[i+1].Type
 		}
 	}
 	return out
