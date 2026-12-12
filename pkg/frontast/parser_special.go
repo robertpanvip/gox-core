@@ -138,6 +138,18 @@ func (p *parser) tryParseGuardCond() *Node {
 	n.GuardNegated = negated
 	n.GuardLead = lead
 	n.GuardTail = tail
+	// 变量名后缀取 if token 的行列（对齐 compiler.Guard.Pos = toks[ifIdx].Pos）。
+	// start 是条件起点（if 后第一个 token），往前跳过 trivia 找 'if'。
+	for k := start - 1; k >= 0; k-- {
+		if isTrivia(toks[k]) {
+			continue
+		}
+		if toks[k].Text == "if" {
+			ip := toks[k].Pos
+			n.GuardPosLine, n.GuardPosCol = ip.Line, ip.Col
+		}
+		break
+	}
 	p.pos = brace
 	return n
 }

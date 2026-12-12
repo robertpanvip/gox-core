@@ -310,9 +310,19 @@ func (p *parser) parseIndexOrSlice(base *Node) *Node {
 	return n
 }
 
-// isTypeStartTok 判断 token 是否可作为类型起始（受控子集：标识符且非 is 本身）。
+// isTypeStartTok 判断 token 是否可作为类型起始。
+// 除标识符外，还支持 []T/[N]T、map[K]V、chan T、*T、func/struct/interface 等复合类型起始 token。
 func isTypeStartTok(t compiler.Token) bool {
-	return t.Kind == compiler.Ident && t.Text != "is" && t.Text != "else"
+	if t.Kind == compiler.Ident {
+		return t.Text != "is" && t.Text != "else"
+	}
+	if t.Kind == compiler.Operator {
+		switch t.Text {
+		case "[", "*":
+			return true
+		}
+	}
+	return false
 }
 
 // rawText 拼接 token 区间 [from,to) 的原始文本（含 trivia），用于保留 lead/tail 排版。

@@ -246,6 +246,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NEnum:
 		e.emitEnum(n, b)
 		return
+	case n.Kind == NIf && isTypeGuardIf(n) != nil:
+		e.emitTypeGuardIf(n, b)
+		return
 	case n.Kind == NSliceType && e.ctx.collectionsActive:
 		e.emitSliceType(n, b)
 		return

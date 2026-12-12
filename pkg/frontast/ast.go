@@ -274,6 +274,10 @@ type Node struct {
 	GuardNegated bool
 	GuardLead    string
 	GuardTail    string
+	// GuardPosLine/GuardPosCol 是 if 关键字 token 的行列（与 compiler.Guard.Pos
+	// 一致），用于生成变量名后缀 __gx_v_<line>_<col> / __gx_ok_<line>_<col>。
+	GuardPosLine int
+	GuardPosCol  int
 
 	// destructure 语义（NDestructure 节点填充）。
 	//   DsNames  —— 解构字段名列表（{ name, age } → ["name","age"]）
