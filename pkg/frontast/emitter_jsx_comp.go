@@ -1,36 +1,46 @@
 // emitter_jsx_comp.go —— JSX 复合组件 → OpComp + 组件调用 getter 降级。
 //
-// 对齐 compiler.jsxscene.compCallProps（老式 scene.Props 路径）：
+// 两条路径（对齐 compiler.compCallTokens）：
+//   - 强类型契约（component→props struct）：<Card n={42}/> → Card(CardProps{n:42})
+//     其中 sig 字段按档位生成：透传(E 本身是 sig) / Computed(派生) / New(独立值)；
+//   - 老式 scene.Props：Card(scene.Props{"n":func() any{return 42}})
 //
-//	<Card title="hi" n={42}/> → Card(scene.Props{"title":"hi","n":func() any{return 42}})
-//
-// 大写 / 含 '.' 标签一律按组件库组件识别（对齐用户口径）；组件名走 pub 改名
-// （无 pub 的大写声明私有化为 p_A，对齐 compiler.buildCaseMap）。强类型组件契约
-// （func Card(props CardProps)）的 compCallTyped 路径属后续切片，本文件先做通用
-// scene.Props 形态，覆盖 if 分支 / For render body / 普通层级里的组件调用。
+// 大写 / 含 '.' 标签一律按组件库组件识别；组件名走 pub 改名（对齐 buildCaseMap）。
+// 契约表由 emit_contract.go 从 AST 收集，跨文件由 ContractSnapshot 注入。
 package frontast
 
 import (
 	"strconv"
 	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
-// jsxCompCall 为一个复合组件节点生成完整组件调用表达式（raw getter）。
+// jsxCompCall 为一个复合组件节点生成完整组件调用表达式。
 func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 	name := node.ElemName()
-	// 带 '.' 的限定名取末段作为组件名（对齐 compiler.compCallTokens）。
 	short := name
 	if i := strings.LastIndex(short, "."); i >= 0 {
 		short = short[i+1:]
 	}
-	// pub 改名：书写名 → 产物名（只有声明了的无 pub 大写名才在 nameCase 中，
-	// 未声明的组件名保持原样，对齐 compiler.buildCaseMap）。
+	// 组件名 pub 改名（未声明的组件名保持原样）。
+	callName := short
 	if mapped, ok := e.ctx.nameCase[short]; ok {
-		short = mapped
+		callName = mapped
 	}
 
+	// 强类型契约路径。
+	if cc := compContract(e.ctx.comps, short); cc != nil {
+		return e.jsxCompCallTyped(callName, cc, node, ctxNode)
+	}
+	// 老式 scene.Props 路径。
+	return e.jsxCompCallProps(callName, node, ctxNode)
+}
+
+// jsxCompCallProps 生成老式 scene.Props getter-map 组件调用。
+func (e *Emitter) jsxCompCallProps(callName string, node JsxNodeI, ctxNode *Node) string {
 	var b strings.Builder
-	b.WriteString(short)
+	b.WriteString(callName)
 	b.WriteString("(scene.Props{")
 	for _, a := range node.ElemAttrs() {
 		b.WriteString(strconv.Quote(a.Name))
@@ -47,7 +57,6 @@ func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 		}
 		b.WriteString(",")
 	}
-	// children：组件子节点编成独立 Render 实例经 "children" 传入。
 	if len(node.ElemChildren()) > 0 {
 		b.WriteString(`"children":func() any{return `)
 		b.WriteString(e.jsxCondBranchScene(node.ElemChildren(), ctxNode))
@@ -55,4 +64,196 @@ func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 	}
 	b.WriteString("})")
 	return b.String()
+}
+
+// jsxCompCallTyped 生成强类型组件调用：Card(CardProps{字段:值,...})。
+// 组件名/类型名都做 pub 降级；字段名按 JSX→struct 字段映射（kebab/snake→书写名）。
+func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNodeI, ctxNode *Node) string {
+	typeName := cc.PropsType
+	if mapped, ok := e.ctx.nameCase[typeName]; ok {
+		typeName = mapped
+	}
+	var b strings.Builder
+	b.WriteString(callName)
+	b.WriteString("(")
+	b.WriteString(typeName)
+	b.WriteString("{")
+	for _, a := range node.ElemAttrs() {
+		field := matchCompField(cc, a.Name)
+		b.WriteString(field)
+		b.WriteString(":")
+		b.WriteString(e.jsxPropValue(cc, a, ctxNode))
+		b.WriteString(",")
+	}
+	if len(node.ElemChildren()) > 0 {
+		b.WriteString("children:")
+		// 强类型路径 children 直接是 scene.Render 表达式（对齐 compiler.compCallTyped
+		// 的 wrap #frag + genSceneExpr），不包 func() any getter。
+		b.WriteString(e.jsxCondBranchScene(node.ElemChildren(), ctxNode))
+		b.WriteString(",")
+	}
+	b.WriteString("})")
+	return b.String()
+}
+
+// jsxPropValue 生成组件属性值文本：sig 字段走三档分档，普通字段按字面/expr 生成。
+func (e *Emitter) jsxPropValue(cc *CompContract, a JsxAttr, ctxNode *Node) string {
+	if !isSigProp(cc, a.Name) {
+		switch a.Kind {
+		case JsxAttrBool:
+			return "true"
+		case JsxAttrString:
+			return jsxNormalizeStringLit(a.Value)
+		case JsxAttrExpr:
+			return e.jsxExprText(a.Value, ctxNode)
+		}
+		return "nil"
+	}
+	// sig 字段：按来源分档。
+	sigField := matchCompField(cc, a.Name)
+	cf := cc.Fields[sigField]
+	T := cf.Type
+	if T == "" {
+		T = "any"
+	}
+	return e.jsxSigFieldValue(T, a, ctxNode)
+}
+
+// jsxSigFieldValue 按 compiler 档位表生成 sig 字段的 Signal[T] 值：
+//   - 档1 透传：表达式本身是 sig 源（item getter / sig 变量读 / sig 字段链）→ getter 本身；
+//   - 档2 派生：表达式含 sig 读→ Signal.Computed(func() T { return <改写 expr> })；
+//   - 档3 独立值：字面量/普通变量/其它→ Signal.New(<改写 expr>)。
+func (e *Emitter) jsxSigFieldValue(T string, a JsxAttr, ctxNode *Node) string {
+	// 静态字面量属性（string/bool）恒为独立值档。
+	if a.Kind == JsxAttrString {
+		e.ctx.needImport(signalImportLine)
+		return "Signal.New(" + jsxNormalizeStringLit(a.Value) + ")"
+	}
+	if a.Kind == JsxAttrBool {
+		e.ctx.needImport(signalImportLine)
+		return "Signal.New(" + a.Value + ")"
+	}
+	expr := a.Value
+	trim := strings.TrimSpace(expr)
+	// 改写后的表达式（sig 读补 ()、item 补 ()、pub 改名）。
+	rewritten := e.jsxExprText(expr, ctxNode)
+
+	// 档1 透传：裸 item getter（forItemParam 单标识符）。
+	if jsxIsGoIdent(trim) && e.forItemParam != "" && trim == e.forItemParam {
+		return trim
+	}
+	// 档1 透传：裸 sig 变量 `title`（GX 源码里 sig 读不写 ()）——传 getter 本身。
+	if jsxIsGoIdent(trim) {
+		if b := e.ctx.resolver.LookupFrom(ctxNode, trim); b != nil && b.IsSig() {
+			return trim
+		}
+	}
+	// 档1 透传：单个 sig 变量读 `sigvar()` → 剥 ()，传 getter 本身。
+	if m := sigCallIdent(trim); m != "" {
+		if b := e.ctx.resolver.LookupFrom(ctxNode, m); b != nil && b.IsSig() {
+			return m
+		}
+	}
+	// 档1 透传：sig 字段链 `a.b()` / `u().name()`（改写后以 () 结尾且含 sig 段）
+	// ——保守交给 Computed 也能保鲜，但若它恰好是单个 sig 链读则直通。
+	if e.transparentSigChain(trim) {
+		return rewritten
+	}
+
+	// 判断是否含 sig 读（决定档2 vs 档3）。
+	if e.exprHasSigRead(expr, ctxNode) {
+		e.ctx.needImport(signalImportLine)
+		return "Signal.Computed(func() " + T + " {return " + rewritten + "})"
+	}
+	// 档3：纯字面量/普通表达式。
+	e.ctx.needImport(signalImportLine)
+	return "Signal.New(" + rewritten + ")"
+}
+
+// sigCallIdent 识别 `name()` 形态，返回 name；否则返回空。
+func sigCallIdent(s string) string {
+	if !strings.HasSuffix(s, "()") {
+		return ""
+	}
+	inner := strings.TrimSpace(strings.TrimSuffix(s, "()"))
+	if jsxIsGoIdent(inner) {
+		return inner
+	}
+	return ""
+}
+
+// transparentSigChain 判断表达式是否为单个 sig 字段链读（档1 透传）。
+// 形态：ident.ident(...) 或 ident().ident()，且中间/末尾含 sig 段。保守起见
+// 只认"整段是一条 selector 链、末尾带 ()"，含运算符/逗号的一律不算。
+func (e *Emitter) transparentSigChain(s string) bool {
+	if strings.ContainsAny(s, "+-*/%,!<>=&|?: ") {
+		return false
+	}
+	toks := compiler.New(s).AllTokens()
+	var ids []string
+	sawCall, sawDot := false, false
+	for _, t := range toks {
+		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+			continue
+		}
+		if t.Kind == compiler.Ident {
+			ids = append(ids, t.Text)
+			continue
+		}
+		if t.Text == "." {
+			sawDot = true
+		} else if t.Text == "(" || t.Text == ")" {
+			sawCall = true
+		} else {
+			return false // 含运算符/其它符号，不是纯链读
+		}
+	}
+	return sawDot && sawCall && len(ids) >= 2
+}
+
+// exprHasSigRead 判断表达式源码里是否含 sig 读（sig 变量读、item 读、或 sig 字段链）。
+func (e *Emitter) exprHasSigRead(expr string, ctxNode *Node) bool {
+	toks := compiler.New(expr).AllTokens()
+	for i, t := range toks {
+		if t.Kind != compiler.Ident {
+			continue
+		}
+		if e.forItemParam != "" && t.Text == e.forItemParam {
+			return true
+		}
+		if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil && b.IsSig() {
+			// sig 变量：读它的值（后面通常跟 ()）；即便裸名也视为 sig 源。
+			_ = i
+			return true
+		}
+	}
+	return false
+}
+
+// matchCompField 把 JSX 属性名映射到 props struct 的书写字段名（kebab/snake 容错）。
+func matchCompField(cc *CompContract, name string) string {
+	if _, ok := cc.Fields[name]; ok {
+		return name
+	}
+	norm := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if r == '-' || r == '_' {
+				continue
+			}
+			if r >= 'A' && r <= 'Z' {
+				r += 'a' - 'A'
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
+	}
+	target := norm(name)
+	best := name
+	for f := range cc.Fields {
+		if norm(f) == target && (best == name || f < best) {
+			best = f
+		}
+	}
+	return best
 }

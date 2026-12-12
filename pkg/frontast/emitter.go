@@ -49,6 +49,10 @@ type EmitCtx struct {
 	enumTypes   map[string]string
 	enumMembers map[string]string
 	enumConsts  map[string]string
+
+	// comps 是组件契约表（component→props struct→字段/sig），供强类型组件调用、
+	// sig 字段 prop 分档、For item 精确逃逸共用（pre-pass 从 AST 收集）。
+	comps map[string]*CompContract
 }
 
 // signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
@@ -65,6 +69,7 @@ func NewEmitCtx(root *Node) *EmitCtx {
 	c.nameCase = buildNameCase(root, r)
 	c.collectionsActive, c.listVars = detectCollections(root)
 	c.collectEnums(root)
+	c.comps = collectCompContracts(root, r)
 	return c
 }
 

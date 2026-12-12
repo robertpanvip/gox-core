@@ -1,0 +1,167 @@
+// emit_contract.go —— 从只读 AST 收集组件契约（component→props struct→字段/sig）。
+//
+// 对齐 compiler.ScanPackageContracts + buildSignalFieldTable + collectCompContracts，
+// 但完全基于 frontast 已有视图（FuncView / TypeInfo / Resolver.fieldTable），
+// 不依赖 compiler token 扫描，符合「只读 AST 旁路生成」方向。
+//
+// 收集结果挂到 EmitCtx，供三处共用：
+//   - 强类型组件调用 compCallTyped（func Card(props CardProps) → Card(CardProps{...})）；
+//   - sig 字段 prop 分档（透传 / Computed / New）；
+//   - For item 精确逃逸（仅普通字段逃逸，sig 字段豁免）。
+//
+// 跨文件契约通过注入 ContractSnapshot 合并（Round-trip 只读，不改树）。
+package frontast
+
+import (
+	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+)
+
+// CompContract 是一个组件的契约：props struct 类型名 + 该 struct 的字段表。
+// 字段表用源码书写名（sig 判定用），并标记每个字段是否 sig、字段类型文本。
+type CompContract struct {
+	PropsType string
+	// Fields 书写字段名 → 字段信息。
+	Fields map[string]CompField
+}
+
+// CompField 是 props struct 的一个字段。
+type CompField struct {
+	Type string // 声明类型文本（sig 字段为剥掉 sig 后的元素类型，如 string）
+	Sig  bool   // 是否 sig 字段
+}
+
+// collectCompContracts 从 AST 收集本文件的组件契约。
+//
+// 组件判据：func <Name>(<param> <StructType>) —— 单参数、参数类型是本文件声明的
+// 具名 struct（对齐 compiler.collectCompContracts）。结构体字段与 sig 标记取自
+// Resolver.fieldTable（收集 struct 时已按 Binding.Sig 标注）。
+func collectCompContracts(root *Node, r *Resolver) map[string]*CompContract {
+	out := map[string]*CompContract{}
+	if root == nil || r == nil {
+		return out
+	}
+	// 本文件具名 struct 类型集合：fieldTable 的 key 即 collectStructFields 登记过的类型。
+	structTypes := map[string]bool{}
+	for tn := range r.fieldTable {
+		structTypes[tn] = true
+	}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NFunc {
+			return true
+		}
+		fv, _ := n.View.(*FuncView)
+		if fv == nil || fv.Name == nil || len(fv.ParamsList) != 1 {
+			return true
+		}
+		// 单参数且带类型；类型须是本文件声明的具名 struct。
+		p := fv.ParamsList[0]
+		if p.Type == nil {
+			return true
+		}
+		ti := TypeOf(p.Type)
+		ptName := structTypeName(ti)
+		if !structTypes[ptName] {
+			return true
+		}
+		cc := &CompContract{PropsType: ptName, Fields: map[string]CompField{}}
+		for name, b := range r.fieldTable[ptName] {
+			cc.Fields[name] = CompField{Type: fieldTypeText(tiForBinding(b)), Sig: b.Sig}
+		}
+		out[fv.Name.Name] = cc
+		return true
+	})
+	return out
+}
+
+// tiForBinding 从字段 Binding 取类型文本：sig 字段在 Binding.Type 里是 Signal[T]，
+// 剥一层得到元素类型（对齐 compiler signalFields.fieldType 存的是元素类型）。
+func tiForBinding(b *Binding) string {
+	if b == nil {
+		return ""
+	}
+	t := b.Type
+	if b.Sig && t.Kind == TGeneric && len(t.Elem) > 0 {
+		return t.Elem[0].String()
+	}
+	if b.Sig {
+		s := t.String()
+		if i := strings.Index(s, "["); i >= 0 && strings.HasSuffix(s, "]") {
+			return s[i+1 : len(s)-1]
+		}
+	}
+	return t.String()
+}
+
+func fieldTypeText(s string) string { return strings.TrimSpace(s) }
+
+// structTypeName 从 TypeInfo 取具名 struct 的类型名（限定名取末段；泛型实参忽略）。
+func structTypeName(t TypeInfo) string {
+	if t.Kind == TGeneric && len(t.Elem) > 0 {
+		// Signal[T] / Box[T] 不是 props struct 本身；但 props 类型一般不带泛型。
+		return ""
+	}
+	if t.Name == "" {
+		return ""
+	}
+	return t.Name
+}
+
+// mergeContractSnapshot 把外部注入的契约快照并入本文件表（本文件优先，对齐
+// compiler.mergeContracts / mergeSignalFields 的「本文件已有项优先」语义）。
+func mergeContractSnapshot(dst map[string]*CompContract, snap *compiler.ContractSnapshot) {
+	if snap == nil {
+		return
+	}
+	for name, propsType := range snap.Comps {
+		if _, exists := dst[name]; exists {
+			continue
+		}
+		cc := &CompContract{PropsType: propsType, Fields: map[string]CompField{}}
+		if st := snap.Structs[propsType]; st != nil {
+			for f, t := range st.Fields {
+				cc.Fields[f] = CompField{Type: fieldTypeText(t), Sig: false}
+			}
+		}
+		for f, t := range snap.SigFields[propsType] {
+			cc.Fields[f] = CompField{Type: fieldTypeText(t), Sig: true}
+		}
+		dst[name] = cc
+	}
+}
+
+// compContract 查一个组件的契约（先精确名，再 pub 书写名）。
+func compContract(contracts map[string]*CompContract, name string) *CompContract {
+	return contracts[name]
+}
+
+// isSigProp 报告组件的某属性字段是否 sig 字段。
+func isSigProp(cc *CompContract, field string) bool {
+	if cc == nil {
+		return false
+	}
+	if f, ok := cc.Fields[field]; ok {
+		return f.Sig
+	}
+	// kebab/snake → Go 字段名的兜底匹配（对齐 signalFields 书写名匹配）。
+	norm := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if r == '-' || r == '_' {
+				continue
+			}
+			if r >= 'A' && r <= 'Z' {
+				r += 'a' - 'A'
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
+	}
+	for n, f := range cc.Fields {
+		if norm(n) == norm(field) {
+			return f.Sig
+		}
+	}
+	return false
+}

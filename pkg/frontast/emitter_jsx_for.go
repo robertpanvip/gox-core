@@ -75,13 +75,20 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 			elemType = inferred
 		}
 	}
+	// 逃逸判断只发生在组件 props 边界，且只看两个量（对齐 compiler.nodeHasItemInCompProps）：
+	//  量① 目标字段是不是 sig（直接查 AST 组件契约表，无需猜）；
+	//  量② 传进来的值是不是 item 信号（表达式是否提到 item 参数）。
+	// item 进 sig 字段 = 信号传信号，透传保鲜，不算逃逸；进普通字段 = 求值成死值，逃逸。
+	escaped := e.itemEscapesForFront(rBody, paramName)
 
 	// 零装箱快路径：key lambda body 是单标识符且元素类型 comparable 时，
 	// 用 ForGetterOfSignalTyped[T,K]（key 返回具体 K 而非 any），对齐 compiler。
 	factory := "ForGetterOfSignal"
 	typedKeyType := ""
 	keyRetType := "any"
-	if keyLambda != "" {
+	if escaped {
+		factory = "ForGetterOf"
+	} else if keyLambda != "" {
 		kParams, kBody, kOK := parseJsxForLambda(keyLambda)
 		kName, kType := paramName, elemType
 		if kOK {
@@ -145,16 +152,30 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 	}
 	b.WriteString(",")
 
-	// render getter: func(param func() T) *scene.Instance { return <render body 降级> }。
+	// render getter: 常规 func(param func() T)（item 信号化，读补 ()）；
+	// 逃逸 func(param T)（值快照，读不补 ()；整项重建取新值）。对齐 compiler.forTokens。
 	b.WriteString("func(")
 	b.WriteString(paramName)
-	b.WriteString(" func() ")
+	if !escaped {
+		b.WriteString(" func() ")
+	} else {
+		b.WriteString(" ")
+	}
 	b.WriteString(elemType)
 	b.WriteString(") *scene.Instance {return ")
-	// 进入 render body：登记 item 参数（信号化读补 ()），保存旧值支持嵌套 For。
+	// 进入 render body：非逃逸登记 item 为信号参数（读补 ()）；逃逸时清空，
+	// 让 item 读保持值快照。保存旧值支持嵌套 For。
 	oldItem := e.forItemParam
-	e.forItemParam = paramName
-	b.WriteString(e.jsxForRenderBody(rBody, paramName, ctxNode))
+	if escaped {
+		e.forItemParam = ""
+	} else {
+		e.forItemParam = paramName
+	}
+	bodyParam := paramName
+	if escaped {
+		bodyParam = "" // 逃逸：jsxForRenderBody 裸 token 也不补 ()
+	}
+	b.WriteString(e.jsxForRenderBody(rBody, bodyParam, ctxNode))
 	e.forItemParam = oldItem
 	b.WriteString("}")
 	b.WriteString(")")
@@ -240,6 +261,11 @@ func (e *Emitter) jsxNodeExpr(node JsxNodeI, ctxNode *Node) string {
 	if node.ElemName() == "For" {
 		return e.jsxForGetter(node, ctxNode)
 	}
+	// 根是复合组件（如 render body 直接写 <Item .../>）：走组件调用
+	// （对齐 compiler.genSceneExpr 的 component 分支与 emitJsx 入口）。
+	if node.IsComponent() {
+		return e.jsxCompCall(node, ctxNode)
+	}
 	var ops []jsxSceneOp
 	var getters []jsxSceneGetter
 	slot := 0
@@ -280,6 +306,77 @@ func isComparableGoType(t string) bool {
 	}
 	if strings.HasPrefix(s, "*") || strings.HasPrefix(s, "chan ") || strings.HasPrefix(s, "<-chan") {
 		return true
+	}
+	return false
+}
+
+// itemEscapesForFront 检测 render body 里 item 参数是否"逃逸"进组件 props。
+// 对齐 compiler.nodeHasItemInCompProps，判断只看两个量：
+//   - 量② value：属性表达式是否提到 item（exprMentionsIdentFront）——值是不是 item 信号；
+//   - 量① field：该 props 字段是不是 sig（查 AST 组件契约 CompContract）——目标能不能保鲜。
+//
+// item 进 sig 字段（两量都为真）= 信号传信号，透传保鲜，不算逃逸；
+// item 进普通字段（value 真、field 假）= 立即求值成死字符串，逃逸，回退值快照。
+// 字段契约未知（无 CompContract）时保守按普通字段处理。
+func (e *Emitter) itemEscapesForFront(body, param string) bool {
+	if param == "" {
+		return false
+	}
+	root := parseJsxTree(body)
+	return e.jsxNodeItemEscapes(root, param)
+}
+
+func (e *Emitter) jsxNodeItemEscapes(node JsxNodeI, param string) bool {
+	if node == nil {
+		return false
+	}
+	if node.IsComponent() {
+		// 组件名取末段（对齐 compiler 取 compName 末段查 ctx.comps）。
+		name := node.ElemName()
+		if i := strings.LastIndex(name, "."); i >= 0 {
+			name = name[i+1:]
+		}
+		cc := compContract(e.ctx.comps, name)
+		for _, a := range node.ElemAttrs() {
+			// 量②：值里是否提到 item（只认 expr 属性，与 compiler 一致）。
+			if a.Kind != JsxAttrExpr || !exprMentionsIdentFront(a.Value, param) {
+				continue
+			}
+			// 量①：目标字段是不是 sig。sig 字段本身就保鲜，不算逃逸。
+			if cc != nil && isSigProp(cc, a.Name) {
+				continue
+			}
+			return true
+		}
+	}
+	for _, c := range node.ElemChildren() {
+		switch c.Kind {
+		case JsxChildElement:
+			if e.jsxNodeItemEscapes(c.Node, param) {
+				return true
+			}
+		case JsxChildCond:
+			if c.Cond == nil {
+				continue
+			}
+			for _, br := range c.Cond.Branches {
+				for _, ch := range br.Children {
+					if ch.Kind == JsxChildElement && e.jsxNodeItemEscapes(ch.Node, param) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// exprMentionsIdentFront 判断表达式源码里是否出现标识符 name（对齐 compiler.exprMentionsIdent）。
+func exprMentionsIdentFront(expr, name string) bool {
+	for _, t := range compiler.New(expr).AllTokens() {
+		if t.Kind == compiler.Ident && t.Text == name {
+			return true
+		}
 	}
 	return false
 }
