@@ -56,6 +56,7 @@ const (
 	NEnum                         // enum 声明（enum name { members }）
 	NEnumMember                   // enum 成员（name 或 name = value）
 	NSliceType                    // 切片类型 []T（含 [] 两叶 + 元素类型子树）
+	NPtrType                      // 指针类型 *T（含 * 叶 + 元素类型子树）
 	NCompositeLit                 // 复合字面量 []T{...} / T{...}（类型 + 花括号元素）
 	NLambda                       // 箭头 lambda：params => body（降级为 func 字面量）
 	NIdent                        // 标识符叶
@@ -114,6 +115,8 @@ func (k NodeKind) String() string {
 		return "enummember"
 	case NSliceType:
 		return "slicetype"
+	case NPtrType:
+		return "ptrtype"
 	case NCompositeLit:
 		return "compositelit"
 	case NLambda:
@@ -225,6 +228,10 @@ type Node struct {
 
 	// FuncNeedsReturnInfer 标记函数声明省略了返回类型（NFunc）——lower 阶段从 return 语句推断补全。
 	FuncNeedsReturnInfer bool
+
+	// IsRecv 标记 NFunc 下的 receiver 括号节点（func (p T) m(){}），
+	// 与参数括号区分：返回类型推断/参数收集应跳过 receiver 括号。
+	IsRecv bool
 
 	// Gen 标记该节点由降级 pass 生成（非源码原有）。lowerReconcileImports 据此
 	// 识别「生成的 import / 换行 trivia」，统一重排并去除多余的注入空行，

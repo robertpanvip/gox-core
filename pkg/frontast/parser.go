@@ -120,6 +120,40 @@ func isTrivia(t compiler.Token) bool {
 func (p *parser) cur() compiler.Token { return p.toks[p.pos] }
 func (p *parser) atEnd() bool         { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == compiler.EOF }
 
+// peekReceiverParen 判断当前 p.cur()=='(' 是否是方法 receiver 括号。
+// 判据：跳过括号内 trivia 找到 ')'，其后（跳过 trivia）应是一个 Ident（方法名），
+// 且该 Ident 之后（跳过 trivia）紧跟 '('（参数列表）。满足即为 receiver。
+func (p *parser) peekReceiverParen() bool {
+	depth := 0
+	j := p.pos
+	for ; j < len(p.toks) && p.toks[j].Kind != compiler.EOF; j++ {
+		t := p.toks[j]
+		if t.Text == "(" {
+			depth++
+		} else if t.Text == ")" {
+			depth--
+			if depth == 0 {
+				break
+			}
+		}
+	}
+	if j >= len(p.toks) || p.toks[j].Text != ")" {
+		return false
+	}
+	j++ // 越过 ')'
+	for j < len(p.toks) && isTrivia(p.toks[j]) {
+		j++
+	}
+	if j >= len(p.toks) || p.toks[j].Kind != compiler.Ident {
+		return false
+	}
+	j++ // 越过方法名
+	for j < len(p.toks) && isTrivia(p.toks[j]) {
+		j++
+	}
+	return j < len(p.toks) && p.toks[j].Text == "("
+}
+
 // isIdentText 判断当前 token 是否为指定文本的标识符。
 func (p *parser) isIdentText(s string) bool {
 	return !p.atEnd() && p.cur().Kind == compiler.Ident && p.cur().Text == s
@@ -362,22 +396,31 @@ func (p *parser) parseVar() *Node {
 	return n
 }
 
-// isTypeStart 判断当前 token 是否可能是类型起始（受控子集只认标识符）。
+// isTypeStart 判断当前 token 是否可能是类型起始（受控子集认标识符/切片/指针）。
 func (p *parser) isTypeStart(t compiler.Token) bool {
-	return (t.Kind == compiler.Ident || t.Text == "[") && !isStmtBoundary(t)
+	return (t.Kind == compiler.Ident || t.Text == "[" || t.Text == "*") && !isStmtBoundary(t)
 }
 
 func isStmtBoundary(t compiler.Token) bool {
 	return t.Text == "=" || t.Text == "\n" || t.Text == ";" || t.Text == "{" || t.Text == "}"
 }
 
-// parseFunc 解析 `func Name(params) results? { body }`。记录 pub（若前一个非 trivia
-// token 是 pub——由 parseFile 的 pub 处理，见 parseTopLevel 前置逻辑）。
+// parseFunc 解析 `func Name(params) results? { body }` 或方法
+// `func (recv Type) Name(params) results? { body }`。
+// 记录 pub（若前一个非 trivia token 是 pub——由 parseFile 的 pub 处理）。
 func (p *parser) parseFunc() *Node {
 	n := &Node{Kind: NFunc}
 	p.eatText(n, "func", NKeyword)
 	p.eatTrivia(n)
-	// 函数名
+	// 方法 receiver：`func` 后紧跟 '(' 且括号内是 `recv Type` 形态。
+	// 普通函数 `func(` 后不会有函数名，这里通过 peek 判别 receiver。
+	if !p.atEnd() && p.cur().Text == "(" && p.peekReceiverParen() {
+		recv := p.parseParenGroup() // receiver paren，作为 NFunc 子节点保留原文
+		recv.IsRecv = true
+		n.Add(recv)
+		p.eatTrivia(n)
+	}
+	// 函数名（方法在 receiver 之后）
 	if !p.atEnd() && p.cur().Kind == compiler.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
@@ -501,6 +544,16 @@ func (p *parser) parseParenGroup() *Node {
 
 // parseType 解析类型（标识符，或 A|B|C 联合类型）。
 func (p *parser) parseType() *Node {
+	// 指针类型 *T：'*' 后跟元素类型（元素标识符叶子带 Name，供 pub 降名）。
+	if !p.atEnd() && p.cur().Text == "*" {
+		pt := &Node{Kind: NPtrType}
+		p.eatText(pt, "*", NPunct)
+		p.eatTrivia(pt)
+		if !p.atEnd() && p.isTypeStart(p.cur()) {
+			pt.Add(p.parseType())
+		}
+		return pt
+	}
 	// 切片类型 []T：'[' ']' 后跟元素类型。
 	if !p.atEnd() && p.cur().Text == "[" {
 		st := &Node{Kind: NSliceType}

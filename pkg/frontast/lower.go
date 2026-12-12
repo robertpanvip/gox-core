@@ -3928,6 +3928,9 @@ func isAnyLikeFront(t string) bool {
 // lowerLambda 主流程：迭代展开所有 NLambda 节点（含 body 重解析新产生的嵌套 lambda）。
 func lowerLambda(root *Node) {
 	elemTypes := collectSliceElemTypes(root)
+	// sig 变量类型表：lambda body 直接读 sig 变量（() => n）时用于推断函数返回类型，
+	// 对齐 compiler.inferLambdaTypes 传入 sigTypes 的行为。
+	sigTypes := collectSigTypes(root)
 	for iter := 0; iter < 32; iter++ {
 		var sites []*Node
 		walk(root, func(n *Node) bool {
@@ -3941,13 +3944,13 @@ func lowerLambda(root *Node) {
 		}
 		// 从后往前（按遍历序），内层先展开；替换用节点指针不受下标漂移影响。
 		for i := len(sites) - 1; i >= 0; i-- {
-			desugarLambda(sites[i], elemTypes)
+			desugarLambda(sites[i], elemTypes, sigTypes)
 		}
 	}
 }
 
 // desugarLambda 把一个 NLambda 展开成 func 字面量节点，替换自身。
-func desugarLambda(n *Node, elemTypes map[string]string) {
+func desugarLambda(n *Node, elemTypes map[string]string, sigTypes map[string]string) {
 	if n.Parent == nil {
 		return
 	}
@@ -3981,6 +3984,14 @@ func desugarLambda(n *Node, elemTypes map[string]string) {
 		result = "" // void
 	} else {
 		result = inferLambdaResultType(params, n.LambdaBody)
+		// body 是裸 sig 变量读（() => n）——查 sig 声明类型表，避免降级成 any。
+		if result == "" || result == "any" {
+			if toks := significantTokens(n.LambdaBody); len(toks) == 1 && toks[0].Kind == compiler.Ident {
+				if t := sigTypes[toks[0].Text]; t != "" && t != "any" {
+					result = t
+				}
+			}
+		}
 	}
 
 	// ③ 构造 func 字面量 token 叶序列。
@@ -4425,20 +4436,90 @@ func lambdaCallbackElemType(n *Node, elemTypes map[string]string) string {
 // 无返回值函数（裸 return / 无 return）不补全；多分支类型不一致归边界。
 // ---------------------------------------------------------------------------
 
+// riCandidate 是一个省略返回类型的具名函数候选（对齐 compiler.returnInferCandidate）。
+type riCandidate struct {
+	fn      *Node
+	name    string
+	params  []LambdaParamInfo
+	body    string            // 函数体平坦文本（token 级分析用）
+	returns []riReturnInfo    // 属于本函数的 return 语句（跳过嵌套 func）
+	calls   []string          // 函数体内调用的具名函数（跳过嵌套 func / 方法调用）
+	cyclic  bool              // 处于递归/互递归环中 → 保持原样
+	done    bool              // 已推断（拓扑序单轮）
+	result  string            // 推断出的返回类型文本
+}
+
+// riReturnInfo 是一条 return 语句（对齐 compiler.returnExprInfo）。
+type riReturnInfo struct {
+	segs []string // 顶层逗号切分后的表达式段（多返回值）
+	bare bool     // 裸 return
+}
+
 // lowerReturnInfer 主流程：为标记 NFunc 推断并补全返回类型。
+// 完整复刻 compiler.transformFuncReturnInfer 的关键能力：
+//   - 多返回值：return 1, "a" → (int, string)
+//   - 递归/互递归环检测 → 不推断（保持原样，对齐 compiler 诊断）
+//   - 拓扑序单轮推断：被依赖的省略函数先推断，回填签名表供调用者使用
+//   - lambda/func 字面量作为值返回 → 推断完整函数类型 func(x int) int
+//   - 裸 return 与带值 return 混用 → 不推断
+//   - 嵌套 func 字面量内的 return / 调用不计入外层函数
 func lowerReturnInfer(root *Node) {
-	var funcs []*Node
+	// ① 收集所有省略返回类型的具名函数候选。
+	var cands []*riCandidate
 	walk(root, func(n *Node) bool {
-		if n.Kind == NFunc && n.FuncNeedsReturnInfer {
-			funcs = append(funcs, n)
+		if n.Kind == NFunc && n.FuncNeedsReturnInfer && n.Name != "" {
+			bodyText := ""
+			for _, ch := range n.Children {
+				if ch.Kind == NBlock {
+					bodyText = nodeFlatText(ch)
+					break
+				}
+			}
+			c := &riCandidate{fn: n, name: n.Name, params: funcParamInfos(n), body: bodyText}
+			c.returns = riCollectReturns(bodyText)
+			c.calls = riCalledNames(bodyText)
+			cands = append(cands, c)
 		}
 		return true
 	})
-	// 预收集：本文件函数返回类型表 + sig 声明类型表（受 `return ident()` 形态）。
-	funcRets := collectFuncSigs(root) // map[name][]string（显式返回类型的函数）
+	if len(cands) == 0 {
+		return
+	}
+	// ② 显式返回类型表 + sig 类型表（预收集，受 `return ident()` 形态）。
+	funcRets := collectFuncSigs(root)
 	sigTypes := collectSigTypes(root)
-	for i := len(funcs) - 1; i >= 0; i-- {
-		inferFuncReturn(funcs[i], funcRets, sigTypes)
+	byName := map[string]*riCandidate{}
+	for _, c := range cands {
+		if _, ok := byName[c.name]; !ok {
+			byName[c.name] = c
+		}
+	}
+	// ③ 环检测（递归/互递归 → 保持原样）+ 拓扑序（被依赖者先推断）。
+	cyclic, topo := riDetectCyclesAndTopo(cands, byName)
+	for _, c := range cands {
+		if cyclic[c.name] {
+			c.cyclic = true
+		}
+	}
+	// ④ 拓扑序单轮推断；成功即回填签名表，供拓扑序其后的调用者立即使用。
+	for _, name := range topo {
+		c := byName[name]
+		if c == nil || c.cyclic || c.done {
+			continue
+		}
+		res, ok := riInferResult(c, funcRets, sigTypes)
+		if !ok || res == "" {
+			continue // void / 推断失败 → 不补全
+		}
+		c.result = res
+		c.done = true
+		funcRets[c.name] = splitTopLevelSegsFront(res)
+	}
+	// ⑤ 插入 NResultList（树节点插入，无下标漂移问题）。
+	for _, c := range cands {
+		if c.result != "" {
+			riInsertResult(c)
+		}
 	}
 }
 
@@ -4461,55 +4542,475 @@ func collectSigTypes(root *Node) map[string]string {
 	return out
 }
 
-// inferFuncReturn 从函数体的 return 语句推断返回类型并插入 NResultList。
-func inferFuncReturn(fn *Node, funcRets map[string][]string, sigTypes map[string]string) {
-	// 收集所有 NReturn 的表达式文本（return 后到语句结束的显著 token）。
-	var returnExprs []string
-	walk(fn, func(n *Node) bool {
-		if n.Kind == NReturn {
-			var sb strings.Builder
-			for _, c := range n.Children {
-				if c.Kind == NTrivia || (c.Kind == NKeyword && c.Text() == "return") {
+// riToks 返回保留 Newline、过滤 Space/Comment/EOF 的显著 token（对齐 compiler 的 token 流）。
+func riToks(s string) []compiler.Token {
+	var out []compiler.Token
+	for _, t := range compiler.New(s).AllTokens() {
+		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Comment {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// riNestedFuncRanges 预扫描函数体内所有嵌套 func 字面量的 body 区间 [brace, end]。
+// 其中的 return 与调用属于内层函数，不计入外层。
+func riNestedFuncRanges(toks []compiler.Token) [][2]int {
+	var ranges [][2]int
+	for i := 0; i < len(toks); i++ {
+		if toks[i].Kind != compiler.Ident || toks[i].Text != "func" {
+			continue
+		}
+		_, close, ok := riFuncParamParens(toks, i)
+		if !ok {
+			continue
+		}
+		brace := -1
+		for j := close + 1; j < len(toks); j++ {
+			if toks[j].Kind == compiler.Newline {
+				continue
+			}
+			if toks[j].Text == "{" {
+				brace = j
+				break
+			}
+			if toks[j].Text == ";" || toks[j].Text == "}" {
+				break
+			}
+		}
+		if brace < 0 {
+			continue
+		}
+		end := riMatchDelim(toks, brace, "{", "}")
+		if end > brace {
+			ranges = append(ranges, [2]int{brace, end})
+			i = end
+		}
+	}
+	return ranges
+}
+
+// riFuncParamParens 找 func 关键字后的参数括号 open/close（允许跳过具名函数的名字）。
+func riFuncParamParens(toks []compiler.Token, fnIdx int) (int, int, bool) {
+	for j := fnIdx + 1; j < len(toks); j++ {
+		if toks[j].Kind == compiler.Newline {
+			continue
+		}
+		if toks[j].Text == "(" {
+			close := riMatchDelim(toks, j, "(", ")")
+			return j, close, close > j
+		}
+		if toks[j].Kind == compiler.Ident && riIsGoIdent(toks[j].Text) && toks[j].Text != "func" {
+			continue // 具名 func 声明的函数名
+		}
+		return 0, 0, false
+	}
+	return 0, 0, false
+}
+
+// riMatchDelim 找配对分隔符下标（含嵌套）。
+func riMatchDelim(toks []compiler.Token, open int, l, r string) int {
+	depth := 0
+	for i := open; i < len(toks); i++ {
+		if toks[i].Text == l {
+			depth++
+		}
+		if toks[i].Text == r {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// riInRanges 判断 idx 是否落在任一 [from,to] 区间内（不含边界）。
+func riInRanges(idx int, ranges [][2]int) bool {
+	for _, rg := range ranges {
+		if idx > rg[0] && idx < rg[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// riIsStmtStart 判断 token 是否是语句/块起点（裸 return）。
+func riIsStmtStart(t compiler.Token) bool {
+	return t.Kind == compiler.Newline || t.Text == "}" || t.Text == ";"
+}
+
+// riJoinTokText 拼接 token 文本（去 Newline）。
+func riJoinTokText(toks []compiler.Token) string {
+	var b strings.Builder
+	for _, t := range toks {
+		if t.Kind == compiler.Newline {
+			continue
+		}
+		b.WriteString(t.Text)
+	}
+	return b.String()
+}
+
+// riCollectReturns token 级收集属于本函数的 return 语句（跳过嵌套 func）。
+func riCollectReturns(body string) []riReturnInfo {
+	toks := riToks(body)
+	nested := riNestedFuncRanges(toks)
+	var out []riReturnInfo
+	for i, t := range toks {
+		if t.Kind != compiler.Ident || t.Text != "return" {
+			continue
+		}
+		if riInRanges(i, nested) {
+			continue
+		}
+		if i+1 >= len(toks) || riIsStmtStart(toks[i+1]) {
+			out = append(out, riReturnInfo{bare: true})
+			continue
+		}
+		end := riReturnExprEnd(toks, i+1)
+		// 用 offset 从原文切片，保留 token 间空格（func(x int) 的参数空格对函数类型推断必需）。
+		expr := riExprText(body, toks, i+1, end)
+		out = append(out, riReturnInfo{segs: splitTopLevelSegsFront(expr)})
+	}
+	return out
+}
+
+// riExprText 用 token 的 offset 从原文切片，保留 token 间的原始空格。
+func riExprText(src string, toks []compiler.Token, from, to int) string {
+	if from >= to || from < 0 || to > len(toks) {
+		return ""
+	}
+	start := toks[from].Pos.Offset
+	end := toks[to-1].Pos.Offset + len(toks[to-1].Text)
+	if start < 0 || end > len(src) || start > end {
+		// 兜底：无有效 offset 时拼 token 文本。
+		return riJoinTokText(toks[from:to])
+	}
+	return src[start:end]
+}
+
+// riReturnExprEnd 返回 return 表达式结束下标（到换行、分号或函数体 '}'）。
+func riReturnExprEnd(toks []compiler.Token, from int) int {
+	depth := 0
+	for i := from; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]":
+			if depth > 0 {
+				depth--
+			}
+		case "}":
+			if depth > 0 {
+				depth--
+			} else {
+				return i
+			}
+		case ";":
+			if depth == 0 {
+				return i
+			}
+		}
+		if t.Kind == compiler.Newline && depth == 0 {
+			return i
+		}
+	}
+	return len(toks)
+}
+
+// riCalledNames 收集函数体内调用的具名函数（跳过嵌套 func 与方法调用 `.name()`）。
+func riCalledNames(body string) []string {
+	toks := riToks(body)
+	nested := riNestedFuncRanges(toks)
+	var out []string
+	seen := map[string]bool{}
+	for i, t := range toks {
+		if riInRanges(i, nested) {
+			continue
+		}
+		if t.Kind != compiler.Ident || !riIsGoIdent(t.Text) {
+			continue
+		}
+		if i > 0 && toks[i-1].Text == "." {
+			continue // 方法/字段调用
+		}
+		j := i + 1
+		for j < len(toks) && toks[j].Kind == compiler.Newline {
+			j++
+		}
+		if j < len(toks) && toks[j].Text == "(" && !seen[t.Text] {
+			seen[t.Text] = true
+			out = append(out, t.Text)
+		}
+	}
+	return out
+}
+
+// riIsGoIdent 粗筛可能的函数名（排除关键字与非法字符），允许后续数字（f1/foo2）。
+func riIsGoIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	switch s {
+	case "func", "if", "else", "for", "return", "var", "sig", "let", "pub", "type",
+		"struct", "range", "go", "defer", "switch", "case", "default", "break",
+		"continue", "goto", "import", "package", "const", "map", "chan", "interface", "enum":
+		return false
+	}
+	for i, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// riDetectCyclesAndTopo 在省略返回类型函数的调用图上找环（递归/互递归），
+// 返回 DFS 后序拓扑序（被依赖者在前），供单轮推断按序回填签名表。
+func riDetectCyclesAndTopo(cands []*riCandidate, byName map[string]*riCandidate) (map[string]bool, []string) {
+	const (
+		white = 0
+		gray  = 1
+		black = 2
+	)
+	inferring := map[string]bool{}
+	for name := range byName {
+		inferring[name] = true
+	}
+	color := map[string]int{}
+	cyclic := map[string]bool{}
+	stack := []string{}
+	var topo []string
+	var visit func(string)
+	visit = func(name string) {
+		color[name] = gray
+		stack = append(stack, name)
+		if c := byName[name]; c != nil {
+			for _, callee := range c.calls {
+				if !inferring[callee] {
 					continue
 				}
-				sb.WriteString(nodeFlatText(c))
+				switch color[callee] {
+				case gray:
+					for i := len(stack) - 1; i >= 0; i-- {
+						cyclic[stack[i]] = true
+						if stack[i] == callee {
+							break
+						}
+					}
+				case white:
+					visit(callee)
+				}
 			}
-			if sb.Len() > 0 {
-				returnExprs = append(returnExprs, sb.String())
-			}
-			return false
 		}
-		return true
-	})
-	if len(returnExprs) == 0 {
-		return // 无带值 return：void 函数，不补全
+		stack = stack[:len(stack)-1]
+		color[name] = black
+		topo = append(topo, name)
 	}
+	for _, c := range cands {
+		if color[c.name] == white {
+			visit(c.name)
+		}
+	}
+	return cyclic, topo
+}
 
-	// 用 lambda 的受控返回类型推断（参数类型从函数参数收集）。
-	params := funcParamInfos(fn)
-	inferred := ""
-	for _, expr := range returnExprs {
-		t := inferLambdaResultType(params, expr)
-		// `return ident()` 形态：查本文件函数返回类型表 / sig 声明类型表。
-		if t == "" || t == "any" {
-			if ct := callResultType(expr, funcRets, sigTypes); ct != "" {
-				t = ct
+// riInferResult 从所有 return 推断统一返回类型。
+// 返回值 "" 表示 void / 无法推断（调用方不补全）。
+func riInferResult(c *riCandidate, funcRets map[string][]string, sigTypes map[string]string) (string, bool) {
+	if len(c.returns) == 0 {
+		return "", true // 无 return → void
+	}
+	var results []string
+	hasBare := false
+	for _, r := range c.returns {
+		if r.bare {
+			hasBare = true
+			continue
+		}
+		var parts []string
+		ok := true
+		for _, seg := range r.segs {
+			seg = strings.TrimSpace(seg)
+			if seg == "" {
+				continue
+			}
+			t := riInferSegType(seg, c.params, funcRets, sigTypes)
+			if t == "" || t == "any" || t == "unknown" || t == "void" {
+				ok = false
+				break
+			}
+			parts = append(parts, t)
+		}
+		if !ok || len(parts) == 0 {
+			return "", false // 推断失败 → 不补全
+		}
+		results = append(results, riJoinParts(parts))
+	}
+	if hasBare && len(results) > 0 {
+		return "", false // 裸 return 与带值 return 混用 → 不补全
+	}
+	if len(results) == 0 {
+		return "", true // 全裸 return → void
+	}
+	first := results[0]
+	for _, t := range results[1:] {
+		if t != first {
+			return "", false // 多分支类型不一致 → 不补全
+		}
+	}
+	return first, true
+}
+
+// riJoinParts 把多返回值片段合成类型文本：单值直接返回，多值包成 (T1, T2)。
+func riJoinParts(parts []string) string {
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return "(" + strings.Join(parts, ", ") + ")"
+}
+
+// riInferSegType 推断单个表达式段的类型（含 func 字面量 → 函数类型）。
+func riInferSegType(expr string, params []LambdaParamInfo, funcRets map[string][]string, sigTypes map[string]string) string {
+	// 1) func 字面量作为值返回 → 推断完整函数类型 func(...) T。
+	if strings.HasPrefix(expr, "func") || strings.HasPrefix(expr, "func(") {
+		if ft := riFuncLitTypeText(expr, params, funcRets, sigTypes); ft != "" {
+			return ft
+		}
+	}
+	// 2) 字段链：x.f（x 为函数形参/receiver）——查 struct 字段表。
+	if t := riFieldChainType(expr, params); t != "" {
+		return t
+	}
+	// 3) 受控表达式推断（字面量 / 运算 / 比较 / 参数类型）。
+	if t := inferLambdaResultType(params, expr); t != "" && t != "any" && t != "unknown" {
+		return t
+	}
+	// 4) 调用 / sig 查表（return ident() / return pkg.ident() / 裸 sig 读）。
+	if ct := callResultType(expr, funcRets, sigTypes); ct != "" {
+		return ct
+	}
+	return "any"
+}
+
+// riFieldChainType 推断 `x.f` 形态（x 为形参/receiver，f 为 struct 字段）的字段类型。
+// 复用统一语义上下文 activeLowerCtx.structFields（原名与降级名均已注册）。
+func riFieldChainType(expr string, params []LambdaParamInfo) string {
+	toks := significantTokens(expr)
+	if len(toks) != 3 || toks[0].Kind != compiler.Ident || toks[1].Text != "." || toks[2].Kind != compiler.Ident {
+		return ""
+	}
+	recv, field := toks[0].Text, toks[2].Text
+	recvType := ""
+	for _, p := range params {
+		if p.Name == recv {
+			recvType = p.TypeText
+			break
+		}
+	}
+	if recvType == "" || activeLowerCtx == nil {
+		return ""
+	}
+	// 类型文本可能带指针/包前缀（*P / pkg.P），取末尾标识符。
+	recvType = strings.TrimLeft(strings.TrimSpace(recvType), "*&")
+	if i := strings.LastIndex(recvType, "."); i >= 0 {
+		recvType = recvType[i+1:]
+	}
+	if fields := activeLowerCtx.structFields[recvType]; fields != nil {
+		if t := fields[field]; t != "" && t != "any" {
+			return t
+		}
+	}
+	return ""
+}
+
+// riFuncLitTypeText 从降级的 func 字面量文本 `func(x int) int {return x + 1 }`
+// 提取函数类型 `func(x int) int`。无/any 显式结果时从 body 的 return 反推。
+func riFuncLitTypeText(expr string, params []LambdaParamInfo, funcRets map[string][]string, sigTypes map[string]string) string {
+	expr = strings.TrimSpace(expr)
+	if !strings.HasPrefix(expr, "func(") {
+		return ""
+	}
+	depth := 0
+	close := -1
+	for i := 0; i < len(expr); i++ {
+		if expr[i] == '(' {
+			depth++
+		}
+		if expr[i] == ')' {
+			depth--
+			if depth == 0 {
+				close = i
+				break
 			}
 		}
-		if inferred == "" {
-			inferred = t
-		} else if inferred != t {
-			return // 多分支类型不一致：边界，不补全
+	}
+	if close < 0 {
+		return ""
+	}
+	paramText := expr[5:close]
+	rest := strings.TrimSpace(expr[close+1:])
+	brace := strings.Index(rest, "{")
+	if brace < 0 {
+		return ""
+	}
+	result := strings.TrimSpace(rest[:brace])
+	body := rest[brace+1:]
+	var ps []string
+	for _, seg := range splitTopLevelSegsFront(paramText) {
+		if p := riCollapseSpace(seg); p != "" {
+			ps = append(ps, p)
 		}
 	}
-	if inferred == "" || inferred == "any" {
-		return // 推断不出：边界（避免静默降级 any）
+	if result == "" || result == "any" || result == "interface{}" {
+		if ri := strings.Index(body, "return"); ri >= 0 {
+			sub := strings.TrimSpace(body[ri+len("return"):])
+			if end := strings.IndexAny(sub, ";"); end >= 0 {
+				sub = sub[:end]
+			}
+			if end := strings.Index(sub, "}"); end >= 0 {
+				sub = sub[:end]
+			}
+			if rt := riInferSegType(strings.TrimSpace(sub), params, funcRets, sigTypes); rt != "" && rt != "any" {
+				result = rt
+			}
+		}
 	}
+	if result == "" || result == "any" || result == "void" {
+		return ""
+	}
+	return "func(" + strings.Join(ps, ", ") + ") " + result
+}
 
-	// 定位参数 paren 与其后的插入点。
+// riCollapseSpace 把连续空白折叠成单空格并去首尾空白。
+func riCollapseSpace(s string) string {
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		if r == ' ' || r == '\t' || r == '\n' {
+			space = true
+			continue
+		}
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// riInsertResult 把推断出的返回类型插入参数 ')' 与 body '{' 之间。
+// 多返回值 (T1, T2) 由 typeTextLeaves 生成括号与逗号叶子，字节对齐 compiler。
+func riInsertResult(c *riCandidate) {
+	fn := c.fn
 	parenIdx := -1
-	for i, c := range fn.Children {
-		if c.Kind == NParen {
+	for i, ch := range fn.Children {
+		if ch.Kind == NParen && !ch.IsRecv {
 			parenIdx = i
 			break
 		}
@@ -4517,19 +5018,18 @@ func inferFuncReturn(fn *Node, funcRets map[string][]string, sigTypes map[string
 	if parenIdx < 0 {
 		return
 	}
-	// NResultList 节点（无括号，单类型），插在 paren 之后的 trivia 之后。
-	// parseFunc 里 paren 后 eatTrivia  consumes 了 ') ' 的空格；推断产物是
-	// `) int {`——空格已在 trivia 中，类型应插在该 trivia 之后、body '{' 之前。
 	insertAt := parenIdx + 1
 	for insertAt < len(fn.Children) && fn.Children[insertAt].Kind == NTrivia {
 		insertAt++
 	}
 	rl := &Node{Kind: NResultList, From: fn.From, To: fn.To}
-	typeLeaf := &Node{Kind: NIdent, Tok: tokIdent(inferred, fn.From), From: fn.From, To: fn.To + 1, Name: inferred}
-	rl.Add(typeLeaf)
-	typeLeaf.Parent = rl
+	for _, leaf := range typeTextLeaves(c.result, fn.From) {
+		rl.Add(leaf)
+	}
+	for _, ch := range rl.Children {
+		ch.Parent = rl
+	}
 	rl.Parent = fn
-	// 类型后补一个空格（')' 后的空格已在原 trivia 中，这里补 'int' 与 '{' 之间的空格）。
 	gap := &Node{Kind: NTrivia, Tok: tokSpace(" ", fn.From), From: fn.From, To: fn.To, Parent: fn}
 	next := make([]*Node, 0, len(fn.Children)+2)
 	next = append(next, fn.Children[:insertAt]...)
@@ -4540,64 +5040,136 @@ func inferFuncReturn(fn *Node, funcRets map[string][]string, sigTypes map[string
 
 // funcParamInfos 从 NFunc 的参数 paren 提取 (name,type) 列表，供返回类型推断用。
 func funcParamInfos(fn *Node) []LambdaParamInfo {
+	var out []LambdaParamInfo
 	for _, c := range fn.Children {
 		if c.Kind != NParen {
 			continue
 		}
-		var out []LambdaParamInfo
-		segments := make([][]*Node, 1)
-		for _, g := range c.Children {
-			if g.Kind == NPunct && g.Text() == "," {
-				segments = append(segments, nil)
-				continue
-			}
-			if g.Kind == NTrivia || (g.Kind == NPunct && (g.Text() == "(" || g.Text() == ")")) {
-				continue
-			}
-			segments[len(segments)-1] = append(segments[len(segments)-1], g)
-		}
-		for _, seg := range segments {
-			if len(seg) == 0 {
-				continue
-			}
-			info := LambdaParamInfo{Name: seg[0].Name}
-			if info.Name == "" {
-				info.Name = seg[0].Text()
-			}
-			if len(seg) > 1 {
-				var tb strings.Builder
-				for _, g := range seg[1:] {
-					tb.WriteString(nodeFlatText(g))
-				}
-				info.TypeText = tb.String()
-			}
-			out = append(out, info)
-		}
-		return out
+		// 方法 receiver 括号也要纳入参数表（p P → {Name:p, TypeText:P}），
+		// 供 receiver 字段链（return p.v）推断使用。
+		segParams := lambdaParamInfosFromParen(c)
+		out = append(out, segParams...)
 	}
-	return nil
+	return out
 }
 
-// callResultType 解析 `return ident()` / `return pkg.ident()` 形态，查函数返回类型表 / sig 表。
+// lambdaParamInfosFromParen 从单个 NParen 提取 (name,type) 列表。
+func lambdaParamInfosFromParen(c *Node) []LambdaParamInfo {
+	var out []LambdaParamInfo
+	segments := make([][]*Node, 1)
+	for _, g := range c.Children {
+		if g.Kind == NPunct && g.Text() == "," {
+			segments = append(segments, nil)
+			continue
+		}
+		if g.Kind == NTrivia || (g.Kind == NPunct && (g.Text() == "(" || g.Text() == ")")) {
+			continue
+		}
+		segments[len(segments)-1] = append(segments[len(segments)-1], g)
+	}
+	for _, seg := range segments {
+		if len(seg) == 0 {
+			continue
+		}
+		info := LambdaParamInfo{Name: seg[0].Name}
+		if info.Name == "" {
+			info.Name = seg[0].Text()
+		}
+		if len(seg) > 1 {
+			var tb strings.Builder
+			for _, g := range seg[1:] {
+				tb.WriteString(nodeFlatText(g))
+			}
+			info.TypeText = tb.String()
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// callResultType 解析 return 表达式中的调用，查函数返回类型表 / sig 表。
+// 支持（对齐 compiler 跨函数传播）：
+//   - 裸 ident —— sig 读，查 sig 表
+//   - ident(args...) / pkg.ident(args...) —— 单点调用，查函数返回表（含多返回值 tuple）
+//   - 顶层二元调用链 b() + c() —— 两侧类型一致则取其一（拓扑序下被调者已回填）
 func callResultType(expr string, funcRets map[string][]string, sigTypes map[string]string) string {
 	toks := significantTokens(expr)
-	// 形态 1：裸 ident —— sig 读（lowerSig 会变成 ident()），查 sig 表。
+	if len(toks) == 0 {
+		return ""
+	}
+	// 形态 3：顶层二元运算（+ - * / %），两侧分别解析，一致则取其一。
+	depth := 0
+	for i, t := range toks {
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			if depth > 0 {
+				depth--
+			}
+		case "+", "-", "*", "/", "%":
+			if depth == 0 && i > 0 && i+1 < len(toks) {
+				lt := callResultTypeTokens(toks[:i], funcRets, sigTypes)
+				rt := callResultTypeTokens(toks[i+1:], funcRets, sigTypes)
+				if lt != "" && lt == rt {
+					return lt
+				}
+			}
+		}
+	}
+	return callResultTypeTokens(toks, funcRets, sigTypes)
+}
+
+// callResultTypeTokens 解析单个调用 token 序列的返回类型。
+func callResultTypeTokens(toks []compiler.Token, funcRets map[string][]string, sigTypes map[string]string) string {
+	if len(toks) == 0 {
+		return ""
+	}
+	// 裸 ident —— sig 读。
 	if len(toks) == 1 && toks[0].Kind == compiler.Ident {
 		if t, ok := sigTypes[toks[0].Text]; ok {
 			return t
 		}
 		return ""
 	}
-	// 形态 2：ident ( ) —— 单点函数调用 / sig getter。
-	if len(toks) != 3 || toks[0].Kind != compiler.Ident || toks[1].Text != "(" || toks[2].Text != ")" {
+	// ident ( ... ) 或 pkg . ident ( ... ) —— 单点调用。
+	open := -1
+	name := ""
+	if len(toks) >= 3 && toks[0].Kind == compiler.Ident {
+		if toks[1].Text == "(" {
+			name, open = toks[0].Text, 1
+		} else if len(toks) >= 5 && toks[1].Text == "." && toks[2].Kind == compiler.Ident && toks[3].Text == "(" {
+			name, open = toks[2].Text, 3
+		}
+	}
+	if open < 0 {
 		return ""
 	}
-	name := toks[0].Text
+	depth := 0
+	close := -1
+	for i := open; i < len(toks); i++ {
+		if toks[i].Text == "(" {
+			depth++
+		}
+		if toks[i].Text == ")" {
+			depth--
+			if depth == 0 {
+				close = i
+				break
+			}
+		}
+	}
+	if close != len(toks)-1 {
+		return "" // 调用后还有 token（复杂表达式）→ 交回其它路径
+	}
 	if t, ok := sigTypes[name]; ok {
 		return t
 	}
 	if rets := funcRets[name]; len(rets) == 1 {
 		return rets[0]
+	}
+	if rets := funcRets[name]; len(rets) > 1 {
+		return riJoinParts(rets)
 	}
 	return ""
 }
