@@ -56,3 +56,32 @@ func TestJSXForLowerParity(t *testing.T) {
 		})
 	}
 }
+
+// TestJSXForEscapeParity：<For> item 逃逸回退 ForGetterOf（值快照）。
+// item 进组件的「非 sig 字段」props 时，组件挂载时只求值一次，item sig 无法驱动，
+// 回退 ForGetterOf[T]（值参数 func(u T) + props 值快照 u.name）。sig 字段本身是
+// getter、保鲜，不算逃逸（item 进 sig 字段 props 的 Computed 包装仍属边界）。
+func TestJSXForEscapeParity(t *testing.T) {
+	src := `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type User struct { id int; name string }
+type CardProps struct { name string }
+func Card(props CardProps) *scene.Instance { return nil }
+func main() {
+	sig users = []User{{1,"Tom"}}
+	_ = <ul><For each={users} key={(u) => u.id}>{(u User) => <li><Card name={u.name}/></li>}</For></ul>
+}
+`
+	if got := Print(Parse(src)); got != src {
+		t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, src)
+	}
+	res, err := compiler.CompileScene("for-escape.gx", src)
+	if err != nil {
+		t.Fatalf("compiler.CompileScene 失败: %v", err)
+	}
+	snap := compiler.ScanPackageContracts(map[string]string{"self.gx": src}).Snapshot()
+	got := Print(LowerWithContracts(Parse(src), snap))
+	if got != res.GoSource {
+		t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
+	}
+}

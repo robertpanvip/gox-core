@@ -59,6 +59,7 @@ type lowerCtx struct {
 	nameMap        map[string]string            // 原名 → 降级名（大写私有 → p_X；pub → upperFirst）
 	declared       map[string]bool              // 降级后声明名集合
 	structFields   map[string]map[string]string // 降级类型名 → 字段名 → 字段类型文本（sig 未降级）
+	sigFieldByType map[string]map[string]bool   // 类型名（原名+降级名）→ sig 字段名集合（逃逸判定用）
 	funcParamTypes map[string][]string          // 降级函数名 → 形参类型文本列表（含 '*'）
 	sigVars        map[string]bool              // sig 变量名集合
 	sigFields      map[string]string            // sig 字段名 → 原始类型文本
@@ -108,6 +109,7 @@ func collectLowerCtx(root *Node) *lowerCtx {
 		nameMap:        map[string]string{},
 		declared:       map[string]bool{},
 		structFields:   map[string]map[string]string{},
+		sigFieldByType: map[string]map[string]bool{},
 		funcParamTypes: map[string][]string{},
 		sigVars:        map[string]bool{},
 		sigFields:      map[string]string{},
@@ -156,6 +158,12 @@ func collectLowerCtx(root *Node) *lowerCtx {
 					}
 					if f.IsSig {
 						c.sigFields[f.Name] = ft
+						for _, key := range []string{tn, n.Name} {
+							if c.sigFieldByType[key] == nil {
+								c.sigFieldByType[key] = map[string]bool{}
+							}
+							c.sigFieldByType[key][f.Name] = true
+						}
 					}
 				}
 			}
@@ -6356,6 +6364,15 @@ func forGetterExprFront(e *jsxElem, ctx *jsxGenCtx) (string, bool) {
 	if strings.HasPrefix(elemType, "p_") {
 		rawElemType = strings.TrimPrefix(elemType, "p_")
 	}
+	// render body 先解析：逃逸检测需遍历组件 props。
+	bodyElem, ok := parseStaticJSX(r.body)
+	if !ok {
+		return "", false
+	}
+	// 逃逸检测：item 进入组件的「非 sig 字段」props → 组件挂载时只求值一次，
+	// item sig 无法驱动，回退 ForGetterOf 值快照（整项重建）。sig 字段本身是
+	// getter、值实时保鲜，不算逃逸（对齐 compiler.itemEscapesIntoComponentProps）。
+	escaped := itemEscapesFront(bodyElem, paramName, ctx)
 	factory := "scene.ForGetterOfSignal"
 	factoryTypes := "[" + elemType + "]"
 	keyExpr := "nil"
@@ -6368,47 +6385,103 @@ func forGetterExprFront(e *jsxElem, ctx *jsxGenCtx) (string, bool) {
 		} else {
 			kType = ctx.goDeclName(kType)
 		}
-		// typed key：key body 是 kName.f... 字段链，沿 struct 字段表推断结果类型，
-		// 且元素类型与 key 类型都满足 comparable（对齐 compiler.inferForKeyType +
-		// isComparableType）。字段链查表用原始类型名，推断出的 key 类型再降级。
-		inferred := inferKeyTypeFront(ctx.lctx, keyBody, k.name, rawElemType)
-		if inferred != "" {
-			inferred = ctx.goDeclName(inferred)
-		}
-		if inferred != "" && isComparableTypeFront(ctx.lctx, inferred) && isComparableTypeFront(ctx.lctx, elemType) {
-			factory = "scene.ForGetterOfSignalTyped"
-			factoryTypes = "[" + elemType + "," + inferred + "]"
-			// 参数类型是元素类型（key lambda 的形参即 item），返回类型才是字段链推断结果。
-			keyExpr = "func(" + k.name + " " + elemType + ") " + inferred + " { return " + keyBody + " }"
-		} else if comparableKeyFront(keyBody, k.name, paramName) && isComparableTypeFront(ctx.lctx, kType) && isComparableTypeFront(ctx.lctx, elemType) {
-			// 简单 key（item 本身 / 字面量）：沿用显式/元素类型作为 K。
-			factory = "scene.ForGetterOfSignalTyped"
-			factoryTypes = "[" + elemType + "," + kType + "]"
-			keyExpr = "func(" + k.name + " " + kType + ") " + kType + " { return " + keyBody + " }"
+		// 逃逸回退：factory 只带元素类型参数，key 固定 func(T) any（值参数）。
+		if escaped {
+			keyExpr = "func(" + k.name + " " + elemType + ") any { return " + keyBody + " }"
 		} else {
-			keyExpr = "func(" + paramName + " " + elemType + ") any { return " + keyBody + " }"
+			// typed key：key body 是 kName.f... 字段链，沿 struct 字段表推断结果类型，
+			// 且元素类型与 key 类型都满足 comparable（对齐 compiler.inferForKeyType）。
+			inferred := inferKeyTypeFront(ctx.lctx, keyBody, k.name, rawElemType)
+			if inferred != "" {
+				inferred = ctx.goDeclName(inferred)
+			}
+			if inferred != "" && isComparableTypeFront(ctx.lctx, inferred) && isComparableTypeFront(ctx.lctx, elemType) {
+				factory = "scene.ForGetterOfSignalTyped"
+				factoryTypes = "[" + elemType + "," + inferred + "]"
+				// 参数类型是元素类型（key lambda 的形参即 item），返回类型才是字段链推断结果。
+				keyExpr = "func(" + k.name + " " + elemType + ") " + inferred + " { return " + keyBody + " }"
+			} else if comparableKeyFront(keyBody, k.name, paramName) && isComparableTypeFront(ctx.lctx, kType) && isComparableTypeFront(ctx.lctx, elemType) {
+				// 简单 key（item 本身 / 字面量）：沿用显式/元素类型作为 K。
+				factory = "scene.ForGetterOfSignalTyped"
+				factoryTypes = "[" + elemType + "," + kType + "]"
+				keyExpr = "func(" + k.name + " " + kType + ") " + kType + " { return " + keyBody + " }"
+			} else {
+				keyExpr = "func(" + paramName + " " + elemType + ") any { return " + keyBody + " }"
+			}
 		}
 	}
-	// render body：临时把 item 参数加入 sigNames，使插值 {v} → v()（item sig 依赖）。
-	bodyElem, ok := parseStaticJSX(r.body)
-	if !ok {
-		return "", false
+	if escaped {
+		factory = "scene.ForGetterOf"
+		factoryTypes = "[" + elemType + "]"
 	}
+	// render body：非逃逸时临时把 item 参数加入 sigNames，使插值 {v} → v()（item sig 依赖）；
+	// 逃逸时保持值快照——item 参数不 sig 化，`u.name` 保持原样。
 	prevSigs := ctx.sigNames
 	tmpSigs := make(map[string]bool, len(prevSigs)+1)
 	for k, v := range prevSigs {
 		tmpSigs[k] = v
 	}
-	tmpSigs[paramName] = true
+	if !escaped {
+		tmpSigs[paramName] = true
+	}
 	ctx.sigNames = tmpSigs
 	render := genStaticSceneExpr(bodyElem, ctx)
 	ctx.sigNames = prevSigs
 	// each getter 里的 sig 变量读补 `()`（对齐 compiler 的 sig 集合变量语义）。
 	eachGetterExpr := rewriteJSXGetterSignals(eachExpr, ctx.sigNames, ctx.sigFields)
+	// 逃逸回退：render 参数是值 `func(u T)`；否则是 getter `func(u func() T)`。
+	paramDecl := paramName + " func() " + elemType
+	if escaped {
+		paramDecl = paramName + " " + elemType
+	}
 	return factory + factoryTypes + "(" +
 		"func() []" + elemType + " { return " + eachGetterExpr + " }," +
 		keyExpr + "," +
-		"func(" + paramName + " func() " + elemType + ") *scene.Instance { return " + render + " })", true
+		"func(" + paramDecl + ") *scene.Instance { return " + render + " })", true
+}
+
+// itemEscapesFront 检测 <For> render body 里 item 参数是否进入组件的「非 sig 字段」
+// props（对齐 compiler.nodeHasItemInCompProps）。组件 props 是挂载时求值一次的值
+// 快照，item sig 无法驱动 → 需回退 ForGetterOf；sig 字段本身是 getter、保鲜，不算逃逸。
+func itemEscapesFront(e *jsxElem, param string, ctx *jsxGenCtx) bool {
+	if e == nil || param == "" {
+		return false
+	}
+	if e.isComp {
+		// props 类型名（取限定名最后一段，对齐 compiler compCallTokens 取名）。
+		propsType := ctx.typedPropsType(e.name)
+		for _, a := range e.attrs {
+			if a.kind != 2 || !exprMentionsIdentFront(a.val, param) {
+				continue
+			}
+			// sig 字段保鲜，不逃逸。
+			if propsType != "" && ctx.lctx != nil && ctx.lctx.sigFieldByType[propsType][a.key] {
+				continue
+			}
+			// 也按原始名（去 p_）查一次，兼容未降名的 props 类型。
+			rawProps := strings.TrimPrefix(propsType, "p_")
+			if rawProps != "" && ctx.lctx != nil && ctx.lctx.sigFieldByType[rawProps][a.key] {
+				continue
+			}
+			return true
+		}
+	}
+	for _, c := range e.children {
+		if c.kind == 1 && itemEscapesFront(c.elem, param, ctx) {
+			return true
+		}
+	}
+	return false
+}
+
+// exprMentionsIdentFront 判断表达式文本里是否出现标识符 name（词法判定，按 Ident token）。
+func exprMentionsIdentFront(expr, name string) bool {
+	for _, t := range compiler.New(expr).AllTokens() {
+		if t.Kind == compiler.Ident && t.Text == name {
+			return true
+		}
+	}
+	return false
 }
 
 // rootIdentFront 返回表达式根标识符（标识符本身 / 调用 / selector 的根）。
