@@ -33,6 +33,7 @@ func Lower(root *Node) *Node {
 	lowerLambda(root)
 	// return infer 补全省略的返回类型（签名收集/错误传播依赖它）。
 	lowerReturnInfer(root)
+	lowerDefaults(root)
 	lowerTypeGuard(root)
 	lowerUnion(root)
 	lowerQuestion(root)
@@ -4295,4 +4296,280 @@ func injectFieldDefaultFuncs(root *Node, funcs []string) {
 		next = append(next, root.Children[eof:]...)
 		root.Children = next
 	}
+}
+
+// ---------------------------------------------------------------------------
+// 函数参数默认值降级（对应 compiler.collectDefaults + stripDefaults + expandDefaults）。
+//
+// 产物格式（与 compiler.Compile 字节对齐，见探针）：
+//   - 声明：`func f(a int = 1, b string = "x")` → `func f(a int , b string )`
+//     （Dropped '=' 与默认值，保留类型后空格与逗号）。
+//   - 调用：`f()` → `f(1,"x")`、`f(5)` → `f(5,"x")`：按缺失的尾部参数位补默认值，
+//     补的值前按需加 ','（已有实参或补多个时）。
+//
+// 受控子集：具名函数的参数默认值（字面量/标识符/调用表达式）；补缺失尾部位必须
+// 全有默认值；调用按函数名（非 selector）查表。方法接收者、可变参数、默认值含 GX
+// 语法（union/模板等）需后续 pass 处理的部分归边界。
+// ---------------------------------------------------------------------------
+
+// pdParam 是一个参数位的默认值信息。
+type pdParam struct {
+	hasDefault bool
+	def        string // 默认值表达式源码文本
+}
+
+// lowerDefaults 主流程：收集参数默认值并剥离声明 → 调用点补齐。
+func lowerDefaults(root *Node) {
+	defs := collectParamDefaults(root)
+	if len(defs) == 0 {
+		return
+	}
+	expandDefaultCalls(root, defs)
+}
+
+// collectParamDefaults 扫描所有具名函数，收集参数默认值并把声明里的 `= expr` Dropped。
+func collectParamDefaults(root *Node) map[string][]pdParam {
+	out := map[string][]pdParam{}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NFunc {
+			return true
+		}
+		// 方法声明 `func (t *T) f(...)`：parser 对 receiver 的解析是既有边界，
+		// 这里显式跳过，避免误收集接收者里的标识符当参数名。
+		// 普通函数第一个非 trivia child 是 `func` 关键字，之后是函数名 NIdent；
+		// 方法则是 `func` 关键字后紧跟接收者 NParen。
+		seenFuncKw := false
+		for _, c := range n.Children {
+			if c.Kind == NTrivia {
+				continue
+			}
+			if !seenFuncKw {
+				seenFuncKw = true // `func` 关键字
+				continue
+			}
+			if c.Kind == NParen {
+				return true // 接收者 → 方法，跳过
+			}
+			break
+		}
+		name := ""
+		var params *Node
+		for _, c := range n.Children {
+			if c.Kind == NIdent && name == "" {
+				name = c.Name
+			} else if c.Kind == NParen && params == nil {
+				params = c
+			}
+		}
+		if name == "" || params == nil {
+			return true
+		}
+		segs := fdParenSegs(params.Children)
+		var list []pdParam
+		changed := false
+		for _, seg := range segs {
+			pd := pdParam{}
+			eq := -1
+			d := 0
+			for k := seg[0]; k < seg[1]; k++ {
+				c := params.Children[k]
+				if c.Kind == NTrivia {
+					continue
+				}
+				switch c.Text() {
+				case "{", "(", "[":
+					d++
+				case "}", ")", "]":
+					if d > 0 {
+						d--
+					}
+				case "=":
+					if d == 0 && c.Kind == NPunct {
+						eq = k
+					}
+				}
+			}
+			if eq >= 0 {
+				text, dropEnd := pdExprText(params.Children, eq+1, seg[1])
+				if text != "" {
+					pd.hasDefault = true
+					pd.def = text
+					changed = true
+					for k := eq; k <= dropEnd && k < seg[1]; k++ {
+						params.Children[k].Dropped = true
+					}
+				}
+			}
+			list = append(list, pd)
+		}
+		if changed {
+			out[name] = list
+		}
+		return true
+	})
+	return out
+}
+
+// pdExprText 在 [from, to) 内取默认值表达式文本（首尾显著 token 之间），
+// 返回 (文本, dropEnd)；尾部非换行 trivia 一并纳入 dropEnd。
+func pdExprText(children []*Node, from, to int) (string, int) {
+	first, last := -1, -1
+	for i := from; i < to; i++ {
+		c := children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		// 段由 fdSegs 按顶层逗号切好，段内的括号/逗号都属于表达式，不再截断。
+		if first < 0 {
+			first = i
+		}
+		last = i
+	}
+	if first < 0 {
+		return "", -1
+	}
+	parts := make([]string, 0, last-first+1)
+	for i := first; i <= last; i++ {
+		parts = append(parts, children[i].Text())
+	}
+	dropEnd := last
+	for k := last + 1; k < to; k++ {
+		c := children[k]
+		if c.Kind == NTrivia && c.Tok.Kind != compiler.Newline {
+			dropEnd = k
+		} else {
+			break
+		}
+	}
+	return strings.Join(parts, ""), dropEnd
+}
+
+// fdParenSegs 对一个含首尾 '(' ')' 的 paren Children 按顶层逗号分段。
+func fdParenSegs(children []*Node) [][2]int {
+	open, close := -1, -1
+	for i, c := range children {
+		if c.Kind != NTrivia && c.Text() == "(" {
+			open = i
+			break
+		}
+	}
+	for i := len(children) - 1; i >= 0; i-- {
+		if children[i].Kind != NTrivia && children[i].Text() == ")" {
+			close = i
+			break
+		}
+	}
+	if open < 0 || close <= open {
+		return nil
+	}
+	return fdSegs(children, open+1, close)
+}
+
+// fdSegs 按顶层逗号把 children[from,to) 切成若干 [start,end) 段（跳过嵌套括号）。
+func fdSegs(children []*Node, from, to int) [][2]int {
+	var segs [][2]int
+	start := from
+	depth := 0
+	any := false
+	for i := from; i < to; i++ {
+		c := children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		switch c.Text() {
+		case "{", "(", "[":
+			depth++
+			any = true
+		case "}", ")", "]":
+			if depth > 0 {
+				depth--
+			}
+			any = true
+		case ",":
+			if depth == 0 {
+				segs = append(segs, [2]int{start, i})
+				start = i + 1
+				any = false
+			}
+		default:
+			any = true
+		}
+	}
+	if start < to || any {
+		segs = append(segs, [2]int{start, to})
+	}
+	return segs
+}
+
+// expandDefaultCalls 在调用点按缺失的尾部参数位补默认值。
+func expandDefaultCalls(root *Node, defs map[string][]pdParam) {
+	walk(root, func(n *Node) bool {
+		if n.Kind != NCall {
+			return true
+		}
+		var callee *Node
+		var paren *Node
+		for _, c := range n.Children {
+			if c.Kind == NIdent && callee == nil {
+				callee = c
+			} else if c.Kind == NParen && paren == nil {
+				paren = c
+			}
+		}
+		if callee == nil || paren == nil {
+			return true
+		}
+		params, ok := defs[callee.Name] // 用原始名查表（pub 只改 TextOverride）
+		if !ok {
+			return true
+		}
+		// 排除 selector/方法调用：callee 是 NSelector 时上面 callee==nil。
+		segs := fdParenSegs(paren.Children)
+		argc := len(segs)
+		want := len(params)
+		if argc >= want {
+			return true
+		}
+		var add []*Node
+		allDefault := true
+		for pos := argc; pos < want; pos++ {
+			pd := params[pos]
+			if !pd.hasDefault {
+				allDefault = false
+				break
+			}
+			if len(add) > 0 || argc > 0 {
+				add = append(add, fdLeaf(NPunct, ",", paren.From))
+			}
+			for _, t := range compiler.New(pd.def).AllTokens() {
+				if t.Kind == compiler.EOF || t.Kind == compiler.Newline || t.Kind == compiler.Space {
+					continue
+				}
+				add = append(add, &Node{Kind: classifyLeaf(t), Tok: t, From: paren.From, To: paren.From + 1})
+			}
+		}
+		if !allDefault || len(add) == 0 {
+			return true
+		}
+		// 插到 ')' 前（paren 最后一个非 trivia 节点）。
+		close := -1
+		for k := len(paren.Children) - 1; k >= 0; k-- {
+			if paren.Children[k].Kind == NPunct && paren.Children[k].Text() == ")" {
+				close = k
+				break
+			}
+		}
+		if close < 0 {
+			return true
+		}
+		for _, a := range add {
+			a.Parent = paren
+		}
+		next := make([]*Node, 0, len(paren.Children)+len(add))
+		next = append(next, paren.Children[:close]...)
+		next = append(next, add...)
+		next = append(next, paren.Children[close:]...)
+		paren.Children = next
+		return true
+	})
 }
