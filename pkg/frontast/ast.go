@@ -246,6 +246,12 @@ type Node struct {
 	// 识别「生成的 import / 换行 trivia」，统一重排并去除多余的注入空行，
 	// 与 compiler.ReconcileImports 的一次性注入对齐。
 	Gen bool
+
+	// View 是强类型视图挂载点（阶段0）。Parse 时由 annotate() 投影【一次】填入，
+	// 持有指向 Children 中对应子节点的指针——视图是 Children 的「命名指针别名」，
+	// 不是第二棵树，不参与打印（printer 只读 Children）。AST 只读，故视图一次投影
+	// 后不再重投影、不失效。具体类型按 Kind 区分（NFunc→*FuncView 等），见 view.go。
+	View any
 }
 
 // LambdaParamInfo 是 lambda 参数的语义（名 + 显式类型源码文本，空表示需推断）。

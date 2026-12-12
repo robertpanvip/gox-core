@@ -15,10 +15,15 @@ type parser struct {
 }
 
 // Parse 从 GX 源码构建语法树。复用 compiler 的 Lexer，保证词法层一致。
+// 建树后立刻做一次强类型视图投影（AST 只读，视图一次投影永不失效）。
 func Parse(src string) *Node {
 	toks := compiler.New(src).AllTokens()
 	p := &parser{toks: toks}
-	return p.parseFile()
+	root := p.parseFile()
+	// 注入文件视图（保存原始源码，供位置/类型查询切片），再投影整棵树。
+	root.View = &FileView{Source: src}
+	annotate(root)
+	return root
 }
 
 // parseFile 解析 package、import 和顶层声明。
