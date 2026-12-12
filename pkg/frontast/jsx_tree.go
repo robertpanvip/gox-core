@@ -168,13 +168,27 @@ const (
 	JsxChildText JsxChildKind = iota
 	JsxChildExpr
 	JsxChildElement
+	JsxChildCond // if/else-if/else 属性指令聚合出的条件分支（旁挂，不进打印）
 )
 
 // JsxChild 是一个 JSX 子节点。Text 对 Text/Expr 是原文，Node 对 Element 是子元素。
+// Cond 仅对 JsxChildCond 有效，承载条件分支结构。
 type JsxChild struct {
 	Kind JsxChildKind
 	Text string
 	Node JsxNodeI
+	Cond *JsxCond
+}
+
+// JsxCondBranch 是条件分支的一支：test 为空表示 else 兜底；Children 是该支子树。
+type JsxCondBranch struct {
+	Test     string
+	Children []JsxChild
+}
+
+// JsxCond 是 if/else-if/else 属性指令聚合出的条件结构（只读旁挂）。
+type JsxCond struct {
+	Branches []JsxCondBranch
 }
 
 // JsxNode 是一个 JSX 元素（首标签 + 属性 + 子节点）。
@@ -398,6 +412,10 @@ func (p *jsxParser) parseElement() JsxNodeI {
 		if p.cur() == '>' {
 			p.advance()
 			p.parseChildren(n)
+			// 建树期聚合 if/else-if/else 属性指令（对齐 compiler.parseElement
+			// 在 parseChildren 后调 foldAttrConds）。必须在 parseChildren 之后：
+			// parseChildren 遇闭合标签即 return，无法在其内部末尾可靠聚合。
+			n.Children = foldJsxConds(n.Children)
 			return newElemNode(n)
 		}
 		if jsxIsNameChar(p.cur()) {
@@ -450,7 +468,9 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 			}
 			return
 		}
-		if p.cur() == '<' && jsxIsIdentStart(p.next()) {
+		// 子元素开标签：普通 <tag ...> 或 Fragment <>（空名，对齐 compiler 的
+		// readName 遇 '>' 得空串）。Fragment 内置为 name=="" 的普通元素节点。
+		if (p.cur() == '<' && jsxIsIdentStart(p.next())) || (p.cur() == '<' && p.next() == '>') {
 			child := p.parseElement()
 			n.Children = append(n.Children, JsxChild{Kind: JsxChildElement, Node: child})
 			continue
@@ -486,6 +506,85 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 			n.Children = append(n.Children, JsxChild{Kind: JsxChildText, Text: txt})
 		}
 	}
+	// 建树期聚合 if/else-if/else 属性指令（对齐 compiler.foldAttrConds）：
+	// 连续的指令兄弟转成一个 JsxChildCond 旁挂，指令属性从各分支元素剔除。
+	// 严格只读旁挂，不进主 AST、不影响 Print 无损。
+	n.Children = foldJsxConds(n.Children)
+}
+
+// jsxCondDirective 返回元素上的条件指令名（if/else-if/else）；无则返回空串。
+// 对齐 compiler.condDirectiveKind：一个元素多个指令只取第一个。
+func jsxCondDirective(node JsxNodeI) string {
+	if node == nil {
+		return ""
+	}
+	for _, a := range node.ElemAttrs() {
+		switch a.Name {
+		case "if", "else-if", "else":
+			return a.Name
+		}
+	}
+	return ""
+}
+
+// jsxCondBranchFromElem 把一个带指令属性的元素转成条件分支，并剔除指令属性。
+// 对齐 compiler.attrDirBranch：if/else-if 取表达式，else 的 test 为空（兜底）。
+// 注意 JsxAttr 是值类型切片，剔除指令需重建 Attrs 切片；通过 ElemBase() 修改。
+func jsxCondBranchFromElem(node JsxNodeI) JsxCondBranch {
+	test := ""
+	base := node.ElemBase()
+	kept := make([]JsxAttr, 0, len(base.Attrs))
+	for _, a := range base.Attrs {
+		switch a.Name {
+		case "if", "else-if":
+			test = a.Value
+		case "else":
+			test = ""
+		default:
+			kept = append(kept, a)
+		}
+	}
+	base.Attrs = kept // 指令属性绝不作为普通属性/Props 传递
+	return JsxCondBranch{
+		Test:     test,
+		Children: []JsxChild{{Kind: JsxChildElement, Node: node}},
+	}
+}
+
+// foldJsxConds 扫描一层 children，把带条件指令的连续兄弟元素聚合成一个 JsxChildCond。
+// 对齐 compiler.foldAttrConds：链中间的纯空白被丢弃；遇非条件兄弟则链结束。
+func foldJsxConds(children []JsxChild) []JsxChild {
+	var out []JsxChild
+	for i := 0; i < len(children); {
+		c := children[i]
+		if c.Kind != JsxChildElement || jsxCondDirective(c.Node) == "" {
+			out = append(out, c)
+			i++
+			continue
+		}
+		cond := &JsxCond{}
+		cond.Branches = append(cond.Branches, jsxCondBranchFromElem(c.Node))
+		i++
+		for i < len(children) {
+			// 窥视：跳过分支间的纯空白排版残留，只有确认下一兄弟是指令才消费。
+			k := i
+			for k < len(children) && children[k].Kind == JsxChildText && strings.TrimSpace(children[k].Text) == "" {
+				k++
+			}
+			if k >= len(children) || children[k].Kind != JsxChildElement ||
+				jsxCondDirective(children[k].Node) == "" {
+				break
+			}
+			dir := jsxCondDirective(children[k].Node)
+			cond.Branches = append(cond.Branches, jsxCondBranchFromElem(children[k].Node))
+			i = k + 1
+			if dir == "else" {
+				break
+			}
+		}
+		out = append(out, JsxChild{Kind: JsxChildCond, Cond: cond})
+	}
+	return out
 }
 
 // normalizeJsxText 对齐 compiler.normalizeText：多行文本 trim，纯空白多行丢弃，单行保留。
@@ -511,10 +610,16 @@ func parseJsxTree(raw string) JsxNodeI {
 	if raw == "" || raw[0] != '<' {
 		return nil
 	}
-	p := newJsxParser(raw)
-	n := p.parseElement()
-	if n == nil || n.ElemName() == "" {
+	// 空名合法形态只有内置 Fragment `<>` / `</>`；其余非 < 开头已挡，空名且
+	// 非 fragment 形态（如孤立 `</` 残片）视为解析失败。
+	if len(raw) >= 2 && raw[1] == '/' && (len(raw) < 3 || raw[2] != '>') {
 		return nil
 	}
+	p := newJsxParser(raw)
+	n := p.parseElement()
+	if n == nil {
+		return nil
+	}
+	// 空名（Fragment）是合法节点；但完全无 children 且无自闭合标记的 `<>` 也算有效空片段。
 	return n
 }

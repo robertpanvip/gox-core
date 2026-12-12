@@ -87,10 +87,13 @@ func TestDiagnoseReadOnly(t *testing.T) {
 	if got := Print(Parse(src)); got != src {
 		t.Errorf("round-trip 有损：\n got=%q\nwant=%q", got, src)
 	}
-	// 诊断不影响生成产物（仍是原样透传的既有行为）。
+	// 诊断不影响生成产物：组件已被降级为 scene.Props 调用，且不含原始 JSX 文本。
 	gen := GenerateGoFromTree(root)
-	if !strings.Contains(gen, "<Button>") {
-		t.Errorf("生成产物应保留未覆盖组件原文，got=%q", gen)
+	if strings.Contains(gen, "<Button>") {
+		t.Errorf("生成产物不应残留原始 JSX，got=%q", gen)
+	}
+	if !strings.Contains(gen, "scene.Props") {
+		t.Errorf("组件应降级为 scene.Props 调用，got=%q", gen)
 	}
 }
 

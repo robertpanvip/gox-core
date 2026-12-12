@@ -15,6 +15,7 @@
 package frontast
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -29,6 +30,8 @@ type EmitCtx struct {
 	// imports 是生成期需要注入到 package 之后的 import 行（文件级、去重）。
 	imports    []string
 	importSeen map[string]bool
+	// importPkgs 是源码已 import 的包名集合，避免注入重复 import（对齐 compiler.ReconcileImports）。
+	importPkgs map[string]bool
 
 	// nameCase 是 pub 可见性降级的书写名→产物名映射（pre-pass 收集，全局联动）。
 	nameCase map[string]string
@@ -57,6 +60,7 @@ func NewEmitCtx(root *Node) *EmitCtx {
 	c := &EmitCtx{
 		resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{},
 		enumTypes: map[string]string{}, enumMembers: map[string]string{}, enumConsts: map[string]string{},
+		importPkgs: collectImportPaths(root),
 	}
 	c.nameCase = buildNameCase(root, r)
 	c.collectionsActive, c.listVars = detectCollections(root)
@@ -142,6 +146,14 @@ func (c *EmitCtx) needImport(line string) {
 	}
 }
 
+// needSceneImport 注入 scene import，但若源码已导入 scene 包则跳过（避免重复）。
+func (c *EmitCtx) needSceneImport() {
+	if c.importPkgs["scene"] {
+		return
+	}
+	c.needImport(sceneImportLine)
+}
+
 // isSigRef 判定标识符引用是否绑定到 sig（含 sig 字段），已正确处理遮蔽。
 func (c *EmitCtx) isSigRef(n *Node) bool {
 	return n != nil && n.Bind != nil && n.Bind.IsSig()
@@ -155,6 +167,11 @@ type emitRule func(n *Node, out *strings.Builder, ctx *EmitCtx) bool
 type Emitter struct {
 	extra []emitRule
 	ctx   *EmitCtx
+
+	// forItemParam 是当前 <For> render body 的 item 参数名（信号化语义）。
+	// 非空时 jsxExprText 对该标识符的读补 ()（对齐 compiler.forItemParam），
+	// 进入/退出 render body 前后保存恢复以支持嵌套 For。
+	forItemParam string
 }
 
 // NewEmitter 创建 emitter。
@@ -174,11 +191,38 @@ func (e *Emitter) Emit(root *Node) string {
 	return injectImports(body, e.ctx.imports)
 }
 
+// sortedImports 按 compiler.ReconcileImports 的依赖顺序（list/scene/Signal/strconv/fmt）
+// 稳定排序注入的 import 行；未知 import 排在最后，保持相对顺序。
+func sortedImports(imports []string) []string {
+	rank := func(line string) int {
+		switch {
+		case strings.Contains(line, "/runtime/list\""):
+			return 0
+		case strings.Contains(line, "/runtime/scene\""):
+			return 1
+		case strings.Contains(line, "/runtime/signal\""):
+			return 2
+		case strings.Contains(line, "\"strconv\""):
+			return 3
+		case strings.Contains(line, "\"fmt\""):
+			return 4
+		default:
+			return 9
+		}
+	}
+	out := append([]string(nil), imports...)
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) < rank(out[j]) })
+	return out
+}
+
 // injectImports 在 package 子句行尾之后插入 import 行（对齐 compiler 产物格式）。
 func injectImports(body string, imports []string) string {
 	if len(imports) == 0 {
 		return body
 	}
+	// 按 compiler.ReconcileImports 的固定依赖顺序输出（list, scene, Signal,
+	// strconv, fmt），与注入时的遍历顺序无关，保证与 compiler 产物 token 对齐。
+	imports = sortedImports(imports)
 	pkgIdx := strings.Index(body, "package ")
 	if pkgIdx < 0 {
 		return body

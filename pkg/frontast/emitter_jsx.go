@@ -37,19 +37,34 @@ type jsxSceneOp struct {
 }
 
 // jsxSceneGetter 是一个动态插槽的取值表达式源码（插值 expr 原文）。
+// raw=true 时 expr 本身已是一个完整 getter（如 BranchGetter / ForGetter 工厂调用），
+// 直接发射，不再包 func() any{return ...}（对齐 compiler.sceneGetter.raw）。
 type jsxSceneGetter struct {
 	expr string
+	raw  bool
 }
 
 // emitJsx 为一个 NJsx 节点生成完整 scene.Render 表达式。
 func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 	root := n.JsxInfo
-	if root == nil || root.ElemName() == "" {
+	if root == nil {
 		// 无结构化信息：原样透传（保护 round-trip / 未知形态）。
 		b.WriteString(n.Tok.Text)
 		return
 	}
-	// 复合组件 / For / 条件分支等进阶方言本轮未覆盖，原样透传避免产出错误 opcode。
+	// 空名是内置 Fragment（<>）：正常走 scene.Render，输出 OpElem{Arg:""} + OpClose。
+	// 根是 <For>：直接产出 ForGetter 工厂调用（对齐 compiler.genSceneExpr 的 For 分支）。
+	if root.ElemName() == "For" {
+		e.ctx.needSceneImport()
+		b.WriteString(e.jsxForGetter(root, n))
+		return
+	}
+	// 根是复合组件：直接产出组件调用（对齐 compiler.genSceneExpr 的 component 分支）。
+	if root.IsComponent() {
+		b.WriteString(e.jsxCompCall(root, n))
+		return
+	}
+	// 本轮未覆盖的方言原样透传，避免产出错误 opcode。
 	if jsxHasUnsupported(root) {
 		b.WriteString(n.Tok.Text)
 		return
@@ -60,7 +75,7 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 	slot := 0
 	e.walkJsxScene(root, &ops, &getters, &slot, n)
 
-	e.ctx.needImport(sceneImportLine)
+	e.ctx.needSceneImport()
 	b.WriteString("scene.Render(scene.Template{Ops:[]scene.Op{")
 	for _, op := range ops {
 		b.WriteString(jsxSceneOpText(op))
@@ -70,6 +85,11 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 	b.WriteString(itoa(len(getters)))
 	b.WriteString(",}")
 	for _, g := range getters {
+		if g.raw {
+			b.WriteString(",")
+			b.WriteString(g.expr)
+			continue
+		}
 		b.WriteString(",func() any{return ")
 		b.WriteString(e.jsxExprText(g.expr, n))
 		b.WriteString("}")
@@ -78,16 +98,9 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 }
 
 // jsxHasUnsupported 检测本轮 emit 未覆盖的方言，命中则整块透传。
-// style 对象已在建树期结构化识别（StyleObj）并由 emit 强类型降级，不再透传。
+// 现已覆盖：原生元素 / style 对象 / 事件 / ref / if 属性指令 / <For> / 复合组件 /
+// Fragment。保留此钩子供后续未知方言兜底，当前恒 false（所有已建树的 JsxInfo 均可降级）。
 func jsxHasUnsupported(root JsxNodeI) bool {
-	if root.IsComponent() || root.ElemName() == "For" {
-		return true
-	}
-	for _, c := range root.ElemChildren() {
-		if c.Kind == JsxChildElement && jsxHasUnsupported(c.Node) {
-			return true
-		}
-	}
 	return false
 }
 
@@ -161,7 +174,27 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 			*getters = append(*getters, jsxSceneGetter{expr: c.Text})
 			*slot++
 		case JsxChildElement:
+			// <For> 专用路径：OpFor + ForGetter 工厂调用（对齐 compiler.forTokens）。
+			if c.Node != nil && c.Node.ElemName() == "For" {
+				*ops = append(*ops, jsxSceneOp{code: "OpFor", slot: *slot})
+				*getters = append(*getters, jsxSceneGetter{expr: e.jsxForGetter(c.Node, ctxNode), raw: true})
+				*slot++
+				continue
+			}
+			// 复合组件（大写/含 '.'）：OpComp + 组件调用 getter（对齐 compiler.compCallProps）。
+			// OpComp getter 非 raw：由 emitJsx 统一包 func() any{return ...}。
+			if c.Node != nil && c.Node.IsComponent() {
+				*ops = append(*ops, jsxSceneOp{code: "OpComp", argQuote: strconv.Quote(c.Node.ElemName()), slot: *slot})
+				*getters = append(*getters, jsxSceneGetter{expr: e.jsxCompCall(c.Node, ctxNode)})
+				*slot++
+				continue
+			}
 			e.walkJsxScene(c.Node, ops, getters, slot, ctxNode)
+		case JsxChildCond:
+			// if/else-if/else 属性指令：OpBranch + BranchGetter 工厂调用。
+			*ops = append(*ops, jsxSceneOp{code: "OpBranch", slot: *slot})
+			*getters = append(*getters, jsxSceneGetter{expr: e.jsxCondGetter(c.Cond, ctxNode), raw: true})
+			*slot++
 		}
 	}
 	*ops = append(*ops, jsxSceneOp{code: "OpClose", slot: -1})
@@ -215,6 +248,12 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 			continue
 		}
 		if t.Kind == compiler.Ident {
+			// <For> render body 的 item 参数是 func() T getter：读它必须补 ()，
+			// 让子树 getter 登记对 item sig 的依赖（对齐 compiler.forItemParam）。
+			if e.forItemParam != "" && t.Text == e.forItemParam {
+				parts = append(parts, t.Text+"()")
+				continue
+			}
 			if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil {
 				mapped := t.Text
 				if m, ok := e.ctx.nameCase[t.Text]; ok {
