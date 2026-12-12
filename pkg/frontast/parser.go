@@ -304,6 +304,16 @@ func (p *parser) parseTypeDecl() *Node {
 		}
 		return n
 	}
+	// interface 关键字：`type R interface { [pub] m(params) results ... }`。
+	// 方法建成 NMethod 声明节点，使 lowerPub 用统一规则降级（pub 提升/大写私有 p_）。
+	if !p.atEnd() && p.cur().Kind == compiler.Ident && p.cur().Text == "interface" {
+		p.eatText(n, "interface", NKeyword)
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text == "{" {
+			n.Add(p.parseInterfaceBody())
+		}
+		return n
+	}
 	// 类型别名 `type T = A|B|C` 或底层类型 `type T A|B|C`：
 	// '=' 原样纳入，之后按类型解析（含联合），使 lowerUnion 能擦除。
 	if !p.atEnd() && p.cur().Text == "=" {
@@ -353,6 +363,66 @@ func (p *parser) parseStructBody() *Node {
 		p.pos++
 	}
 	return blk
+}
+
+// parseInterfaceBody 解析 interface 方法块 `{ ... }`。方法建成 NMethod 声明节点。
+func (p *parser) parseInterfaceBody() *Node {
+	blk := &Node{Kind: NBlock}
+	p.eatText(blk, "{", NPunct)
+	for !p.atEnd() {
+		t := p.cur()
+		idx := p.pos
+		if t.Text == "}" {
+			p.eatText(blk, "}", NPunct)
+			break
+		}
+		if isTrivia(t) {
+			blk.Add(Leaf(NTrivia, t, idx))
+			p.pos++
+			continue
+		}
+		if t.Kind == compiler.Ident {
+			blk.Add(p.parseInterfaceMethod())
+			continue
+		}
+		// 其他标点（';' 等）保守透传
+		blk.Add(Leaf(NPunct, t, idx))
+		p.pos++
+	}
+	return blk
+}
+
+// parseInterfaceMethod 解析单个 interface 方法 `[pub] Name(...) results...`，
+// 到换行或 '}' 为止（保持 trivia 无损）。pub 关键字记 IsPub，名字带 Name。
+func (p *parser) parseInterfaceMethod() *Node {
+	m := &Node{Kind: NMethod}
+	if p.isIdentText("pub") {
+		pi := p.pos
+		m.Add(Leaf(NKeyword, p.toks[pi], pi))
+		m.IsPub = true
+		p.pos++
+		p.eatTrivia(m)
+	}
+	// 方法名
+	if !p.atEnd() && p.cur().Kind == compiler.Ident {
+		mi := p.pos
+		id := Leaf(NIdent, p.toks[mi], mi)
+		id.Name = p.toks[mi].Text
+		m.Add(id)
+		m.Name = p.toks[mi].Text
+		p.pos++
+	}
+	// 余下签名 tokens（参数括号/结果类型/空白），到换行或 '}' 为止，逐个叶子透传。
+	for !p.atEnd() {
+		t := p.cur()
+		if t.Kind == compiler.Newline || t.Text == "}" {
+			break
+		}
+		idx := p.pos
+		m.Add(Leaf(classifyTok(t), t, idx))
+		p.pos++
+	}
+	return m
 }
 
 // parseField 解析单个字段 `[pub] Name Type`。
@@ -831,19 +901,17 @@ func (p *parser) typeEndAt(start int) int {
 		return i + 1
 	}
 	// 标识符及其后缀：. ident（selector）、[Args]（泛型实例化）。
+	// 后缀必须【紧跟】标识符（无 trivia），否则是「参数名 + 类型」分隔
+	// （如 `xs []int`），不能吞进同一类型原子。
 	end := i + 1
 	for end < len(p.toks) {
-		j := end
-		for j < len(p.toks) && isTrivia(p.toks[j]) {
-			j++
-		}
-		if j+1 < len(p.toks) && p.toks[j].Text == "." && p.toks[j+1].Kind == compiler.Ident {
-			end = j + 2
+		if end+1 < len(p.toks) && p.toks[end].Text == "." && p.toks[end+1].Kind == compiler.Ident {
+			end += 2
 			continue
 		}
-		if j < len(p.toks) && p.toks[j].Text == "[" {
-			close := p.matchDelimAt(j, "[", "]")
-			if close > j {
+		if p.toks[end].Text == "[" {
+			close := p.matchDelimAt(end, "[", "]")
+			if close > end {
 				end = close + 1
 				continue
 			}
@@ -914,10 +982,77 @@ func (p *parser) parseTypeAtom() *Node {
 		}
 		return st
 	}
-	// 先取第一个标识符
+	// map[K]V：'map' 后跟 '[K]' + 值类型，建成 NCompositeType 容器（无损）。
+	if !p.atEnd() && p.cur().Text == "map" {
+		close := p.matchDelimAt(p.pos+1, "[", "]")
+		if close > p.pos+1 {
+			m := &Node{Kind: NCompositeType}
+			for i := p.pos; i <= close; i++ {
+				leaf := Leaf(classifyTok(p.toks[i]), p.toks[i], i)
+				if leaf.Kind == NIdent {
+					leaf.Name = p.toks[i].Text
+				}
+				leaf.Parent = m
+				m.Add(leaf)
+			}
+			p.pos = close + 1
+			p.eatTrivia(m)
+			if !p.atEnd() && p.isTypeStart(p.cur()) {
+				m.Add(p.parseTypeAtom())
+			}
+			return m
+		}
+	}
+	// 先取第一个标识符，随后消费 selector 后缀 `.Ident` 与泛型实例化 `[Args]`。
 	idx := p.pos
 	first := Leaf(NIdent, p.cur(), idx)
 	p.pos++
+	var container *Node // 有后缀时用它承载所有叶子，保证调用方一次 Add 消费完整原子
+	ensureContainer := func() *Node {
+		if container == nil {
+			container = &Node{Kind: NSelector, From: idx}
+			f := first
+			f.Parent = container
+			container.Add(f)
+		}
+		return container
+	}
+	// 后缀必须【紧跟】标识符（无 trivia），否则是「参数名 类型」分隔。
+	for !p.atEnd() {
+		if p.cur().Text == "." && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Kind == compiler.Ident {
+			c := ensureContainer()
+			dot := Leaf(NPunct, p.cur(), p.pos)
+			dot.Parent = c
+			c.Add(dot)
+			p.pos++
+			id := Leaf(NIdent, p.cur(), p.pos)
+			id.Name = p.cur().Text
+			id.Parent = c
+			c.Add(id)
+			p.pos++
+			continue
+		}
+		if p.cur().Text == "[" {
+			close := p.matchDelimAt(p.pos, "[", "]")
+			if close > p.pos {
+				c := ensureContainer()
+				for i := p.pos; i <= close; i++ {
+					leaf := Leaf(classifyTok(p.toks[i]), p.toks[i], i)
+					if leaf.Kind == NIdent {
+						leaf.Name = p.toks[i].Text
+					}
+					leaf.Parent = c
+					c.Add(leaf)
+				}
+				p.pos = close + 1
+				continue
+			}
+		}
+		break
+	}
+	if container != nil {
+		return container
+	}
 	return first
 }
 

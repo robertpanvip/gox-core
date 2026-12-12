@@ -768,7 +768,7 @@ func firstNonTrivia(cs []*Node) *Node {
 // isDeclNode 判断是否为带名字、受 pubonly 约束的声明节点。
 // func/var/type/field 的名字按同一套规则降级（无 pub 大写 → p_，pub 消除关键字）。
 func isDeclNode(k NodeKind) bool {
-	return k == NFunc || k == NVar || k == NType || k == NField
+	return k == NFunc || k == NVar || k == NType || k == NField || k == NMethod
 }
 
 // lowerPub 实现 pubonly 语义，一次遍历收集 + 一次遍历改写：

@@ -40,8 +40,9 @@ const (
 	NImport                       // import 声明
 	NVar                          // var / sig 声明
 	NFunc                         // func 声明
-	NType                         // type 声明（type T struct { ... }）
+	NType                         // type 声明（type T struct { ... } / interface { ... }）
 	NField                        // struct 字段声明
+	NMethod                       // interface 方法声明（[pub] Name(params) results）
 	NBlock                        // { ... }
 	NReturn                       // return 语句
 	NAssign                       // 赋值语句
@@ -58,6 +59,7 @@ const (
 	NEnumMember                   // enum 成员（name 或 name = value）
 	NSliceType                    // 切片类型 []T（含 [] 两叶 + 元素类型子树）
 	NPtrType                      // 指针类型 *T（含 * 叶 + 元素类型子树）
+	NCompositeType                // 复合类型 map[K]V（含 map/[K]/值类型 叶子）
 	NCompositeLit                 // 复合字面量 []T{...} / T{...}（类型 + 花括号元素）
 	NLambda                       // 箭头 lambda：params => body（降级为 func 字面量）
 	NIdent                        // 标识符叶
@@ -88,6 +90,8 @@ func (k NodeKind) String() string {
 		return "type"
 	case NField:
 		return "field"
+	case NMethod:
+		return "method"
 	case NBlock:
 		return "block"
 	case NReturn:
@@ -120,6 +124,8 @@ func (k NodeKind) String() string {
 		return "slicetype"
 	case NPtrType:
 		return "ptrtype"
+	case NCompositeType:
+		return "compositetype"
 	case NCompositeLit:
 		return "compositelit"
 	case NLambda:
