@@ -173,3 +173,57 @@ func Card(props CardProps) *scene.Instance { return nil }
 		t.Errorf("SigFields[CardProps][n]=%q, want int", got)
 	}
 }
+
+// TestTypedCompRootScene：根 <C/>（组件）直接发射组件调用，不包 scene.Render
+// （对齐 compiler.genSceneExpr 的 node.component 分支 / emptyprops 档）。覆盖空
+// props 全普通默认值、sig+普通默认值混合、非空 props 三档。
+func TestTypedCompRootScene(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"root-plain-defaults", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type CProps struct {
+	width string = "200"
+	label string = "x"
+}
+func C(props CProps) *scene.Instance { return nil }
+func main() {
+	_ = <C/>
+}
+`},
+		{"root-mixed-defaults", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type CProps struct {
+	sig title string = "hi"
+	width string = "200"
+}
+func C(props CProps) *scene.Instance { return nil }
+func main() {
+	_ = <C/>
+}
+`},
+		{"root-nonempty", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type CProps struct { title string }
+func C(props CProps) *scene.Instance { return nil }
+func main() {
+	_ = <C title="hi"/>
+}
+`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Print(Parse(c.src)); got != c.src {
+				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
+			}
+			res, err := compiler.CompileScene(c.name+".gx", c.src)
+			if err != nil {
+				t.Fatalf("compiler.CompileScene 失败: %v", err)
+			}
+			snap := compiler.ScanPackageContracts(map[string]string{"self.gx": c.src}).Snapshot()
+			got := Print(LowerWithContracts(Parse(c.src), snap))
+			if got != res.GoSource {
+				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
+			}
+		})
+	}
+}

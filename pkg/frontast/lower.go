@@ -5892,6 +5892,10 @@ func lowerJSX(root *Node) {
 			} else {
 				code = genStaticSceneExpr(elem, ctx)
 			}
+		} else if elem.isComp {
+			// 根 <Card/>：compiler.genSceneExpr 直接返回 compCallTokens（无 scene.Render
+			// 包装），对齐 emptyprops——空/默认 props 组件在根位置直接发射调用。
+			code = genCompCall(elem, ctx)
 		} else {
 			code = genStaticSceneExpr(elem, ctx)
 		}
