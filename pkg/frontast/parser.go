@@ -470,6 +470,14 @@ func (p *parser) parseBlock() *Node {
 		t := p.cur()
 		idx := p.pos
 		if t.Text == "{" {
+			// destructure 探测优先于嵌套块：`{ a, b } := rhs`。
+			if ds := p.tryParseDestructure(); ds != nil {
+				n.Add(ds)
+				if p.pos <= blockBefore {
+					panic("tryParseDestructure 无进度")
+				}
+				continue
+			}
 			depth++
 			n.Add(Leaf(NPunct, t, idx))
 			p.pos++
@@ -489,6 +497,16 @@ func (p *parser) parseBlock() *Node {
 			n.Add(Leaf(NTrivia, t, idx))
 			p.pos++
 			continue
+		}
+		// var 形态 destructure：`var { a, b } = rhs`。
+		if t.Kind == compiler.Ident && t.Text == "var" {
+			if ds := p.tryParseDestructure(); ds != nil {
+				n.Add(ds)
+				if p.pos <= blockBefore {
+					panic("tryParseDestructure 无进度")
+				}
+				continue
+			}
 		}
 		// 语句起始
 		if t.Kind == compiler.Ident && (t.Text == "return" || t.Text == "if" || t.Text == "for") {
@@ -1034,5 +1052,99 @@ func (p *parser) tryParseGuardCond() *Node {
 	n.GuardLead = lead
 	n.GuardTail = tail
 	p.pos = brace
+	return n
+}
+
+// tryParseDestructure 尝试把当前位置解析为对象解构语句：
+//
+//	{ name, age } := rhs       （短声明）
+//	var { name, age } = rhs    （var 声明）
+//
+// 命中时构造 NDestructure 节点（把 [start,end) 全部 token 作为叶子挂入，无损 round-trip），
+// 填充字段名、是否 var、rhs 首 token 下标；p.pos 推进到语句结束（换行/`}` 前）。
+// 未命中回退到 start 并返回 nil。
+func (p *parser) tryParseDestructure() *Node {
+	start := p.pos
+	toks := p.toks
+	// 显著 token（非 trivia）下标序列，直到语句边界（换行 / ';' / EOF）。
+	sig := make([]int, 0, 12)
+	k := start
+	for k < len(toks) {
+		t := toks[k]
+		if t.Kind == compiler.EOF {
+			break
+		}
+		// 语句边界：换行/分号（含其 trivia 属性）先判，避免被 isTrivia 吞掉。
+		if t.Text == "\n" || t.Text == ";" {
+			break
+		}
+		if isTrivia(t) {
+			k++
+			continue
+		}
+		sig = append(sig, k)
+		k++
+	}
+	if len(sig) < 5 {
+		return nil
+	}
+	// 形态：可选 var，然后 '{'。
+	i := 0
+	useVar := false
+	if toks[sig[i]].Kind == compiler.Ident && toks[sig[i]].Text == "var" {
+		useVar = true
+		i++
+	}
+	if i >= len(sig) || toks[sig[i]].Text != "{" {
+		return nil
+	}
+	i++ // 跳过 '{'
+	// 字段名：ident (, ident)+，直到 '}'。
+	names := []string{}
+	for i < len(sig) {
+		tt := toks[sig[i]]
+		if tt.Text == "}" {
+			break
+		}
+		if tt.Kind == compiler.Ident && tt.Text != "" {
+			// 排除关键字 var（字段名不会是 var）。
+			names = append(names, tt.Text)
+		} else if tt.Text != "," {
+			return nil
+		}
+		i++
+	}
+	if i >= len(sig) || toks[sig[i]].Text != "}" || len(names) == 0 {
+		return nil
+	}
+	i++ // 跳过 '}'
+	// 赋值符：短声明 := 或 var 形态 =。
+	if i >= len(sig) {
+		return nil
+	}
+	op := toks[sig[i]].Text
+	if (useVar && op != "=") || (!useVar && op != ":=" && op != "=") {
+		return nil
+	}
+	i++ // 跳过赋值符
+	if i >= len(sig) {
+		return nil
+	}
+	rhsFrom := sig[i]
+
+	// 语句结束位置：rhsFrom 之后到换行/`}`/EOF（不含 trivia 尾部换行）。
+	end := k
+	for end < len(toks) && toks[end].Kind != compiler.EOF && toks[end].Text != "\n" && toks[end].Text != "}" {
+		end++
+	}
+
+	n := &Node{Kind: NDestructure, From: start, To: end}
+	for t := start; t < end; t++ {
+		n.Add(Leaf(classifyLeaf(toks[t]), toks[t], t))
+	}
+	n.DsNames = names
+	n.DsUseVar = useVar
+	n.DsRhsFrom = rhsFrom
+	p.pos = end
 	return n
 }

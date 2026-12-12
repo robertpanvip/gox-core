@@ -32,6 +32,7 @@ func Lower(root *Node) *Node {
 	lowerUnion(root)
 	lowerQuestion(root)
 	lowerPub(root)
+	lowerDestructure(root)
 	lowerExternal(root)
 	if hasSig(root) {
 		lowerSig(root)
@@ -1535,4 +1536,115 @@ func isLowerStart(s string) bool {
 	r := []rune(s)
 	c := r[0]
 	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 0x4e00 && c <= 0x9fff)
+}
+
+// ---------------------------------------------------------------------------
+// destructure 降级（语句级 tree-to-tree：`{ a, b } := rhs` → 逐字段赋值）
+//
+// 产物格式（与 compiler.Compile 字节对齐，见 compiler/destructure.go）：
+//   短声明单标识符 rhs：  name := p.name\nage := p.age\n
+//   var 形态：            var name = p.name\nvar age = p.age\n
+//   复杂 rhs（非单 Ident）：__gx_ds_N_M := rhs\nname := __gx_ds_N_M.name\n...
+//     N = rhs 首 token 原始下标（DsRhsFrom），M = 字段数。
+//
+// 生成的 selector 右侧字段名用解构名小写原样（如 name），由后续 lowerExternal
+// 按 receiver 形态提升（any→p.Name / 私有字段保持 p.name / pub 字段→p.Age），
+// 与 compiler 的 external pass 一致。故本 pass 必须在 lowerExternal 之前。
+// rhs 只保留非 trivia token（compiler 去空格），复杂 rhs 的 `f()+1` 无空格。
+// ---------------------------------------------------------------------------
+
+// lowerDestructure 主流程：对所有 NDestructure 节点逐字段 desugar。
+func lowerDestructure(root *Node) {
+	var sites []*Node
+	walk(root, func(n *Node) bool {
+		if n.Kind == NDestructure {
+			sites = append(sites, n)
+		}
+		return true
+	})
+	for i := len(sites) - 1; i >= 0; i-- {
+		desugarDestructure(sites[i])
+	}
+}
+
+// desugarDestructure 把一条解构语句展开成逐字段赋值节点序列。
+func desugarDestructure(n *Node) {
+	if n.Parent == nil || len(n.DsNames) == 0 {
+		return
+	}
+	off := n.DsRhsFrom
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: off, To: off + 1}
+	}
+	sp := func() *Node { return leaf(NTrivia, tokSpace(" ", off)) }
+
+	// rhs token：节点内从 DsRhsFrom 起的显著 token（去 trivia），保留原文文本。
+	rhsToks := destructureRhsTokens(n, off)
+	if len(rhsToks) == 0 {
+		return
+	}
+
+	// base：简单单标识符 rhs 直接复用；复杂 rhs 先存临时变量。
+	base := rhsToks
+	prefix := []*Node{}
+	complexRhs := !(len(rhsToks) == 1 && rhsToks[0].Kind == compiler.Ident)
+	if complexRhs {
+		tmp := "__gx_ds_" + strconv.Itoa(n.DsRhsFrom) + "_" + strconv.Itoa(len(n.DsNames))
+		leafAt := func(k NodeKind, t compiler.Token) *Node {
+			return &Node{Kind: k, Tok: t, From: off, To: off + 1}
+		}
+		prefix = append(prefix,
+			leafAt(NIdent, tokIdent(tmp, off)), sp(),
+			leafAt(NPunct, tokOp(":=", off)), sp())
+		for _, rt := range rhsToks {
+			prefix = append(prefix, leafAt(classifyLeaf(rt), rt))
+		}
+		prefix = append(prefix, leafAt(NTrivia, tokNewline(off)))
+		base = []compiler.Token{tokIdent(tmp, off)}
+	}
+
+	// 逐字段生成 `<var >name :=|= base.name\n`。
+	var repl []*Node
+	repl = append(repl, prefix...)
+	for _, nm := range n.DsNames {
+		if n.DsUseVar {
+			repl = append(repl, leaf(NIdent, tokIdent("var", off)), sp())
+		}
+		repl = append(repl, leaf(NIdent, tokIdent(nm, off)), sp())
+		if n.DsUseVar {
+			repl = append(repl, leaf(NPunct, tokOp("=", off)))
+		} else {
+			repl = append(repl, leaf(NPunct, tokOp(":=", off)))
+		}
+		repl = append(repl, sp())
+		// 字段访问包成 NSelector，供后续 lowerExternal 提升字段名（p.name→p.Name）。
+		sel := &Node{Kind: NSelector, From: off, To: off + 1}
+		for _, bt := range base {
+			sel.Add(leaf(classifyLeaf(bt), bt))
+		}
+		sel.Add(leaf(NPunct, tokOp(".", off)))
+		fieldLeaf := leaf(NIdent, tokIdent(nm, off))
+		fieldLeaf.Name = nm
+		sel.Add(fieldLeaf)
+		repl = append(repl, sel)
+		repl = append(repl, leaf(NTrivia, tokNewline(off)))
+	}
+	for _, r := range repl {
+		r.Parent = n
+	}
+	replaceSelfWithMany(n, repl)
+}
+
+// destructureRhsTokens 提取 destructure 节点的右值 token（从 DsRhsFrom 起，去 trivia）。
+func destructureRhsTokens(n *Node, off int) []compiler.Token {
+	var out []compiler.Token
+	for _, c := range n.Children {
+		if c.From < n.DsRhsFrom || c.Kind == NTrivia {
+			continue
+		}
+		if c.Tok.Kind != compiler.EOF && c.Tok.Text != "" {
+			out = append(out, c.Tok)
+		}
+	}
+	return out
 }
