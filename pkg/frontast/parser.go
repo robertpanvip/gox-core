@@ -85,6 +85,8 @@ func (p *parser) parseTopLevel() *Node {
 				decl = p.parseTypeDecl()
 			case "enum":
 				decl = p.parseEnum()
+			case "const":
+				decl = p.parseConst()
 			}
 		}
 		if decl == nil {

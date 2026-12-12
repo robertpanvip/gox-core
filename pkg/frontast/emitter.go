@@ -53,6 +53,10 @@ type EmitCtx struct {
 	// comps 是组件契约表（component→props struct→字段/sig），供强类型组件调用、
 	// sig 字段 prop 分档、For item 精确逃逸共用（pre-pass 从 AST 收集）。
 	comps map[string]*CompContract
+
+	// privateFields 是本文件私有 struct 字段名 + 方法名（小写开头，排除 nameCase
+	// 中的 pub/降级名），供 external 大小写还原保护 selector 右侧的自身私有符号。
+	privateFields map[string]bool
 }
 
 // signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
@@ -70,6 +74,7 @@ func NewEmitCtx(root *Node) *EmitCtx {
 	c.collectionsActive, c.listVars = detectCollections(root)
 	c.collectEnums(root)
 	c.comps = collectCompContracts(root, r)
+	c.privateFields = collectExternalPrivateFields(root, c.nameCase)
 	return c
 }
 
@@ -276,6 +281,10 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	}
 	// 结构改写：按 Kind 分发到唯一逻辑；每条自行决定是否接管，不相互排斥顺序。
 	switch {
+	case n.Kind == NFunc && e.emitFuncInferredReturn(n, b):
+		// 省略返回类型的函数：把推断出的类型插到参数表之后（对齐 compiler 的
+		// transformFuncReturnInfer）。推断结果旁挂 FuncView.InferredReturn。
+		return
 	case n.Kind == NVar && n.IsLet && hasTopEq(n):
 		e.emitLetDecl(n, b)
 		return
@@ -320,6 +329,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 			e.emitNode(c, b)
 		}
 		return
+	case n.Kind == NCompositeLit && e.emitExternalCompositeLit(n, b):
+		// 外部包类型复合字面量的字段名还原（对齐 compiler.transformCompositeFields）。
+		return
 	case n.Kind == NCall && e.ctx.collectionsActive && e.emitChainCall(n, b):
 		return
 	case n.Kind == NSelector && e.enumMemberConst(n) != "":
@@ -336,6 +348,10 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		return
 	case n.Kind == NSelector && isSigSelectorRead(n, e.ctx):
 		e.emitSigSelector(n, b)
+		return
+	case n.Kind == NSelector:
+		// 普通 selector：右侧字段按外部符号大小写口径还原（对齐 compiler.transformExternal）。
+		e.emitExternalSelector(n, b)
 		return
 	}
 	// 默认：递归 Children（叶子横切在 leafEmitted 生效）。
@@ -530,6 +546,42 @@ func (e *Emitter) emitSigFieldDecl(n *Node, b *strings.Builder) {
 }
 
 // ---------- lambda：x => expr → func(x T) R { return expr } ----------
+
+// emitFuncInferredReturn 处理省略返回类型的函数声明：把 FuncView.InferredReturn
+// 推断出的类型文本插到参数表之后、函数体之前（对齐 compiler.transformFuncReturnInfer
+// 在 ')' 后插入返回类型的效果）。没有推断结果或本就有显式结果时返回 false 交给默认递归。
+func (e *Emitter) emitFuncInferredReturn(n *Node, b *strings.Builder) bool {
+	if n.Kind != NFunc || !n.FuncNeedsReturnInfer {
+		return false
+	}
+	v, ok := n.View.(*FuncView)
+	if !ok || v == nil || v.Results != nil || !known(v.InferredReturn) {
+		return false
+	}
+	ret := e.coerceTypeName(v.InferredReturn.String())
+	if ret == "" {
+		return false
+	}
+	// 定位参数表括号节点；在其后插入推断类型。
+	parenIdx := -1
+	for i, c := range n.Children {
+		if c.Kind == NParen {
+			parenIdx = i
+			break
+		}
+	}
+	if parenIdx < 0 {
+		return false
+	}
+	for i, c := range n.Children {
+		if i == parenIdx+1 {
+			b.WriteString(" ")
+			b.WriteString(ret)
+		}
+		e.emitNode(c, b)
+	}
+	return true
+}
 
 // emitLambda 把箭头函数降级为 Go func 字面量。参数/返回类型在建树阶段已推断回填
 // （见 infer_lambda.go），这里只做机械拼装：

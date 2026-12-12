@@ -75,11 +75,13 @@ func firstExprNode(n *Node) *Node {
 type inferEngine struct {
 	r *Resolver
 
-	funcMemo map[*Node]TypeInfo // 函数 → 返回类型（记忆化）
-	funcProg map[*Node]bool     // 正在推断的函数（环检测）
-	exprMemo map[*Node]TypeInfo // 表达式 → 类型（记忆化）
-	varMemo  map[*Node]TypeInfo // var 声明 → 类型（记忆化）
-	varProg  map[*Node]bool     // 正在推断的 var（环检测）
+	funcMemo  map[*Node]TypeInfo // 函数 → 返回类型（记忆化）
+	funcProg  map[*Node]bool     // 正在推断的函数（环检测）
+	exprMemo  map[*Node]TypeInfo // 表达式 → 类型（记忆化）
+	varMemo   map[*Node]TypeInfo // var 声明 → 类型（记忆化）
+	varProg   map[*Node]bool     // 正在推断的 var（环检测）
+	shortMemo map[*Node]TypeInfo // 短声明 → 类型（记忆化）
+	shortProg map[*Node]bool     // 正在推断的短声明（环检测：`n := n + 1` 自引用）
 
 	funcsByName map[string][]*Node // 函数名 → 声明（用于方法调用的 receiver 消歧）
 }
@@ -97,6 +99,8 @@ func InferTypes(root *Node, r *Resolver) {
 		exprMemo:    map[*Node]TypeInfo{},
 		varMemo:     map[*Node]TypeInfo{},
 		varProg:     map[*Node]bool{},
+		shortMemo:   map[*Node]TypeInfo{},
+		shortProg:   map[*Node]bool{},
 		funcsByName: map[string][]*Node{},
 	}
 	walk(root, func(n *Node) bool {
@@ -472,6 +476,22 @@ func (e *inferEngine) identType(n *Node) TypeInfo {
 
 // shortDeclType 求短声明 `n := rhs` 中某个 LHS 名字的类型（rhs 可以是调用）。
 func (e *inferEngine) shortDeclType(assign *Node, name string) TypeInfo {
+	// 环检测：`x := x + 1` 的 RHS 再次解析到本短声明的 LHS（遮蔽绑定），
+	// 若直接递归 exprType 会无限自调用至栈溢出。重入即判未知。
+	if e.shortProg[assign] {
+		return unknownType()
+	}
+	if memo, ok := e.shortMemo[assign]; ok {
+		return memo
+	}
+	e.shortProg[assign] = true
+	defer delete(e.shortProg, assign)
+	t := e.shortDeclTypeInner(assign, name)
+	e.shortMemo[assign] = t
+	return t
+}
+
+func (e *inferEngine) shortDeclTypeInner(assign *Node, name string) TypeInfo {
 	v, _ := assign.View.(*AssignView)
 	if v == nil {
 		return unknownType()

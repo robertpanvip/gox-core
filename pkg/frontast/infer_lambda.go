@@ -79,6 +79,11 @@ func inferLambdaSemantics(n *Node, e *inferEngine) {
 	if !known(result) {
 		result = namedType("any")
 	}
+	// sig getter 作为 lambda 返回值时读的是信号值：Signal.computed(() => count)
+	// 推断 func() int 而非 func() Signal[int]（对齐 compiler）。剥掉一层 Signal 包装。
+	if result.Signal && len(result.Elem) > 0 {
+		result = result.Elem[0]
+	}
 	n.LambdaResult = result.String()
 }
 

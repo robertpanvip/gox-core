@@ -112,6 +112,14 @@ func (s *Scope) insert(b *Binding) *Binding {
 	return b
 }
 
+// insertShadow 供短声明 `:=` 使用：同名时覆盖既有绑定，实现词法遮蔽。
+// 典型场景 `sig count = 0; count := 5` —— 短声明把外层 sig 遮蔽成普通变量，
+// 后续 `count` 引用不再读调用化（对齐 compiler 的遮蔽语义）。
+func (s *Scope) insertShadow(b *Binding) *Binding {
+	s.Names[b.Name] = b
+	return b
+}
+
 // Resolver 是一次解析的结果。nodeScope 记录每个节点所处的查找作用域；
 // fieldTable 按「类型名 → 字段名」索引 struct 字段，供选择器尾部精确查表。
 type Resolver struct {
@@ -324,6 +332,10 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 	case NLambda:
 		childScope = newScope(scope, n)
 		r.collectLambdaParams(n, childScope)
+	case NAssign:
+		// 普通语句块里的短声明 `x := v`：登记左侧标识符为遮蔽变量（非 sig），
+		// 覆盖外层同名 sig，使后续引用不再读调用化（对齐 compiler 遮蔽语义）。
+		r.collectShortVarDecl(n, childScope)
 	}
 
 	for _, c := range n.Children {
@@ -666,6 +678,46 @@ func (r *Resolver) collectForInit(h *Node, scope *Scope) {
 	}
 }
 
+// collectShortVarDecl 处理语句块中的 `x := v` / `a, b := pair()` 短声明：
+// 把 := 左侧标识符登记为当前作用域的普通变量（Sig=false），遮蔽外层同名 sig。
+// 只有 NAssign 的顶层 `:=` 才触发；`=` 赋值不登记。
+func (r *Resolver) collectShortVarDecl(n *Node, scope *Scope) {
+	sig := significantChildren(n)
+	eq := -1
+	for i, c := range sig {
+		if (c.Kind == NPunct || c.Kind == NAssign) && c.Text() == ":=" {
+			eq = i
+			break
+		}
+	}
+	if eq <= 0 {
+		return
+	}
+	for i := 0; i < eq; i++ {
+		c := sig[i]
+		if c.Kind == NIdent && c.Name != "" && c.Name != "_" {
+			// RHS 中同名标识符在声明完成前求值，仍指向外层（可能是 sig）旧绑定：
+			// `count := count + 1` 的 RHS count 应补 ()，LHS 遮蔽后的引用不补。
+			old := scope.Names[c.Name]
+			b := &Binding{Name: c.Name, Kind: BVar, Decl: n, Scope: scope}
+			r.attach(c, scope.insertShadow(b))
+			if old != nil {
+				v, _ := n.View.(*AssignView)
+				if v != nil {
+					for _, rhs := range v.RHS {
+						walk(rhs, func(x *Node) bool {
+							if x.Kind == NIdent && x.Name == c.Name && x.Bind == nil {
+								x.Bind = old
+							}
+							return true
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
 // collectStmtInit 处理 if/switch/case 头部里的短声明（含被 parser 塞进条件表达式的散叶）。
 // 在语句显著叶里找首个 :=，其前紧邻的 NIdent 是本作用域新变量，遮蔽外层同名 sig。
 func (r *Resolver) collectStmtInit(n *Node, scope *Scope) {
@@ -756,6 +808,30 @@ func (r *Resolver) resolveRefs(root *Node) {
 		if s := r.nodeScope[n]; s != nil {
 			n.Bind = s.Lookup(n.Name)
 		}
+		return true
+	})
+	// 箭头函数 body 的旁挂表达式树 LambdaBodyExpr 不在 Children 上，未参与上面的
+	// walk，标识符保持无 Bind ⇒ emit 时 sig 读补不到 ()、pub 名也改不了。按 token
+	// 位置（From）从已解析的 Children 叶拷贝 Bind 到旁挂表达式的对应叶，保持推断
+	// 改写后的节点结构不变（如 []int{x} → list.List[int]{x} 仍走 LambdaBodyExpr）。
+	walk(root, func(n *Node) bool {
+		if n.Kind != NLambda || n.LambdaBodyExpr == nil {
+			return true
+		}
+		byPos := map[int]*Node{}
+		for _, c := range n.Children {
+			if c.Kind == NIdent && c.Name != "" {
+				byPos[c.From] = c
+			}
+		}
+		walk(n.LambdaBodyExpr, func(c *Node) bool {
+			if c.Kind == NIdent && c.Name != "" && c.Bind == nil {
+				if src := byPos[c.From]; src != nil && src.Bind != nil {
+					c.Bind = src.Bind
+				}
+			}
+			return true
+		})
 		return true
 	})
 }

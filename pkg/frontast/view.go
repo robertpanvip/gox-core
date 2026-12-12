@@ -659,7 +659,8 @@ func isTypeKind(k NodeKind) bool {
 // isExprKind 判断节点是否属于表达式节点（用于投影 Args/Values 字段）。
 func isExprKind(k NodeKind) bool {
 	switch k {
-	case NIdent, NLit, NBinary, NCall, NSelector, NParen, NCompositeLit, NLambda:
+	case NIdent, NLit, NBinary, NCall, NSelector, NParen, NCompositeLit, NLambda,
+		NFuncLit: // Go 风格 func(...) {...} 字面量也是合法实参/右值（如 nums.filter(func(s string) bool {...})）
 		return true
 	}
 	return false
