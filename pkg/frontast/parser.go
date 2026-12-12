@@ -15,7 +15,7 @@ type parser struct {
 }
 
 // Parse 从 GX 源码构建语法树。复用 compiler 的 Lexer，保证词法层一致。
-// 建树后立刻做一次强类型视图投影（AST 只读，视图一次投影永不失效）。
+// 建树后立刻做一次强类型视图投影 + 名字解析（AST 只读，二者一次投影永不失效）。
 func Parse(src string) *Node {
 	toks := compiler.New(src).AllTokens()
 	p := &parser{toks: toks}
@@ -23,6 +23,8 @@ func Parse(src string) *Node {
 	// 注入文件视图（保存原始源码，供位置/类型查询切片），再投影整棵树。
 	root.View = &FileView{Source: src}
 	annotate(root)
+	// 语义地基：按词法作用域解析每个标识符的绑定（遮蔽/sig/类型的事实来源）。
+	Resolve(root)
 	return root
 }
 
@@ -1179,8 +1181,7 @@ func (p *parser) isStmtStart(t compiler.Token) bool {
 func (p *parser) parseBlock() *Node {
 	n := &Node{Kind: NBlock}
 	p.eatText(n, "{", NPunct)
-	depth := 1
-	for !p.atEnd() && depth > 0 {
+	for !p.atEnd() {
 		blockBefore := p.pos
 		t := p.cur()
 		idx := p.pos
@@ -1193,20 +1194,18 @@ func (p *parser) parseBlock() *Node {
 				}
 				continue
 			}
-			depth++
-			n.Add(Leaf(NPunct, t, idx))
-			p.pos++
+			// 裸块语句 `{ ... }`：建成嵌套 NBlock，形成独立词法作用域。
+			// 否则内层 `n := 1` 会散叶落在外层块，污染外层同名 sig 绑定。
+			n.Add(p.parseBlock())
+			if p.pos <= blockBefore {
+				panic("parseBlock(nested) 无进度")
+			}
 			continue
 		}
 		if t.Text == "}" {
-			depth--
-			if depth == 0 {
-				p.eatText(n, "}", NPunct)
-				break
-			}
-			n.Add(Leaf(NPunct, t, idx))
-			p.pos++
-			continue
+			// 嵌套 block 已由递归 parseBlock 消费其 '}'；此处只处理本块的闭合。
+			p.eatText(n, "}", NPunct)
+			break
 		}
 		if isTrivia(t) {
 			n.Add(Leaf(NTrivia, t, idx))
@@ -1531,10 +1530,81 @@ func (p *parser) stmtIsVarDecl() bool {
 // parseIfStmt 解析 `if cond { ... } [else if cond { ... }]* [else { ... }]`。
 // 条件用表达式解析成语义节点；then/else 块为 NBlock；`else if` 以嵌套 NIf 表示。
 // 所有 trivia（含 `}` 与 else 之间的空白/换行）按源码顺序挂进节点，保证无损。
+// hasTopSemiBeforeBrace 前瞻：从当前位置到 if body 的 '{' 之间是否存在顶层 ';'
+// （不在 ()/[]/{} 内）。用于识别 `if init; cond` 三段式。
+func (p *parser) hasTopSemiBeforeBrace() bool {
+	depth := 0
+	for k := p.pos; k < len(p.toks); k++ {
+		t := p.toks[k]
+		if t.Kind == compiler.EOF {
+			return false
+		}
+		switch t.Text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			if depth > 0 {
+				depth--
+			}
+		case "{":
+			if depth == 0 {
+				return false // 到 body 了，未见顶层分号
+			}
+		case ";":
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parseIfInit 解析 if 三段式的 init（短声明/赋值），停在顶层 ';' 前。
+// 复用 parseExpr + 赋值运算符识别，产出 NAssign（:=）或 NExprStmt。
+func (p *parser) parseIfInit() *Node {
+	left := p.parseExpr(0)
+	saved := p.pos
+	var pending []*Node
+	for !p.atEnd() && isTrivia(p.cur()) {
+		pending = append(pending, Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
+	if !p.atEnd() && isAssignOp(p.cur().Text) {
+		n := &Node{Kind: NAssign}
+		n.Add(left)
+		for _, tr := range pending {
+			n.Add(tr)
+		}
+		n.Add(Leaf(NAssign, p.cur(), p.pos))
+		p.pos++
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text != ";" && p.cur().Text != "{" {
+			n.Add(p.parseExpr(0))
+		}
+		return n
+	}
+	p.pos = saved
+	n := &Node{Kind: NExprStmt}
+	n.Add(left)
+	return n
+}
+
 func (p *parser) parseIfStmt() *Node {
 	n := &Node{Kind: NIf}
 	p.eatText(n, "if", NKeyword)
 	p.eatTrivia(n)
+	// Go 三段式 `if init; cond { ... }`：init 是短声明/赋值，必须纳入本 NIf，
+	// 否则 `n := x` 会散落到外层块（树形态错、绑定也错）。先探测顶层 ';'。
+	if p.hasTopSemiBeforeBrace() {
+		if init := p.parseIfInit(); init != nil {
+			n.Add(init)
+		}
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text == ";" {
+			p.eatText(n, ";", NPunct)
+			p.eatTrivia(n)
+		}
+	}
 	// 条件：优先尝试 is 守卫（x is T / (x is T) / !(x is T) / 复合 &&），
 	// 命中则建成带语义的 NTypeGuard；否则回退普通表达式解析。
 	if !p.atEnd() && p.cur().Text != "{" && p.cur().Text != "\n" {

@@ -461,6 +461,15 @@ func projectField(n *Node) *FieldView {
 
 func projectType(n *Node) *TypeView {
 	v := &TypeView{Kind: "other"}
+	// 判别 struct/interface/alias 先于成员收集（body 节点按 kind 下钻）。
+	text := nodeFlatText(n)
+	if strings.Contains(text, "interface") {
+		v.Kind = "interface"
+	} else if strings.Contains(text, "struct") {
+		v.Kind = "struct"
+	} else if strings.Contains(text, "=") {
+		v.Kind = "alias"
+	}
 	for _, c := range n.Children {
 		switch c.Kind {
 		case NIdent:
@@ -473,16 +482,16 @@ func projectType(n *Node) *TypeView {
 			v.Fields = append(v.Fields, c)
 		case NMethod:
 			v.Methods = append(v.Methods, c)
+		case NBlock:
+			// struct/interface body 是嵌套 NBlock，字段/方法是其子节点。
+			for _, m := range c.Children {
+				if m.Kind == NField {
+					v.Fields = append(v.Fields, m)
+				} else if m.Kind == NMethod {
+					v.Methods = append(v.Methods, m)
+				}
+			}
 		}
-	}
-	// 判别 struct/interface/alias：从原文 trivia/关键字叶判断（无损）。
-	text := nodeFlatText(n)
-	if strings.Contains(text, "interface") {
-		v.Kind = "interface"
-	} else if strings.Contains(text, "struct") {
-		v.Kind = "struct"
-	} else if strings.Contains(text, "=") {
-		v.Kind = "alias"
 	}
 	return v
 }

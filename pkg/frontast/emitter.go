@@ -14,27 +14,27 @@ package frontast
 
 import "strings"
 
-// EmitCtx 是生成期的语义上下文（只读输入树一次扫描得到，不写回树）。
+// EmitCtx 是生成期的语义上下文（只读输入树，不写回树）。
+//
+// 关键修正：sig 判定不再用「全局名字集合」——那会在遮蔽场景全错
+// （参数/局部变量与 sig 同名时误加 ()）。现在直接读每个标识符节点的 Bind：
+// Parse 时已按词法作用域解析，引用叶 Bind 指向最近的声明，遮蔽自然生效。
 type EmitCtx struct {
-	// sigNames 是 sig 声明/字段的名字集合——读加 ()、写改 name(v) 的判据。
-	sigNames map[string]bool
-	// sigFieldNames 是 struct sig 字段名（selector 尾匹配用）。
-	sigFieldNames map[string]bool
+	resolver *Resolver
 }
 
-// NewEmitCtx 从只读树扫描 sig 语义事实（NVar{IsSig} / NField{IsSig}）。
+// NewEmitCtx 复用 Parse 时投影好的绑定（若树未解析则补做一次，保证独立可用）。
 func NewEmitCtx(root *Node) *EmitCtx {
-	c := &EmitCtx{sigNames: map[string]bool{}, sigFieldNames: map[string]bool{}}
-	walk(root, func(n *Node) bool {
-		if n.IsSig && n.Name != "" {
-			c.sigNames[n.Name] = true
-			if n.Kind == NField {
-				c.sigFieldNames[n.Name] = true
-			}
-		}
-		return true
-	})
-	return c
+	r := Resolve(root)
+	return &EmitCtx{resolver: r}
+}
+
+// isSigRef 判定标识符引用是否绑定到 sig（含 sig 字段），已正确处理遮蔽。
+func (c *EmitCtx) isSigRef(n *Node) bool {
+	if n == nil || n.Bind == nil {
+		return false
+	}
+	return n.Bind.IsSig()
 }
 
 // emitRule 是单个节点的生成规则：返回 true 表示已自行输出（含子节点），
@@ -116,7 +116,7 @@ func ruleSigSelector(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
 		return false
 	}
 	v, ok := n.View.(*SelectorView)
-	if !ok || v.Field == nil || !ctx.sigFieldNames[v.Field.Name] {
+	if !ok || v.Field == nil || !ctx.isSigRef(v.Field) {
 		return false
 	}
 	e := NewEmitter(ctx)
@@ -130,11 +130,11 @@ func ruleSigSelector(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
 // ruleSigIdent 处理 sig 变量读：`n` → `n()`。排除声明名（左值位置由 ruleSigAssign 处理）
 // 与已被调化的 CallConverted 叶。
 func ruleSigIdent(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
-	if n.Kind != NIdent || !ctx.sigNames[n.Name] || n.CallConverted {
+	if n.Kind != NIdent || !ctx.isSigRef(n) || n.CallConverted {
 		return false
 	}
-	// 声明里的名字叶不做读调用化（父是声明节点）。
-	if p := n.Parent; p != nil && (p.Kind == NVar || p.Kind == NField) {
+	// 声明名叶（参数/变量/字段名）不做读调用化。
+	if ctx.resolver.IsDeclName(n) {
 		return false
 	}
 	out.WriteString(n.Text())
@@ -143,13 +143,14 @@ func ruleSigIdent(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
 }
 
 // isSigLValue 判断赋值左值是否为 sig（单标识符或 selector 尾字段）。
+// 判据统一走节点 Bind（按作用域解析），遮蔽后同名局部变量不再误判为 sig。
 func isSigLValue(n *Node, ctx *EmitCtx) bool {
 	if n.Kind == NIdent {
-		return ctx.sigNames[n.Name]
+		return ctx.isSigRef(n)
 	}
 	if n.Kind == NSelector {
 		if v, ok := n.View.(*SelectorView); ok && v.Field != nil {
-			return ctx.sigFieldNames[v.Field.Name]
+			return ctx.isSigRef(v.Field)
 		}
 	}
 	return false

@@ -315,6 +315,13 @@ type Node struct {
 	// 不是第二棵树，不参与打印（printer 只读 Children）。AST 只读，故视图一次投影
 	// 后不再重投影、不失效。具体类型按 Kind 区分（NFunc→*FuncView 等），见 view.go。
 	View any
+
+	// Bind 是名字解析挂载点（语义地基）。Parse 时由 resolve() 填入，指向该标识符
+	// 【按词法作用域】解析到的声明实体 Binding——声明名叶指向自身，引用叶指向最近的
+	// 同名声明。它让「遍历到节点就知道它是什么」有事实依据，而非按名字全局猜测：
+	// sig 变量被局部参数/变量遮蔽时，引用叶 Bind 指向遮蔽声明，IsSig 为 false。
+	// 与 View 一样是只读旁挂，不参与打印；见 scope.go。
+	Bind *Binding
 }
 
 // LambdaParamInfo 是 lambda 参数的语义（名 + 显式类型源码文本，空表示需推断）。

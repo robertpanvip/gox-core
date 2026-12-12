@@ -1,0 +1,544 @@
+// scope.go —— AST 语义地基：词法作用域 + 符号绑定（AST 升级阶段5 前置）
+//
+// 为什么需要它：之前的 EmitCtx 把整棵树里所有 sig 名字扫进一个 map[string]bool，
+// 判 sig 只读「名字在不在这个集合」。这在遮蔽场景下全错：
+//   sig n = 0; func f(n int) { n = 5 }   // 参数遮蔽，n 不是 sig
+//   sig n = 0; func f() { n := 1; n=5 }  // 局部遮蔽，n 不是 sig
+//
+// 本文件在【不修改树结构】的前提下，给每个标识符节点挂上 Bind——按词法作用域解析
+// 到的声明实体。声明名叶 Bind 指向自身声明，引用叶 Bind 指向最近的同名声明。
+// 于是「遍历到节点就知道它是什么」有事实依据：n.Bind.IsSig() / n.Bind.Type。
+//
+// 覆盖的作用域：文件(package) / 函数(参数+receiver+命名返回值) / 函数字面量 /
+// 嵌套块 / if / for(含 init 与 range 变量) / switch / case / select。
+// struct 字段单独建按类型名索引的字段表，选择器尾部按 receiver 类型查表——
+// 不再按字段名全局匹配。
+//
+// 与 View 一样是只读旁挂：resolve 在 Parse 后跑一次，不参与打印，round-trip 无损。
+package frontast
+
+// BindKind 是名字绑定类别。
+type BindKind int
+
+const (
+	BUnknown BindKind = iota
+	BVar              // var / let / := 声明
+	BSig              // sig 声明（响应式信号）
+	BParam            // 函数/方法/lambda 参数
+	BRecv             // 方法接收者
+	BResult           // 命名返回值
+	BField            // struct 字段
+	BConst            // 常量
+	BFunc             // 函数/方法名
+	BType             // 类型名
+	BTypeParam        // 泛型类型参数
+	BImport           // import 别名
+)
+
+func (k BindKind) String() string {
+	switch k {
+	case BVar:
+		return "var"
+	case BSig:
+		return "sig"
+	case BParam:
+		return "param"
+	case BRecv:
+		return "recv"
+	case BResult:
+		return "result"
+	case BField:
+		return "field"
+	case BConst:
+		return "const"
+	case BFunc:
+		return "func"
+	case BType:
+		return "type"
+	case BTypeParam:
+		return "typeparam"
+	case BImport:
+		return "import"
+	}
+	return "unknown"
+}
+
+// Binding 是一个名字的声明实体。声明名叶与所有解析到它的引用叶共享同一指针。
+type Binding struct {
+	Name  string
+	Kind  BindKind
+	Decl  *Node   // 声明所在节点（NVar / NFunc / NField / ...）
+	Type  TypeInfo // 声明的规范化类型（sig 已包成 Signal[T]）
+	Scope *Scope   // 声明所在作用域
+	Sig   bool     // 是否响应式信号（BSig 或 sig 字段）
+}
+
+// IsSig 报告该绑定是否为 sig。遮蔽的关键：引用叶 Bind 指向遮蔽声明，
+// 其 Sig 为 false，于是 sig 判定自然为 false。
+func (b *Binding) IsSig() bool { return b != nil && b.Sig }
+
+// Scope 是词法作用域。Lookup 沿 Parent 链由内向外查找，天然实现遮蔽。
+type Scope struct {
+	Parent *Scope
+	Owner  *Node               // 引入该作用域的节点（NFile/NFunc/NBlock/...）
+	Names  map[string]*Binding // 本层声明
+}
+
+func newScope(parent *Scope, owner *Node) *Scope {
+	return &Scope{Parent: parent, Owner: owner, Names: map[string]*Binding{}}
+}
+
+// Lookup 从本层向外查找名字，返回最近的绑定（遮蔽语义）。
+func (s *Scope) Lookup(name string) *Binding {
+	for cur := s; cur != nil; cur = cur.Parent {
+		if b := cur.Names[name]; b != nil {
+			return b
+		}
+	}
+	return nil
+}
+
+// insert 在本层登记绑定。同一作用域内先声明者优先（:= 复用已有变量，不改类型）。
+func (s *Scope) insert(b *Binding) *Binding {
+	if old := s.Names[b.Name]; old != nil {
+		return old
+	}
+	s.Names[b.Name] = b
+	return b
+}
+
+// Resolver 是一次解析的结果。nodeScope 记录每个节点所处的查找作用域；
+// fieldTable 按「类型名 → 字段名」索引 struct 字段，供选择器尾部精确查表。
+type Resolver struct {
+	File        *Scope
+	nodeScope   map[*Node]*Scope
+	fieldTable  map[string]map[string]*Binding
+	declLeaves  map[*Node]bool // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
+}
+
+// Resolve 对整棵树做一次名字解析，把结果挂到每个标识符叶的 Node.Bind。
+// 幂等：已有 Bind 的声明名叶不会被覆盖。
+func Resolve(root *Node) *Resolver {
+	r := &Resolver{
+		nodeScope:  map[*Node]*Scope{},
+		fieldTable: map[string]map[string]*Binding{},
+		declLeaves: map[*Node]bool{},
+	}
+	fs := newScope(nil, root)
+	r.File = fs
+	r.nodeScope[root] = fs
+	r.collect(root, fs, false)
+	r.resolveRefs(root)
+	return r
+}
+
+// ScopeOf 返回节点所处的查找作用域。
+func (r *Resolver) ScopeOf(n *Node) *Scope {
+	if r == nil || n == nil {
+		return nil
+	}
+	return r.nodeScope[n]
+}
+
+// LookupFrom 从节点所处作用域向外查找名字。
+func (r *Resolver) LookupFrom(n *Node, name string) *Binding {
+	if s := r.ScopeOf(n); s != nil {
+		return s.Lookup(name)
+	}
+	return nil
+}
+
+// ResolveOf 返回节点所属树的解析器。Parse 时已解析，这里重建一个轻量 resolver
+// 复用 Node.Bind——供上层「遍历到节点就查类型/sig」使用，不再依赖名字猜测。
+func ResolveOf(n *Node) *Resolver {
+	if n == nil {
+		return nil
+	}
+	root := n
+	for root.Parent != nil {
+		root = root.Parent
+	}
+	return Resolve(root)
+}
+
+// TypeOfRef 返回标识符引用按作用域解析后的声明类型。遮蔽时返回遮蔽声明的类型，
+// 而非外层同名 sig 的类型——这是「在函数里知道 n 是什么」的权威查询。
+func (r *Resolver) TypeOfRef(n *Node) TypeInfo {
+	if n == nil || n.Bind == nil {
+		return TypeInfo{Kind: TUnknown, Unknown: true}
+	}
+	return n.Bind.Type
+}
+
+// FieldBinding 按 receiver 类型名精确查 struct 字段绑定。
+func (r *Resolver) FieldBinding(typeName, field string) *Binding {
+	if r == nil || typeName == "" {
+		return nil
+	}
+	return r.fieldTable[typeName][field]
+}
+
+// ---------------------------------------------------------------------------
+// Pass 1：建作用域 + 收集声明（自顶向下）
+// ---------------------------------------------------------------------------
+
+// collect 递归建作用域并登记声明。adopted 表示该 NBlock 被父函数接管作用域
+// （Go 中参数与函数体顶层声明同层，函数体块不额外建一层）。
+func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
+	if n == nil {
+		return
+	}
+	r.collectDecl(n, scope)
+
+	childScope := scope
+	switch n.Kind {
+	case NFunc, NFuncLit:
+		// 函数/函数字面量引入新作用域：参数、receiver、命名返回值登记于此。
+		childScope = newScope(scope, n)
+		r.collectFuncBindings(n, childScope)
+	case NBlock:
+		if !adopted {
+			childScope = newScope(scope, n)
+		}
+	case NIf, NSwitch, NSelect, NCase:
+		childScope = newScope(scope, n)
+		r.collectStmtInit(n, childScope)
+	case NFor:
+		childScope = newScope(scope, n)
+		for _, c := range n.Children {
+			if c.Kind == NForHeader {
+				r.collectForInit(c, childScope)
+			}
+		}
+	case NLambda:
+		childScope = newScope(scope, n)
+		r.collectLambdaParams(n, childScope)
+	}
+
+	for _, c := range n.Children {
+		r.nodeScope[c] = childScope
+		// 函数体 block 与参数同层，标记 adopted 避免重复建层。
+		cAdopted := (n.Kind == NFunc || n.Kind == NFuncLit) && c.Kind == NBlock
+		r.collect(c, childScope, cAdopted)
+	}
+}
+
+// collectDecl 登记节点自身声明的名字（不含函数参数，那在 collectFuncBindings）。
+func (r *Resolver) collectDecl(n *Node, scope *Scope) {
+	switch n.Kind {
+	case NVar:
+		v, _ := n.View.(*VarView)
+		if v == nil {
+			return
+		}
+		t := TypeOf(n)
+		kind := BVar
+		if n.IsSig {
+			kind = BSig
+		}
+		for _, leaf := range v.Names {
+			if leaf == nil {
+				continue
+			}
+			b := &Binding{Name: leaf.Name, Kind: kind, Decl: n, Type: t, Scope: scope, Sig: n.IsSig}
+			r.attach(leaf, scope.insert(b))
+		}
+	case NConst:
+		for _, c := range n.Children {
+			if c.Kind == NIdent && c.Name != "" {
+				b := &Binding{Name: c.Name, Kind: BConst, Decl: n, Type: TypeOf(c), Scope: scope}
+				r.attach(c, scope.insert(b))
+				break
+			}
+		}
+	case NFunc:
+		fv, _ := n.View.(*FuncView)
+		if fv != nil && fv.Name != nil && fv.Name.Name != "" {
+			b := &Binding{Name: fv.Name.Name, Kind: BFunc, Decl: n, Type: TypeOf(n), Scope: scope}
+			r.attach(fv.Name, scope.insert(b))
+		}
+	case NType:
+		tv, _ := n.View.(*TypeView)
+		if tv != nil && tv.Name != nil && tv.Name.Name != "" {
+			b := &Binding{Name: tv.Name.Name, Kind: BType, Decl: n, Scope: scope}
+			r.attach(tv.Name, scope.insert(b))
+			if tv.Kind == "struct" {
+				r.collectStructFields(n, tv)
+			}
+			// 泛型类型参数在类型体内可见。
+			if tv.TypeParams != nil {
+				for _, tp := range projectTypeParams(tv.TypeParams) {
+					if tp.Name != nil {
+						b := &Binding{Name: tp.Name.Name, Kind: BTypeParam, Decl: n, Scope: scope}
+						r.attach(tp.Name, scope.insert(b))
+					}
+				}
+			}
+		}
+	case NImport:
+		for _, c := range n.Children {
+			if c.Kind == NIdent && c.Name != "" {
+				b := &Binding{Name: c.Name, Kind: BImport, Decl: n, Scope: scope}
+				r.attach(c, scope.insert(b))
+				break
+			}
+		}
+	case NDestructure:
+		for _, name := range n.DsNames {
+			for _, c := range n.Children {
+				if c.Kind == NIdent && c.Name == name && c.Bind == nil {
+					b := &Binding{Name: name, Kind: BVar, Decl: n, Scope: scope}
+					r.attach(c, scope.insert(b))
+					break
+				}
+			}
+		}
+	case NAssign:
+		// 短声明 `n := v` / `a, b := ...`：LHS 标识符是本作用域新变量，
+		// 遮蔽外层同名 sig。这是局部遮蔽最关键的一环。
+		v, _ := n.View.(*AssignView)
+		if v == nil || v.Op == nil || v.Op.Text() != ":=" {
+			return
+		}
+		for _, lhs := range v.LHS {
+			if lhs.Kind != NIdent || lhs.Name == "" {
+				continue
+			}
+			t := inferTypeFromValue(firstNode(v.RHS))
+			b := &Binding{Name: lhs.Name, Kind: BVar, Decl: n, Type: t, Scope: scope}
+			r.attach(lhs, scope.insert(b))
+		}
+	}
+}
+
+// firstNode 返回切片首节点（空则 nil），供短声明从右值推断类型。
+func firstNode(ns []*Node) *Node {
+	if len(ns) == 0 {
+		return nil
+	}
+	return ns[0]
+}
+
+// collectStructFields 建「类型名 → 字段名」表，字段签名按 f.IsSig 精确记录。
+func (r *Resolver) collectStructFields(typeNode *Node, tv *TypeView) {
+	fields := r.fieldTable[tv.Name.Name]
+	if fields == nil {
+		fields = map[string]*Binding{}
+		r.fieldTable[tv.Name.Name] = fields
+	}
+	for _, f := range tv.Fields {
+		fv, _ := f.View.(*FieldView)
+		if fv == nil || fv.Name == nil || fv.Name.Name == "" {
+			continue
+		}
+		b := &Binding{Name: fv.Name.Name, Kind: BField, Decl: f, Type: TypeOf(f), Sig: f.IsSig}
+		fields[fv.Name.Name] = b
+		r.attach(fv.Name, b)
+	}
+}
+
+// collectFuncBindings 把 receiver / 参数 / 命名返回值登记进函数作用域。
+func (r *Resolver) collectFuncBindings(fn *Node, scope *Scope) {
+	if fn.Kind == NFunc {
+		fv, _ := fn.View.(*FuncView)
+		if fv == nil {
+			return
+		}
+		if fv.TypeParams != nil {
+			for _, tp := range fv.TypeParamsList {
+				if tp.Name != nil {
+					b := &Binding{Name: tp.Name.Name, Kind: BTypeParam, Decl: fn, Scope: scope}
+					r.attach(tp.Name, scope.insert(b))
+				}
+			}
+		}
+		if fv.Recv != nil {
+			r.collectParamParen(fv.Recv, BRecv, fn, scope)
+		}
+		if fv.Params != nil {
+			r.collectParamParen(fv.Params, BParam, fn, scope)
+		}
+		if fv.Results != nil {
+			r.collectResultNames(fv.Results, fn, scope)
+		}
+		return
+	}
+	// 函数字面量：参数括号是首个 NParen。
+	for _, c := range fn.Children {
+		if c.Kind == NParen {
+			r.collectParamParen(c, BParam, fn, scope)
+			break
+		}
+	}
+}
+
+func (r *Resolver) collectParamParen(paren *Node, kind BindKind, decl *Node, scope *Scope) {
+	for _, pv := range projectParams(paren) {
+		if pv.Name == nil || pv.Name.Name == "" {
+			continue
+		}
+		b := &Binding{Name: pv.Name.Name, Kind: kind, Decl: decl, Type: TypeOf(pv.Type), Scope: scope}
+		r.attach(pv.Name, scope.insert(b))
+	}
+}
+
+// collectResultNames 识别命名返回值 `(n int, err error)`：显著子节点中
+// 相邻的 NIdent + 类型节点，前者是名字。匿名返回 `(int, error)` 不登记。
+func (r *Resolver) collectResultNames(results *Node, decl *Node, scope *Scope) {
+	sig := significantChildren(results)
+	for i := 0; i+1 < len(sig); i++ {
+		if sig[i].Kind != NIdent || sig[i].Name == "" {
+			continue
+		}
+		if !isTypeKind(sig[i+1].Kind) {
+			continue
+		}
+		b := &Binding{Name: sig[i].Name, Kind: BResult, Decl: decl, Type: TypeOf(sig[i+1]), Scope: scope}
+		r.attach(sig[i], scope.insert(b))
+		i++ // 跳过类型节点
+	}
+}
+
+// collectForInit 解析 for header 散叶中的 `n := ...` / `for k, v := range ...`，
+// 把 := 之前的所有 NIdent 登记为循环作用域内的变量（遮蔽外层同名 sig）。
+func (r *Resolver) collectForInit(h *Node, scope *Scope) {
+	sig := significantChildren(h)
+	eq := -1
+	for i, c := range sig {
+		if c.Kind == NPunct && c.Text() == ":=" {
+			eq = i
+			break
+		}
+	}
+	if eq < 0 {
+		return
+	}
+	for i := 0; i < eq; i++ {
+		if sig[i].Kind == NIdent && sig[i].Name != "" {
+			b := &Binding{Name: sig[i].Name, Kind: BVar, Decl: h, Scope: scope}
+			r.attach(sig[i], scope.insert(b))
+		}
+	}
+}
+
+// collectStmtInit 处理 if/switch/case 头部里的短声明（含被 parser 塞进条件表达式的散叶）。
+// 在语句显著叶里找首个 :=，其前紧邻的 NIdent 是本作用域新变量，遮蔽外层同名 sig。
+func (r *Resolver) collectStmtInit(n *Node, scope *Scope) {
+	sig := significantChildren(n)
+	eq := -1
+	for i, c := range sig {
+		if (c.Kind == NPunct || c.Kind == NAssign) && c.Text() == ":=" {
+			eq = i
+			break
+		}
+	}
+	if eq <= 0 {
+		return
+	}
+	// 从 := 往前收集紧邻的标识符（支持 `n :=` 与 `a, b :=`）。
+	for i := eq - 1; i >= 0 && i >= eq-4; i-- {
+		c := sig[i]
+		if c.Kind == NIdent && c.Name != "" {
+			b := &Binding{Name: c.Name, Kind: BVar, Decl: n, Scope: scope}
+			r.attach(c, scope.insert(b))
+		}
+	}
+}
+
+// collectLambdaParams 解析 lambda 参数（`x => ...` / `(x, y) => ...`），
+// 从 LambdaParams 语义字段的名字按序匹配树中的 NIdent 叶。
+func (r *Resolver) collectLambdaParams(n *Node, scope *Scope) {
+	lps := n.LambdaParams
+	if len(lps) == 0 {
+		return
+	}
+	used := map[int]bool{}
+	for _, lp := range lps {
+		if lp.Name == "" {
+			continue
+		}
+		walk(n, func(c *Node) bool {
+			if c == n || used[c.From] {
+				return true
+			}
+			if c.Kind == NIdent && c.Name == lp.Name {
+				b := &Binding{Name: lp.Name, Kind: BParam, Decl: n, Type: TypeOfText(lp.TypeText), Scope: scope}
+				r.attach(c, scope.insert(b))
+				used[c.From] = true
+				return false
+			}
+			return true
+		})
+	}
+}
+
+// attach 把声明名叶绑到 Binding，并登记为声明位置。
+func (r *Resolver) attach(leaf *Node, b *Binding) {
+	if leaf == nil || b == nil {
+		return
+	}
+	leaf.Bind = b
+	r.declLeaves[leaf] = true
+}
+
+// IsDeclName 报告节点是否为声明名叶（而非引用）。生成期据此跳过声明位置的读调用化。
+// 优先用 Parse 时记录的 declLeaves 集合；树未被解析时退化为「Bind.Decl 指向自身父声明」。
+func (r *Resolver) IsDeclName(n *Node) bool {
+	if n == nil {
+		return false
+	}
+	if r != nil && r.declLeaves != nil {
+		return r.declLeaves[n]
+	}
+	return n.Bind != nil && n.Bind.Decl != nil
+}
+
+// ---------------------------------------------------------------------------
+// Pass 2：解析引用（自顶向下）
+// ---------------------------------------------------------------------------
+
+func (r *Resolver) resolveRefs(root *Node) {
+	walk(root, func(n *Node) bool {
+		if n.Kind != NIdent || n.Name == "" || n.Bind != nil {
+			return true // 声明名叶已在 pass1 绑定
+		}
+		// 选择器尾部字段：按 receiver 类型查字段表，不走普通作用域查找。
+		if sel, ok := n.Parent.View.(*SelectorView); ok && sel.Field == n {
+			n.Bind = r.FieldBinding(r.typeNameOf(sel.Base), n.Name)
+			return true
+		}
+		if s := r.nodeScope[n]; s != nil {
+			n.Bind = s.Lookup(n.Name)
+		}
+		return true
+	})
+}
+
+// typeNameOf 求表达式的静态类型名（受控子集：标识符/链式选择器/调用取返回）。
+func (r *Resolver) typeNameOf(n *Node) string {
+	if n == nil {
+		return ""
+	}
+	switch n.Kind {
+	case NIdent:
+		if n.Bind != nil && n.Bind.Type.Name != "" {
+			return n.Bind.Type.Name
+		}
+		// 未解析身份的裸标识符（如包名）——保守返回空，避免误匹配字段表。
+		return ""
+	case NSelector:
+		if v, ok := n.View.(*SelectorView); ok {
+			baseType := r.typeNameOf(v.Base)
+			if b := r.FieldBinding(baseType, v.Field.Name); b != nil && b.Type.Name != "" {
+				return b.Type.Name
+			}
+		}
+	case NCall:
+		if v, ok := n.View.(*CallView); ok && v.Callee != nil && v.Callee.Kind == NIdent {
+			if v.Callee.Bind != nil && v.Callee.Bind.Kind == BType {
+				return v.Callee.Name
+			}
+		}
+	}
+	return ""
+}
