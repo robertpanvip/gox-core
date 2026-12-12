@@ -24,10 +24,12 @@ const (
 	TNamed                     // int / Point / http.Client（Pkg 可选）
 	TGeneric                   // Signal[int] / Box[T]
 	TPointer                   // *T
-	TSlice                     // []T / [N]T
+	TSlice                     // []T
+	TArray                     // [N]T（定长数组，区别于 TSlice）
 	TMap                       // map[K]V
 	TUnion                     // A | B
 	TFunc                      // func(int) string
+	TChan                      // chan T / <-chan T / chan<- T
 	TStruct                    // struct { ... }
 	TInterface                 // interface { ... }
 	TInferred                  // 省略类型，待 TypeEnv 回填
@@ -43,12 +45,16 @@ func (k TypeKind) String() string {
 		return "pointer"
 	case TSlice:
 		return "slice"
+	case TArray:
+		return "array"
 	case TMap:
 		return "map"
 	case TUnion:
 		return "union"
 	case TFunc:
 		return "func"
+	case TChan:
+		return "chan"
 	case TStruct:
 		return "struct"
 	case TInterface:
@@ -101,6 +107,12 @@ func TypeOf(n *Node) TypeInfo {
 	case NSliceType:
 		inner := childType(n)
 		return TypeInfo{Kind: TSlice, Elem: []TypeInfo{TypeOf(inner)}, Text: "[]" + TypeOf(inner).String()}
+	case NArrayType:
+		return typeOfArray(n)
+	case NChanType:
+		return typeOfChan(n)
+	case NFuncType:
+		return typeOfFuncType(n)
 	case NCompositeType:
 		return typeOfComposite(n)
 	case NUnion:
@@ -223,14 +235,80 @@ func inferTypeFromValue(v *Node) TypeInfo {
 	return TypeInfo{Kind: TInferred, Unknown: true}
 }
 
-// childType 返回类型容器（指针/切片）中的元素类型子节点（跳过 trivia 与括号标点）。
+// childType 返回类型容器（指针/切片/数组/chan）中的元素类型子节点（跳过 trivia 与括号标点）。
 func childType(n *Node) *Node {
 	for _, c := range n.Children {
-		if isTypeKind(c.Kind) {
+		if isTypeKind(c.Kind) && c.Kind != NFuncType {
 			return c
 		}
 	}
 	return nil
+}
+
+// typeOfArray 投影 [N]T：Elem 是元素类型，Text 保留长度。
+func typeOfArray(n *Node) TypeInfo {
+	inner := childType(n)
+	innerT := TypeOf(inner)
+	text := TypeText(n)
+	if text == "" {
+		text = "[" + arrayLenText(n) + "]" + innerT.String()
+	}
+	return TypeInfo{Kind: TArray, Elem: []TypeInfo{innerT}, Text: text}
+}
+
+// arrayLenText 取 [N]T 的长度片段（] 之前、[ 之后的内容，去 trivia）。
+func arrayLenText(n *Node) string {
+	var b strings.Builder
+	for _, c := range n.Children {
+		if c.Kind != NPunct {
+			continue
+		}
+		t := c.Text()
+		if t == "[" || t == "]" {
+			continue
+		}
+		b.WriteString(t)
+	}
+	s := strings.TrimSpace(b.String())
+	if s == "" {
+		s = TypeText(n)
+		if i := strings.Index(s, "]"); i > 1 && strings.HasPrefix(s, "[") {
+			s = strings.TrimSpace(s[1:i])
+		}
+	}
+	return s
+}
+
+// typeOfChan 投影 chan T / <-chan T / chan<- T：Elem 是元素类型，Text 保留方向。
+func typeOfChan(n *Node) TypeInfo {
+	inner := childType(n)
+	innerT := TypeOf(inner)
+	text := TypeText(n)
+	// TypeText 会去掉 trivia，导致 "chan int"→"chanint"；用带空格的规范形式重建。
+	dir := "chan "
+	if strings.HasPrefix(text, "<-chan") {
+		dir = "<-chan "
+	} else if strings.Contains(text, "chan<-") {
+		dir = "chan<- "
+	}
+	return TypeInfo{Kind: TChan, Elem: []TypeInfo{innerT}, Text: dir + innerT.String()}
+}
+
+// typeOfFuncType 投影 func(params) results：Elem 依次是参数类型与结果类型，Text 保留签名。
+func typeOfFuncType(n *Node) TypeInfo {
+	text := TypeText(n)
+	if text == "" {
+		text = "func()"
+	}
+	info := TypeInfo{Kind: TFunc, Text: text}
+	for _, c := range n.Children {
+		if c.Kind == NResultList {
+			info.Elem = append(info.Elem, TypeOf(c))
+		} else if isTypeKind(c.Kind) && c.Kind != NFuncType {
+			info.Elem = append(info.Elem, TypeOf(c))
+		}
+	}
+	return info
 }
 
 func typeOfComposite(n *Node) TypeInfo {
@@ -330,10 +408,17 @@ func TypeOfText(s string) TypeInfo {
 	if strings.HasPrefix(t, "*") {
 		return TypeInfo{Kind: TPointer, Elem: []TypeInfo{TypeOfText(strings.TrimLeft(t, "* "))}, Text: t}
 	}
-	if strings.HasPrefix(t, "[]") || (strings.HasPrefix(t, "[") && strings.Contains(t, "]")) {
-		if i := strings.Index(t, "]"); i >= 0 {
-			return TypeInfo{Kind: TSlice, Elem: []TypeInfo{TypeOfText(t[i+1:])}, Text: t}
+	if strings.HasPrefix(t, "[]") {
+		return TypeInfo{Kind: TSlice, Elem: []TypeInfo{TypeOfText(t[2:])}, Text: t}
+	}
+	if strings.HasPrefix(t, "[") {
+		if i := strings.Index(t, "]"); i > 1 {
+			return TypeInfo{Kind: TArray, Elem: []TypeInfo{TypeOfText(t[i+1:])}, Text: t}
 		}
+	}
+	if strings.HasPrefix(t, "chan ") || strings.HasPrefix(t, "<-chan ") || strings.HasPrefix(t, "chan<- ") {
+		at := strings.Index(t, "chan") + 4
+		return TypeInfo{Kind: TChan, Elem: []TypeInfo{TypeOfText(t[at:])}, Text: t}
 	}
 	if strings.HasPrefix(t, "map[") {
 		return TypeInfo{Kind: TMap, Text: t}

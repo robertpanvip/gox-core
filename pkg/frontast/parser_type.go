@@ -400,6 +400,27 @@ func (p *parser) parseTypeAtom() *Node {
 		}
 		return ft
 	}
+	// 匿名 struct 类型 struct{ fields }：建成 NStructType（区别于 type struct 声明 NType）。
+	// struct 在词法层是 Ident；后面紧跟 '{' 才是匿名类型（否则是名为 struct 的变量场景，极少）。
+	if !p.atEnd() && p.cur().Text == "struct" && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == "{" {
+		st := &Node{Kind: NStructType}
+		p.eatText(st, "struct", NKeyword)
+		p.eatTrivia(st)
+		if !p.atEnd() && p.cur().Text == "{" {
+			st.Add(p.parseStructBody())
+		}
+		return st
+	}
+	// 匿名 interface 类型 interface{ methods }：建成 NInterfaceType。
+	if !p.atEnd() && p.cur().Text == "interface" && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == "{" {
+		it := &Node{Kind: NInterfaceType}
+		p.eatText(it, "interface", NKeyword)
+		p.eatTrivia(it)
+		if !p.atEnd() && p.cur().Text == "{" {
+			it.Add(p.parseInterfaceBody())
+		}
+		return it
+	}
 	// map[K]V：'map' 后跟 '[K]' + 值类型，建成 NCompositeType 容器（无损）。
 	if !p.atEnd() && p.cur().Text == "map" {
 		close := p.matchDelimAt(p.pos+1, "[", "]")

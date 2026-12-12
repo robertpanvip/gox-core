@@ -116,6 +116,15 @@ func (p *parser) parsePrimary() *Node {
 		// parseParenGroup 保留参数类型结构，不破坏 union 节点。
 		if t.Text == "func" && !p.atEnd() && p.toks[p.pos+1].Text == "(" {
 			base = p.parseFuncLit()
+		} else if t.Text == "map" && !p.atEnd() && p.toks[p.pos+1].Text == "[" {
+			// map[K]V{...} 复合字面量：整块建成 NCompositeLit（否则会拆成 NIndex+散叶）。
+			if comp := p.tryParseMapCompositeLit(); comp != nil {
+				base = comp
+			} else {
+				base = Leaf(NIdent, t, idx)
+				base.Name = t.Text
+				p.pos++
+			}
 		} else {
 			base = Leaf(NIdent, t, idx)
 			base.Name = t.Text

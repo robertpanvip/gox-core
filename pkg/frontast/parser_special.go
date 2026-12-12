@@ -404,6 +404,63 @@ done:
 	return n
 }
 
+// tryParseMapCompositeLit 解析 map[K]V{...} 复合字面量，建成 NCompositeLit。
+// 入口 p.pos 指向 'map'。先用 parseTypeAtom 解析 map 类型（NCompositeType），
+// 若其后紧跟 '{' 则把类型叶 + 花括号元素整体收进 NCompositeLit（叶子保序、round-trip 无损）。
+func (p *parser) tryParseMapCompositeLit() *Node {
+	start := p.pos
+	toks := p.toks
+	typeNode := p.parseTypeAtom() // 消费 map[K]V，p.pos 指向 V 之后
+	if typeNode == nil || typeNode.Kind != NCompositeType {
+		p.pos = start
+		return nil
+	}
+	typeEnd := p.pos // V 之后（不含后续 trivia）
+	k := typeEnd
+	for k < len(toks) && isTrivia(toks[k]) {
+		k++
+	}
+	if k >= len(toks) || toks[k].Text != "{" {
+		p.pos = start
+		return nil
+	}
+	n := &Node{Kind: NCompositeLit}
+	// map 类型的叶子（start..typeEnd，含其中 trivia）。
+	for t := start; t < typeEnd; t++ {
+		n.Add(Leaf(classifyLeaf(toks[t]), toks[t], t))
+	}
+	// 类型与 '{' 之间的 trivia。
+	for t := typeEnd; t < k; t++ {
+		n.Add(Leaf(NTrivia, toks[t], t))
+	}
+	// 从 '{' 到匹配 '}'。
+	depth := 0
+	for ; k < len(toks); k++ {
+		t := toks[k]
+		if t.Kind == compiler.EOF {
+			break
+		}
+		n.Add(Leaf(classifyLeaf(t), t, k))
+		switch t.Text {
+		case "{":
+			depth++
+		case "}":
+			depth--
+			if depth == 0 {
+				k++
+				goto mapDone
+			}
+		}
+	}
+mapDone:
+	if depth != 0 {
+		p.pos = start
+		return nil
+	}
+	p.pos = k
+	return n
+}
+
 // parseLambdaTail 在 parseExpr 观察到 '=>' 时构造 NLambda 节点。
 // left 是箭头左侧已解析的参数区（单 Ident 或 NParen 括号参数）。
 // 从 '=>' 起扫描 body 到表达式边界（顶层逗号/右括号/分号/换行/EOF，跳过嵌套深度），

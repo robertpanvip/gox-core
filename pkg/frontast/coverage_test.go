@@ -86,6 +86,11 @@ func TestNodeKindCoverage(t *testing.T) {
 		{"channel 接收一元", "package p\nfunc f(){ v := <-ch }\n", NUnary},
 		{"无参函数字面量", "package p\nfunc f(){ h := func() {} }\n", NFuncLit},
 		{"const 分组", "package p\nconst (\n a = 1\n b = 2\n)\n", NConst},
+		// --- 实证补漏（清单外探测发现）---
+		{"匿名 struct 类型", "package p\nvar v struct{ A int }\n", NStructType},
+		{"匿名 interface 类型", "package p\nvar v interface{ Foo() }\n", NInterfaceType},
+		{"map 复合字面量", "package p\nfunc f(){ m := map[string]int{\"a\":1} }\n", NCompositeLit},
+		{"匿名 struct 字段", "package p\nvar v struct{ A int }\n", NField},
 	}
 
 	for _, tc := range structured {

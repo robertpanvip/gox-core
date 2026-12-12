@@ -587,9 +587,12 @@ func projectSelector(n *Node) *SelectorView {
 // isTypeKind 判断节点是否属于类型节点（用于投影 Type 字段）。
 func isTypeKind(k NodeKind) bool {
 	switch k {
-	case NIdent, NSliceType, NPtrType, NCompositeType, NUnion, NTypeParams, NSelector:
+	case NIdent, NSliceType, NPtrType, NCompositeType, NUnion, NTypeParams, NSelector,
+		NArrayType, NChanType, NFuncType, NStructType, NInterfaceType:
 		// NSelector 承载包限定类型（http.Client）与泛型实例化（Signal[int]），
 		// parser 的 parseTypeAtom 把它们建成 selector 容器。
+		// NArrayType/NChanType/NFuncType 是 AST 完备性补全新增的类型节点，
+		// 必须纳入类型判据，否则 VarView.Type/TypeOf 会把它们当散叶漏掉。
 		return true
 	}
 	return false

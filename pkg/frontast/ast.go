@@ -35,65 +35,67 @@ import (
 type NodeKind int
 
 const (
-	NFile         NodeKind = iota // 文件根
-	NPackage                      // package 子句
-	NImport                       // import 声明
-	NVar                          // var / sig 声明
-	NFunc                         // func 声明
-	NType                         // type 声明（type T struct { ... } / interface { ... }）
-	NField                        // struct 字段声明
-	NMethod                       // interface 方法声明（[pub] Name(params) results）
-	NBlock                        // { ... }
-	NReturn                       // return 语句
-	NAssign                       // 赋值语句
-	NExprStmt                     // 表达式语句
-	NIf                           // if 语句（条件 + then 块 + else/else-if 链）
-	NFor                          // for 语句（header + body 块）
-	NForHeader                    // for 头部（init/cond/post 或 range，token 透传）
-	NResultList                   // 函数结果列表 (T, error) / 单结果
-	NTypeParams                   // 泛型参数列表 [T any, U comparable]（无损透传）
-	NQuestion                     // 错误传播后缀 f()?（语句级 desugar 锚点）
-	NTypeGuard                    // if 条件中的 is 守卫（x is T），语义节点
-	NDestructure                  // 对象解构 { a, b } := rhs / var { a, b } = rhs（语句级 desugar 锚点）
-	NEnum                         // enum 声明（enum name { members }）
-	NEnumMember                   // enum 成员（name 或 name = value）
-	NSliceType                    // 切片类型 []T（含 [] 两叶 + 元素类型子树）
-	NPtrType                      // 指针类型 *T（含 * 叶 + 元素类型子树）
-	NCompositeType                // 复合类型 map[K]V（含 map/[K]/值类型 叶子）
-	NCompositeLit                 // 复合字面量 []T{...} / T{...}（类型 + 花括号元素）
-	NLambda                       // 箭头 lambda：params => body（降级为 func 字面量）
-	NIdent                        // 标识符叶
-	NLit                          // 字面量叶（数字/字符串/rune/模板）
-	NBinary                       // 二元表达式
-	NCall                         // 调用表达式
-	NSelector                     // 选择器 a.b
-	NParen                        // 括号表达式
-	NUnion                        // 联合类型 A|B
-	NTrivia                       // 空白/换行/注释叶
-	NPunct                        // 标点叶（{ } ( ) , ; 等）
-	NKeyword                      // 关键字叶
+	NFile          NodeKind = iota // 文件根
+	NPackage                       // package 子句
+	NImport                        // import 声明
+	NVar                           // var / sig 声明
+	NFunc                          // func 声明
+	NType                          // type 声明（type T struct { ... } / interface { ... }）
+	NField                         // struct 字段声明
+	NMethod                        // interface 方法声明（[pub] Name(params) results）
+	NBlock                         // { ... }
+	NReturn                        // return 语句
+	NAssign                        // 赋值语句
+	NExprStmt                      // 表达式语句
+	NIf                            // if 语句（条件 + then 块 + else/else-if 链）
+	NFor                           // for 语句（header + body 块）
+	NForHeader                     // for 头部（init/cond/post 或 range，token 透传）
+	NResultList                    // 函数结果列表 (T, error) / 单结果
+	NTypeParams                    // 泛型参数列表 [T any, U comparable]（无损透传）
+	NQuestion                      // 错误传播后缀 f()?（语句级 desugar 锚点）
+	NTypeGuard                     // if 条件中的 is 守卫（x is T），语义节点
+	NDestructure                   // 对象解构 { a, b } := rhs / var { a, b } = rhs（语句级 desugar 锚点）
+	NEnum                          // enum 声明（enum name { members }）
+	NEnumMember                    // enum 成员（name 或 name = value）
+	NSliceType                     // 切片类型 []T（含 [] 两叶 + 元素类型子树）
+	NPtrType                       // 指针类型 *T（含 * 叶 + 元素类型子树）
+	NCompositeType                 // 复合类型 map[K]V（含 map/[K]/值类型 叶子）
+	NCompositeLit                  // 复合字面量 []T{...} / T{...}（类型 + 花括号元素）
+	NLambda                        // 箭头 lambda：params => body（降级为 func 字面量）
+	NIdent                         // 标识符叶
+	NLit                           // 字面量叶（数字/字符串/rune/模板）
+	NBinary                        // 二元表达式
+	NCall                          // 调用表达式
+	NSelector                      // 选择器 a.b
+	NParen                         // 括号表达式
+	NUnion                         // 联合类型 A|B
+	NTrivia                        // 空白/换行/注释叶
+	NPunct                         // 标点叶（{ } ( ) , ; 等）
+	NKeyword                       // 关键字叶
 
 	// --- Go 原生语法节点族（AST 完备性：每种语法都有对应 Node）---
 	// 设计原则：这些是"薄包装"语义节点，内部叶子沿用原 token，顺序与 From 不变，
 	// 因此 Print 无损、按叶子序列工作的 lower pass 仍可识别（见 coverage_test.go）。
-	NSwitch                       // switch 语句（含 switch x.(type) 类型开关，IsTypeSwitch 标记）
-	NCase                         // case/default 子句（IsDefault 标记区分 default）
-	NSelect                       // select 语句
-	NDefer                        // defer 语句
-	NGo                           // go 语句
-	NLabel                        // 标签语句 `L:`
-	NBranch                       // break/continue/goto/fallthrough（Name 存关键字，子叶含可选 label）
-	NConst                        // const 声明
-	NEmptyStmt                    // 空语句 `;`
-	NUnary                        // 一元运算 - ! + & * <-（Op 存运算符叶）
-	NIndex                        // 索引 xs[i]
-	NSliceExpr                    // 切片 xs[lo:hi] / xs[:hi] / xs[lo:]
-	NTypeAssert                   // 类型断言 x.(T)
-	NFuncLit                      // 函数字面量 func(params) results { body }
-	NArrayType                    // 数组类型 [N]T（区别于 NSliceType 的 []T）
-	NChanType                     // 通道类型 chan T / <-chan T / chan<- T
-	NFuncType                     // 函数类型 func(params) results（作为参数/变量/字段类型）
-	NJsx                          // JSX 元素（当前单 token 薄包装，后续可细化为子树）
+	NSwitch        // switch 语句（含 switch x.(type) 类型开关，IsTypeSwitch 标记）
+	NCase          // case/default 子句（IsDefault 标记区分 default）
+	NSelect        // select 语句
+	NDefer         // defer 语句
+	NGo            // go 语句
+	NLabel         // 标签语句 `L:`
+	NBranch        // break/continue/goto/fallthrough（Name 存关键字，子叶含可选 label）
+	NConst         // const 声明
+	NEmptyStmt     // 空语句 `;`
+	NUnary         // 一元运算 - ! + & * <-（Op 存运算符叶）
+	NIndex         // 索引 xs[i]
+	NSliceExpr     // 切片 xs[lo:hi] / xs[:hi] / xs[lo:]
+	NTypeAssert    // 类型断言 x.(T)
+	NFuncLit       // 函数字面量 func(params) results { body }
+	NArrayType     // 数组类型 [N]T（区别于 NSliceType 的 []T）
+	NChanType      // 通道类型 chan T / <-chan T / chan<- T
+	NFuncType      // 函数类型 func(params) results（作为参数/变量/字段类型）
+	NStructType    // 匿名 struct 类型 struct{ fields }（变量/字段/复合字面量前缀）
+	NInterfaceType // 匿名 interface 类型 interface{ methods }（变量/字段）
+	NJsx           // JSX 元素（当前单 token 薄包装，后续可细化为子树）
 )
 
 func (k NodeKind) String() string {
@@ -206,6 +208,10 @@ func (k NodeKind) String() string {
 		return "chantype"
 	case NFuncType:
 		return "functype"
+	case NStructType:
+		return "structtype"
+	case NInterfaceType:
+		return "interfacetype"
 	case NJsx:
 		return "jsx"
 	}

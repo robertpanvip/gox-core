@@ -145,3 +145,47 @@ func TestTypeInfoSpecExamples(t *testing.T) {
 		t.Errorf("sig count = 0 → %+v, want Signal[int]", ti)
 	}
 }
+
+// TestTypeOfStructuralKinds 验证 AST 完备性补全的新类型节点都能被 TypeOf 正确投影
+// （曾漏投影 NArrayType/NChanType/NFuncType，落到兜底返回 Unknown）。
+func TestTypeOfStructuralKinds(t *testing.T) {
+	cases := []struct {
+		name, src string
+		wantKind  TypeKind
+		wantText  string
+		wantElem  int
+	}{
+		{"数组 [3]int", "package p\nvar a [3]int\n", TArray, "[3]int", 1},
+		{"切片 []int", "package p\nvar a []int\n", TSlice, "[]int", 1},
+		{"chan int", "package p\nvar ch chan int\n", TChan, "chan int", 1},
+		{"函数类型", "package p\nvar f func(int) string\n", TFunc, "func(int)string", 1},
+		{"匿名 struct", "package p\nvar v struct{ A int }\n", TStruct, "", 0},
+		{"匿名 interface", "package p\nvar v interface{ Foo() }\n", TInterface, "", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := Parse(c.src)
+			var decl *Node
+			walk(root, func(n *Node) bool {
+				if n.Kind == NVar && decl == nil {
+					decl = n
+					return false
+				}
+				return true
+			})
+			ti := TypeOf(decl)
+			if ti.Kind != c.wantKind {
+				t.Errorf("Kind=%s want %s (%q)", ti.Kind, c.wantKind, c.wantText)
+			}
+			if c.wantText != "" && ti.String() != c.wantText {
+				t.Errorf("Text=%q want %q", ti.String(), c.wantText)
+			}
+			if c.wantElem > 0 && len(ti.Elem) != c.wantElem {
+				t.Errorf("Elem=%d want %d", len(ti.Elem), c.wantElem)
+			}
+			if ti.Kind == TUnknown || ti.Unknown {
+				t.Errorf("不应为 Unknown: %+v", ti)
+			}
+		})
+	}
+}
