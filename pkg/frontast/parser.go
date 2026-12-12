@@ -184,6 +184,18 @@ func (p *parser) eatTrivia(n *Node) {
 	}
 }
 
+// eatTriviaInline 只消费行内 trivia（空格/注释），遇到换行即停止。
+// var/sig/let 是单语句：名字或类型后若跨行，下一行属于新语句，不能被误续接成
+// 当前声明的类型或 `= expr`（如 `sig n\nfunc f(){}` 曾把 func 吞进 NVar，致树建错、
+// Print 仍无损却让 emitRule 无法正确降级）。换行由上层作为独立 trivia 挂接，无损。
+func (p *parser) eatTriviaInline(n *Node) {
+	for !p.atEnd() && isTrivia(p.cur()) && p.cur().Kind != compiler.Newline {
+		idx := p.pos
+		n.Add(Leaf(NTrivia, p.cur(), idx))
+		p.pos++
+	}
+}
+
 // eatText 消费一个指定文本的标识符/标点，作为叶节点挂接。找不到返回 nil。
 func (p *parser) eatText(n *Node, text string, kind NodeKind) *Node {
 	if p.atEnd() || p.cur().Text != text {

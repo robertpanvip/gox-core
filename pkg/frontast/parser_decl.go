@@ -370,7 +370,8 @@ func (p *parser) parseVar() *Node {
 		n.Name = p.cur().Text
 		p.pos++
 	}
-	p.eatTrivia(n)
+	// 名字后遇到换行即 ASI 分号：本声明结束，不把下一行 token 续接成类型/初值。
+	p.eatTriviaInline(n)
 	// 多名字：逗号后的标识符同样作为声明名叶，VarView.Names 按位投影，
 	// 供推断阶段把多返回值 `pair()` 的 [int,string] 分给 x、y。
 	for !p.atEnd() && p.cur().Text == "," {

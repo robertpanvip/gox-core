@@ -21,12 +21,33 @@ import "strings"
 // Parse 时已按词法作用域解析，引用叶 Bind 指向最近的声明，遮蔽自然生效。
 type EmitCtx struct {
 	resolver *Resolver
+
+	// imports 是生成期需要注入到 package 之后的 import 行（文件级、去重）。
+	// 各 emitRule 命中语法时登记需求（如 sig 声明 → Signal import），Emit 收尾时
+	// 统一插入——与 compiler.ReconcileImports 的「集中注入」语义一致，且多个
+	// 同类声明只注入一次。
+	imports    []string
+	importSeen map[string]bool
 }
+
+// signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
+const signalImportLine = `import Signal "github.com/robertpanvip/gox-core/runtime/signal"`
 
 // NewEmitCtx 复用 Parse 时投影好的绑定（若树未解析则补做一次，保证独立可用）。
 func NewEmitCtx(root *Node) *EmitCtx {
 	r := Resolve(root)
-	return &EmitCtx{resolver: r}
+	return &EmitCtx{resolver: r, importSeen: map[string]bool{}}
+}
+
+// needImport 登记一条待注入 import（去重）。规则在遍历中调用，Emit 收尾统一插入。
+func (c *EmitCtx) needImport(line string) {
+	if c.importSeen == nil {
+		c.importSeen = map[string]bool{}
+	}
+	if !c.importSeen[line] {
+		c.importSeen[line] = true
+		c.imports = append(c.imports, line)
+	}
 }
 
 // isSigRef 判定标识符引用是否绑定到 sig（含 sig 字段），已正确处理遮蔽。
@@ -51,6 +72,7 @@ type Emitter struct {
 func NewEmitter(ctx *EmitCtx) *Emitter {
 	return &Emitter{ctx: ctx, rules: []emitRule{
 		ruleLetDecl,     // let 声明：let n = e → n := e；let n T = e → var n T = e
+		ruleSigDecl,     // sig 声明：sig n = e → var n = Signal.New(e) 等三分支
 		ruleSigAssign,   // sig 写：n = e → n(e)；selector p.f = e → p.f(e)
 		ruleSigSelector, // sig 字段读：p.f → p.f()
 		ruleSigIdent,    // sig 变量读：n → n()
@@ -60,10 +82,43 @@ func NewEmitter(ctx *EmitCtx) *Emitter {
 // AddRule 追加自定义生成规则（新语言特性 = 加一条规则，不改输入树）。
 func (e *Emitter) AddRule(r emitRule) { e.rules = append(e.rules, r) }
 
-// Emit 从只读树生成 Go 文本。
+// Emit 从只读树生成 Go 文本。遍历各节点由规则改写，收尾时把规则登记的
+// import 统一注入到 package 子句之后（多声明只注入一次）。
 func (e *Emitter) Emit(root *Node) string {
 	var b strings.Builder
 	e.emitNode(root, &b)
+	body := b.String()
+	if len(e.ctx.imports) == 0 {
+		return body
+	}
+	return injectImports(body, e.ctx.imports)
+}
+
+// injectImports 在 package 子句其后（首个换行后）插入 import 行。
+// compiler 的产物格式为 `package p\n\n<import...>\n<原后续>`，即在 package 行的
+// 换行之后插入一个空行 + 各 import 行。源码原有 import 由规则原样输出，保留在后。
+func injectImports(body string, imports []string) string {
+	if len(imports) == 0 {
+		return body
+	}
+	// 找 package 子句行尾的第一个 '\n'。
+	pkgIdx := strings.Index(body, "package ")
+	if pkgIdx < 0 {
+		return body
+	}
+	nl := strings.IndexByte(body[pkgIdx:], '\n')
+	if nl < 0 {
+		return body
+	}
+	at := pkgIdx + nl + 1
+	var b strings.Builder
+	b.WriteString(body[:at])
+	b.WriteString("\n")
+	for _, imp := range imports {
+		b.WriteString(imp)
+		b.WriteString("\n")
+	}
+	b.WriteString(body[at:])
 	return b.String()
 }
 
@@ -137,6 +192,74 @@ func ruleLetDecl(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
 			continue
 		}
 		e.emitSubtree(c, out)
+	}
+	return true
+}
+
+// ---------- sig 声明规则：sig n = e → var n = Signal.New(e) 等三分支 ----------
+
+// ruleSigDecl 降级 sig 声明（NVar{IsSig}），对齐 compiler.signalExprEnd 的三分支：
+//   - 无类型 + 有初值：sig n = e → var n = Signal.New(e)，登记 Signal import；
+//   - 有类型 + 有初值：sig n T = e → var n any T = e（历史分支，不 New、不注入 import）；
+//   - 无初值：sig n → var n any（合法 Go 占位）。
+//
+// 右侧表达式原样递归——裸 sig 读会由 ruleSigIdent 加 ()（如 sig b = a → New(a())）。
+// 无标识符形态（sig 后非名字）原样透传，交下游报错。
+func ruleSigDecl(n *Node, out *strings.Builder, ctx *EmitCtx) bool {
+	if n.Kind != NVar || !n.IsSig {
+		return false
+	}
+	v, ok := n.View.(*VarView)
+	if !ok || len(v.Names) == 0 {
+		return false
+	}
+	// 找顶层 '='（跳过 trivia，不进表达式子树）。
+	eqIdx := -1
+	for i, c := range n.Children {
+		if c.Kind == NPunct && c.Text() == "=" {
+			eqIdx = i
+			break
+		}
+	}
+	hasType := v.Type != nil
+	e := NewEmitter(ctx)
+	skipSpaceAfterEq := false
+	for i, c := range n.Children {
+		if c.Kind == NKeyword && c.Text() == "sig" {
+			out.WriteString("var")
+			continue
+		}
+		// 带类型分支：在类型节点前插 any → var n any T = e。
+		if hasType && c == v.Type {
+			out.WriteString("any ")
+			e.emitSubtree(c, out)
+			continue
+		}
+		if i == eqIdx {
+			if hasType {
+				out.WriteString(c.Text()) // '=' 原样
+			} else {
+				out.WriteString("= Signal.New(") // 无类型：Signal.New 包裹
+				ctx.needImport(signalImportLine)
+				skipSpaceAfterEq = true
+			}
+			continue
+		}
+		// 跳过 '=' 后的首个纯空白 trivia，避免生成 Signal.New( e)。
+		if skipSpaceAfterEq && c.Kind == NTrivia {
+			skipSpaceAfterEq = false
+			if strings.TrimSpace(c.Text()) == "" {
+				continue
+			}
+		}
+		skipSpaceAfterEq = false
+		e.emitSubtree(c, out)
+	}
+	// 收尾：无类型有初值闭合 New(...)，无初值补 ` any` 占位。
+	if eqIdx >= 0 && !hasType {
+		out.WriteString(")")
+	} else if eqIdx < 0 {
+		out.WriteString(" any")
 	}
 	return true
 }

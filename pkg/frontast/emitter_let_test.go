@@ -19,10 +19,38 @@ func compileGo(t *testing.T, src string) string {
 	return r.GoSource
 }
 
-// normWS 折叠连续空白为单空格、去首尾，用于忽略纯空白差异的对拍（用户口径：
-// 「空格的那种就可以不管」）。
+// normWS 折叠连续空白为单空格、去首尾，用于片段存在性检查。
 func normWS(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// normGo 按 compiler 词法把源码 token 化，丢弃空白/换行/注释后比较 token 文本序列。
+// 这是用户口径「空格的那种就可以不管」的严谨实现：彻底忽略排版，但保留所有
+// 标识符/关键字/标点/字面量，避免 strings.Fields 对 `n(1 )` vs `n(1)` 误判。
+func normGo(t *testing.T, src string) string {
+	t.Helper()
+	toks := compiler.New(src).AllTokens()
+	var b strings.Builder
+	for _, tok := range toks {
+		switch tok.Kind {
+		case compiler.Space, compiler.Newline, compiler.Comment, compiler.EOF:
+			continue
+		}
+		b.WriteString(tok.Text)
+		b.WriteByte('\x00') // token 边界，避免 `var n` 与 `varn` 混淆
+	}
+	return b.String()
+}
+
+// assertGoParity 断言 emitter 产物与 compiler 产物在忽略空白/注释后 token 等价。
+func assertGoParity(t *testing.T, src string) {
+	t.Helper()
+	want := compileGo(t, src)
+	got := GenerateGoFromTree(Parse(src))
+	if normGo(t, got) != normGo(t, want) {
+		t.Errorf("降级不对拍\n src=%q\n compiler=%q\n emitter =%q\n wantTok=%q\n gotTok =%q",
+			src, want, got, normGo(t, want), normGo(t, got))
+	}
 }
 
 // TestEmitterLetDecl 验证 let 声明降级：无类型 → :=，有类型 → var。
@@ -96,10 +124,6 @@ func TestEmitterLetDeclParity(t *testing.T) {
 		"package p\nfunc f(){ let n = 1 + 2; _ = n }\n",
 	}
 	for _, src := range cases {
-		want := compileGo(t, src)
-		got := GenerateGoFromTree(Parse(src))
-		if normWS(got) != normWS(want) {
-			t.Errorf("let 降级不对拍\n src=%q\n compiler=%q\n emitter =%q", src, want, got)
-		}
+		assertGoParity(t, src)
 	}
 }
