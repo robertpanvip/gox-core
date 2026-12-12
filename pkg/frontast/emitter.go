@@ -265,6 +265,8 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		return
 	case n.Kind == NCall && e.ctx.collectionsActive && e.emitChainCall(n, b):
 		return
+	case n.Kind == NCall && e.emitCallExpectType(n, b):
+		return
 	case n.Kind == NSelector && e.enumMemberConst(n) != "":
 		b.WriteString(e.enumMemberConst(n))
 		return
