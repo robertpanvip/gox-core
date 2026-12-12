@@ -125,10 +125,11 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 24. ~~迁移 JSX style 对象 + ref 档~~ **已完成**：解析器解除 style/ref 属性限制，`style={{...}}` 复刻 `scene.Style{...}`（字段映射/数字转字符串/伪状态取址/未知属性匿名 struct 兜底），`ref={fn}` → OpRef + getter，14 例对拍全绿（见 jsxstyle pass）。
 25. ~~迁移 JSX 条件折叠档~~ **已完成**：`lowerJSXInExpr` 递归降级插值表达式里的 JSX token，保留 if/else 骨架，11 例对拍全绿（见 jsxcond pass）。
 26. ~~迁移 JSX `<For>` 档~~ **已完成**：`genForOp` 生成 OpFor + ForGetterOfSignal[T]/Typed[T,K]，元素类型推断 + render body 递归降级 + item sig 依赖，15 例对拍全绿（见 jsxfor pass）。pub 类型名降级（User→p_User）+ key 字段链推断（u.id→int）走零装箱快路径已解锁（前置重构 lowerCtx 的 struct 字段表）。逃逸 item / map·string each 归边界。
-27. ~~迁移构造点 sig 字段值三档（透传/Computed/New）~~ **已完成**：`wrapExplicitSigFieldValues` 改叶子序列匹配，含派生 Computed（`Signal.Computed(func() T { return E })`），10 例对拍全绿（见 sigcomputed pass）；sig 字段 selector 参与的派生归边界。
-28. ~~迁移 style transition/animation 档~~ **已完成**：transition 对象→CSS 简写、animation 对象/字符串→`&scene.AnimationStyle{...}`（含 keyframes），17 例对拍全绿（见 jsxstyle_animation pass）；all/未知 easing/未知字段因编译器报诊断归边界。
-29. 前置重构（统一语义上下文 `lowerCtx`）：在 `lowerAll` 开头（原始树、任何 pass 前）一次性收集 pub 降级名映射（`nameMap`/`declared`）、struct 字段表（`structFields`，原名+降级名双键）、函数形参类型表（`funcParamTypes`）、sig 变量/字段集合（`sigVars`/`sigFields`），对齐 compiler 的 Bindings + caseMap 一次性分析，替换各 pass 零散、时机错配的临时收集。首个子项已落地：`<For>` typed key 的 pub 名降级 + 字段链推断对拍全绿（见第 26 条）。
-30. 剩余长尾：`<For>` item 逃逸回退 ForGetterOf、sig 字段 selector 派生 Computed、裸对象字面量默认值补全、`&genD` 复合取址。前两项依赖 lowerCtx 的字段/类型表（已备好），后两项依赖函数签名期望类型推导（`funcParamTypes` 已备好）与诊断 ctx。struct 末字段 bool 字面量默认值误判已修复（见 field defaults pass，22 例对拍全绿）。
-30. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
+27. ~~迁移构造点 sig 字段值三档（透传/Computed/New）~~ **已完成**：`wrapExplicitSigFieldValues` 改叶子序列匹配，含派生 Computed（`Signal.Computed(func() T { return E })`），12 例对拍全绿（见 sigcomputed pass）；sig 字段 selector 参与的派生也已解锁（见第 28 条）。
+28. ~~迁移 sig 字段 selector 派生 Computed~~ **已完成**：构造点包装（wrapExplicitSigFieldValues）前移到 selector 调用化（rewriteSigFieldRefs）之前，用 lowerCtx.sigFields 认 selector 读；透传档（`Q{v:p.a}`→裸 getter 不补 ()）、派生档（`Q{v:p.a+p.b}`→`Signal.Computed(func() T{return p.a()+p.b()})`），标记 CallConverted 防二次补 ()；12 例对拍全绿（见 sigcomputed pass）。
+29. ~~迁移 style transition/animation 档~~ **已完成**：transition 对象→CSS 简写、animation 对象/字符串→`&scene.AnimationStyle{...}`（含 keyframes），17 例对拍全绿（见 jsxstyle_animation pass）；all/未知 easing/未知字段因编译器报诊断归边界。
+30. 前置重构（统一语义上下文 `lowerCtx`）：在 `lowerAll` 开头（原始树、任何 pass 前）一次性收集 pub 降级名映射（`nameMap`/`declared`）、struct 字段表（`structFields`，原名+降级名双键）、函数形参类型表（`funcParamTypes`）、sig 变量/字段集合（`sigVars`/`sigFields`），对齐 compiler 的 Bindings + caseMap 一次性分析，替换各 pass 零散、时机错配的临时收集。已落地两项：`<For>` typed key 的 pub 名降级 + 字段链推断（第 26 条）、sig 字段 selector 派生 Computed（第 28 条）。
+31. 剩余长尾：`<For>` item 逃逸回退 ForGetterOf、裸对象字面量默认值补全、`&genD` 复合取址。逃逸检测依赖 lowerCtx 字段表 + 组件契约；后两项依赖函数签名期望类型推导（`funcParamTypes` 已备好）与诊断 ctx。struct 末字段 bool 字面量默认值误判已修复（见 field defaults pass，22 例对拍全绿）。
+32. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
 
 一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。

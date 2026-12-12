@@ -12,15 +12,6 @@ func TestProbeLongTails(t *testing.T) {
 		name string
 		src  string
 	}{
-		{"selector-computed", `package main
-type P struct { sig a string; sig b string }
-type Q struct { sig v string }
-func main() {
-	p := P{a: "x", b: "y"}
-	q := Q{v: p.a + p.b}
-	_ = q
-}
-`},
 		{"genD-ptr", `package main
 import scene "github.com/robertpanvip/gox-core/runtime/scene"
 type Style struct {

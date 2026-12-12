@@ -3794,12 +3794,15 @@ func lowerSignalFields(root *Node) {
 		return true
 	})
 
-	// ② 引用改写：selector recv.field（field 是 sig 字段）读→field()、写→field( v )。
-	rewriteSigFieldRefs(root, sigFields)
-
 	// ④ 构造点显式 sig 字段值包装：按 struct 类型分组避免误包；必须在 field defaults
-	//   之前（默认补全的字段不走显式值路径）。
+	//   之前（默认补全的字段不走显式值路径），且在 ② 之前——wrap 需要在干净的源码
+	//   叶子序列上识别 sig 字段 selector 读（p.a）并生成 Computed / 透传裸 getter，
+	//   若先经 rewriteSigFieldRefs 补 () 会生成 From 重叠的括号节点，破坏叶子序列匹配。
 	wrapExplicitSigFieldValues(root, sigFields)
+
+	// ② 引用改写：selector recv.field（field 是 sig 字段）读→field()、写→field( v )。
+	//    跳过已被 wrap 标记 CallConverted 的 selector（构造点里的 sig 字段读已处理）。
+	rewriteSigFieldRefs(root, sigFields)
 
 	// ③ 注入 import Signal（有别名）。
 	if !collectImportPaths(root)["signal"] && !hasSignalImport(root) {
@@ -4003,7 +4006,7 @@ func wrapSigValueLeaves(leaves []*Node, from, to int, sigSet map[string]bool, fi
 		if strings.HasPrefix(val, "Signal.") {
 			continue
 		}
-		// 透传档：值本身是 sig 变量裸标识符 `x` → 直接传 getter（不包）。
+		// 透传档①：值本身是 sig 变量裸标识符 `x` → 直接传 getter（不包）。
 		if leaves[valFrom].Kind == NIdent && sigVars[leaves[valFrom].Name] {
 			nextK := valFrom + 1
 			for nextK < seg[1] && leaves[nextK].Kind == NTrivia {
@@ -4018,23 +4021,36 @@ func wrapSigValueLeaves(leaves []*Node, from, to int, sigSet map[string]bool, fi
 				continue
 			}
 		}
+		// 透传档②：值本身是单个 sig 字段 selector 读 `recv.field`（field∈sigFields）
+		// → 直接传裸 getter（不包 Computed、不补 ()），对齐 compiler 的纯 sig 读透传。
+		if passIdx, ok := soleSigFieldRead(leaves, valFrom, seg[1], fieldTypes); ok {
+			for k := passIdx; k < seg[1]; k++ {
+				leaves[k].CallConverted = true // 透传裸 getter，勿被 rewriteSigFieldRefs 补 ()
+			}
+			continue
+		}
 		fieldType := fieldTypes[leaves[nameIdx].Name]
 		if fieldType == "" {
 			fieldType = "any"
 		}
 		wrapped := "Signal.New(" + val + ")"
-		// 派生档：值含 sig 读 → Computed。判定用 sig 变量裸标识符（此时 sig 读
-		// 尚未调用化，是 `n` 而非 `n()`）；body 里对 sig 读补 `()` 保持响应式依赖。
-		if exprHasSigReadFront(val, sigVars) {
+		// 派生档：值含 sig 读（sig 变量裸读 或 sig 字段 selector 读）→ Computed。
+		// body 里对 sig 读补 `()` 保持响应式依赖；构造点包装在 rewrite 之前，
+		// 此时 selector 读尚未调用化（是 `p.a` 而非 `p.a()`）。
+		if exprHasSigReadFront(val, sigVars) || exprHasSigFieldReadFront(leaves, valFrom, seg[1], fieldTypes) {
 			body := addSigReadCallsFront(val, sigVars)
+			body = addSigFieldReadCallsFront(body, fieldTypes)
 			wrapped = "Signal.Computed(func() " + fieldType + " { return " + body + " })"
 		}
 		setText(leaves[valFrom], wrapped)
 		leaves[valFrom].CallConverted = true // 包装文本已含 sig 读 ()，勿被 lowerSig 二次包裹
 		for k := valFrom + 1; k < seg[1]; k++ {
-			// Computed body 文本已含全部 sig 读 ()，标记值段内所有 sig 变量叶避免二次补。
-			if leaves[k].Kind == NIdent && sigVars[leaves[k].Name] {
-				leaves[k].CallConverted = true
+			// Computed body 文本已含全部 sig 读 ()，标记值段内所有 sig 变量/字段叶
+			// 避免 rewriteSigFieldRefs / lowerSig 二次补。
+			if leaves[k].Kind == NIdent {
+				if sigVars[leaves[k].Name] || fieldTypes[leaves[k].Name] != "" {
+					leaves[k].CallConverted = true
+				}
 			}
 			leaves[k].Dropped = true
 		}
@@ -4081,6 +4097,93 @@ func addSigReadCallsFront(expr string, sigVars map[string]bool) string {
 				last = t.Pos.Offset + len(t.Text)
 			}
 		}
+	}
+	out.WriteString(expr[last:])
+	return out.String()
+}
+
+// soleSigFieldRead 判断值段 [from,to) 是否是单个 sig 字段 selector 读 `recv(.f)*.field`
+// （field∈sigFields，且其后无其它表达式 token），是则返回字段名的叶子下标。
+// 用于透传档：纯 sig 读应传裸 getter，不包 Computed、不补 ()。
+func soleSigFieldRead(leaves []*Node, from, to int, sigFields map[string]string) (int, bool) {
+	var all []int
+	for k := from; k < to; k++ {
+		if leaves[k].Kind == NTrivia {
+			continue
+		}
+		all = append(all, k)
+	}
+	// 形态：Ident ( "." Ident )+，最后一个 Ident 是 sig 字段。
+	if len(all) < 3 || len(all)%2 == 0 {
+		return -1, false
+	}
+	for i, k := range all {
+		if i%2 == 0 {
+			if leaves[k].Kind != NIdent {
+				return -1, false
+			}
+		} else if leaves[k].Text() != "." {
+			return -1, false
+		}
+	}
+	last := all[len(all)-1]
+	if leaves[last].Kind == NIdent && sigFields[leaves[last].Name] != "" {
+		return last, true
+	}
+	return -1, false
+}
+
+// exprHasSigFieldReadFront 判断值段 [from,to) 内是否存在 sig 字段 selector 读
+// （`.field` 后随字段是 sig 字段）。构造点包装在 rewrite 之前调用，此时读未调用化。
+func exprHasSigFieldReadFront(leaves []*Node, from, to int, sigFields map[string]string) bool {
+	for k := from; k < to; k++ {
+		if leaves[k].Kind != NPunct || leaves[k].Text() != "." {
+			continue
+		}
+		j := k + 1
+		for j < to && leaves[j].Kind == NTrivia {
+			j++
+		}
+		if j < to && leaves[j].Kind == NIdent && sigFields[leaves[j].Name] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// addSigFieldReadCallsFront 对表达式文本里的 sig 字段 selector 读 `.field` 补 `()`
+// （`p.a + p.b` → `p.a() + p.b()`），已是 `.field(` 的不重复补。对齐 compiler
+// exprHasSignalRead 认调用式 selector 的语义。
+func addSigFieldReadCallsFront(expr string, sigFields map[string]string) string {
+	toks := compiler.New(expr).AllTokens()
+	var out strings.Builder
+	last := 0
+	for i, t := range toks {
+		if t.Kind == compiler.EOF {
+			break
+		}
+		if t.Kind != compiler.Operator || t.Text != "." {
+			continue
+		}
+		j := i + 1
+		for j < len(toks) && (toks[j].Kind == compiler.Space || toks[j].Kind == compiler.Newline) {
+			j++
+		}
+		if j >= len(toks) || toks[j].Kind != compiler.Ident || sigFields[toks[j].Text] == "" {
+			continue
+		}
+		// 字段后已是 '(' → 不重复补。
+		k := j + 1
+		for k < len(toks) && (toks[k].Kind == compiler.Space || toks[k].Kind == compiler.Newline) {
+			k++
+		}
+		if k < len(toks) && toks[k].Text == "(" {
+			continue
+		}
+		end := toks[j].Pos.Offset + len(toks[j].Text)
+		out.WriteString(expr[last:end])
+		out.WriteString("()")
+		last = end
 	}
 	out.WriteString(expr[last:])
 	return out.String()
@@ -4169,6 +4272,11 @@ func rewriteSigFieldRefs(root *Node, sigFields map[string]string) {
 			}
 		}
 		if right == nil || sigFields[right.Name] == "" {
+			return true
+		}
+		// 构造点包装已在 wrap 前标记 CallConverted（透传裸 getter / Computed body
+		// 已补 ()），跳过避免二次包裹（这也是 selector Computed 档正确的前提）。
+		if right.CallConverted || n.CallConverted {
 			return true
 		}
 		// 排除声明节点内部（NField 内不会有 selector）。
