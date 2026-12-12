@@ -401,6 +401,14 @@ func (p *parser) parseParenGroup() *Node {
 			p.pos++
 			continue
 		}
+		// 括号内箭头 lambda：`(x => x+1)` / `(x, y int) => ...` 作为调用实参。
+		// 前瞻：从当前位置到匹配的 ')' 之间若有顶层 '=>'，把整段解析成 NLambda。
+		if depth == 1 && p.parenHasTopArrow(idx) {
+			if lam := p.parseParenLambda(); lam != nil {
+				n.Add(lam)
+				break // lambda 已消费到 ')' 前的 body，循环收尾 ')' 由下一轮处理
+			}
+		}
 		if depth == 1 && t.Kind == compiler.Ident {
 			n.Add(p.parseType())
 			continue
@@ -790,6 +798,15 @@ func (p *parser) parseExpr(minPrec int) *Node {
 			break
 		}
 		op := p.cur()
+		// 箭头 lambda：left 是参数区（单 Ident 或 NParen），'=> ' 之后是 body。
+		if op.Text == "=>" && op.Kind == compiler.Operator {
+			lam := p.parseLambdaTail(left, saved)
+			if lam != nil {
+				return lam
+			}
+			p.pos = saved
+			break
+		}
 		prec, ok := binaryPrec(op.Text)
 		if !ok || prec < minPrec {
 			p.pos = saved
@@ -1351,4 +1368,311 @@ done:
 	}
 	p.pos = k
 	return n
+}
+
+// parseLambdaTail 在 parseExpr 观察到 '=>' 时构造 NLambda 节点。
+// left 是箭头左侧已解析的参数区（单 Ident 或 NParen 括号参数）。
+// 从 '=>' 起扫描 body 到表达式边界（顶层逗号/右括号/分号/换行/EOF，跳过嵌套深度），
+// 把 ['=>', bodyEnd) 全部 token 作为叶子挂进节点（无损 round-trip），填充语义字段。
+func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
+	start := p.pos // '=>' 下标
+	toks := p.toks
+	arrowIdx := start
+
+	// 参数语义：从 left 提取。
+	params := lambdaParamsFromNode(left)
+	if params == nil && left.Kind != NParen {
+		return nil // 参数区不是标识符/括号，不识别为 lambda
+	}
+
+	// body 起点：'=> ' 之后第一个显著 token。
+	bodyFrom := arrowIdx + 1
+	for bodyFrom < len(toks) && isTrivia(toks[bodyFrom]) {
+		bodyFrom++
+	}
+	if bodyFrom >= len(toks) || toks[bodyFrom].Kind == compiler.EOF {
+		return nil
+	}
+	// body 终点：深度扫描。
+	bodyEnd := lambdaBodyEndIdx(toks, bodyFrom)
+
+	n := &Node{Kind: NLambda, From: left.From, To: bodyEnd}
+	// left 作为首个子节点（参数原文，无损）；left 与 '=>' 之间的 trivia（如空格）也要保留。
+	left.Parent = n
+	n.Add(left)
+	for k := triviaFrom; k < arrowIdx; k++ {
+		n.Add(Leaf(NTrivia, toks[k], k))
+	}
+	for k := arrowIdx; k < bodyEnd && k < len(toks); k++ {
+		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
+	}
+	n.LambdaParams = params
+
+	// body 原文（显著 token 拼接，推断用）。
+	var bodyText strings.Builder
+	for k := bodyFrom; k < bodyEnd; k++ {
+		if isTrivia(toks[k]) || toks[k].Kind == compiler.EOF {
+			continue
+		}
+		bodyText.WriteString(toks[k].Text)
+	}
+	n.LambdaBody = bodyText.String()
+
+	// block body：body 首 token 是 '{' 且非对象字面量（{ x: a } 形态保留为返回值）。
+	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
+		n.LambdaBlock = true
+	}
+	p.pos = bodyEnd
+	return n
+}
+
+// lambdaParamsFromNode 从参数区节点提取参数语义。单 Ident → 1 参数；
+// NParen → 解析括号内的 `name [type] , ...`；失败返回 nil（空括号返回空 slice 非 nil）。
+func lambdaParamsFromNode(n *Node) []LambdaParamInfo {
+	if n.Kind == NIdent {
+		return []LambdaParamInfo{{Name: n.Name}}
+	}
+	if n.Kind != NParen {
+		return nil
+	}
+	// 按顶层逗号把 Children 分段，每段提取 name + 可选 type。
+	// Children 形如 '(' [ident|NSliceType|NUnion] [, trivia ...] ... ')'。
+	segments := make([][]*Node, 1)
+	for _, c := range n.Children {
+		if c.Kind == NPunct && c.Text() == "," {
+			segments = append(segments, nil)
+			continue
+		}
+		if c.Kind == NTrivia || (c.Kind == NPunct && (c.Text() == "(" || c.Text() == ")")) {
+			continue
+		}
+		segments[len(segments)-1] = append(segments[len(segments)-1], c)
+	}
+	var out []LambdaParamInfo
+	for _, seg := range segments {
+		if len(seg) == 0 {
+			continue
+		}
+		info := LambdaParamInfo{Name: seg[0].Name}
+		if info.Name == "" {
+			info.Name = seg[0].Text()
+		}
+		// 第二个及之后的子节点拼成类型文本。
+		if len(seg) > 1 {
+			var tb strings.Builder
+			for _, c := range seg[1:] {
+				tb.WriteString(nodeFlatText(c))
+			}
+			info.TypeText = tb.String()
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// lambdaBodyEndIdx 从 body 起点按括号深度扫描，返回 body 结束下标（开区间）。
+// 顶层分隔符：逗号/分号/右括号/右方括号/右花括号/换行(非续行)/EOF。
+func lambdaBodyEndIdx(toks []compiler.Token, start int) int {
+	depth := 0
+	lastSig := -1
+	for i := start; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+			lastSig = i
+			continue
+		case ")", "]", "}":
+			if depth == 0 {
+				return i
+			}
+			depth--
+			lastSig = i
+			continue
+		case ",", ";":
+			if depth == 0 {
+				return i
+			}
+			lastSig = i
+			continue
+		}
+		if t.Kind == compiler.Space || t.Kind == compiler.Comment {
+			continue
+		}
+		if t.Kind == compiler.Newline {
+			if depth == 0 && !lambdaContinuesAfter(lastSig, toks) {
+				return i
+			}
+			continue
+		}
+		if t.Kind == compiler.EOF {
+			return i
+		}
+		lastSig = i
+	}
+	return len(toks)
+}
+
+// lambdaContinuesAfter 判断换行前最后有效 token 是否表示表达式未完结（续行）。
+func lambdaContinuesAfter(lastSig int, toks []compiler.Token) bool {
+	if lastSig < 0 {
+		return false
+	}
+	switch toks[lastSig].Text {
+	case "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||",
+		"=", ":=", "+=", "-=", "*=", "/=", "%=", "&", "|", "^", "<<", ">>", "&^", ".", "?", ":":
+		return true
+	}
+	return false
+}
+
+// lambdaIsObjectLiteralBody 判断花括号 body 是否为对象字面量 `{ x: a, y: b }`（非语句块）。
+func lambdaIsObjectLiteralBody(toks []compiler.Token, from, to int) bool {
+	if from >= to || toks[from].Text != "{" {
+		return false
+	}
+	// 首个显著 token 应为 Ident 且后跟 ':'。
+	i := from + 1
+	for i < to && isTrivia(toks[i]) {
+		i++
+	}
+	if i >= to || toks[i].Kind != compiler.Ident {
+		return false
+	}
+	j := i + 1
+	for j < to && isTrivia(toks[j]) {
+		j++
+	}
+	if j >= to || toks[j].Text != ":" {
+		return false
+	}
+	return true
+}
+
+// parenHasTopArrow 从 from 起扫描到本层 ')'（depth 归零处），判断顶层是否有 '=>'。
+func (p *parser) parenHasTopArrow(from int) bool {
+	toks := p.toks
+	depth := 0
+	for i := from; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")":
+			if depth == 0 {
+				return false
+			}
+			depth--
+		case "]", "}":
+			depth--
+		case "=>":
+			if depth == 0 && t.Kind == compiler.Operator {
+				return true
+			}
+		}
+		if t.Kind == compiler.EOF {
+			return false
+		}
+	}
+	return false
+}
+
+// parseParenLambda 解析括号内从当前位置起的箭头 lambda（参数区到 '=>'，body 到本层 ')'）。
+// 构造 NLambda 节点并挂全部原文叶子（无损），p.pos 推进到 body 结束（')' 前）。
+func (p *parser) parseParenLambda() *Node {
+	toks := p.toks
+	start := p.pos
+	// 找顶层 '=>'。
+	arrow := -1
+	depth := 0
+	for i := start; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")":
+			if depth == 0 {
+				break
+			}
+			depth--
+		case "]", "}":
+			depth--
+		case "=>":
+			if depth == 0 && t.Kind == compiler.Operator {
+				arrow = i
+			}
+		}
+		if arrow >= 0 || t.Kind == compiler.EOF {
+			break
+		}
+	}
+	if arrow < 0 {
+		return nil
+	}
+	// 参数区：start..arrow 的显著 token → 参数语义。
+	params := lambdaParamsFromTokenRange(toks, start, arrow)
+	// body 起点与终点。
+	bodyFrom := arrow + 1
+	for bodyFrom < len(toks) && isTrivia(toks[bodyFrom]) {
+		bodyFrom++
+	}
+	if bodyFrom >= len(toks) || toks[bodyFrom].Kind == compiler.EOF {
+		return nil
+	}
+	bodyEnd := lambdaBodyEndIdx(toks, bodyFrom)
+
+	n := &Node{Kind: NLambda, From: start, To: bodyEnd}
+	for k := start; k < bodyEnd && k < len(toks); k++ {
+		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
+	}
+	n.LambdaParams = params
+	var bodyText strings.Builder
+	for k := bodyFrom; k < bodyEnd; k++ {
+		if isTrivia(toks[k]) || toks[k].Kind == compiler.EOF {
+			continue
+		}
+		bodyText.WriteString(toks[k].Text)
+	}
+	n.LambdaBody = bodyText.String()
+	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
+		n.LambdaBlock = true
+	}
+	p.pos = bodyEnd
+	return n
+}
+
+// lambdaParamsFromTokenRange 从 token 区间按逗号分段提取 lambda 参数语义。
+func lambdaParamsFromTokenRange(toks []compiler.Token, from, to int) []LambdaParamInfo {
+	segments := make([][]*Node, 1)
+	for i := from; i < to; i++ {
+		t := toks[i]
+		if isTrivia(t) {
+			continue
+		}
+		if t.Kind == compiler.Operator && t.Text == "," {
+			segments = append(segments, nil)
+			continue
+		}
+		segments[len(segments)-1] = append(segments[len(segments)-1], Leaf(classifyLeaf(t), t, i))
+	}
+	var out []LambdaParamInfo
+	for _, seg := range segments {
+		if len(seg) == 0 {
+			continue
+		}
+		name := seg[0].Name
+		if name == "" {
+			name = seg[0].Text()
+		}
+		info := LambdaParamInfo{Name: name}
+		if len(seg) > 1 {
+			var tb strings.Builder
+			for _, c := range seg[1:] {
+				tb.WriteString(c.Text())
+			}
+			info.TypeText = tb.String()
+		}
+		out = append(out, info)
+	}
+	return out
 }

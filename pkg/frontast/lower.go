@@ -29,6 +29,8 @@ import (
 // pubonly（被调函数形态按原始名查表、零值按原始签名）；pubonly 先于 sig
 // （pub 提升影响声明名，sig 引用调用化在其后按最终名字判定）。
 func Lower(root *Node) *Node {
+	// lambda 先展开为 func 字面量：body 里的联合/is/引用需被后续 pass 处理。
+	lowerLambda(root)
 	lowerTypeGuard(root)
 	lowerUnion(root)
 	lowerQuestion(root)
@@ -2600,4 +2602,505 @@ func fillOmittedElementTypes(n *Node) {
 		typeLeaf.Parent = n
 		n.Children = append(n.Children[:idx], append([]*Node{typeLeaf}, n.Children[idx:]...)...)
 	}
+}
+
+// ---------------------------------------------------------------------------
+// lambda 降级（代码生成型 tree-to-tree：箭头 => → func 字面量）
+//
+// 产物格式与 compiler.transformLambdas / buildLambdaParts 字节对齐：
+//   x => x+1              → func(x int) int {return x+1}
+//   (x, y int) => x+y     → func(x any,y int) int {return x+y}
+//   () => 42              → func() int {return 42}
+//   (x int) => { println(x) } → func(x int) { println(x) }（block body，无 return）
+//   (x int|string) => x   → func(x any) any {return x}（联合→any）
+//
+// 受控类型推断（优先级）：参数显式标注 > body 表达式反推 > any；
+// 返回类型：block body→void，void 调用/比较→void/bool，字面量/算术→类型，兜底 any。
+// 上下文函数类型、集合回调元素类型、Bindings 辅助推断归边界（复杂形态）。
+// ---------------------------------------------------------------------------
+
+// lowerLambda 主流程：迭代展开所有 NLambda 节点（含 body 重解析新产生的嵌套 lambda）。
+func lowerLambda(root *Node) {
+	elemTypes := collectSliceElemTypes(root)
+	for iter := 0; iter < 32; iter++ {
+		var sites []*Node
+		walk(root, func(n *Node) bool {
+			if n.Kind == NLambda {
+				sites = append(sites, n)
+			}
+			return true
+		})
+		if len(sites) == 0 {
+			return
+		}
+		// 从后往前（按遍历序），内层先展开；替换用节点指针不受下标漂移影响。
+		for i := len(sites) - 1; i >= 0; i-- {
+			desugarLambda(sites[i], elemTypes)
+		}
+	}
+}
+
+// desugarLambda 把一个 NLambda 展开成 func 字面量节点，替换自身。
+func desugarLambda(n *Node, elemTypes map[string]string) {
+	if n.Parent == nil {
+		return
+	}
+	off := n.From
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: off, To: off + 1}
+	}
+	sp := func() *Node { return leaf(NTrivia, tokSpace(" ", off)) }
+
+	// ① 参数类型推断。集合回调（xs.map/filter/forEach(x => ...)）的参数类型
+	// 可从 receiver 的切片元素类型推断（受控）。
+	callbackElem := lambdaCallbackElemType(n, elemTypes)
+	params := n.LambdaParams
+	for i := range params {
+		if params[i].TypeText == "" {
+			params[i].TypeText = inferLambdaParamType(params, n.LambdaBody)
+			if params[i].TypeText == "" && callbackElem != "" {
+				params[i].TypeText = callbackElem
+			}
+			if params[i].TypeText == "" {
+				params[i].TypeText = "any"
+			}
+		} else {
+			params[i].TypeText = normalizeLambdaType(params[i].TypeText)
+		}
+	}
+
+	// ② 返回类型推断。
+	result := ""
+	if n.LambdaBlock {
+		result = "" // void
+	} else {
+		result = inferLambdaResultType(params, n.LambdaBody)
+	}
+
+	// ③ 构造 func 字面量 token 叶序列。
+	var repl []*Node
+	repl = append(repl, leaf(NIdent, tokIdent("func", off)), leaf(NPunct, tokOp("(", off)))
+	for i, p := range params {
+		if i > 0 {
+			repl = append(repl, leaf(NPunct, tokOp(",", off)))
+		}
+		repl = append(repl, leaf(NIdent, tokIdent(p.Name, off)), sp())
+		repl = append(repl, typeTextLeaves(p.TypeText, off)...)
+	}
+	repl = append(repl, leaf(NPunct, tokOp(")", off)))
+	if result != "" {
+		repl = append(repl, sp())
+		repl = append(repl, typeTextLeaves(result, off)...)
+	}
+	// body：取 '=>' 之后的原文叶（已跳过前导 trivia）。
+	// 尝试用 parser 重建成表达式树（selector→NSelector、嵌套 lambda→NLambda），
+	// 使后续 external / 嵌套 lambda pass 能处理；无损失败则回退散叶子。
+	bodyLeaves := lambdaBodyLeaves(n)
+	if !n.LambdaBlock {
+		if expr := reparseLambdaBody(bodyLeaves); expr != nil {
+			bodyLeaves = []*Node{expr}
+		}
+	}
+	if n.LambdaBlock {
+		// block body 原文自带 { ... }：前面补一个空格，直接拼接，不再额外包花括号。
+		repl = append(repl, sp())
+		repl = append(repl, bodyLeaves...)
+	} else {
+		repl = append(repl, sp(), leaf(NPunct, tokOp("{", off)))
+		if result != "" {
+			repl = append(repl, leaf(NIdent, tokIdent("return", off)), sp())
+		}
+		repl = append(repl, bodyLeaves...)
+		repl = append(repl, leaf(NPunct, tokOp("}", off)))
+	}
+
+	for _, r := range repl {
+		r.Parent = n
+	}
+	replaceSelfWithMany(n, repl)
+}
+
+// lambdaBodyLeaves 返回 NLambda 中 body 部分的叶子（'=> ' 之后），继承原文 token。
+func lambdaBodyLeaves(n *Node) []*Node {
+	arrow := false
+	bodyStarted := false
+	var out []*Node
+	for _, c := range n.Children {
+		if !arrow {
+			if c.Kind == NPunct && c.Text() == "=>" {
+				arrow = true
+			}
+			continue
+		}
+		// 跳过 body 前导 trivia（'=> ' 之后的空格）。
+		if !bodyStarted && (c.Kind == NTrivia || (c.Kind == NPunct && isTriviaText(c.Text()))) {
+			continue
+		}
+		bodyStarted = true
+		out = append(out, cloneSubtree(c))
+	}
+	return out
+}
+
+// isTriviaText 判断文本是否为排版 trivia（空格/换行）。
+func isTriviaText(s string) bool {
+	return s == " " || s == "\n" || s == "\t" || s == "\r\n"
+}
+
+// normalizeLambdaType 规范化类型文本：联合 A|B → any（与 union 擦除一致）。
+func normalizeLambdaType(s string) string {
+	if strings.Contains(s, "|") {
+		return "any"
+	}
+	return strings.TrimSpace(s)
+}
+
+// typeTextLeaves 把类型文本词法化成叶节点序列（过滤 EOF/换行）。
+func typeTextLeaves(text string, off int) []*Node {
+	var out []*Node
+	for _, t := range compiler.New(text).AllTokens() {
+		if t.Kind == compiler.EOF || t.Kind == compiler.Newline {
+			continue
+		}
+		out = append(out, &Node{Kind: classifyLeaf(t), Tok: t, From: off, To: off + 1})
+	}
+	return out
+}
+
+// inferLambdaParamType 从 body 反推参数类型（受控）。
+func inferLambdaParamType(params []LambdaParamInfo, body string) string {
+	toks := significantTokens(body)
+	for i, t := range toks {
+		// 参数名出现在二元运算中：x + <literal> / <literal> + x。
+		isParam := false
+		for _, p := range params {
+			if t.Text == p.Name {
+				isParam = true
+				break
+			}
+		}
+		if !isParam {
+			continue
+		}
+		// len(x) → string（受控默认）
+		if i >= 2 && toks[i-1].Text == "(" && toks[i-2].Text == "len" && i+1 < len(toks) && toks[i+1].Text == ")" {
+			return "string"
+		}
+		if i+1 < len(toks) {
+			switch toks[i+1].Text {
+			case "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=":
+				if i+2 < len(toks) {
+					if lt := lambdaLiteralType(toks[i+2]); lt != "" && lt != "bool" {
+						return lt
+					}
+				}
+			}
+		}
+		if i >= 1 {
+			switch toks[i-1].Text {
+			case "+", "-", "*", "/", "%":
+				if i >= 2 {
+					if lt := lambdaLiteralType(toks[i-2]); lt != "" && lt != "bool" {
+						return lt
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// inferLambdaResultType 推断 lambda 返回类型（受控）。
+func inferLambdaResultType(params []LambdaParamInfo, body string) string {
+	toks := significantTokens(body)
+	if len(toks) == 0 {
+		return "any"
+	}
+	// void 内建调用（println/print/panic/delete/close）作为 body 顶层调用。
+	first := toks[0]
+	if isVoidBuiltin(first.Text) {
+		return ""
+	}
+	// 顶层一元 ! → bool。
+	if first.Text == "!" {
+		return "bool"
+	}
+	// 顶层二元比较/逻辑（深度 0）→ bool。
+	depth := 0
+	for _, t := range toks {
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		case "<", ">", "<=", ">=", "==", "!=", "&&", "||":
+			if depth == 0 {
+				return "bool"
+			}
+		}
+	}
+	// 顶层算术 → 取字面量或已知参数类型。
+	depth = 0
+	for i, t := range toks {
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		case "+", "-", "*", "/", "%":
+			if depth == 0 {
+				// 右侧字面量
+				for j := i + 1; j < len(toks); j++ {
+					if lt := lambdaLiteralType(toks[j]); lt != "" && lt != "bool" {
+						return lt
+					}
+				}
+				// 左侧字面量
+				for j := i - 1; j >= 0; j-- {
+					if lt := lambdaLiteralType(toks[j]); lt != "" && lt != "bool" {
+						return lt
+					}
+				}
+				// 已知参数类型
+				for _, p := range params {
+					if p.TypeText != "" && p.TypeText != "any" {
+						for j := 0; j < len(toks); j++ {
+							if toks[j].Text == p.Name {
+								return p.TypeText
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	// 单 token：字面量 / 参数类型 / len(...) → int。
+	if len(toks) == 1 {
+		if lt := lambdaLiteralType(toks[0]); lt != "" {
+			return lt
+		}
+		for _, p := range params {
+			if toks[0].Text == p.Name && p.TypeText != "" {
+				return p.TypeText
+			}
+		}
+	}
+	if first.Text == "len" {
+		return "int"
+	}
+	// 顶层字符串字面量 → string。
+	depth = 0
+	for _, t := range toks {
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		}
+		if depth <= 0 && (t.Kind == compiler.String || t.Kind == compiler.Template) {
+			return "string"
+		}
+	}
+	// 顶层首个字面量兜底。
+	depth = 0
+	for _, t := range toks {
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		}
+		if depth == 0 {
+			if lt := lambdaLiteralType(t); lt != "" {
+				return lt
+			}
+		}
+	}
+	return "any"
+}
+
+// significantTokens 返回去 trivia/EOF 的显著 token。
+func significantTokens(s string) []compiler.Token {
+	var out []compiler.Token
+	for _, t := range compiler.New(s).AllTokens() {
+		if t.Kind == compiler.EOF || isTrivia(t) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// lambdaLiteralType 返回字面量 token 的类型（int/float64/string/rune/bool），非字面量返回空。
+func lambdaLiteralType(t compiler.Token) string {
+	switch t.Kind {
+	case compiler.Number:
+		if strings.ContainsAny(t.Text, ".eEpP") {
+			return "float64"
+		}
+		return "int"
+	case compiler.String, compiler.Template:
+		return "string"
+	case compiler.Rune:
+		return "rune"
+	}
+	if t.Text == "true" || t.Text == "false" {
+		return "bool"
+	}
+	return ""
+}
+
+// isVoidBuiltin 判断是否为无返回值内建调用。
+func isVoidBuiltin(s string) bool {
+	switch s {
+	case "print", "println", "panic", "delete", "close":
+		return true
+	}
+	return false
+}
+
+// reparseLambdaBody 把 lambda body 的散叶子重新解析成表达式树。
+// 这样 selector（p.x）建成 NSelector、嵌套 lambda（y => ...）建成 NLambda，
+// 供后续 external / 嵌套展开处理。仅当解析无损（文本一致）时采用，否则返回 nil。
+func reparseLambdaBody(leaves []*Node) *Node {
+	if len(leaves) == 0 {
+		return nil
+	}
+	var toks []compiler.Token
+	var want strings.Builder
+	for _, l := range leaves {
+		if l.Tok.Kind == compiler.EOF || l.Tok.Text == "" {
+			continue
+		}
+		toks = append(toks, l.Tok)
+		want.WriteString(l.Tok.Text)
+	}
+	if len(toks) == 0 {
+		return nil
+	}
+	p := &parser{toks: toks}
+	expr := p.parseExpr(0)
+	if nodeFlatText(expr) != want.String() {
+		return nil
+	}
+	return expr
+}
+
+// collectSliceElemTypes 收集变量名 → 切片元素类型（受控：[]T 字面量与函数参数）。
+func collectSliceElemTypes(root *Node) map[string]string {
+	out := map[string]string{}
+	walk(root, func(n *Node) bool {
+		if n.Kind == NAssign {
+			var lhs string
+			for _, c := range n.Children {
+				if c.Kind == NIdent && c.Name != "" && c.Name != "_" {
+					lhs = c.Name
+					break
+				}
+			}
+			if lhs == "" {
+				return true
+			}
+			// 右值复合字面量 []T{...} 或切片类型 []T。
+			walk(n, func(c *Node) bool {
+				if c.Kind == NCompositeLit {
+					if et := compositeElemType(c); et != "" {
+						out[lhs] = et
+						return false
+					}
+				}
+				if c.Kind == NSliceType {
+					if et := sliceTypeElem(c); et != "" {
+						out[lhs] = et
+					}
+				}
+				return true
+			})
+		}
+		return true
+	})
+	// 函数参数 xs []T。
+	walk(root, func(n *Node) bool {
+		if n.Kind != NParen {
+			return true
+		}
+		for i, c := range n.Children {
+			if c.Kind != NIdent || c.Name == "" || c.Name == "_" {
+				continue
+			}
+			for j := i + 1; j < len(n.Children) && j <= i+2; j++ {
+				if n.Children[j].Kind == NSliceType {
+					if et := sliceTypeElem(n.Children[j]); et != "" {
+						out[c.Name] = et
+					}
+					break
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// sliceTypeElem 返回 NSliceType 的元素类型文本。
+func sliceTypeElem(n *Node) string {
+	for _, c := range n.Children {
+		if c.Kind == NTrivia || c.Text() == "[" || c.Text() == "]" {
+			continue
+		}
+		return nodeFlatText(c)
+	}
+	return ""
+}
+
+// compositeElemType 返回 []T{...} 复合字面量的元素类型文本。
+func compositeElemType(n *Node) string {
+	rb, open := -1, -1
+	for i, c := range n.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		if rb < 0 && c.Text() == "]" {
+			rb = i
+		} else if rb >= 0 && open < 0 && c.Text() == "{" {
+			open = i
+			break
+		}
+	}
+	if rb < 0 || open < 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for i := rb + 1; i < open; i++ {
+		if n.Children[i].Kind != NTrivia {
+			sb.WriteString(nodeFlatText(n.Children[i]))
+		}
+	}
+	return sb.String()
+}
+
+// lambdaCallbackElemType 若 lambda 处于 xs.<chainMethod>(lambda) 回调位置，返回 xs 的元素类型。
+func lambdaCallbackElemType(n *Node, elemTypes map[string]string) string {
+	// 向上找最近的 NCall。
+	var call *Node
+	for a := n.Parent; a != nil; a = a.Parent {
+		if a.Kind == NCall {
+			call = a
+			break
+		}
+	}
+	if call == nil || len(call.Children) == 0 {
+		return ""
+	}
+	callee := call.Children[0]
+	if callee.Kind != NSelector {
+		return ""
+	}
+	// receiver：selector 第一个 ident。
+	for _, c := range callee.Children {
+		if c.Kind == NIdent && c.Name != "" {
+			return elemTypes[c.Name]
+		}
+	}
+	return ""
 }

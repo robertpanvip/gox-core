@@ -57,6 +57,7 @@ const (
 	NEnumMember                   // enum 成员（name 或 name = value）
 	NSliceType                    // 切片类型 []T（含 [] 两叶 + 元素类型子树）
 	NCompositeLit                 // 复合字面量 []T{...} / T{...}（类型 + 花括号元素）
+	NLambda                       // 箭头 lambda：params => body（降级为 func 字面量）
 	NIdent                        // 标识符叶
 	NLit                          // 字面量叶（数字/字符串/rune/模板）
 	NBinary                       // 二元表达式
@@ -115,6 +116,8 @@ func (k NodeKind) String() string {
 		return "slicetype"
 	case NCompositeLit:
 		return "compositelit"
+	case NLambda:
+		return "lambda"
 	case NIdent:
 		return "ident"
 	case NLit:
@@ -207,6 +210,22 @@ type Node struct {
 	//   EnumMembers —— 成员名与显式值（value 空表示省略/用 iota）
 	EnumUnderlying string
 	EnumMembers    []EnumMemberInfo
+
+	// lambda 语义（NLambda 节点填充）。
+	//   LambdaParams  —— 参数列表（名 + 显式类型文本，类型空表示需推断）
+	//   LambdaResult  —— 推断出的返回类型（lower 阶段填，空=void）
+	//   LambdaBlock   —— body 是否为花括号语句块（=> { stmts }，无 return）
+	//   LambdaBody    —— body 原始源码文本（推断用）
+	LambdaParams []LambdaParamInfo
+	LambdaResult string
+	LambdaBlock  bool
+	LambdaBody   string
+}
+
+// LambdaParamInfo 是 lambda 参数的语义（名 + 显式类型源码文本，空表示需推断）。
+type LambdaParamInfo struct {
+	Name     string
+	TypeText string
 }
 
 // EnumMemberInfo 是 enum 成员的语义（名 + 显式值源码文本）。
