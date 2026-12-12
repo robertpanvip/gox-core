@@ -34,20 +34,44 @@ import (
 // Lower 结束时恢复原值，保证嵌套调用/并发场景不串扰。
 var activeContracts *compiler.ContractSnapshot
 
+// activeImports 保存本次 Lower 调用的跨文件 import 来源表（key 为未加引号的
+// import path），由 LowerWithProject/LowerWithImports 设置。lowerExternal 与
+// lowerCompositeFields 据此对 ImportGX 来源的包按被导入方导出表精确还原符号/
+// 字段名（对齐 compiler.promoteGXFields / transformExternal 的 GX 分支）。
+var activeImports map[string]compiler.ImportInfo
+
+// activeGXExports 在每次 lowerAll 开头由 activeImports + 源码 import 声明算出，
+// 键为源码实际使用的包名/别名，值为该 GX 包的导出表（小写原名 → 导出名）。
+var activeGXExports map[string]map[string]string
+
 // sourceIdents 保存本次 Lower 调用在 Parse 后（任何 pass 前）源码里的标识符名集合。
 // 用于 import 别名冲突判定：只有源码真正写过的名字才算「占用」，pass 生成的
 // 引用（fmt.Sprint/scene.Render 等）不算。与 compiler.ReconcileImports 的
 // ReserveIdents 语义一致，且不受各 pass 是否打 Gen 标记影响。
 var sourceIdents map[string]bool
 
+// LowerWithProject 是 frontast 的完整降级入口：同时携带跨文件 import 来源表
+// （GX 导出表）与同包组件契约快照。imports 的 key 是未加引号的 import path，
+// 与 compiler.CompileWithProject 一致；contracts 与 LowerWithContracts 一致。
+// 任一为 nil 时等价于对应的单能力入口；两者都 nil 等价于 Lower(root)。
+func LowerWithProject(root *Node, imports map[string]compiler.ImportInfo, contracts *compiler.ContractSnapshot) *Node {
+	prevImp, prevCon := activeImports, activeContracts
+	activeImports, activeContracts = imports, contracts
+	defer func() { activeImports, activeContracts = prevImp, prevCon }()
+	return lowerAll(root)
+}
+
+// LowerWithImports 与 Lower 相同，但注入跨文件 import 来源表（GX 导出表）。
+// imports 为 nil 时等价于 Lower(root)。
+func LowerWithImports(root *Node, imports map[string]compiler.ImportInfo) *Node {
+	return LowerWithProject(root, imports, nil)
+}
+
 // LowerWithContracts 与 Lower 相同，但注入同包兄弟文件的组件契约快照。
 // 命中契约的组件 JSX（<Card .../>）据此生成强类型调用 Card(CardProps{...})。
 // snap 为 nil 时等价于 Lower(root)。
 func LowerWithContracts(root *Node, snap *compiler.ContractSnapshot) *Node {
-	prev := activeContracts
-	activeContracts = snap
-	defer func() { activeContracts = prev }()
-	return lowerAll(root)
+	return LowerWithProject(root, nil, snap)
 }
 
 func Lower(root *Node) *Node {
@@ -57,6 +81,8 @@ func Lower(root *Node) *Node {
 func lowerAll(root *Node) *Node {
 	// 在任何 pass 前收集源码标识符（此时树里全是源码节点，无生成引用）。
 	sourceIdents = collectSourceIdents(root)
+	// 由跨文件 import 来源表 + 源码 import 声明，算出「包名 → GX 导出表」。
+	activeGXExports = buildGXExports(root)
 	// let 短声明语法糖最先降级（`let name = expr` → `name := expr`），
 	// 与 compiler.transformSignals 内的 transformLetDecls 时机一致（Analyze 之前）。
 	lowerLet(root)
@@ -1684,7 +1710,17 @@ func lowerExternal(root *Node) {
 			left = n.Children[0]
 		}
 		if left != nil && left.Kind == NIdent && importPkgs[left.Name] {
-			// import 包符号：机械 upperFirst。
+			// import 包符号。GX 来源严格查被导入方导出表（不猜测），对齐
+			// compiler.transformExternal 的 ImportGX 分支；Go 来源维持机械 upperFirst。
+			if exports, ok := activeGXExports[left.Name]; ok {
+				if real, exists := exports[sel.Name]; exists {
+					setText(sel, real)
+				} else if _, isExport := exports[upperFirst(sel.Name)]; isExport {
+					// 书写方已用导出名：原样保留。
+				}
+				// 未命中（私有符号/拼写错误）：保持书写原样交 Go 检查，不做诊断。
+				return true
+			}
 			setText(sel, upperFirst(sel.Name))
 			return true
 		}
@@ -1727,6 +1763,42 @@ func importPackageName(n *Node) string {
 		seg = seg[i+1:]
 	}
 	return seg
+}
+
+// importPackagePath 从 NImport 节点取未加引号的 import 路径（供 GX 来源表查表）。
+func importPackagePath(n *Node) string {
+	for _, c := range n.Children {
+		if c.Kind == NLit && (strings.HasPrefix(c.Text(), "\"") || strings.HasPrefix(c.Text(), "`")) {
+			return strings.Trim(c.Text(), "\"`")
+		}
+	}
+	return ""
+}
+
+// buildGXExports 从 activeImports（key=import path）+ 源码 import 声明，建立
+// 「源码包名/别名 → 被导入方导出表」的映射，只收录 Origin==ImportGX 的条目。
+// 与 compiler.collectScopeWithImports 的 Pkg 覆盖语义一致（别名优先）。
+func buildGXExports(root *Node) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	if len(activeImports) == 0 {
+		return out
+	}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NImport {
+			return true
+		}
+		path := importPackagePath(n)
+		info, ok := activeImports[path]
+		if !ok || info.Origin != compiler.ImportGX || len(info.Exports) == 0 {
+			return true
+		}
+		pkg := importPackageName(n)
+		if pkg != "" {
+			out[pkg] = info.Exports
+		}
+		return true
+	})
+	return out
 }
 
 // isLowerStart 判断首字符是否小写字母/下划线。
@@ -4821,7 +4893,11 @@ func lowerCompositeFields(root *Node) {
 		// body 顶层字段名 `ident :` 提升（传子切片，深度从 0 重新计）。
 		// 不跳过 close：嵌套的 pkg.Type{...}（如 y.Inner{...}）会被循环单独识别，
 		// 各自提升其顶层字段；外层的 promote 只看深度 0，不会重复处理内层字段。
-		promoteCompositeFieldLeaves(leaves[open+1 : close])
+		if exports, gx := activeGXExports[leaves[i].Name]; gx {
+			promoteGXCompositeFieldLeaves(leaves[open+1:close], leaves[p2].Name, exports)
+		} else {
+			promoteCompositeFieldLeaves(leaves[open+1 : close])
+		}
 	}
 }
 
@@ -4887,6 +4963,54 @@ func promoteCompositeFieldLeaves(leaves []*Node) {
 		}
 		if j < len(leaves) && leaves[j].Text() == ":" {
 			setText(c, upperFirst(c.Name))
+		}
+	}
+}
+
+// promoteGXCompositeFieldLeaves 对 GX 来源包的复合字面量，按被导入方导出表
+// 严格还原顶层字段名，不猜测（对齐 compiler.promoteGXFields）。查表顺序：
+//   typeName.field → upperFirst(typeName).field → typeName.upperFirst(field)
+//   → upperFirst(typeName).upperFirst(field)
+// 命中即用导出名；未命中（私有符号/拼写错误）保持书写原样交 Go 检查。
+func promoteGXCompositeFieldLeaves(leaves []*Node, typeName string, exports map[string]string) {
+	depth := 0
+	for i := 0; i < len(leaves); i++ {
+		c := leaves[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		switch c.Text() {
+		case "{", "(", "[":
+			depth++
+			continue
+		case "}", ")", "]":
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth != 0 || c.Kind != NIdent {
+			continue
+		}
+		j := i + 1
+		for j < len(leaves) && leaves[j].Kind == NTrivia {
+			j++
+		}
+		if j >= len(leaves) || leaves[j].Text() != ":" {
+			continue
+		}
+		field := c.Name
+		keys := []string{
+			typeName + "." + field,
+			upperFirst(typeName) + "." + field,
+			typeName + "." + upperFirst(field),
+			upperFirst(typeName) + "." + upperFirst(field),
+		}
+		for _, k := range keys {
+			if real, ok := exports[k]; ok {
+				setText(c, real)
+				break
+			}
 		}
 	}
 }
