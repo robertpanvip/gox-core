@@ -5627,9 +5627,6 @@ func (p *jsxStaticParser) parseElem() *jsxElem {
 			return nil
 		}
 		isEvent := strings.HasPrefix(strings.ToLower(key), "on") && len(key) > 2
-		if key == "ref" || key == "style" {
-			return nil // style 对象/ref 归边界（需专门语义）
-		}
 		p.ws()
 		optional := false
 		if p.peek('?') && p.pos+1 < len(p.s) && p.s[p.pos+1] == '=' {
@@ -5829,7 +5826,34 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, ctx 
 			key = a.key // 事件名不做 camelToKebab（onClick 保持原样）
 		}
 		switch a.kind {
-		case 2: // 表达式属性：OpDynAttr/OpOptAttr/OpEvent {Key,Slot} + getter
+		case 2: // 表达式属性：OpDynAttr/OpOptAttr/OpEvent/OpRef {Key,Slot} + getter
+			// ref={fn} → OpRef（命令式句柄回调），对齐 compiler.walkScene 的 ref 分支。
+			if a.key == "ref" {
+				s := *slot
+				*slot++
+				*ops = append(*ops, "scene.Op{Code:scene.OpRef,Slot:"+strconv.Itoa(s)+",}")
+				val := rewriteJSXGetterSignals(a.val, ctx.sigNames, ctx.sigFields)
+				*getters = append(*getters, "func() any{ return "+val+" }")
+				break
+			}
+			// style={{...}} 对象字面量 → OpDynAttr{style} + scene.Style{...} getter，
+			// 对齐 compiler.styleObjToTokens（强类型字段，数字转字符串、伪状态取址）。
+			if a.key == "style" && isObjectLitTextFront(a.val) {
+				expr, ok := styleObjToExprFront(a.val, ctx)
+				if !ok {
+					// 未知属性（如 backgroundColor，compiler 字段表无此项）：compiler 报诊断后
+					// 走通用 attrExpr，插值里的对象字面量被 transformObjectLitExpr 转成匿名
+					// struct 字面量。这里复刻该兜底，保证字节对拍。
+					expr, ok = objectLitToAnonStructFront(a.val, ctx)
+				}
+				if ok {
+					s := *slot
+					*slot++
+					*ops = append(*ops, "scene.Op{Code:scene.OpDynAttr,Key:\"style\",Slot:"+strconv.Itoa(s)+",}")
+					*getters = append(*getters, "func() any{ return "+expr+" }")
+					break
+				}
+			}
 			s := *slot
 			*slot++
 			code := "OpDynAttr"
@@ -6088,6 +6112,294 @@ func matchContractField(name, propsType string, ctx *jsxGenCtx) string {
 		return best
 	}
 	return name
+}
+
+// --- style 对象字面量 → scene.Style 结构体字面量（对齐 compiler.styleobj.go）---
+
+// stylePropFieldsFront 是普通样式属性 kebab key → scene.Style 字段名，
+// 与 compiler.stylePropFields 一一对应（唯一真相表，字节对拍需一致）。
+var stylePropFieldsFront = map[string]string{
+	"color": "Color", "bg": "Bg", "background": "Background",
+	"background-image": "BackgroundImage", "background-size": "BackgroundSize",
+	"background-position": "BackgroundPosition", "background-repeat": "BackgroundRepeat",
+	"width": "Width", "height": "Height", "font-size": "FontSize",
+	"font-family": "FontFamily", "weight": "Weight", "font-weight": "Weight",
+	"padding": "Padding", "padding-left": "PaddingLeft", "padding-right": "PaddingRight",
+	"padding-top": "PaddingTop", "padding-bottom": "PaddingBottom",
+	"padding-horizontal": "PaddingHorizontal", "padding-vertical": "PaddingVertical",
+	"border-radius": "BorderRadius", "border": "Border", "border-width": "BorderWidth",
+	"border-color": "BorderColor", "opacity": "Opacity",
+	"border-top-left-radius": "BorderTopLeftRadius", "border-top-right-radius": "BorderTopRightRadius",
+	"border-bottom-left-radius": "BorderBottomLeftRadius", "border-bottom-right-radius": "BorderBottomRightRadius",
+	"border-top-width": "BorderTopWidth", "border-right-width": "BorderRightWidth",
+	"border-bottom-width": "BorderBottomWidth", "border-left-width": "BorderLeftWidth",
+	"border-top-color": "BorderTopColor", "border-right-color": "BorderRightColor",
+	"border-bottom-color": "BorderBottomColor", "border-left-color": "BorderLeftColor",
+	"flex-direction": "FlexDirection", "flex-wrap": "FlexWrap",
+	"justify-content": "JustifyContent", "align-items": "AlignItems", "align-content": "AlignContent",
+	"flex": "Flex", "flex-basis": "FlexBasis", "gap": "Gap", "row-gap": "RowGap", "column-gap": "ColumnGap",
+	"position": "Position", "top": "Top", "right": "Right", "bottom": "Bottom", "left": "Left",
+	"overflow": "Overflow", "scroll-top": "ScrollTop", "scroll-left": "ScrollLeft",
+	"transform": "Transform", "transition": "Transition", "box-shadow": "BoxShadow",
+	"white-space": "WhiteSpace", "text-decoration": "TextDecoration",
+	"text-decoration-line": "TextDecorationLine", "flex-grow": "FlexGrow", "flex-shrink": "FlexShrink",
+	"min-width": "MinWidth", "max-width": "MaxWidth", "min-height": "MinHeight", "max-height": "MaxHeight",
+	"margin": "Margin", "margin-top": "MarginTop", "margin-bottom": "MarginBottom",
+	"margin-left": "MarginLeft", "margin-right": "MarginRight",
+	"margin-horizontal": "MarginHorizontal", "margin-vertical": "MarginVertical",
+	"text-align": "TextAlign", "line-height": "LineHeight", "letter-spacing": "LetterSpacing",
+	"z-index": "ZIndex", "cursor": "Cursor", "animation": "Animation", "pointer-events": "PointerEvents",
+}
+
+// stylePseudoFieldsFront 伪状态/伪元素单词 key → scene.Style 字段名。
+var stylePseudoFieldsFront = map[string]string{
+	"hover": "Hover", "active": "Active", "focus": "Focus", "disabled": "Disabled", "selection": "Selection",
+}
+
+// isObjectLitTextFront 判断表达式原文是否是对象字面量 `{...}`。
+func isObjectLitTextFront(s string) bool {
+	t := strings.TrimSpace(s)
+	return len(t) >= 2 && t[0] == '{' && t[len(t)-1] == '}'
+}
+
+// styleKeyToFieldFront 把源码 style key 解析成 (字段名, 是否伪状态)。
+func styleKeyToFieldFront(raw string) (string, bool, bool) {
+	key := raw
+	if u, err := strconv.Unquote(key); err == nil {
+		key = u
+	}
+	key = strings.TrimSpace(key)
+	if f, isP := stylePseudoFieldsFront[strings.ToLower(key)]; isP {
+		return f, true, true
+	}
+	kebab := styleKeyCamelToKebabFront(key)
+	if f, exists := stylePropFieldsFront[kebab]; exists {
+		return f, false, true
+	}
+	return "", false, false
+}
+
+// styleObjToExprFront 把 style 对象字面量文本转成 scene.Style{...} 表达式。
+// 只处理受控子集（普通 key + 数字转字符串 + 伪状态对象取址 + 一般表达式值）；
+// 未知属性 / 伪状态非对象 / transition·animation 对象形式归边界（返回 ok=false，
+// 由调用方保留原属性）。字段顺序、逗号与 compiler.styleObjToTokens 字节一致。
+func styleObjToExprFront(raw string, ctx *jsxGenCtx) (string, bool) {
+	t := strings.TrimSpace(raw)
+	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
+		return "", false
+	}
+	segs := splitTopLevelSegsFront(t[1:len(t)-1])
+	var b strings.Builder
+	b.WriteString("scene.Style{")
+	count := 0
+	for _, seg := range segs {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		colon := topLevelColonFront(seg)
+		if colon < 0 {
+			return "", false
+		}
+		keyRaw := strings.TrimSpace(seg[:colon])
+		fname, pseudo, ok := styleKeyToFieldFront(keyRaw)
+		if !ok {
+			return "", false
+		}
+		valText := strings.TrimSpace(seg[colon+1:])
+		if valText == "" {
+			return "", false
+		}
+		var val string
+		if pseudo {
+			if !isObjectLitTextFront(valText) {
+				return "", false
+			}
+			sub, ok := styleObjToExprFront(valText, ctx)
+			if !ok {
+				return "", false
+			}
+			val = "&" + sub
+		} else {
+			if isNumericLiteralFront(valText) {
+				val = strconv.Quote(valText)
+			} else {
+				val = rewriteJSXGetterSignals(valText, ctx.sigNames, ctx.sigFields)
+			}
+		}
+		b.WriteString(fname)
+		b.WriteString(":")
+		b.WriteString(val)
+		b.WriteString(",")
+		count++
+	}
+	if count == 0 {
+		return "", false
+	}
+	b.WriteString("}")
+	return b.String(), true
+}
+
+// splitTopLevelSegsFront 按顶层逗号切分对象字面量内容（跳过括号/字符串内逗号）。
+func splitTopLevelSegsFront(s string) []string {
+	var segs []string
+	depth := 0
+	start := 0
+	quote := byte(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			quote = c
+			continue
+		}
+		switch c {
+		case '{', '(', '[':
+			depth++
+		case '}', ')', ']':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				segs = append(segs, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	segs = append(segs, s[start:])
+	return segs
+}
+
+// topLevelColonFront 找顶层 ':'（跳过括号/字符串内冒号）。
+func topLevelColonFront(s string) int {
+	depth := 0
+	quote := byte(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			quote = c
+			continue
+		}
+		switch c {
+		case '{', '(', '[':
+			depth++
+		case '}', ')', ']':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// isNumericLiteralFront 判断文本是否为数字字面量（含负号、小数、指数）。
+func isNumericLiteralFront(s string) bool {
+	if s == "" {
+		return false
+	}
+	i := 0
+	if s[0] == '+' || s[0] == '-' {
+		i++
+	}
+	if i >= len(s) {
+		return false
+	}
+	digits := 0
+	for ; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			digits++
+		} else if c != '.' && c != 'e' && c != 'E' && c != '+' && c != '-' {
+			return false
+		}
+	}
+	return digits > 0
+}
+
+// objectLitToAnonStructFront 复刻 compiler.transformObjectLitExpr 的对象字面量降级：
+// `{ k1: v1, k2: v2 }` → `struct{ k1 T1; k2 T2 }{ k1: v1, k2: v2 }`，其中值文本
+// 保持原样、类型由 inferAnonTypeFront 推断。用于 style 未知属性的兜底产物。
+func objectLitToAnonStructFront(raw string, ctx *jsxGenCtx) (string, bool) {
+	t := strings.TrimSpace(raw)
+	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
+		return "", false
+	}
+	segs := splitTopLevelSegsFront(t[1:len(t)-1])
+	var typeParts, valParts []string
+	for _, seg := range segs {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		colon := topLevelColonFront(seg)
+		if colon < 0 {
+			return "", false
+		}
+		key := strings.TrimSpace(seg[:colon])
+		val := strings.TrimSpace(seg[colon+1:])
+		if key == "" || val == "" {
+			return "", false
+		}
+		typeParts = append(typeParts, key+" "+inferAnonTypeFront(val))
+		valParts = append(valParts, key+": "+val)
+	}
+	if len(typeParts) == 0 {
+		return "", false
+	}
+	return "struct{ " + strings.Join(typeParts, "; ") + " }{ " + strings.Join(valParts, ", ") + " }", true
+}
+
+// inferAnonTypeFront 为匿名 struct 字段推断类型文本（inferValueType 的受控子集）。
+func inferAnonTypeFront(val string) string {
+	v := strings.TrimSpace(val)
+	if isObjectLitTextFront(v) {
+		if sub, ok := objectLitToAnonStructFront(v, nil); ok {
+			return sub
+		}
+		return "any"
+	}
+	// 单引号 rune。
+	if len(v) >= 3 && v[0] == '\'' && v[len(v)-1] == '\'' {
+		return "rune"
+	}
+	// 字符串字面量（双引号 / 反引号模板）。
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '`') {
+		return "string"
+	}
+	if v == "true" || v == "false" {
+		return "bool"
+	}
+	if isNumericLiteralFront(v) {
+		if strings.ContainsAny(v, ".eEpP") {
+			return "float64"
+		}
+		return "int"
+	}
+	return "any"
 }
 
 // styleKeyCamelToKebabFront 对齐 compiler.styleKeyCamelToKebab。
