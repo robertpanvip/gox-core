@@ -2915,6 +2915,10 @@ func lowerObjectLit(root *Node) {
 		}
 		return true
 	})
+	// 独立的裸对象字面量 `{ field: value, ... }`（:= / = / 实参 / return / 容器元素
+	// / 嵌套字段值 / & 前缀）按上下文补全为匿名 struct 或具名类型，对齐
+	// compiler.transformObjectLits + resolveExpectType + buildAnonymousStructType。
+	expandBareObjectLits(root)
 }
 
 // fillOmittedElementTypes 把 []T{ {..}, .. } 中的裸 {...} 元素补成 T{...}。
@@ -3009,6 +3013,837 @@ func fillOmittedElementTypes(n *Node) {
 		typeLeaf.Parent = n
 		n.Children = append(n.Children[:idx], append([]*Node{typeLeaf}, n.Children[idx:]...)...)
 	}
+}
+
+// ---------------------------------------------------------------------------
+// 裸对象字面量补全（{ field: value, ... } → 匿名 struct / 具名类型）
+//
+// parser 把裸 `{...}` 拆成散叶子（字段成为 exprstmt），因此这里在全局叶子序列
+// 上操作，手法与 wrapExplicitSigFieldValues 一致。对齐 compiler 的
+// detectObjectLits + resolveExpectType + inferValueType + buildAnonymousStructType：
+//   - 前缀是 := / = / , / ( / return / : / { / & 的 `{` 才是对象字面量；
+//   - 期望类型来自 var 声明 / 变量赋值 / 函数实参 / return / 容器元素；
+//   - 期望类型是具名 struct → T{...}；any / 无 → struct{ f T; ... }{...}；
+//   - 字段类型从字面量 / 变量声明 / 函数调用返回 / 嵌套对象反推。
+// ---------------------------------------------------------------------------
+
+// objLitEnv 汇总裸对象字面量推断所需的环境（均在 pub 降级后的树上，名字已是 emitted 形态）。
+type objLitEnv struct {
+	varTypes    map[string]string // 变量名 → 类型文本（var / := / 形参 / for 变量）
+	funcResults map[string]string // 函数名 → 首个返回类型文本
+	funcParams  map[string][]string
+	structs     map[string]map[string]string // 类型名 → 字段 → 类型（lowerCtx.structFields）
+	ctx         *lowerCtx
+}
+
+func collectObjLitEnv(root *Node) *objLitEnv {
+	e := &objLitEnv{
+		varTypes:    map[string]string{},
+		funcResults: map[string]string{},
+		funcParams:  map[string][]string{},
+		structs:     map[string]map[string]string{},
+	}
+	if activeLowerCtx != nil {
+		e.ctx = activeLowerCtx
+		for k, v := range activeLowerCtx.funcParamTypes {
+			e.funcParams[k] = v
+		}
+		for k, v := range activeLowerCtx.structFields {
+			e.structs[k] = v
+		}
+	}
+	walk(root, func(n *Node) bool {
+		switch n.Kind {
+		case NVar:
+			// var/sig 声明的显式类型（AST 可靠，覆盖 var p Point）。
+			if n.Name != "" {
+				if t := objVarDeclType(n); t != "" {
+					e.varTypes[n.Name] = t
+				}
+			}
+		case NFunc:
+			// 形参类型 → 变量环境；函数返回类型 → funcResults。
+			var paren *Node
+			for _, ch := range n.Children {
+				if ch.Kind == NParen {
+					paren = ch
+					break
+				}
+			}
+			fn := n.Name
+			if e.ctx != nil {
+				fn = e.ctx.rename(n.Name)
+			}
+			if paren != nil {
+				for _, seg := range fdParenSegs(paren.Children) {
+					name, typ := objParamNameType(paren.Children, seg[0], seg[1])
+					if name != "" && typ != "" {
+						e.varTypes[name] = typ
+					}
+				}
+			}
+			if rt := objFuncResultType(n); rt != "" {
+				e.funcResults[fn] = rt
+			}
+		}
+		return true
+	})
+	// 变量类型统一用叶子序列扫描（AST 节点形态多样：for 头/短声明/普通赋值
+	// 的 NAssign 位置不一），识别 `name := <literal>` / `var name T` / `name = <literal>`。
+	var leaves []*Node
+	walk(root, func(n *Node) bool {
+		if len(n.Children) == 0 && n.Text() != "" {
+			leaves = append(leaves, n)
+		}
+		return true
+	})
+	sortLeavesByFrom(leaves)
+	for k, l := range leaves {
+		if (l.Text() == ":=" || l.Text() == "=") && l.Kind != NTrivia {
+			// 左边最近标识符；右边最近字面量。
+			pv := prevSigLeafAt(leaves, k)
+			nx := nextSigLeaf(leaves, k+1)
+			if pv != nil && nx >= 0 && nx < len(leaves) &&
+				(pv.Kind == NIdent || pv.Kind == NKeyword) {
+				if t := objLitTokenType(leaves[nx].Text()); t != "any" {
+					if _, exists := e.varTypes[pv.Text()]; !exists {
+						e.varTypes[pv.Text()] = t
+					}
+				}
+			}
+		}
+		// var name TYPE：TYPE 紧跟在 name 后（无 '=' 时）。
+		if l.Kind == NKeyword && l.Text() == "var" {
+			nameIdx := nextSigLeaf(leaves, k+1)
+			if nameIdx >= 0 && nameIdx < len(leaves) {
+				typeIdx := nextSigLeaf(leaves, nameIdx+1)
+				if typeIdx >= 0 && typeIdx < len(leaves) &&
+					leaves[typeIdx].Text() != "=" && objIsTypeName(leaves[typeIdx]) {
+					e.varTypes[leaves[nameIdx].Text()] = leaves[typeIdx].Text()
+				}
+			}
+		}
+	}
+	return e
+}
+
+// objIsTypeName 判断叶子是否是基础/具名类型名（用于 var name TYPE 收集）。
+func objIsTypeName(l *Node) bool {
+	switch l.Text() {
+	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
+		"string", "bool", "byte", "rune", "float32", "float64", "any":
+		return true
+	}
+	return (l.Kind == NIdent || l.Kind == NKeyword) && isUpperStart(l.Text())
+}
+
+// objParamNameType 从形参段提取 (name, type)。
+func objParamNameType(children []*Node, from, to int) (string, string) {
+	var name, typ string
+	for i := from; i < to; i++ {
+		c := children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		if name == "" && c.Kind == NIdent {
+			name = c.Name
+			if name == "" {
+				name = c.Text()
+			}
+			continue
+		}
+		if name != "" {
+			typ = paramSegType(children, from, to)
+			break
+		}
+	}
+	return name, typ
+}
+
+// objFuncResultType 取函数签名的首个返回类型文本。
+func objFuncResultType(n *Node) string {
+	for _, c := range n.Children {
+		if c.Kind != NParen {
+			continue
+		}
+		// 跳过 paren，往后找返回类型（NFunc 的 children 顺序：keyword ident paren [result] block）。
+	}
+	seenParen := false
+	var t strings.Builder
+	for _, c := range n.Children {
+		if c.Kind == NParen {
+			if seenParen {
+				break // 第二个 paren 是方法 receiver 或后续，停。
+			}
+			seenParen = true
+			continue
+		}
+		if !seenParen || c.Kind == NTrivia || c.Kind == NBlock {
+			continue
+		}
+		t.WriteString(nodeFlatText(c))
+	}
+	ts := strings.TrimSpace(t.String())
+	if ts != "" {
+		// 多返回值 (int, string)：取首个。
+		if i := strings.Index(ts, ","); i >= 0 {
+			ts = strings.TrimSpace(strings.Trim(ts[:i], "("))
+		}
+		ts = strings.Trim(ts, "() ")
+		if isAnyLikeFront(ts) || strings.HasPrefix(ts, "interface") {
+			return ""
+		}
+		return ts
+	}
+	return ""
+}
+
+// objVarDeclType 从 var/sig 声明节点取显式类型文本。
+func objVarDeclType(n *Node) string {
+	for _, c := range n.Children {
+		if c.Kind == NTrivia || c.Kind == NKeyword {
+			continue
+		}
+		if c.Kind == NIdent && c.Name == n.Name {
+			continue
+		}
+		if c.Text() == "=" {
+			break
+		}
+		t := nodeFlatText(c)
+		if t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+// objAssignNameType 从赋值节点提取 (LHS 变量名, 右值简单类型)。
+func objAssignNameType(n *Node) (string, string) {
+	var lhs string
+	var rhsNode *Node
+	for _, c := range n.Children {
+		if c.Kind == NIdent && c.Name != "" && c.Name != "_" && lhs == "" {
+			lhs = c.Name
+			continue
+		}
+		if c.Kind == NAssign && rhsNode == nil {
+			// 右值在其后的兄弟节点里。
+		}
+	}
+	// 右值：取赋值节点内最后一个非 trivia 且非 LHS/assign 的子节点的文本。
+	var last *Node
+	for _, c := range n.Children {
+		if c.Kind == NTrivia || c.Kind == NIdent || c.Kind == NAssign {
+			continue
+		}
+		last = c
+	}
+	if last != nil {
+		rhsNode = last
+	}
+	if rhsNode == nil {
+		return lhs, ""
+	}
+	return lhs, objTypeFromExprText(nodeFlatText(rhsNode))
+}
+
+// objTypeFromExprText 从简单表达式文本反推基础类型。
+func objTypeFromExprText(t string) string {
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(t, "\"") || strings.HasPrefix(t, "`"):
+		return "string"
+	case t == "true" || t == "false":
+		return "bool"
+	case strings.ContainsAny(t, ".eE"):
+		return "float64"
+	case isAllDigits(t):
+		return "int"
+	}
+	return ""
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// expandBareObjectLits 主流程：叶子序列识别 → 推断 → setText 插入类型前缀。
+func expandBareObjectLits(root *Node) {
+	env := collectObjLitEnv(root)
+	var leaves []*Node
+	walk(root, func(n *Node) bool {
+		if len(n.Children) == 0 && n.Text() != "" {
+			leaves = append(leaves, n)
+		}
+		return true
+	})
+	sortLeavesByFrom(leaves)
+
+	// 两阶段：先在原始叶子序列上算出所有补全前缀（避免内层 setText 改写后
+	// 外层读到复合文本导致括号深度错乱），再统一写入。
+	type patch struct {
+		leaf   *Node
+		prefix string
+	}
+	var patches []patch
+	for i := 0; i < len(leaves); i++ {
+		c := leaves[i]
+		if c.Kind != NPunct || c.Text() != "{" {
+			continue
+		}
+		if !objLiteExprStart(leaves, i) {
+			continue
+		}
+		closeIdx := objMatchBrace(leaves, i)
+		if closeIdx < 0 {
+			continue
+		}
+		first := nextSigLeaf(leaves, i+1)
+		if first < 0 || first >= closeIdx {
+			continue
+		}
+		if leaves[first].Text() != "}" {
+			if leaves[first].Kind != NIdent && leaves[first].Kind != NKeyword {
+				continue
+			}
+			colon := nextSigLeaf(leaves, first+1)
+			if colon < 0 || colon >= closeIdx || leaves[colon].Text() != ":" {
+				continue
+			}
+		}
+		prefix := objExpectPrefix(leaves, i, env)
+		if prefix == "" {
+			prefix = objBuildAnonStruct(leaves, i+1, closeIdx, env)
+		}
+		if prefix == "" {
+			continue
+		}
+		patches = append(patches, patch{c, prefix})
+	}
+	// 阶段二：统一 setText。
+	for _, p := range patches {
+		setText(p.leaf, p.prefix+"{")
+	}
+}
+
+// objLiteExprStart 判断 leaves[idx] 的 '{' 是否处于对象字面量表达式起始位置。
+func objLiteExprStart(leaves []*Node, idx int) bool {
+	pv := prevSigLeafAt(leaves, idx)
+	if pv == nil {
+		return false
+	}
+	switch pv.Text() {
+	case ":=", "=", ",", "(", "return", ":", "&":
+		// ',' 前缀：函数实参 f(a, {...}) 要补；容器元素 []T{e1, {...}} 由
+		// fillOmittedElementTypes 处理，不能再补一层。
+		if pv.Text() == "," && objInContainerLiteral(leaves, idx) {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// objInContainerLiteral 判断 leaves[idx] 的 '{' 是否处于 []T{...} / map[K]V{...}
+// 这类带类型前缀的容器字面量内部（作为元素/value）。
+func objInContainerLiteral(leaves []*Node, idx int) bool {
+	depth := 0
+	for k := idx - 1; k >= 0; k-- {
+		t := leaves[k].Text()
+		switch t {
+		case "}", ")":
+			depth++
+		case "{", "(":
+			if depth > 0 {
+				depth--
+			} else if t == "{" {
+				// []T{ 形态：'{' 前依次是 T、']' → prev(prev(brace)) == ']'。
+				pvIdx := prevSigLeafIndex(leaves, k)
+				if pvIdx < 0 { return false }
+				ppv := prevSigLeafAt(leaves, pvIdx)
+				if ppv != nil && ppv.Text() == "]" {
+					return true
+				}
+				pv := prevSigLeafAt(leaves, k)
+				if pv != nil && (pv.Text() == "map" || pv.Text() == "List" || pv.Text() == "list") {
+					return true
+				}
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// objMatchBrace 从 '{' 叶下标起做花/圆/方括号平衡，返回匹配 '}' 的下标。
+func objMatchBrace(leaves []*Node, open int) int {
+	depth := 0
+	for k := open; k < len(leaves); k++ {
+		switch leaves[k].Text() {
+		case "{", "(", "[":
+			depth++
+		case "}", ")", "]":
+			depth--
+			if depth == 0 && leaves[k].Text() == "}" {
+				return k
+			}
+		}
+	}
+	return -1
+}
+
+// objBuildAnonStruct 为 [from,to) 内的字段生成 "struct{ f T; ... }" 文本。
+func objBuildAnonStruct(leaves []*Node, from, to int, env *objLitEnv) string {
+	var parts []string
+	for _, seg := range objTopLevelSegs(leaves, from, to) {
+		colon := -1
+		depth := 0
+		for k := seg[0]; k < seg[1]; k++ {
+			switch leaves[k].Text() {
+			case "(", "[", "{":
+				depth++
+			case ")", "]", "}":
+				if depth > 0 {
+					depth--
+				}
+			case ":":
+				if depth == 0 {
+					colon = k
+				}
+			}
+		}
+		if colon < 0 {
+			continue
+		}
+		name := ""
+		for k := seg[0]; k < colon; k++ {
+			if leaves[k].Kind == NIdent || leaves[k].Kind == NKeyword {
+				name = leaves[k].Text()
+				break
+			}
+		}
+		valFrom := nextSigLeaf(leaves, colon+1)
+		if name == "" || valFrom < 0 || valFrom >= seg[1] {
+			continue
+		}
+		vt := objInferValueType(leaves, valFrom, seg[1], env)
+		parts = append(parts, name+" "+vt)
+	}
+	return "struct{ " + strings.Join(parts, "; ") + " }"
+}
+
+// objTopLevelSegs 按顶层逗号把 [from,to) 切成字段段。
+func objTopLevelSegs(leaves []*Node, from, to int) [][2]int {
+	var segs [][2]int
+	start := -1
+	depth := 0
+	for i := from; i < to; i++ {
+		t := leaves[i].Text()
+		switch t {
+		case "{", "(", "[":
+			depth++
+		case "}", ")", "]":
+			if depth > 0 {
+				depth--
+			}
+		case ",":
+			if depth == 0 {
+				if start >= 0 {
+					segs = append(segs, [2]int{start, i})
+				}
+				start = -1
+				continue
+			}
+		}
+		if start < 0 && leaves[i].Kind != NTrivia {
+			start = i
+		}
+	}
+	if start >= 0 {
+		segs = append(segs, [2]int{start, to})
+	}
+	return segs
+}
+
+// objInferValueType 从值叶子区间 [from,to) 反推类型文本（对齐 compiler.inferValueType）。
+func objInferValueType(leaves []*Node, from, to int, env *objLitEnv) string {
+	if from >= to {
+		return "any"
+	}
+	first := nextSigLeaf(leaves, from)
+	if first < 0 || first >= to {
+		return "any"
+	}
+	last := -1
+	for k := to - 1; k >= from; k-- {
+		if leaves[k].Kind != NTrivia {
+			last = k
+			break
+		}
+	}
+	// 嵌套裸对象（已展开为 struct{...}{...} 或 T{...}）。
+	if leaves[first].Text() == "{" || leaves[first].Text() == "struct" {
+		if leaves[first].Text() == "struct" {
+			// 取 struct{...} 完整类型文本。
+			depth := 0
+			end := first
+			for k := first; k < to; k++ {
+				if leaves[k].Text() == "{" { depth++ }
+				if leaves[k].Text() == "}" { depth--; if depth == 0 { end = k; break } }
+			}
+			return objLeavesText(leaves, first, end+1)
+		}
+		close := objMatchBrace(leaves, first)
+		if close > first && close < to {
+			return objBuildAnonStruct(leaves, first+1, close, env)
+		}
+	}
+	// 函数调用 name(...) → 返回类型。
+	if leaves[first].Kind == NIdent && leaves[first].Name != "" {
+		lp := nextSigLeaf(leaves, first+1)
+		if lp >= 0 && lp < to && leaves[lp].Text() == "(" {
+			depth := 0
+			rp := -1
+			for k := lp; k < to; k++ {
+				if leaves[k].Text() == "(" { depth++ }
+				if leaves[k].Text() == ")" { depth--; if depth == 0 { rp = k; break } }
+			}
+			if rp >= 0 && nextSigLeaf(leaves, rp+1) >= to {
+				fn := leaves[first].Name
+				if rt := env.funcResults[fn]; rt != "" {
+					return env.renameType(rt)
+				}
+			}
+		}
+	}
+	// 单显著 token：字面量 / 标识符。
+	if first == last {
+		lt := leaves[first]
+		switch lt.Kind {
+		case NLit:
+			return objLitTokenType(lt.Text())
+		case NIdent:
+			if t := env.varTypes[lt.Name]; t != "" {
+				return env.renameType(t)
+			}
+			if t := env.varTypes[lt.Text()]; t != "" {
+				return env.renameType(t)
+			}
+		case NKeyword:
+			if t := env.varTypes[lt.Text()]; t != "" {
+				return env.renameType(t)
+			}
+		}
+		return objLitTokenType(leaves[first].Text())
+	}
+	// 复合扫描：bool / string / 浮点 / 整数。
+	for k := from; k < to; k++ {
+		if leaves[k].Text() == "true" || leaves[k].Text() == "false" {
+			return "bool"
+		}
+	}
+	for k := from; k < to; k++ {
+		if leaves[k].Kind == NLit && strings.HasPrefix(leaves[k].Text(), "\"") {
+			return "string"
+		}
+	}
+	for k := from; k < to; k++ {
+		if leaves[k].Kind == NLit && strings.ContainsAny(leaves[k].Text(), ".eEpP") {
+			return "float64"
+		}
+	}
+	for k := from; k < to; k++ {
+		if leaves[k].Kind == NLit && isAllDigits(strings.Trim(leaves[k].Text(), "\"")) {
+			return "int"
+		}
+	}
+	return "any"
+}
+
+func objLitTokenType(t string) string {
+	t = strings.TrimSpace(t)
+	if strings.HasPrefix(t, "\"") || strings.HasPrefix(t, "`") {
+		return "string"
+	}
+	if strings.HasPrefix(t, "'") {
+		return "rune"
+	}
+	if t == "true" || t == "false" {
+		return "bool"
+	}
+	if strings.ContainsAny(t, ".eEpP") {
+		return "float64"
+	}
+	if isAllDigits(t) {
+		return "int"
+	}
+	return "any"
+}
+
+// objLeavesText 拼接 [from,to) 叶文本。
+func objLeavesText(leaves []*Node, from, to int) string {
+	var b strings.Builder
+	for k := from; k < to; k++ {
+		b.WriteString(leaves[k].Text())
+	}
+	return b.String()
+}
+
+// renameType 用 lowerCtx 的降级规则处理类型文本。
+func (e *objLitEnv) renameType(t string) string {
+	if e == nil || e.ctx == nil || t == "" {
+		return t
+	}
+	return e.ctx.renameTypeText(t)
+}
+
+// objExpectPrefix 依据 '{' 前的上下文推断期望类型前缀（返回 "TYPE" 或 ""）。
+func objExpectPrefix(leaves []*Node, open int, env *objLitEnv) string {
+	pv := prevSigLeafAt(leaves, open)
+	if pv == nil {
+		return ""
+	}
+	if pv.Text() == "&" {
+		pv = prevSigLeafAt(leaves, prevSigLeafIndex(leaves, open))
+		if pv == nil {
+			return ""
+		}
+	}
+	switch pv.Text() {
+	case ":=", "=":
+		return objExpectFromAssign(leaves, open, env)
+	case "(":
+		return objExpectFromArg(leaves, open, env)
+	case ",":
+		if objInContainerLiteral(leaves, open) {
+			if et := objContainerElemType(leaves, open, env); et != "" {
+				return et
+			}
+		}
+		return objExpectFromArg(leaves, open, env)
+	case "{":
+		if et := objContainerElemType(leaves, open, env); et != "" {
+			return et
+		}
+	case "return":
+		return objExpectFromReturn(leaves, open, env)
+	}
+	return ""
+}
+
+func prevSigLeafIndex(leaves []*Node, idx int) int {
+	for k := idx - 1; k >= 0; k-- {
+		if leaves[k].Kind != NTrivia {
+			return k
+		}
+	}
+	return -1
+}
+
+// objExpectFromAssign 处理 := / = 前缀的期望类型。
+func objExpectFromAssign(leaves []*Node, open int, env *objLitEnv) string {
+	eqIdx := prevSigLeafIndex(leaves, open)
+	if eqIdx < 0 {
+		return ""
+	}
+	// '=' 前紧邻若是类型名（var name TYPE =）：TYPE。
+	prev := prevSigLeafAt(leaves, eqIdx)
+	if prev != nil && env.ctx != nil {
+		pt := prev.Text()
+		if _, ok := env.structs[pt]; ok {
+			return env.ctx.rename(pt)
+		}
+		if _, ok := env.structs[env.ctx.rename(pt)]; ok {
+			return env.ctx.rename(pt)
+		}
+	}
+	// name = {...}：查变量声明类型。
+	if prev != nil && (prev.Kind == NIdent || prev.Kind == NKeyword) {
+		if t := env.varTypes[prev.Text()]; t != "" {
+			if !isAnyLikeFront(t) {
+				return env.renameType(t)
+			}
+		}
+	}
+	return ""
+}
+
+// objExpectFromArg 处理实参（f({...}) / f(a, {...})）的期望类型。
+func objExpectFromArg(leaves []*Node, open int, env *objLitEnv) string {
+	// 往前找调用的函数名：从 '{' 前最近的 '(' 或 ',' 往回，跳过实参内容到 '(' 前的 ident。
+	idx := prevSigLeafIndex(leaves, open)
+	if idx < 0 {
+		return ""
+	}
+	// 参数序号：统计当前参数位置之前同层逗号数。
+	argIdx := 0
+	depth := 0
+	for k := idx; k >= 0; k-- {
+		t := leaves[k].Text()
+		if t == ")" || t == "]" || t == "}" {
+			depth++
+		} else if t == "(" || t == "[" || t == "{" {
+			if depth > 0 {
+				depth--
+			} else {
+				// 找到本调用的 '('，其前是函数名。
+				fnIdx := prevSigLeafIndex(leaves, k)
+				if fnIdx < 0 {
+					return ""
+				}
+				fn := leaves[fnIdx].Text()
+				// selector 调用 pkg.fn / obj.fn：取最后一段。
+				if f := leaves[fnIdx]; f.Kind == NIdent && f.Name != "" {
+					fn = f.Name
+				}
+				if ptypes := env.funcParams[fn]; ptypes != nil && argIdx < len(ptypes) {
+					t := ptypes[argIdx]
+					if !isAnyLikeFront(t) {
+						return env.renameType(t)
+					}
+				}
+				// 运行时构造器：app.open({...}) → app.WindowConfig（按导出表/契约）。
+				if rt := objRuntimeCtorType(leaves, fnIdx, open, env); rt != "" {
+					return rt
+				}
+				return ""
+			}
+		} else if t == "," && depth == 0 {
+			argIdx++
+		}
+	}
+	return ""
+}
+
+// objExpectFromReturn 处理 return {...} 的期望类型。
+func objExpectFromReturn(leaves []*Node, open int, env *objLitEnv) string {
+	// 找所在函数：从 '{' 往前找 func 关键字，取其后的函数名，再查 funcResults。
+	for k := open - 1; k >= 0; k-- {
+		if leaves[k].Text() == "func" {
+			nameIdx := nextSigLeaf(leaves, k+1)
+			if nameIdx < 0 {
+				return ""
+			}
+			fn := leaves[nameIdx].Text()
+			if leaves[nameIdx].Kind == NIdent && leaves[nameIdx].Name != "" {
+				fn = leaves[nameIdx].Name
+			}
+			if t := env.funcResults[fn]; t != "" && !isAnyLikeFront(t) {
+				return env.renameType(t)
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// objRuntimeCtorType 识别运行时构造器调用（app.open / app.openWith / obj.render 等），
+// 依据 GX 导出表或已知映射返回期望的具名类型。
+func objRuntimeCtorType(leaves []*Node, fnIdx, open int, env *objLitEnv) string {
+	// selector：pkg.fn，pkg 是 import 别名；查 activeGXExports 的导出表。
+	if fnIdx < 1 {
+		return ""
+	}
+	dotIdx := prevSigLeafIndex(leaves, fnIdx)
+	if dotIdx < 0 || leaves[dotIdx].Text() != "." {
+		return ""
+	}
+	pkgIdx := prevSigLeafIndex(leaves, dotIdx)
+	if pkgIdx < 0 {
+		return ""
+	}
+	pkg := strings.ToLower(leaves[pkgIdx].Text())
+	fn := strings.ToLower(leaves[fnIdx].Text())
+	// 已知运行时构造器映射（对齐 compiler.collectCompContracts / varCtorCall）。
+	// pub 降级后 open→Open、openWith→OpenWith，故按小写比较。
+	type ctor struct{ pkg, fn, typ string }
+	known := []ctor{
+		{"app", "open", "app.WindowConfig"},
+		{"app", "openwith", "app.WindowConfig"},
+	}
+	for _, c := range known {
+		if pkg == c.pkg && fn == c.fn {
+			return c.typ
+		}
+	}
+	return ""
+}
+
+// objContainerElemType 从裸 '{' 往外找带类型前缀的容器字面量（[]T{ / map[K]V{），
+// 返回元素类型（降级后）；非容器场景返回空。
+func objContainerElemType(leaves []*Node, open int, env *objLitEnv) string {
+	depth := 0
+	for k := open - 1; k >= 0; k-- {
+		t := leaves[k].Text()
+		switch t {
+		case "}", ")":
+			depth++
+		case "{", "(":
+			if depth > 0 {
+				depth--
+				continue
+			}
+			// t == '{'：可能是容器字面量开括号。
+			// []T{ 形态：'{' 前依次是 T、']'、'[' → prev(prev(brace)) == ']'。
+			// map[K]V{ 形态：'{' 前是 V、']'（key 闭合）、'['、map。
+			pvIdx := prevSigLeafIndex(leaves, k)
+			if pvIdx < 0 {
+				return ""
+			}
+			ppv := prevSigLeafAt(leaves, pvIdx)
+			if ppv != nil && ppv.Text() == "]" {
+				return env.renameType(objElemTypeBefore(leaves, k, env))
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// objElemTypeBefore 提取容器 '{'（下标 brace）前的元素类型文本。
+func objElemTypeBefore(leaves []*Node, brace int, env *objLitEnv) string {
+	var toks []*Node
+	for k := brace - 1; k >= 0; k-- {
+		if leaves[k].Kind == NTrivia {
+			continue
+		}
+		t := leaves[k].Text()
+		// 元素类型在 ']'（slice 长度/空）或 map 的 ']'（key 闭合）之后。
+		if t == "]" {
+			break
+		}
+		if t == "map" || t == "{" || t == ";" {
+			break
+		}
+		toks = append([]*Node{leaves[k]}, toks...)
+	}
+	var b strings.Builder
+	for _, tk := range toks {
+		b.WriteString(tk.Text())
+	}
+	typ := strings.TrimSpace(b.String())
+	if typ == "" {
+		return ""
+	}
+	return env.renameType(typ)
+}
+
+// isAnyLikeFront 判断类型是否 any / interface{}。
+func isAnyLikeFront(t string) bool {
+	t = strings.TrimSpace(t)
+	return t == "any" || t == "interface{}" || t == "interface { }" || t == "interface {}" || strings.HasPrefix(t, "interface") || t == ""
 }
 
 // ---------------------------------------------------------------------------
