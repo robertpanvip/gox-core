@@ -3656,9 +3656,9 @@ func lowerSignalFields(root *Node) {
 	// ② 引用改写：selector recv.field（field 是 sig 字段）读→field()、写→field( v )。
 	rewriteSigFieldRefs(root, sigFields)
 
-	// ④ 构造点显式 sig 字段值包装：`P{name:"x"}` → `P{name:Signal.New("x")}`。
-	//   按 struct 类型分组，避免同名普通字段被误包。需在 field defaults 补全之前。
-	wrapExplicitSigFieldValues(root)
+	// ④ 构造点显式 sig 字段值包装：按 struct 类型分组避免误包；必须在 field defaults
+	//   之前（默认补全的字段不走显式值路径）。
+	wrapExplicitSigFieldValues(root, sigFields)
 
 	// ③ 注入 import Signal（有别名）。
 	if !collectImportPaths(root)["signal"] && !hasSignalImport(root) {
@@ -3696,16 +3696,20 @@ func sigFieldsByType(root *Node) map[string]map[string]bool {
 }
 
 // wrapExplicitSigFieldValues 对具名字面量 `T{...}` 里显式写出的 sig 字段值
-// 包 Signal.New(value)。受控子集：字面量/变量/调用 → Signal.New；值本身已是
-// Signal.New/Computed（幂等跳过）；透传 sig 读 `x()` → `x`（剥调用括号）。
-// Computed 派生档（含 sig 读参与的表达式）与位置简写归边界。
-func wrapExplicitSigFieldValues(root *Node) {
+// 按三档包装（对齐 compiler.buildSignalFieldValue）：
+//   - 透传：值本身是 sig 变量的读 `x()`（x∈sigVars）→ 剥 () 保留 getter；
+//   - 派生：值含 sig 读的表达式 → Signal.Computed(func() T { return E })；
+//   - 独立值：字面量 / 裸变量 / 普通调用 → Signal.New(E)。
+// 值本身已是 Signal.New/Computed → 幂等跳过。
+//
+// 实现用全局叶子序列按 From 排序做模式匹配（parser 把 `T{...}` 拆成散叶子，
+// 类型名与 body 不在同一节点内），按顶层逗号切段、在 sig 字段值首叶 setText
+// 为包装文本、其余值叶 Dropped（保持叶子数量，原地替换）。
+func wrapExplicitSigFieldValues(root *Node, fieldTypes map[string]string) {
 	byType := sigFieldsByType(root)
 	if len(byType) == 0 {
 		return
 	}
-	// sig 变量名集合（语句级 `sig x = ...`）：仅这些标识符的 `x()` 属透传档，
-	// 普通函数调用 `g()` 不得剥 ()，否则误伤。
 	sigVars := map[string]bool{}
 	walk(root, func(n *Node) bool {
 		if n.Kind == NVar && n.IsSig && n.Name != "" {
@@ -3713,75 +3717,70 @@ func wrapExplicitSigFieldValues(root *Node) {
 		}
 		return true
 	})
+	var leaves []*Node
 	walk(root, func(n *Node) bool {
-		if len(n.Children) == 0 {
-			return true
-		}
-		ch := n.Children
-		for i := 0; i < len(ch); i++ {
-			c := ch[i]
-			if c.Kind != NIdent || c.Name == "" {
-				continue
-			}
-			sigSet, ok := byType[c.Text()]
-			if !ok || len(sigSet) == 0 {
-				continue
-			}
-			if fdPrevSig(ch, i) != nil && fdPrevSig(ch, i).Text() == "." {
-				continue
-			}
-			j := i + 1
-			for j < len(ch) && ch[j].Kind == NTrivia {
-				j++
-			}
-			if j >= len(ch) || ch[j].Text() != "{" {
-				continue
-			}
-			close := -1
-			depth := 0
-			for k := j; k < len(ch); k++ {
-				switch ch[k].Text() {
-				case "{", "(", "[":
-					depth++
-				case "}", ")", "]":
-					depth--
-					if depth == 0 && ch[k].Text() == "}" {
-						close = k
-					}
-				}
-				if close >= 0 {
-					break
-				}
-			}
-			if close < 0 {
-				continue
-			}
-			// 扫描顶层字段段 `field : value`（按顶层逗号切分），包装 sig 字段值。
-			repl := fdWrapSigInBody(ch, j+1, close, sigSet, sigVars)
-			if repl != nil {
-				next := make([]*Node, 0, len(ch)+len(repl))
-				next = append(next, ch[:j+1]...)
-				next = append(next, repl...)
-				next = append(next, ch[close:]...)
-				for _, r := range repl {
-					r.Parent = n
-				}
-				n.Children = next
-			}
+		if len(n.Children) == 0 && n.Text() != "" {
+			leaves = append(leaves, n)
 		}
 		return true
 	})
+	sortLeavesByFrom(leaves)
+	for i := 0; i < len(leaves); i++ {
+		c := leaves[i]
+		if c.Kind != NIdent || c.Name == "" {
+			continue
+		}
+		sigSet, ok := byType[c.Text()]
+		if !ok || len(sigSet) == 0 {
+			continue
+		}
+		if pv := prevSigLeafAt(leaves, i); pv != nil && pv.Text() == "." {
+			continue // 排除 selector pkg.Type{}
+		}
+		open := nextSigLeaf(leaves, i+1)
+		if open < 0 || leaves[open].Text() != "{" {
+			continue
+		}
+		close, depth := -1, 0
+		for k := open; k < len(leaves); k++ {
+			switch leaves[k].Text() {
+			case "{", "(", "[":
+				depth++
+			case "}", ")", "]":
+				depth--
+				if depth == 0 && leaves[k].Text() == "}" {
+					close = k
+				}
+			}
+			if close >= 0 {
+				break
+			}
+		}
+		if close < 0 {
+			continue
+		}
+		wrapSigValueLeaves(leaves, open+1, close, sigSet, fieldTypes, sigVars)
+	}
 }
 
-// fdWrapSigInBody 扫描字面量 body 的顶层字段段，对 sig 字段值包 Signal.New。
-// 返回替换后的 body 节点序列；无变化返回 nil。
-func fdWrapSigInBody(children []*Node, from, to int, sigSet, sigVars map[string]bool) []*Node {
-	// 按顶层逗号切段。
+// prevSigLeafAt 返回 leaves 中 idx 之前最近的非 trivia 叶（越界返回 nil）。
+func prevSigLeafAt(leaves []*Node, idx int) *Node {
+	for k := idx - 1; k >= 0; k-- {
+		if leaves[k].Kind != NTrivia {
+			return leaves[k]
+		}
+	}
+	return nil
+}
+
+// wrapSigValueLeaves 在叶子序列 [from,to) 内按顶层逗号切段，对 `field : value`
+// 的 sig 字段值按三档包装。替换用首值叶 setText + 其余值叶 Dropped。
+func wrapSigValueLeaves(leaves []*Node, from, to int, sigSet map[string]bool, fieldTypes map[string]string, sigVars map[string]bool) {
 	var segs [][2]int
 	start := from
 	depth := 0
 	for i := from; i < to; i++ {
-		c := children[i]
+		c := leaves[i]
 		if c.Kind == NTrivia {
 			continue
 		}
@@ -3800,20 +3799,11 @@ func fdWrapSigInBody(children []*Node, from, to int, sigSet, sigVars map[string]
 		}
 	}
 	segs = append(segs, [2]int{start, to})
-
-	changed := false
-	var out []*Node
-	cursor := from
 	for _, seg := range segs {
-		// 段间分隔（含逗号/trivia）原样搬运。
-		for k := cursor; k < seg[0]; k++ {
-			out = append(out, children[k])
-		}
-		// 找顶层 ':'。
 		colon := -1
 		d := 0
 		for k := seg[0]; k < seg[1]; k++ {
-			c := children[k]
+			c := leaves[k]
 			if c.Kind == NTrivia {
 				continue
 			}
@@ -3830,78 +3820,129 @@ func fdWrapSigInBody(children []*Node, from, to int, sigSet, sigVars map[string]
 				}
 			}
 		}
-		if colon >= 0 {
-			nameIdx := -1
-			for k := seg[0]; k < colon; k++ {
-				if children[k].Kind == NIdent {
-					nameIdx = k
-				}
-			}
-			valFrom := -1
-			for k := colon + 1; k < seg[1]; k++ {
-				if children[k].Kind != NTrivia {
-					valFrom = k
-					break
-				}
-			}
-			if nameIdx >= 0 && sigSet[children[nameIdx].Name] && valFrom >= 0 {
-				// 值已是 Signal.New/Computed → 幂等跳过。
-				already := false
-				if children[valFrom].Kind == NIdent && children[valFrom].Name == "Signal" {
-					already = true
-				}
-				if !already {
-					// 透传档：`x()`（x 是 sig 变量的读调用）→ 剥 () 保留 getter。
-					// 仅当 x 在 sigVars 中才成立；普通函数调用 g() 不得剥 ()。
-					if fdIsSoleCall(children, valFrom, seg[1]) && sigVars[children[valFrom].Name] {
-						for k := seg[0]; k < valFrom; k++ {
-							out = append(out, children[k])
-						}
-						out = append(out, children[valFrom]) // 保留标识符 x
-						changed = true
-						cursor = seg[1]
-						continue
-					}
-					// 通用：Signal.New(value)。
-					for k := seg[0]; k < valFrom; k++ {
-						out = append(out, children[k])
-					}
-					off := children[valFrom].From
-					out = append(out, fdLeaf(NIdent, "Signal", off), fdLeaf(NPunct, ".", off),
-						fdLeaf(NIdent, "New", off), fdLeaf(NPunct, "(", off))
-					for k := valFrom; k < seg[1]; k++ {
-						out = append(out, children[k])
-					}
-					out = append(out, fdLeaf(NPunct, ")", off))
-					changed = true
-					cursor = seg[1]
-					continue
-				}
+		if colon < 0 {
+			continue
+		}
+		nameIdx := -1
+		for k := seg[0]; k < colon; k++ {
+			if leaves[k].Kind == NIdent {
+				nameIdx = k
 			}
 		}
-		for k := seg[0]; k < seg[1]; k++ {
-			out = append(out, children[k])
+		if nameIdx < 0 || !sigSet[leaves[nameIdx].Name] {
+			continue
 		}
-		cursor = seg[1]
+		valFrom := -1
+		for k := colon + 1; k < seg[1]; k++ {
+			if leaves[k].Kind != NTrivia {
+				valFrom = k
+				break
+			}
+		}
+		if valFrom < 0 {
+			continue
+		}
+		var valText strings.Builder
+		for k := valFrom; k < seg[1]; k++ {
+			lk := leaves[k]
+			if lk.Kind == NTrivia {
+				// 保留 token 间空格（对齐 compiler.exprText），跳换行/注释。
+				if lk.Tok.Kind == compiler.Space {
+					valText.WriteString(lk.Text())
+				}
+				continue
+			}
+			valText.WriteString(lk.Text())
+		}
+		val := strings.TrimSpace(valText.String())
+		if val == "" {
+			continue
+		}
+		// 幂等：已是 Signal.New/Computed。
+		if strings.HasPrefix(val, "Signal.") {
+			continue
+		}
+		// 透传档：值本身是 sig 变量裸标识符 `x` → 直接传 getter（不包）。
+		if leaves[valFrom].Kind == NIdent && sigVars[leaves[valFrom].Name] {
+			nextK := valFrom + 1
+			for nextK < seg[1] && leaves[nextK].Kind == NTrivia {
+				nextK++
+			}
+			if nextK >= seg[1] {
+				setText(leaves[valFrom], leaves[valFrom].Name)
+				leaves[valFrom].CallConverted = true // 透传 getter，勿被 lowerSig 再补 ()
+				for k := valFrom + 1; k < seg[1]; k++ {
+					leaves[k].Dropped = true
+				}
+				continue
+			}
+		}
+		fieldType := fieldTypes[leaves[nameIdx].Name]
+		if fieldType == "" {
+			fieldType = "any"
+		}
+		wrapped := "Signal.New(" + val + ")"
+		// 派生档：值含 sig 读 → Computed。判定用 sig 变量裸标识符（此时 sig 读
+		// 尚未调用化，是 `n` 而非 `n()`）；body 里对 sig 读补 `()` 保持响应式依赖。
+		if exprHasSigReadFront(val, sigVars) {
+			body := addSigReadCallsFront(val, sigVars)
+			wrapped = "Signal.Computed(func() " + fieldType + " { return " + body + " })"
+		}
+		setText(leaves[valFrom], wrapped)
+		leaves[valFrom].CallConverted = true // 包装文本已含 sig 读 ()，勿被 lowerSig 二次包裹
+		for k := valFrom + 1; k < seg[1]; k++ {
+			// Computed body 文本已含全部 sig 读 ()，标记值段内所有 sig 变量叶避免二次补。
+			if leaves[k].Kind == NIdent && sigVars[leaves[k].Name] {
+				leaves[k].CallConverted = true
+			}
+			leaves[k].Dropped = true
+		}
 	}
-	if !changed {
-		return nil
-	}
-	return out
 }
 
-// fdIsSoleCall 判断 children[from..to) 是否为单个 `ident ( )` 调用形态。
-func fdIsSoleCall(children []*Node, from, to int) bool {
-	var sig []int
-	for k := from; k < to; k++ {
-		if children[k].Kind != NTrivia {
-			sig = append(sig, k)
+// exprHasSigReadFront 判断表达式文本是否含 sig 读（sig 变量调用 x() 或 sig 字段读）。
+func exprHasSigReadFront(expr string, sigVars map[string]bool) bool {
+	toks := compiler.New(expr).AllTokens()
+	var sig []compiler.Token
+	for _, t := range toks {
+		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+			continue
+		}
+		sig = append(sig, t)
+	}
+	for _, t := range sig {
+		if t.Kind == compiler.Ident && sigVars[t.Text] {
+			return true
 		}
 	}
-	if len(sig) < 3 || children[sig[0]].Kind != NIdent {
-		return false
+	return false
+}
+
+// addSigReadCallsFront 对表达式里的 sig 变量读补 `()`（对齐 compiler 的
+// rewriteJSXInterpSignals）：`n * 2` → `n() * 2`，已是调用 `n(` 的不重复补。
+func addSigReadCallsFront(expr string, sigVars map[string]bool) string {
+	toks := compiler.New(expr).AllTokens()
+	var out strings.Builder
+	last := 0
+	for i, t := range toks {
+		if t.Kind == compiler.EOF {
+			break
+		}
+		if t.Kind == compiler.Ident && sigVars[t.Text] {
+			// 跳过已是调用的 `n(`（下一显著 token 是 '('）。
+			j := i + 1
+			for j < len(toks) && (toks[j].Kind == compiler.Space || toks[j].Kind == compiler.Newline) {
+				j++
+			}
+			if j >= len(toks) || toks[j].Text != "(" {
+				out.WriteString(expr[last:t.Pos.Offset+len(t.Text)])
+				out.WriteString("()")
+				last = t.Pos.Offset + len(t.Text)
+			}
+		}
 	}
-	return children[sig[1]].Text() == "(" && children[sig[2]].Text() == ")"
+	out.WriteString(expr[last:])
+	return out.String()
 }
 
 // hasSignalImport 检测是否已有 Signal 别名 import。
@@ -5471,6 +5512,7 @@ type jsxGenCtx struct {
 	sigFields map[string]bool
 	declared  map[string]bool
 	contracts *compiler.ContractSnapshot
+	elemTypes map[string]string // 变量名 → 切片元素类型（<For each={xs}> 类型推断）
 }
 
 // goDeclName 对齐 compiler emitWithCase 的 pubonly 大小写：本文件无 pub 大写声明
@@ -5508,6 +5550,7 @@ func lowerJSX(root *Node) {
 		sigFields: map[string]bool{},
 		declared:  map[string]bool{},
 		contracts: activeContracts,
+		elemTypes: collectSliceElemTypes(root),
 	}
 	walk(root, func(n *Node) bool {
 		if n.Kind == NPunct && n.Tok.Kind == compiler.JSX {
@@ -5515,6 +5558,23 @@ func lowerJSX(root *Node) {
 		}
 		if n.Kind == NVar && n.IsSig && n.Name != "" {
 			ctx.sigNames[n.Name] = true
+			// sig 集合变量（sig xs = []T{...}）供 <For each={xs}> 元素类型推断。
+			if _, exists := ctx.elemTypes[n.Name]; !exists {
+				walk(n, func(c *Node) bool {
+					if c.Kind == NCompositeLit {
+						if et := compositeElemType(c); et != "" {
+							ctx.elemTypes[n.Name] = et
+							return false
+						}
+					}
+					if c.Kind == NSliceType {
+						if et := sliceTypeElem(c); et != "" {
+							ctx.elemTypes[n.Name] = et
+						}
+					}
+					return true
+				})
+			}
 		}
 		if n.Kind == NField && n.IsSig && n.Name != "" {
 			ctx.sigFields[n.Name] = true
@@ -5539,7 +5599,17 @@ func lowerJSX(root *Node) {
 		if parent == nil {
 			continue
 		}
-		code := genStaticSceneExpr(elem, ctx)
+		var code string
+		if elem.name == "For" {
+			// 根 <For>：compiler.genSceneExpr 直接返回 forTokens（无外层 scene.Render）。
+			if expr, ok := forGetterExprFront(elem, ctx); ok {
+				code = expr
+			} else {
+				code = genStaticSceneExpr(elem, ctx)
+			}
+		} else {
+			code = genStaticSceneExpr(elem, ctx)
+		}
 		repl := codeTokenLeaves(code, leaf.From)
 		// 生成叶子打 Gen：让 lowerReconcileImports 的别名归一化能识别 scene 等
 		// 生成引用（源码把占位包名占用时需改名，如 scene → scene2）。
@@ -5880,7 +5950,11 @@ func genStaticWalk(e *jsxElem, ops *[]string, getters *[]string, slot *int, ctx 
 	for _, c := range e.children {
 		switch c.kind {
 		case 1: // 嵌套元素
-			genStaticWalk(c.elem, ops, getters, slot, ctx)
+			if c.elem.name == "For" {
+				genForOp(c.elem, ops, getters, slot, ctx)
+			} else {
+				genStaticWalk(c.elem, ops, getters, slot, ctx)
+			}
 		case 2: // 插值：OpDynChild{Slot:N} + getter 闭包
 			s := *slot
 			*slot++
@@ -5910,6 +5984,173 @@ func genCompOp(e *jsxElem, ops *[]string, getters *[]string, slot *int, ctx *jsx
 	*ops = append(*ops, "scene.Op{Code:scene.OpComp,Arg:"+strconv.Quote(e.name)+",Slot:"+strconv.Itoa(s)+",}")
 	call := genCompCall(e, ctx)
 	*getters = append(*getters, "func() any{ return "+call+" }")
+}
+
+// genForOp 为 `<For each={...} key={...}>{renderLambda}</For>` 生成 OpFor 插槽
+// + ForGetterOf 工厂表达式（对齐 compiler.forTokens）。受控子集：
+//   - each：表达式（标识符 / 调用），元素类型取 render 参数显式注解 > each 根
+//     标识符的切片元素类型（ctx.elemTypes）> any；
+//   - key：key body 为 item 本身 / 标识符 / 字面量（comparable）时用 Typed 工厂；
+//   - render lambda：`(v) => <JSX>`，body JSX 递归降级，item 读 {v} → v()（sig 依赖）。
+//
+// 逃逸（item 进组件 props）、map/string each、嵌套 For item 字段等归边界。
+func genForOp(e *jsxElem, ops *[]string, getters *[]string, slot *int, ctx *jsxGenCtx) {
+	expr, ok := forGetterExprFront(e, ctx)
+	if !ok {
+		// 无法识别的 For：退化为普通组件调用，保留产出（边界不产坏码）。
+		genCompOp(e, ops, getters, slot, ctx)
+		return
+	}
+	s := *slot
+	*slot++
+	*ops = append(*ops, "scene.Op{Code:scene.OpFor,Slot:"+strconv.Itoa(s)+",}")
+	*getters = append(*getters, expr)
+}
+
+// forLambdaFront 是 parseForLambda 的受控等价：从 `(v) => body` / `(v int) => body`
+// 拆出参数名、显式类型与 body。
+type forLambdaFront struct {
+	name, typ, body string
+	ok              bool
+}
+
+func parseForLambdaFront(src string) forLambdaFront {
+	arrow := strings.Index(src, "=>")
+	if arrow < 0 {
+		return forLambdaFront{}
+	}
+	params := strings.TrimSpace(src[:arrow])
+	body := strings.TrimSpace(src[arrow+2:])
+	params = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(params, "("), ")"))
+	fields := strings.Fields(params)
+	f := forLambdaFront{body: body, ok: true}
+	if len(fields) >= 1 {
+		f.name = fields[0]
+	}
+	if len(fields) >= 2 {
+		f.typ = strings.Join(fields[1:], " ")
+	}
+	return f
+}
+
+// forGetterExprFront 生成 ForGetterOf 工厂表达式（不含 func() any 包装）。
+func forGetterExprFront(e *jsxElem, ctx *jsxGenCtx) (string, bool) {
+	var eachExpr, keyLambda, renderLambda string
+	for _, a := range e.attrs {
+		if a.kind != 2 {
+			continue
+		}
+		switch a.key {
+		case "each":
+			eachExpr = strings.TrimSpace(a.val)
+		case "key":
+			keyLambda = strings.TrimSpace(a.val)
+		}
+	}
+	if eachExpr == "" {
+		return "", false
+	}
+	for _, c := range e.children {
+		if c.kind == 2 {
+			renderLambda = strings.TrimSpace(c.text)
+			break
+		}
+	}
+	r := parseForLambdaFront(renderLambda)
+	if !r.ok {
+		return "", false
+	}
+	paramName := r.name
+	if paramName == "" {
+		paramName = "it"
+	}
+	// 元素类型：显式注解 > each 根标识符的切片元素类型 > any。
+	elemType := r.typ
+	if elemType == "" {
+		elemType = ctx.elemTypes[rootIdentFront(eachExpr)]
+	}
+	if elemType == "" {
+		elemType = "any"
+	}
+	factory := "scene.ForGetterOfSignal"
+	factoryTypes := "[" + elemType + "]"
+	keyExpr := "nil"
+	if keyLambda != "" {
+		k := parseForLambdaFront(keyLambda)
+		keyBody := strings.TrimSpace(k.body)
+		kType := k.typ
+		if kType == "" {
+			kType = elemType
+		}
+		if comparableKeyFront(keyBody, k.name, paramName) && isComparableTypeFront(kType) && isComparableTypeFront(elemType) {
+			factory = "scene.ForGetterOfSignalTyped"
+			factoryTypes = "[" + elemType + "," + kType + "]"
+			keyExpr = "func(" + k.name + " " + kType + ") " + kType + " { return " + keyBody + " }"
+		} else {
+			keyExpr = "func(" + paramName + " " + elemType + ") any { return " + keyBody + " }"
+		}
+	}
+	// render body：临时把 item 参数加入 sigNames，使插值 {v} → v()（item sig 依赖）。
+	bodyElem, ok := parseStaticJSX(r.body)
+	if !ok {
+		return "", false
+	}
+	prevSigs := ctx.sigNames
+	tmpSigs := make(map[string]bool, len(prevSigs)+1)
+	for k, v := range prevSigs {
+		tmpSigs[k] = v
+	}
+	tmpSigs[paramName] = true
+	ctx.sigNames = tmpSigs
+	render := genStaticSceneExpr(bodyElem, ctx)
+	ctx.sigNames = prevSigs
+	// each getter 里的 sig 变量读补 `()`（对齐 compiler 的 sig 集合变量语义）。
+	eachGetterExpr := rewriteJSXGetterSignals(eachExpr, ctx.sigNames, ctx.sigFields)
+	return factory + factoryTypes + "(" +
+		"func() []" + elemType + " { return " + eachGetterExpr + " }," +
+		keyExpr + "," +
+		"func(" + paramName + " func() " + elemType + ") *scene.Instance { return " + render + " })", true
+}
+
+// rootIdentFront 返回表达式根标识符（标识符本身 / 调用 / selector 的根）。
+func rootIdentFront(expr string) string {
+	s := strings.TrimSpace(expr)
+	if s == "" {
+		return ""
+	}
+	i := 0
+	for i < len(s) && (s[i] == '_' || (s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') || (i > 0 && s[i] >= '0' && s[i] <= '9')) {
+		i++
+	}
+	return s[:i]
+}
+
+// comparableKeyFront 判断 key body 是否是可 comparable 的受控形态（item 本身 /
+// 标识符 / 数字 / 字符串 / bool）。
+func comparableKeyFront(body, keyParam, itemParam string) bool {
+	if body == "" {
+		return false
+	}
+	if body == keyParam || body == itemParam {
+		return true
+	}
+	if isNumericLiteralFront(body) || body == "true" || body == "false" {
+		return true
+	}
+	if len(body) >= 2 && (body[0] == '"' || body[0] == '`') {
+		return true
+	}
+	return false
+}
+
+// isComparableTypeFront 受控 comparable 类型判定（基础类型与指针）。
+func isComparableTypeFront(t string) bool {
+	switch strings.TrimSpace(t) {
+	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
+		"string", "bool", "byte", "rune", "float32", "float64":
+		return true
+	}
+	return false
 }
 
 // genCompCall 生成一次组件调用表达式（不含 func() any 包装）。
