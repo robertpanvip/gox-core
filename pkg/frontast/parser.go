@@ -681,6 +681,18 @@ func (p *parser) parseParenGroup() *Node {
 	for !p.atEnd() && depth > 0 {
 		t := p.cur()
 		idx := p.pos
+		// 调用实参里的箭头 lambda：
+		//   - 参数区带括号 `Signal.computed(() => x)` / `apply((x int) => x+1, 1)`：
+		//     在内层 '(' 处前瞻到本层 '=>'，整段交给 parseParenLambda（含参数区括号）。
+		//   - 参数区是单个标识符 `apply(x => x*2, 5)`：在 Ident 处前瞻到 '=>'，
+		//     同样交给 parseParenLambda，避免 'x' 被误当成类型解析掉。
+		// 两者都保证参数区被纳入 lambda 节点，desugar 后不会多出前缀 '()' 或残留 '=>'。
+		if depth == 1 && (t.Text == "(" || t.Kind == compiler.Ident) && p.parenHasTopArrow(idx) {
+			if lam := p.parseParenLambda(); lam != nil {
+				n.Add(lam)
+				break // lambda 已消费到本层 ')' 前的 body，收尾 ')' 由下一轮处理
+			}
+		}
 		if t.Text == "(" {
 			depth++
 		} else if t.Text == ")" {
@@ -2231,6 +2243,11 @@ func lambdaParamsFromTokenRange(toks []compiler.Token, from, to int) []LambdaPar
 	for i := from; i < to; i++ {
 		t := toks[i]
 		if isTrivia(t) {
+			continue
+		}
+		// 跳过参数区包裹括号 `()`：parseParenLambda 从 '(' 起调用时，区间首/尾
+		// 是参数区自己的括号，不是参数名（否则空参数 `()` 会解析出一个名为 '(' 的参数）。
+		if t.Kind == compiler.Operator && (t.Text == "(" || t.Text == ")") {
 			continue
 		}
 		if t.Kind == compiler.Operator && t.Text == "," {
