@@ -5,22 +5,28 @@ package frontast
 // 的核心改进。
 //
 // 本垂直切片已实现的 pass：
+//   - union（代码生成型 tree-to-tree）：所有类型位置 A|B → any；函数参数的联合额外
+//     注入 switch 类型守卫。panic 消息用原始函数名，故必须在 pubonly 之前执行。
 //   - pubonly：无 pub 大写声明 → p_ 前缀；pub 声明 → 大写导出、消除 pub 关键字
 //   - sig（代码生成型 tree-to-tree）：sig 声明 → var + Signal.New + import 注入；
 //     sig 读写调用化。产物含新语句/新 import，全程在树上构造子树，无 token 下标补丁。
 //
-// 后续阶段（不在本切片）：union 的 switch 守卫注入、其余 transform。
+// 后续阶段（不在本切片）：其余约 27 个 transform（question/enum/jsx/collections…）。
 //
 // 每个 pass 用对拍测试（Lower vs compiler.Compile）保证字节等价。
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // Lower 依次执行所有已实现的降级 pass。
+// 顺序约束：union 先于 pubonly（守卫 panic 消息用原始函数名），pubonly 先于 sig
+// （pub 提升影响声明名，sig 引用调用化在其后按最终名字判定）。
 func Lower(root *Node) *Node {
+	lowerUnion(root)
 	lowerPub(root)
 	if hasSig(root) {
 		lowerSig(root)
@@ -425,4 +431,221 @@ func upperFirst(s string) string {
 	}
 	r := []rune(s)
 	return strings.ToUpper(string(r[:1])) + string(r[1:])
+}
+
+// ---------------------------------------------------------------------------
+// union 降级（代码生成型 tree-to-tree 变换）
+//
+// 产物格式（与 compiler.Compile 字节对齐）：
+//   - 所有类型位置 A|B → any（union 节点整段塌缩为 any 叶，含 trivia 的位置保持）
+//   - 仅函数参数的联合注入入口守卫：插在函数体 '{' 之后，多个参数按声明顺序合并
+//     成一段，段首一个换行；每个守卫形如：
+//         switch p.(type) {
+//             case A, B:
+//             default:
+//                 panic("gx: Func: p expects A|B, got a non-matching type")
+//          }
+//
+// 该 pass 必须在 pubonly 之前：panic 消息用原始函数名（如 Show，非 p_Show）。
+// ---------------------------------------------------------------------------
+
+// unionGuard 描述一个联合参数的守卫信息。
+type unionGuard struct {
+	param     string   // 参数名
+	members   []string // 联合成员文本（用于 case 与 panic 消息）
+	funcName  string   // 所属函数名（原始名，pub 降级前）
+	block     *Node    // 函数体 NBlock，守卫插入目标
+	braceFrom int      // 函数体 '{' 的 From，作为生成 token 的锚点
+}
+
+// lowerUnion 主流程：先收集守卫（擦除前），再擦除所有 union → any，最后注入守卫。
+func lowerUnion(root *Node) {
+	var guards []unionGuard
+	// 1) 收集：遍历每个函数，找参数 NParen 的联合，绑定「参数名 → union」。
+	walk(root, func(n *Node) bool {
+		if n.Kind != NFunc {
+			return true
+		}
+		fnName := n.Name
+		if fnName == "" {
+			fnName = "anonymous"
+		}
+		var params, body *Node
+		for _, c := range n.Children {
+			if c.Kind == NParen && params == nil {
+				params = c
+			}
+			if c.Kind == NBlock && body == nil {
+				body = c
+			}
+		}
+		if params == nil || body == nil {
+			return true
+		}
+		braceFrom := blockBraceFrom(body)
+		// 参数列表里每个 NUnion：往前找共享类型的所有参数名（a, b int|string）。
+		for i, c := range params.Children {
+			if c.Kind != NUnion {
+				continue
+			}
+			members := unionMembers(c)
+			if len(members) < 2 {
+				continue
+			}
+			for _, pname := range paramNamesBefore(params, i) {
+				guards = append(guards, unionGuard{
+					param: pname, members: members, funcName: fnName,
+					block: body, braceFrom: braceFrom,
+				})
+			}
+		}
+		return true
+	})
+
+	// 2) 擦除所有 union 节点为 any（参数/返回值/var/字段一视同仁）。
+	var unions []*Node
+	walk(root, func(n *Node) bool {
+		if n.Kind == NUnion {
+			unions = append(unions, n)
+		}
+		return true
+	})
+	for _, u := range unions {
+		anyId := &Node{Kind: NIdent, Tok: tokIdent("any", u.From), From: u.From, To: u.To}
+		anyId.Name = "any"
+		replaceSelf(u, anyId)
+	}
+
+	// 3) 注入守卫：按函数体聚合，从后往前插入避免区间漂移（树上无下标，仅顺序稳定）。
+	if len(guards) == 0 {
+		return
+	}
+	byBlock := map[*Node][]unionGuard{}
+	var order []*Node
+	for _, g := range guards {
+		if _, ok := byBlock[g.block]; !ok {
+			order = append(order, g.block)
+		}
+		byBlock[g.block] = append(byBlock[g.block], g)
+	}
+	for _, blk := range order {
+		gs := byBlock[blk]
+		block := buildUnionGuardBlock(gs)
+		// 插到 '{' 之后（'{' 是 NBlock 的第一个 NPunct 子节点）。
+		braceIdx := -1
+		for i, c := range blk.Children {
+			if c.Kind == NPunct && c.Text() == "{" {
+				braceIdx = i
+				break
+			}
+		}
+		if braceIdx < 0 {
+			continue
+		}
+		tail := append([]*Node{}, blk.Children[braceIdx+1:]...)
+		for _, n := range block {
+			n.Parent = blk
+		}
+		blk.Children = append(append(append([]*Node{}, blk.Children[:braceIdx+1]...), block...), tail...)
+	}
+}
+
+// blockBraceFrom 返回块节点 '{' 的 From。
+func blockBraceFrom(blk *Node) int {
+	for _, c := range blk.Children {
+		if c.Kind == NPunct && c.Text() == "{" {
+			return c.From
+		}
+	}
+	return blk.From
+}
+
+// unionMembers 提取联合节点的成员文本（跳过 trivia 与 '|'，拼标识符/符号）。
+func unionMembers(u *Node) []string {
+	var members []string
+	var cur strings.Builder
+	for _, c := range u.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		if c.Kind == NPunct && c.Text() == "|" {
+			if cur.Len() > 0 {
+				members = append(members, cur.String())
+				cur.Reset()
+			}
+			continue
+		}
+		cur.WriteString(c.Text())
+	}
+	if cur.Len() > 0 {
+		members = append(members, cur.String())
+	}
+	return members
+}
+
+// paramNamesBefore 从参数列表里 union 节点的位置往前，收集共享该类型的所有参数名。
+// 例如 (a, b int|string) 中 union 前是 b、逗号、a，返回 ["a","b"]（声明顺序）。
+func paramNamesBefore(params *Node, unionIdx int) []string {
+	var names []string
+	for j := unionIdx - 1; j >= 0; j-- {
+		c := params.Children[j]
+		if c.Kind == NTrivia {
+			continue
+		}
+		if c.Kind == NPunct && c.Text() == "," {
+			continue
+		}
+		if c.Kind == NIdent {
+			names = append(names, c.Text())
+			continue
+		}
+		// 遇到 '(' 或其它类型节点则停止。
+		break
+	}
+	// 逆序收集，翻转为声明顺序。
+	for i, j := 0, len(names)-1; i < j; i, j = i+1, j-1 {
+		names[i], names[j] = names[j], names[i]
+	}
+	return names
+}
+
+// buildUnionGuardBlock 为一个函数体的所有联合参数生成守卫 token 节点序列。
+func buildUnionGuardBlock(gs []unionGuard) []*Node {
+	p := gs[0].braceFrom
+	var out []*Node
+	leaf := func(k NodeKind, tok compiler.Token) *Node {
+		return &Node{Kind: k, Tok: tok, From: p, To: p + 1}
+	}
+	// 段首换行（整个守卫段一个）。
+	out = append(out, leaf(NTrivia, tokNewline(p)))
+	for _, g := range gs {
+		// switch <param>.(type) {
+		out = append(out,
+			leaf(NIdent, tokIdent("switch", p)), leaf(NTrivia, tokSpace(" ", p)),
+			leaf(NIdent, tokIdent(g.param, p)), leaf(NPunct, tokOp(".", p)),
+			leaf(NPunct, tokOp("(", p)), leaf(NIdent, tokIdent("type", p)),
+			leaf(NPunct, tokOp(")", p)), leaf(NTrivia, tokSpace(" ", p)),
+			leaf(NPunct, tokOp("{", p)), leaf(NTrivia, tokNewline(p)),
+		)
+		// case A, B, C:
+		out = append(out, leaf(NTrivia, tokSpace("    ", p)), leaf(NIdent, tokIdent("case", p)), leaf(NTrivia, tokSpace(" ", p)))
+		for i, m := range g.members {
+			if i > 0 {
+				out = append(out, leaf(NPunct, tokOp(",", p)), leaf(NTrivia, tokSpace(" ", p)))
+			}
+			out = append(out, leaf(NIdent, tokIdent(m, p)))
+		}
+		out = append(out, leaf(NPunct, tokOp(":", p)), leaf(NTrivia, tokNewline(p)))
+		// default: panic("gx: Func: p expects A|B, got a non-matching type")
+		msg := "gx: " + g.funcName + ": " + g.param + " expects " + strings.Join(g.members, "|") + ", got a non-matching type"
+		out = append(out,
+			leaf(NTrivia, tokSpace("    ", p)), leaf(NIdent, tokIdent("default", p)),
+			leaf(NPunct, tokOp(":", p)), leaf(NTrivia, tokNewline(p)),
+			leaf(NTrivia, tokSpace("        ", p)), leaf(NIdent, tokIdent("panic", p)),
+			leaf(NPunct, tokOp("(", p)), leaf(NLit, tokString(strconv.Quote(msg), p)),
+			leaf(NPunct, tokOp(")", p)), leaf(NTrivia, tokNewline(p)),
+		)
+		out = append(out, leaf(NTrivia, tokSpace(" ", p)), leaf(NPunct, tokOp("}", p)), leaf(NTrivia, tokNewline(p)))
+	}
+	return out
 }

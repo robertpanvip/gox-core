@@ -24,8 +24,11 @@ GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower�
 
 - `TestLowerParity`：pubonly 降级。覆盖无 pub 大写函数私有化（`p_` 前缀）、pub 小写函数提升导出、跨函数调用的引用改写、var 声明、注释保留、二元优先级链、selector 调用。全部一致。
 - `TestLowerSigParity`：sig 降级（代码生成型）。覆盖 sig 声明→`var`+`Signal.New`+import 注入、sig 读调用化 `n`→`n()`、简单赋值 `n = e`→`n(e)`、复合赋值 `n += e`→`n(n() + e)`、多 sig、表达式初值、跨函数引用。8 种形态全部字节一致。
+- `TestLowerUnionParity`：union 降级（代码生成型）。覆盖参数/返回值/var 的 `A|B`→`any` 擦除、单参/多参守卫注入、共享类型 `a, b string|int` 分别守卫、pub+union、sig+union 混合。8 种形态全部字节一致。
 
-sig pass 证明了**代码生成型降级也能在树上完成**：import、Signal.New 子树、调用后缀全部通过构造/改写节点产出，无 token 下标补丁、无 side table 反查。这是从「标识符级降级」到「完整前端 AST」的关键一步。
+sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成**：import、Signal.New 子树、switch 守卫块、panic 字符串全部通过构造/改写节点产出，无 token 下标补丁、无 side table 反查。这是从「标识符级降级」到「完整前端 AST」的关键一步。
+
+**pass 顺序约束**：`lowerUnion → lowerPub → lowerSig`。union 必须先于 pubonly——守卫 panic 消息用原始函数名（如 `Show` 而非 `p_Show`）；pubonly 再先于 sig——pub 提升影响声明名，sig 引用调用化在其后按最终名字判定。三种 pass 的混合用例（`sigunion`）已对拍验证顺序正确。
 
 ## 覆盖语法子集
 
@@ -37,18 +40,17 @@ sig pass 证明了**代码生成型降级也能在树上完成**：import、Sign
 
 ## 当前阶段边界（如实说明）
 
-**已落地**：parser + printer（无损 round-trip）+ pubonly 降级 + sig 降级（均字节对拍）。
+**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union 三个降级 pass（均字节对拍）。union 的 `type struct` 字段守卫不在 parser 子集内（字段联合只做 `any` 擦除，无入口可注入守卫）。
 
 **未落地（下一步）**：
-- union 降级：`A|B` → `any` + 在参数位置注入 `switch x.(type)` 守卫。代码生成型。
 - 其余约 27 个 transform（question / enum / jsx / collections / lambda / objectlit …）尚未迁移。
 
 **明确不做的路**：fork Go parser/scanner——GX 语法（union/JSX/sig/`?`）在降级前不是合法 Go，fork 会连带绑定 3.5 万行 `go/types` 与整条工具链，年年 rebase 冲突，且破坏当前「出口边界复用 Go AST」的最大优势。
 
 ## 下一步建议
 
-1. 补 union 守卫注入（`A|B` → `any` + `switch` 守卫），继续用对拍字节兜底。
-2. 逐步扩语法面（if/for、更多表达式、更多 transform），每扩一类就加对拍用例。
+1. 逐步扩语法面（if/for、`type struct`、更多表达式、更多 transform），每扩一类就加对拍用例。
+2. 优先迁移语句级 transform（question / typeguard）——它们依赖 Analysis 状态机，是树上表达的最大考验。
 3. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
 
 一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。
