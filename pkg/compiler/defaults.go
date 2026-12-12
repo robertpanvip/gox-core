@@ -263,9 +263,34 @@ func stripDefaults(in []Token) ([]Token, map[string]*funcDefault) {
 	return clean, defs
 }
 
+// rewriteDefaultsByTree 是 E4 树驱动版本的默认值补全，字节等价于 expandDefaults。
+// 节点已按插入点升序排好，从后往前插入避免下标漂移（与 insertUnionGuards / 原
+// expandDefaults 的下标依赖保持一致）。
+func rewriteDefaultsByTree(in []Token, ast *DefaultCallAST) []Token {
+	nodes := ast.Nodes()
+	if len(nodes) == 0 {
+		return in
+	}
+	out := append([]Token(nil), in...)
+	for i := len(nodes) - 1; i >= 0; i-- {
+		n := nodes[i]
+		out = replaceRange(out, n.InsertAt, n.InsertAt, n.InsertToks)
+	}
+	return out
+}
+
+// expandDefaultsByTree 是 expandDefaults 的 E4 树驱动包装：先 ParseDefaultCalls
+// 识别调用点，再 rewriteDefaultsByTree 按节点回写。expandDefaults 保留作对拍参照与回退。
+func expandDefaultsByTree(in []Token, defs map[string]*funcDefault) []Token {
+	if len(defs) == 0 {
+		return in
+	}
+	return rewriteDefaultsByTree(in, ParseDefaultCalls(in, defs))
+}
+
 // transformDefaults 是默认值变换的入口：先收集/剥离声明，再补全调用点。
 // 供 CompileStage 等无需提前 Analyze 的场景使用。
 func transformDefaults(in []Token) []Token {
 	out, defs := stripDefaults(in)
-	return expandDefaults(out, defs)
+	return expandDefaultsByTree(out, defs)
 }

@@ -28,6 +28,9 @@ package compiler
 //     识别语义产出带区间节点，rewriteUnionsByTree 按节点区间整段回写；字节等价由
 //     TestUnionTreeRewriteParity + 全量 golden 保证。选 union 因其边界清晰、纯 token
 //     改写、不依赖 Analysis/Bindings，且识别逻辑本身就是「锚点→区间」与 AST 同构。
+//     第二个迁移是 expandDefaults（调用点默认值补全）：ParseDefaultCalls 复用调用点
+//     扫描识别产出带插入点的节点，rewriteDefaultsByTree 按节点从后往前回写补全 token；
+//     对拍 TestDefaultTreeRewriteParity 保证字节等价。同样纯 token、defs 只读。
 
 import (
 	"fmt"
@@ -45,6 +48,7 @@ const (
 	ExSignalIncDec                   // 自增自减：name++ → name(name()+1)
 	ExTemplate                       // 模板字符串：`...${expr}...`
 	ExUnion                          // 联合类型：A|B|C → any（类型位置，整段擦除）
+	ExDefaultCall                    // 调用点默认值补全：f(a) → f(a, def...)（在 ')' 前插入）
 )
 
 func (k ExprKind) String() string {
@@ -63,6 +67,8 @@ func (k ExprKind) String() string {
 		return "template"
 	case ExUnion:
 		return "union"
+	case ExDefaultCall:
+		return "default-call"
 	}
 	return "?"
 }
@@ -91,6 +97,13 @@ type GXExpr struct {
 	// 顶层节点 Parent==nil。树只表达「语法包含」，不替代 Binding 的遮蔽判定。
 	Parent   *GXExpr
 	Children []*GXExpr
+
+	// ---- E4 defaults 专用（插入动作，非区间替换）----
+	// InsertAt 是在原始流 in[InsertAt] 之前插入补全 token 的下标（即调用 ')')；
+	// InsertToks 是要插入的补全实参 token（含分隔符）。仅 ExDefaultCall 使用，
+	// 其余 Kind 为 InsertAt=-1 / InsertToks=nil。
+	InsertAt   int
+	InsertToks []Token
 }
 
 func (e *GXExpr) String() string {
@@ -427,6 +440,93 @@ func ParseUnionExprs(toks []Token) *UnionAST {
 
 // Nodes 返回全体联合节点（按起点升序）。
 func (a *UnionAST) Nodes() []*GXExpr {
+	if a == nil {
+		return nil
+	}
+	return a.nodes
+}
+
+// ---- E4：调用点默认值补全 AST ----
+
+// DefaultCallAST 是一份源码里全部「需要补全默认实参的调用点」节点集合。
+// 与 UnionAST 一致：就地扫描、就地消费；节点携带插入点（调用 ')' 下标）与补全 token。
+type DefaultCallAST struct {
+	nodes []*GXExpr // 按插入点升序（与 expandDefaults 的 ins 顺序一致）
+}
+
+// ParseDefaultCalls 扫描调用点，识别需要补全默认实参的位置。
+// 识别逻辑逐行对齐 expandDefaults：
+//   - 跳过生成 token / 非 Ident / 不在 defs 的名字；
+//   - 排除 func 声明自身与 selector 调用（obj.f）；
+//   - '(' 后数顶层实参，实参数 >= 形参数则不补；
+//   - 从缺失位起取尾部参数位，必须全部有默认值，构造逗号分隔的补全 token。
+//
+// defs 只读；产出的节点 InsertAt 是插入点、InsertToks 是补全 token。
+func ParseDefaultCalls(in []Token, defs map[string]*funcDefault) *DefaultCallAST {
+	a := &DefaultCallAST{}
+	if len(defs) == 0 {
+		return a
+	}
+	for i := 0; i < len(in); i++ {
+		t := in[i]
+		if t.Kind != Ident || t.IsGen {
+			continue
+		}
+		fd, ok := defs[t.Text]
+		if !ok {
+			continue
+		}
+		if p := prevSig(in, i-1); p >= 0 && in[p].is("func") {
+			continue
+		}
+		if p := prevSig(in, i-1); p >= 0 && in[p].Text == "." {
+			continue
+		}
+		paren := nextSig(in, i+1)
+		if paren < 0 || in[paren].Text != "(" {
+			continue
+		}
+		close := matchDelimSkipSpace(in, paren, "(", ")")
+		if close <= paren {
+			continue
+		}
+		argc := len(splitTopLevelSegs(in, paren+1, close))
+		want := len(fd.params)
+		if argc >= want {
+			continue
+		}
+		var add []Token
+		ok2 := true
+		for pos := argc; pos < want; pos++ {
+			pd := fd.params[pos]
+			if !pd.hasDefault {
+				ok2 = false
+				break
+			}
+			if len(add) > 0 || argc > 0 {
+				add = append(add, tokOp(",", in[close].Pos))
+			}
+			add = append(add, pd.def...)
+		}
+		if !ok2 || len(add) == 0 {
+			continue
+		}
+		a.nodes = append(a.nodes, &GXExpr{
+			Kind:       ExDefaultCall,
+			Name:       t.Text,
+			Idx:        i,
+			Pos:        t.Pos,
+			From:       paren,
+			To:         close + 1,
+			InsertAt:   close,
+			InsertToks: add,
+		})
+	}
+	return a
+}
+
+// Nodes 返回全体默认值补全节点（按插入点升序）。
+func (a *DefaultCallAST) Nodes() []*GXExpr {
 	if a == nil {
 		return nil
 	}

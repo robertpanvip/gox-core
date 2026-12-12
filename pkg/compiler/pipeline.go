@@ -199,7 +199,7 @@ func compileWithModeContracts(file, src, module string, imports map[string]Impor
 		return nil, err
 	}
 	names := map[string]string{} // 小写原名 → 大写导出名（自身 pub 符号）
-	toks = expandDefaults(toks, defaultDefs)
+	toks = expandDefaultsByTree(toks, defaultDefs)
 	toks = transformLambdas(toks, analysis, bindings, sigTypes)
 	// 对象字面量：期望类型校验失败时返回带 GX 坐标的错误。
 	// 原生 Go 模式跳过：手写 opcode 里的 []Op{{Code:...},...} 省略类型元素会被
@@ -422,7 +422,7 @@ func CompileStage(src, stage string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		toks = expandDefaults(toks, defaultDefs)
+		toks = expandDefaultsByTree(toks, defaultDefs)
 		toks = transformLambdas(toks, analysis, bindings, sigTypes)
 		if !noCollections {
 			toks, err = transformObjectLitsWithDefaults(toks, analysis, bindings, fieldDefs)
