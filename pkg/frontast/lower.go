@@ -423,6 +423,10 @@ func lowerSig(root *Node) {
 		return true
 	})
 
+	// 4.5) 自增/自减改写：name++ → name(name() + 1)、name-- → name(name() - 1)。
+	//      叶子序列扫描（++ / -- 是散叶子，非 NAssign），必须在读调用化之前。
+	lowerSigIncDec(root, sigNames)
+
 	// 5) 读调用化：其余 sig 标识符引用 → name()。
 	//    跳过声明名与已调用化标记（赋值左值、复合赋值插入的 read）。
 	//    注意不能跳过整棵赋值子树——RHS 里的 sig 读仍需调用化。
@@ -541,6 +545,42 @@ func signalNewCall(expr *Node) *Node {
 	return call
 }
 
+// lowerSigIncDec 在叶子序列上识别 sig 变量的 name++ / name--，改写为 setter 调用：
+// name++ → name(name() + 1)、name-- → name(name() - 1)（对齐 compiler.ExSignalIncDec）。
+// 必须在读调用化（步骤 5）之前，并把标识符标记 CallConverted 防止二次包裹。
+func lowerSigIncDec(root *Node, sigNames map[string]bool) {
+	var leaves []*Node
+	walk(root, func(n *Node) bool {
+		if len(n.Children) == 0 && n.Text() != "" {
+			leaves = append(leaves, n)
+		}
+		return true
+	})
+	sortLeavesByFrom(leaves)
+	for i := 0; i < len(leaves); i++ {
+		id := leaves[i]
+		if id.Kind != NIdent || !sigNames[id.Name] || id.CallConverted {
+			continue
+		}
+		opIdx := nextSigLeaf(leaves, i+1)
+		if opIdx < 0 || opIdx >= len(leaves) {
+			continue
+		}
+		op := leaves[opIdx].Text()
+		if op != "++" && op != "--" {
+			continue
+		}
+		binOp := "+"
+		if op == "--" {
+			binOp = "-"
+		}
+		name := id.Text()
+		setText(id, name+"("+name+"() "+binOp+" 1)")
+		id.CallConverted = true
+		leaves[opIdx].Dropped = true
+	}
+}
+
 // lowerSigAssign 把 sig 赋值改写为调用形式，整段替换 NAssign 节点。
 func lowerSigAssign(n *Node, sigNames map[string]bool) {
 	if len(n.Children) == 0 {
@@ -564,26 +604,41 @@ func lowerSigAssign(n *Node, sigNames map[string]bool) {
 	}
 	// 收集运算符后的子节点，去掉首尾紧邻的纯空格 trivia：compiler 产物里
 	// `count = 5` → `count(5)`，赋值符两侧空格都不保留，表达式内部空格保留。
-	var rhs []*Node
+	var rawRhs []*Node
 	for i := opIdx + 1; i < len(n.Children); i++ {
-		rhs = append(rhs, n.Children[i])
+		rawRhs = append(rawRhs, n.Children[i])
 	}
-	rhs = trimEdgeSpaces(rhs)
+	rhs := trimEdgeSpaces(rawRhs)
 
 	// 左值作为调用 head，标记已调用化，避免读调用化阶段把它变成 count()。
 	left.CallConverted = true
 
 	var call *Node
 	if opText == "=" {
-		// name = expr → name(expr)
-		call = buildCall(left, rhs)
+		// name = expr → name(expr)。保留 RHS 尾部行内空格（compiler.rhsSegment
+		// 不吞尾空格，如 `count = 5        // write` → `count(5        )`）。
+		call = buildCall(left, trimLeadSpaces(rawRhs))
 	} else {
+		// 复合赋值：compiler 保留 RHS 至行尾的空格（signalExprEnd 不吞尾空格），
+		// 产物 `count(count() + 2 )`；用 rawRhs 去前导空格、保留尾空格。
+		rhs = trimLeadSpaces(rawRhs)
 		// name += expr → name(name() + expr)：RHS = name() + <old rhs>
 		readHead := cloneIdent(left)  // 独立的名字副本（一个节点不能有两个父）
 		readHead.CallConverted = true // 它已是 name() 里的名字，不要再包一层
 		read := buildSimpleCall(readHead)
 		sp := &Node{Kind: NTrivia, Tok: tokSpace(" ", left.To), From: left.To, To: left.To + 1}
-		plus := &Node{Kind: NPunct, Tok: tokOp("+", left.To), From: left.To, To: left.To + 1}
+		binOp := "+"
+		switch opText {
+		case "-=":
+			binOp = "-"
+		case "*=":
+			binOp = "*"
+		case "/=":
+			binOp = "/"
+		case "%=":
+			binOp = "%"
+		}
+		plus := &Node{Kind: NPunct, Tok: tokOp(binOp, left.To), From: left.To, To: left.To + 1}
 		sp2 := &Node{Kind: NTrivia, Tok: tokSpace(" ", left.To), From: left.To, To: left.To + 1}
 		call = buildCall(left, append([]*Node{read, sp, plus, sp2}, rhs...))
 	}
@@ -686,6 +741,15 @@ func trimEdgeSpaces(cs []*Node) []*Node {
 		end--
 	}
 	return cs[start:end]
+}
+
+// trimLeadSpaces 只去掉开头的纯空格 trivia，保留尾部空格（复合赋值字节对齐用）。
+func trimLeadSpaces(cs []*Node) []*Node {
+	start := 0
+	for start < len(cs) && isSpaceTrivia(cs[start]) {
+		start++
+	}
+	return cs[start:]
 }
 
 func isSpaceTrivia(n *Node) bool {
@@ -4643,6 +4707,10 @@ func lowerSignalFields(root *Node) {
 	//   若先经 rewriteSigFieldRefs 补 () 会生成 From 重叠的括号节点，破坏叶子序列匹配。
 	wrapExplicitSigFieldValues(root, sigFields)
 
+	// ①b sig 字段自增/自减：recv.field++ → recv.field(recv.field() + 1)。
+	//     必须在 rewriteSigFieldRefs 读调用化之前（否则 field 被误补成 field()++）。
+	lowerSigFieldIncDec(root, sigFields)
+
 	// ② 引用改写：selector recv.field（field 是 sig 字段）读→field()、写→field( v )。
 	//    跳过已被 wrap 标记 CallConverted 的 selector（构造点里的 sig 字段读已处理）。
 	rewriteSigFieldRefs(root, sigFields)
@@ -5089,6 +5157,70 @@ func injectSignalFieldImport(root *Node) {
 
 // rewriteSigFieldRefs 改写 sig 字段引用：读 recv.field → recv.field()；
 // 写 recv.field = v → recv.field( v )（含复合赋值 recv.field += v → recv.field(recv.field() + v)）。
+// lowerSigFieldIncDec 在叶子序列上识别 sig 字段 selector 的 recv.field++ / --，
+// 改写为 recv.field(recv.field() ± 1)（对齐 compiler.ExSignalIncDec 的 selector 形态）。
+func lowerSigFieldIncDec(root *Node, sigFields map[string]string) {
+	var leaves []*Node
+	walk(root, func(n *Node) bool {
+		if len(n.Children) == 0 && n.Text() != "" {
+			leaves = append(leaves, n)
+		}
+		return true
+	})
+	sortLeavesByFrom(leaves)
+	for i := 0; i < len(leaves); i++ {
+		fld := leaves[i]
+		if fld.Kind != NIdent || sigFields[fld.Name] == "" {
+			continue
+		}
+		// 前驱必须是 '.'，再前是 receiver（标识符或链）。
+		dotIdx := prevSigLeafIndex(leaves, i)
+		if dotIdx < 0 || leaves[dotIdx].Text() != "." {
+			continue
+		}
+		// 后继必须是 ++ / --。
+		opIdx := nextSigLeaf(leaves, i+1)
+		if opIdx < 0 || opIdx >= len(leaves) {
+			continue
+		}
+		op := leaves[opIdx].Text()
+		if op != "++" && op != "--" {
+			continue
+		}
+		// receiver 文本：从 '.' 前一路收集标识符与 '.'（到非 selector 边界）。
+		recvEnd := dotIdx - 1
+		// 跳过紧邻 receiver 前的 trivia（不纳入文本），定位真正的 receiver 起点。
+		for recvEnd > 0 && leaves[recvEnd].Kind == NTrivia {
+			recvEnd--
+		}
+		recvStart := recvEnd
+		// 往前收集连续的 ident / '.'（遇到其它 token 停，不吞 trivia）。
+		for recvStart > 0 {
+			p := leaves[recvStart-1]
+			if (p.Kind == NIdent || p.Kind == NKeyword) || p.Text() == "." {
+				recvStart--
+				continue
+			}
+			break
+		}
+		var recv strings.Builder
+		for k := recvStart; k <= recvEnd; k++ {
+			recv.WriteString(leaves[k].Text())
+		}
+		selText := recv.String() + "." + fld.Text()
+		binOp := "+"
+		if op == "--" {
+			binOp = "-"
+		}
+		// 在 receiver 起点叶写 setter 全文，其余 selector 叶与 ++/-- Dropped。
+		setText(leaves[recvStart], selText+"("+selText+"() "+binOp+" 1)")
+		fld.CallConverted = true // 防止 rewriteSigFieldRefs 二次补 ()
+		for k := recvStart + 1; k <= opIdx; k++ {
+			leaves[k].Dropped = true
+		}
+	}
+}
+
 func rewriteSigFieldRefs(root *Node, sigFields map[string]string) {
 	// 先处理写（NAssign 左值是 selector 且字段是 sig 字段）——整段换成 NCall。
 	var assigns []*Node
@@ -5229,8 +5361,15 @@ func rewriteSigFieldAssign(n *Node, sigFields map[string]string) {
 		repl = append(repl, rhs[start:end]...)
 		repl = append(repl, leaf(NTrivia, tokSpace(" ", off)))
 	} else {
-		// p.count += 1 → p.count( p.count() + 1 )：受控子集暂只处理 '='，复合赋值归边界。
-		return
+		// p.count += 1 → p.count( p.count() + 1 )：复合赋值转 setter。
+		// 运算符按 op 去 '=' 取（+=→+、-→- 等）；中间读 p.count() 用左值叶副本。
+		binOp := strings.TrimSuffix(op, "=")
+		repl = append(repl, lhsLeaves...)             // recv.field（'(' 后无空格）
+		repl = append(repl, leaf(NPunct, tokOp("()", off))) // ()
+		repl = append(repl, leaf(NTrivia, tokSpace(" ", off)))
+		repl = append(repl, leaf(NPunct, tokOp(binOp, off)))
+		repl = append(repl, leaf(NTrivia, tokSpace(" ", off)))
+		repl = append(repl, rhs...) // 保留 rhs 原样（含源码前导空格，对齐 compiler.rhsSegment）
 	}
 	repl = append(repl, leaf(NPunct, tokOp(")", off)))
 	for _, r := range repl {
