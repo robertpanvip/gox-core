@@ -74,6 +74,8 @@ func (p *parser) parseTopLevel() *Node {
 				decl = p.parseFunc()
 			case "var", "sig":
 				decl = p.parseVar()
+			case "type":
+				decl = p.parseTypeDecl()
 			}
 		}
 		if decl == nil {
@@ -92,6 +94,8 @@ func (p *parser) parseTopLevel() *Node {
 		return p.parseVar()
 	case t.Kind == compiler.Ident && t.Text == "func":
 		return p.parseFunc()
+	case t.Kind == compiler.Ident && t.Text == "type":
+		return p.parseTypeDecl()
 	}
 
 	// 未知顶层 token：单列成 punct/keyword 叶，保守透传（切片不覆盖的语法）。
@@ -172,6 +176,86 @@ func (p *parser) parseImport() *Node {
 		p.pos++
 	}
 	return n
+}
+
+// parseTypeDecl 解析 `type Name struct { fields }`。受控子集只支持 struct 类型。
+// 类型名作为 NType 的第一个 NIdent 子节点（带 Name），字段名作为 NField 的名字。
+func (p *parser) parseTypeDecl() *Node {
+	n := &Node{Kind: NType}
+	p.eatText(n, "type", NKeyword)
+	p.eatTrivia(n)
+	// 类型名
+	if !p.atEnd() && p.cur().Kind == compiler.Ident {
+		idx := p.pos
+		id := Leaf(NIdent, p.cur(), idx)
+		id.Name = p.cur().Text
+		n.Add(id)
+		n.Name = p.cur().Text
+		p.pos++
+	}
+	p.eatTrivia(n)
+	// struct 关键字
+	if !p.atEnd() && p.cur().Kind == compiler.Ident && p.cur().Text == "struct" {
+		p.eatText(n, "struct", NKeyword)
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Text == "{" {
+			n.Add(p.parseStructBody())
+		}
+	}
+	return n
+}
+
+// parseStructBody 解析 struct 字段块 `{ ... }`，字段名带 Name，pub 前缀记 IsPub。
+func (p *parser) parseStructBody() *Node {
+	blk := &Node{Kind: NBlock}
+	p.eatText(blk, "{", NPunct)
+	for !p.atEnd() {
+		t := p.cur()
+		idx := p.pos
+		if t.Text == "}" {
+			p.eatText(blk, "}", NPunct)
+			break
+		}
+		if isTrivia(t) {
+			blk.Add(Leaf(NTrivia, t, idx))
+			p.pos++
+			continue
+		}
+		if t.Kind == compiler.Ident {
+			blk.Add(p.parseField())
+			continue
+		}
+		// 其他标点保守透传
+		blk.Add(Leaf(NPunct, t, idx))
+		p.pos++
+	}
+	return blk
+}
+
+// parseField 解析单个字段 `[pub] Name Type`。
+func (p *parser) parseField() *Node {
+	f := &Node{Kind: NField}
+	if p.isIdentText("pub") {
+		pubIdx := p.pos
+		f.Add(Leaf(NKeyword, p.cur(), pubIdx))
+		f.IsPub = true
+		p.pos++
+		p.eatTrivia(f)
+	}
+	if !p.atEnd() && p.cur().Kind == compiler.Ident {
+		idx := p.pos
+		id := Leaf(NIdent, p.cur(), idx)
+		id.Name = p.cur().Text
+		f.Add(id)
+		f.Name = p.cur().Text
+		p.pos++
+	}
+	p.eatTrivia(f)
+	// 字段类型：标识符或联合类型（A|B），直到换行/}。
+	if !p.atEnd() && p.cur().Kind == compiler.Ident && p.cur().Text != "pub" {
+		f.Add(p.parseType())
+	}
+	return f
 }
 
 // parseVar 解析 `var/sig name Type = expr`。sig 标记 IsSig。

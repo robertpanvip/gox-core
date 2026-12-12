@@ -327,6 +327,12 @@ func firstNonTrivia(cs []*Node) *Node {
 	return nil
 }
 
+// isDeclNode 判断是否为带名字、受 pubonly 约束的声明节点。
+// func/var/type/field 的名字按同一套规则降级（无 pub 大写 → p_，pub 消除关键字）。
+func isDeclNode(k NodeKind) bool {
+	return k == NFunc || k == NVar || k == NType || k == NField
+}
+
 // lowerPub 实现 pubonly 语义，一次遍历收集 + 一次遍历改写：
 //   - 有 pub 的声明：名字提升为大写，pub 关键字叶标记 Dropped（其后空格保留）
 //   - 无 pub 的大写声明：名字 + 引用加 p_ 前缀
@@ -341,7 +347,7 @@ func lowerPub(root *Node) {
 
 	// 第一遍：从声明节点收集私有名 / pub 名
 	walk(root, func(n *Node) bool {
-		if n.Kind != NFunc && n.Kind != NVar {
+		if !isDeclNode(n.Kind) {
 			return true
 		}
 		d := declNameNode(n)
@@ -358,8 +364,8 @@ func lowerPub(root *Node) {
 
 	// 第二遍：改写声明名、消除 pub 关键字、改写引用
 	walk(root, func(n *Node) bool {
-		switch n.Kind {
-		case NFunc, NVar:
+		switch {
+		case isDeclNode(n.Kind):
 			d := declNameNode(n)
 			if d == nil {
 				return true
@@ -378,7 +384,7 @@ func lowerPub(root *Node) {
 					}
 				}
 			}
-		case NIdent:
+		case n.Kind == NIdent:
 			if isDeclName(n) {
 				return true // 声明名已在上面处理
 			}
@@ -404,7 +410,7 @@ func declNameNode(n *Node) *Node {
 
 // isDeclName 判断标识符节点是否是其父声明的名字节点。
 func isDeclName(n *Node) bool {
-	if n.Parent == nil || (n.Parent.Kind != NFunc && n.Parent.Kind != NVar) {
+	if n.Parent == nil || !isDeclNode(n.Parent.Kind) {
 		return false
 	}
 	return declNameNode(n.Parent) == n

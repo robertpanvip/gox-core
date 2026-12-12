@@ -25,6 +25,7 @@ GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower�
 - `TestLowerParity`：pubonly 降级。覆盖无 pub 大写函数私有化（`p_` 前缀）、pub 小写函数提升导出、跨函数调用的引用改写、var 声明、注释保留、二元优先级链、selector 调用。全部一致。
 - `TestLowerSigParity`：sig 降级（代码生成型）。覆盖 sig 声明→`var`+`Signal.New`+import 注入、sig 读调用化 `n`→`n()`、简单赋值 `n = e`→`n(e)`、复合赋值 `n += e`→`n(n() + e)`、多 sig、表达式初值、跨函数引用。8 种形态全部字节一致。
 - `TestLowerUnionParity`：union 降级（代码生成型）。覆盖参数/返回值/var 的 `A|B`→`any` 擦除、单参/多参守卫注入、共享类型 `a, b string|int` 分别守卫、pub+union、sig+union 混合。8 种形态全部字节一致。
+- `TestLowerTypeParity` + `TestTypeRoundTrip`：`type struct` 声明。类型名与字段名的 pubonly 降级（pub type / pub 字段 / 无 pub 大写 / 小写类型）、字段联合 `A|B`→`any` 擦除；`TestTypeRoundTrip` 验证解析无损。5 种降级形态 + 4 种 round-trip 全部通过。
 
 sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成**：import、Signal.New 子树、switch 守卫块、panic 字符串全部通过构造/改写节点产出，无 token 下标补丁、无 side table 反查。这是从「标识符级降级」到「完整前端 AST」的关键一步。
 
@@ -34,22 +35,24 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 
 - `package` / `import`
 - `var` / `sig` 声明、`func` 声明（参数、返回类型、函数体）
-- 语句：`return` / 赋值 / 表达式语句 / 块
+- `type T struct { ... }` 声明（含 `pub type` / `pub` 字段 / 字段联合类型）
+- 语句：`return` / 赋值 / 表达式语句 / 块（`if` / `for` 由 token 无损透传 + pubonly 覆盖）
 - 表达式：标识符、字面量、二元运算（含优先级）、调用、选择器、括号
 - trivia：空格、换行、行/块注释
 
 ## 当前阶段边界（如实说明）
 
-**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union 三个降级 pass（均字节对拍）。union 的 `type struct` 字段守卫不在 parser 子集内（字段联合只做 `any` 擦除，无入口可注入守卫）。
+**已落地**：parser + printer（无损 round-trip）+ pubonly / sig / union 三个降级 pass（均字节对拍）。语法面覆盖 package/import/var/sig/func/type struct/if/for/表达式。struct 字段联合只做 `any` 擦除（无入口可注入 union 守卫，与现有编译器一致）。
 
 **未落地（下一步）**：
 - 其余约 27 个 transform（question / enum / jsx / collections / lambda / objectlit …）尚未迁移。
+- `if` / `for` 当前按 token 无损透传（产物已字节对拍），尚未建成 NIf/NFor 语义节点。
 
 **明确不做的路**：fork Go parser/scanner——GX 语法（union/JSX/sig/`?`）在降级前不是合法 Go，fork 会连带绑定 3.5 万行 `go/types` 与整条工具链，年年 rebase 冲突，且破坏当前「出口边界复用 Go AST」的最大优势。
 
 ## 下一步建议
 
-1. 逐步扩语法面（if/for、`type struct`、更多表达式、更多 transform），每扩一类就加对拍用例。
+1. 把 `if` / `for` 从 token 透传升级为 NIf/NFor 语义节点（round-trip 已对拍，建结构后可为语句级 transform 铺路）。
 2. 优先迁移语句级 transform（question / typeguard）——它们依赖 Analysis 状态机，是树上表达的最大考验。
 3. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
 

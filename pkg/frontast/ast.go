@@ -40,6 +40,8 @@ const (
 	NImport                   // import 声明
 	NVar                      // var / sig 声明
 	NFunc                     // func 声明
+	NType                     // type 声明（type T struct { ... }）
+	NField                    // struct 字段声明
 	NBlock                    // { ... }
 	NReturn                   // return 语句
 	NAssign                   // 赋值语句
@@ -68,6 +70,10 @@ func (k NodeKind) String() string {
 		return "var"
 	case NFunc:
 		return "func"
+	case NType:
+		return "type"
+	case NField:
+		return "field"
 	case NBlock:
 		return "block"
 	case NReturn:
