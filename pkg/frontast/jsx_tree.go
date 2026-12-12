@@ -174,7 +174,7 @@ const (
 type JsxChild struct {
 	Kind JsxChildKind
 	Text string
-	Node *JsxNode
+	Node JsxNodeI
 }
 
 // JsxNode 是一个 JSX 元素（首标签 + 属性 + 子节点）。
@@ -366,7 +366,7 @@ func (p *jsxParser) newAttr(n *JsxNode, name, value string, kind JsxAttrKind, op
 	return a
 }
 
-func (p *jsxParser) parseElement() *JsxNode {
+func (p *jsxParser) parseElement() JsxNodeI {
 	p.advance() // '<'
 	name := p.readName()
 	n := &JsxNode{Name: name, Component: jsxIsComponentName(name)}
@@ -392,12 +392,13 @@ func (p *jsxParser) parseElement() *JsxNode {
 			p.advance()
 			p.advance()
 			n.SelfClose = true
-			return n
+			// 建树期直接构造具体节点类型（div→*DivNode …）。
+			return newElemNode(n)
 		}
 		if p.cur() == '>' {
 			p.advance()
 			p.parseChildren(n)
-			return n
+			return newElemNode(n)
 		}
 		if jsxIsNameChar(p.cur()) {
 			aname := p.readName()
@@ -425,7 +426,7 @@ func (p *jsxParser) parseElement() *JsxNode {
 		}
 		p.advance()
 	}
-	return n
+	return newElemNode(n)
 }
 
 // parseChildren 解析元素子节点（对齐 compiler.jsxParser.parseChildren 的基础形态）。
@@ -506,13 +507,13 @@ func jsxIsBlockCommentExpr(expr string) bool {
 }
 
 // parseJsxTree 从 JSX token 原文解析出结构化树。失败（空/非 < 开头）返回 nil。
-func parseJsxTree(raw string) *JsxNode {
+func parseJsxTree(raw string) JsxNodeI {
 	if raw == "" || raw[0] != '<' {
 		return nil
 	}
 	p := newJsxParser(raw)
 	n := p.parseElement()
-	if n == nil || n.Name == "" {
+	if n == nil || n.ElemName() == "" {
 		return nil
 	}
 	return n

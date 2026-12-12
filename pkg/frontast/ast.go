@@ -313,7 +313,8 @@ type Node struct {
 
 	// JsxInfo 是 NJsx 单 token 的结构化旁挂（元素/属性/子节点），由 parseJsxTree 从
 	// JSX 原文解析得到；不进 Children，故 Print(Parse(src)) 无损。emit 据此生成 scene opcode。
-	JsxInfo *JsxNode
+	// 建树期按 tag 名直接构造具体节点类型（*DivNode / *PathNode …，携带编译期强类型 Props）。
+	JsxInfo JsxNodeI
 
 	// FuncNeedsReturnInfer 标记函数声明省略了返回类型（NFunc）——lower 阶段从 return 语句推断补全。
 	FuncNeedsReturnInfer bool

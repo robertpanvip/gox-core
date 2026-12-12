@@ -44,7 +44,7 @@ type jsxSceneGetter struct {
 // emitJsx 为一个 NJsx 节点生成完整 scene.Render 表达式。
 func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 	root := n.JsxInfo
-	if root == nil || root.Name == "" {
+	if root == nil || root.ElemName() == "" {
 		// 无结构化信息：原样透传（保护 round-trip / 未知形态）。
 		b.WriteString(n.Tok.Text)
 		return
@@ -79,11 +79,11 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 
 // jsxHasUnsupported 检测本轮 emit 未覆盖的方言，命中则整块透传。
 // style 对象已在建树期结构化识别（StyleObj）并由 emit 强类型降级，不再透传。
-func jsxHasUnsupported(root *JsxNode) bool {
-	if root.Component || root.Name == "For" {
+func jsxHasUnsupported(root JsxNodeI) bool {
+	if root.IsComponent() || root.ElemName() == "For" {
 		return true
 	}
-	for _, c := range root.Children {
+	for _, c := range root.ElemChildren() {
 		if c.Kind == JsxChildElement && jsxHasUnsupported(c.Node) {
 			return true
 		}
@@ -97,15 +97,15 @@ func jsxIsObjectLit(raw string) bool {
 }
 
 // walkJsxScene 递归生成 opcode（对齐 compiler.walkScene / walkSceneChildren）。
-func (e *Emitter) walkJsxScene(node *JsxNode, ops *[]jsxSceneOp, getters *[]jsxSceneGetter, slot *int, ctxNode *Node) {
-	*ops = append(*ops, jsxSceneOp{code: "OpElem", argQuote: strconv.Quote(node.Name), slot: -1})
-	for _, a := range node.Attrs {
+func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxSceneGetter, slot *int, ctxNode *Node) {
+	*ops = append(*ops, jsxSceneOp{code: "OpElem", argQuote: strconv.Quote(node.ElemName()), slot: -1})
+	for _, a := range node.ElemAttrs() {
 		key := jsxCamelToKebab(a.Name)
 		// style={{...}}：对象字面量 → 强类型 <契约StyleType>{...} getter。
 		// 类型名只读建树期旁挂的 a.ValueType（真相来自 runtime/scene 契约声明），
 		// 字段映射/值转换复用 compiler.LowerStyleObj，不在 frontast 手写。
 		if a.Name == "style" && a.Kind == JsxAttrExpr && a.StyleObj != nil {
-			typeName := a.ValueType // 如 "scene.Style"
+			typeName := a.ValueType // 建树期从具体节点 Props 契约识别并旁挂，如 "scene.Style"
 			text, ok := compiler.LowerStyleObj(a.Value, typeName)
 			if ok {
 				*ops = append(*ops, jsxSceneOp{code: "OpDynAttr", key: "style", slot: *slot})
@@ -148,7 +148,7 @@ func (e *Emitter) walkJsxScene(node *JsxNode, ops *[]jsxSceneOp, getters *[]jsxS
 		}
 	}
 
-	for _, c := range node.Children {
+	for _, c := range node.ElemChildren() {
 		switch c.Kind {
 		case JsxChildText:
 			txt := normalizeJsxText(c.Text)
@@ -278,9 +278,9 @@ func jsxIsEventAttr(name string) bool {
 // 顶层箭头 `params => body` 展开成 func 字面量（单标识符参数补 handler 首参类型）；
 // 其余原样（含具名函数 / scene.Handler(...)）。
 //
-// 参数类型取自建树期旁挂的 a.ValueType（如 "func(scene.EventContext)"）——真相来自
-// runtime/scene 的 Props 契约声明；未声明事件（ValueType 空）退回 compiler 默认
-// scene.EventContext，保持「on* 不设白名单、原样透传」口径。
+// 参数类型取建树期从具体节点 Props 契约识别并旁挂的 a.ValueType
+// （如 "func(scene.EventContext)" → scene.EventContext）；未声明事件退回 compiler 默认，
+// 保持「on* 不设白名单、原样透传」口径。
 func jsxNormalizeEventHandlerTyped(a JsxAttr) string {
 	if a.Kind != JsxAttrExpr {
 		if a.Kind == JsxAttrString {

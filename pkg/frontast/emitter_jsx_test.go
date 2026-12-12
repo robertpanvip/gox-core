@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // TestEmitterJSXSceneParity 对拍 compiler.transformJSXScene 的基础场景树：
@@ -77,14 +78,14 @@ func TestEmitterJSXSideInfo(t *testing.T) {
 		t.Fatal("NJsx 未旁挂 JsxInfo")
 	}
 	info := jsx.JsxInfo
-	if info.Name != "div" {
-		t.Errorf("元素名=%q want div", info.Name)
+	if info.ElemName() != "div" {
+		t.Errorf("元素名=%q want div", info.ElemName())
 	}
-	if len(info.Attrs) != 1 || info.Attrs[0].Name != "class" || info.Attrs[0].Value != "\"a\"" {
-		t.Errorf("属性解析错误: %+v", info.Attrs)
+	if len(info.ElemAttrs()) != 1 || info.ElemAttrs()[0].Name != "class" || info.ElemAttrs()[0].Value != "\"a\"" {
+		t.Errorf("属性解析错误: %+v", info.ElemAttrs())
 	}
-	if len(info.Children) != 1 || info.Children[0].Kind != JsxChildExpr {
-		t.Errorf("子节点解析错误: %+v", info.Children)
+	if len(info.ElemChildren()) != 1 || info.ElemChildren()[0].Kind != JsxChildExpr {
+		t.Errorf("子节点解析错误: %+v", info.ElemChildren())
 	}
 }
 
@@ -150,9 +151,9 @@ func TestEmitterJSXPropsContractParity(t *testing.T) {
 // 这是"信息长在树上"的核心——emit 只读旁挂，不再运行时查表。
 func TestEmitterJSXPropsContractTreeShape(t *testing.T) {
 	src := "package main\nfunc main(){ _ = <div style={{fontSize:12, hover:{bg:\"#eee\"}}} onClick={e=>foo()}>x</div> }\n"
-	var found *JsxNode
+	var found JsxNodeI
 	walk(Parse(src), func(n *Node) bool {
-		if n.Kind == NJsx && n.JsxInfo != nil && n.JsxInfo.Name == "div" {
+		if n.Kind == NJsx && n.JsxInfo != nil && n.JsxInfo.ElemName() == "div" {
 			found = n.JsxInfo
 		}
 		return true
@@ -160,11 +161,12 @@ func TestEmitterJSXPropsContractTreeShape(t *testing.T) {
 	if found == nil {
 		t.Fatal("未找到 div 的 JsxInfo")
 	}
-	if found.ContractType != "DivProps" {
-		t.Errorf("div 契约类型：got=%q want=DivProps", found.ContractType)
+	base := found.ElemBase()
+	if base.ContractType != "DivProps" {
+		t.Errorf("div 契约类型：got=%q want=DivProps", base.ContractType)
 	}
 	byName := map[string]JsxAttr{}
-	for _, a := range found.Attrs {
+	for _, a := range found.ElemAttrs() {
 		byName[a.Name] = a
 	}
 	if st, ok := byName["style"]; !ok {
@@ -200,6 +202,77 @@ func TestEmitterJSXContractTypeInjection(t *testing.T) {
 	for _, want := range []string{"myui.Theme{", "&myui.Theme{"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("期望含 %q，got=%s", want, got)
+		}
+	}
+}
+
+// TestEmitterJSXConcreteElemTypes 断言建树期按 tag 名直接构造出具体元素节点类型：
+// <div> 的 JsxInfo 本身就是 *DivNode（Props scene.DivProps），<path> 是 *PathNode，
+// 复合组件回退为基类 *JsxNode。这是"节点就是那个类型"的结构证据，
+// Props 是编译期确定的 Go 字段，不经运行时反射查询。
+func TestEmitterJSXConcreteElemTypes(t *testing.T) {
+	cases := []struct {
+		src      string
+		wantName string
+		check    func(t *testing.T, info JsxNodeI)
+	}{
+		{
+			src:      "package main\nfunc main(){ _ = <div>x</div> }\n",
+			wantName: "div",
+			check: func(t *testing.T, info JsxNodeI) {
+				dn, ok := info.(*DivNode)
+				if !ok {
+					t.Fatalf("div 的 JsxInfo 应为 *DivNode, got %T", info)
+				}
+				var _ scene.DivProps = dn.Props // 编译期强类型 Props
+				if dn.ElemBase().ElemName() != "div" {
+					t.Error("*DivNode 的基类元素名应为 div")
+				}
+			},
+		},
+		{
+			src:      "package main\nfunc main(){ _ = <path d=\"M0 0\"/> }\n",
+			wantName: "path",
+			check: func(t *testing.T, info JsxNodeI) {
+				pn, ok := info.(*PathNode)
+				if !ok {
+					t.Fatalf("path 的 JsxInfo 应为 *PathNode, got %T", info)
+				}
+				var _ scene.PathProps = pn.Props
+			},
+		},
+		{
+			src:      "package main\nfunc main(){ _ = <Foo>x</Foo> }\n",
+			wantName: "Foo",
+			check: func(t *testing.T, info JsxNodeI) {
+				// 复合组件无 Props 契约，回退为基类 *JsxNode（不是任何具体 *XxxNode）。
+				if _, ok := info.(*DivNode); ok {
+					t.Error("复合组件不应构造为 *DivNode")
+				}
+				if _, ok := info.(*JsxNode); !ok {
+					t.Errorf("复合组件 JsxInfo 应为基类 *JsxNode, got %T", info)
+				}
+			},
+		},
+	}
+	for _, c := range cases {
+		var found JsxNodeI
+		walk(Parse(c.src), func(n *Node) bool {
+			if n.Kind == NJsx && n.JsxInfo != nil {
+				found = n.JsxInfo
+			}
+			return true
+		})
+		if found == nil {
+			t.Fatalf("未找到 JSX 节点: %s", c.src)
+		}
+		if found.ElemName() != c.wantName {
+			t.Fatalf("元素名: got=%q want=%q", found.ElemName(), c.wantName)
+		}
+		c.check(t, found)
+		// 具体节点构造不污染无损打印。
+		if got := Print(Parse(c.src)); got != c.src {
+			t.Errorf("无损打印被破坏:\n got=%q\nwant=%q", got, c.src)
 		}
 	}
 }
