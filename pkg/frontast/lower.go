@@ -31,6 +31,8 @@ import (
 func Lower(root *Node) *Node {
 	// lambda 先展开为 func 字面量：body 里的联合/is/引用需被后续 pass 处理。
 	lowerLambda(root)
+	// return infer 补全省略的返回类型（签名收集/错误传播依赖它）。
+	lowerReturnInfer(root)
 	lowerTypeGuard(root)
 	lowerUnion(root)
 	lowerQuestion(root)
@@ -3101,6 +3103,197 @@ func lambdaCallbackElemType(n *Node, elemTypes map[string]string) string {
 		if c.Kind == NIdent && c.Name != "" {
 			return elemTypes[c.Name]
 		}
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// return infer 降级（标识符级 tree-to-tree：省略返回类型 → 从 return 推断补全）
+//
+// 产物格式与 compiler.transformFuncReturnInfer 字节对齐：
+//   func add(x int, y int) { return x+y }  →  func add(x int, y int) int { return x+y }
+//   func f() { return 42 }                →  func f() int { return 42 }
+//   func greet(s string) { return "hi"+s } →  func greet(s string) string { ... }
+//   func gt(x,y int) { return x>y }        →  func gt(x,y int) bool { ... }
+//
+// 受控子集：单个 return（或所有 return 类型一致），类型从 return 表达式用与
+// lambda 相同的受控推断得出；插入到参数 ')' 之后、body '{' 之前的 trivia 位置。
+// 无返回值函数（裸 return / 无 return）不补全；多分支类型不一致归边界。
+// ---------------------------------------------------------------------------
+
+// lowerReturnInfer 主流程：为标记 NFunc 推断并补全返回类型。
+func lowerReturnInfer(root *Node) {
+	var funcs []*Node
+	walk(root, func(n *Node) bool {
+		if n.Kind == NFunc && n.FuncNeedsReturnInfer {
+			funcs = append(funcs, n)
+		}
+		return true
+	})
+	// 预收集：本文件函数返回类型表 + sig 声明类型表（受 `return ident()` 形态）。
+	funcRets := collectFuncSigs(root) // map[name][]string（显式返回类型的函数）
+	sigTypes := collectSigTypes(root)
+	for i := len(funcs) - 1; i >= 0; i-- {
+		inferFuncReturn(funcs[i], funcRets, sigTypes)
+	}
+}
+
+// collectSigTypes 收集 sig 声明名 → 推断类型（从初始值字面量，受控）。
+func collectSigTypes(root *Node) map[string]string {
+	out := map[string]string{}
+	walk(root, func(n *Node) bool {
+		if n.Kind == NVar && n.IsSig && n.Name != "" {
+			for _, c := range n.Children {
+				if c.Kind == NLit {
+					if t := lambdaLiteralType(c.Tok); t != "" {
+						out[n.Name] = t
+					}
+					break
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// inferFuncReturn 从函数体的 return 语句推断返回类型并插入 NResultList。
+func inferFuncReturn(fn *Node, funcRets map[string][]string, sigTypes map[string]string) {
+	// 收集所有 NReturn 的表达式文本（return 后到语句结束的显著 token）。
+	var returnExprs []string
+	walk(fn, func(n *Node) bool {
+		if n.Kind == NReturn {
+			var sb strings.Builder
+			for _, c := range n.Children {
+				if c.Kind == NTrivia || (c.Kind == NKeyword && c.Text() == "return") {
+					continue
+				}
+				sb.WriteString(nodeFlatText(c))
+			}
+			if sb.Len() > 0 {
+				returnExprs = append(returnExprs, sb.String())
+			}
+			return false
+		}
+		return true
+	})
+	if len(returnExprs) == 0 {
+		return // 无带值 return：void 函数，不补全
+	}
+
+	// 用 lambda 的受控返回类型推断（参数类型从函数参数收集）。
+	params := funcParamInfos(fn)
+	inferred := ""
+	for _, expr := range returnExprs {
+		t := inferLambdaResultType(params, expr)
+		// `return ident()` 形态：查本文件函数返回类型表 / sig 声明类型表。
+		if t == "" || t == "any" {
+			if ct := callResultType(expr, funcRets, sigTypes); ct != "" {
+				t = ct
+			}
+		}
+		if inferred == "" {
+			inferred = t
+		} else if inferred != t {
+			return // 多分支类型不一致：边界，不补全
+		}
+	}
+	if inferred == "" || inferred == "any" {
+		return // 推断不出：边界（避免静默降级 any）
+	}
+
+	// 定位参数 paren 与其后的插入点。
+	parenIdx := -1
+	for i, c := range fn.Children {
+		if c.Kind == NParen {
+			parenIdx = i
+			break
+		}
+	}
+	if parenIdx < 0 {
+		return
+	}
+	// NResultList 节点（无括号，单类型），插在 paren 之后的 trivia 之后。
+	// parseFunc 里 paren 后 eatTrivia  consumes 了 ') ' 的空格；推断产物是
+	// `) int {`——空格已在 trivia 中，类型应插在该 trivia 之后、body '{' 之前。
+	insertAt := parenIdx + 1
+	for insertAt < len(fn.Children) && fn.Children[insertAt].Kind == NTrivia {
+		insertAt++
+	}
+	rl := &Node{Kind: NResultList, From: fn.From, To: fn.To}
+	typeLeaf := &Node{Kind: NIdent, Tok: tokIdent(inferred, fn.From), From: fn.From, To: fn.To + 1, Name: inferred}
+	rl.Add(typeLeaf)
+	typeLeaf.Parent = rl
+	rl.Parent = fn
+	// 类型后补一个空格（')' 后的空格已在原 trivia 中，这里补 'int' 与 '{' 之间的空格）。
+	gap := &Node{Kind: NTrivia, Tok: tokSpace(" ", fn.From), From: fn.From, To: fn.To, Parent: fn}
+	next := make([]*Node, 0, len(fn.Children)+2)
+	next = append(next, fn.Children[:insertAt]...)
+	next = append(next, rl, gap)
+	next = append(next, fn.Children[insertAt:]...)
+	fn.Children = next
+}
+
+// funcParamInfos 从 NFunc 的参数 paren 提取 (name,type) 列表，供返回类型推断用。
+func funcParamInfos(fn *Node) []LambdaParamInfo {
+	for _, c := range fn.Children {
+		if c.Kind != NParen {
+			continue
+		}
+		var out []LambdaParamInfo
+		segments := make([][]*Node, 1)
+		for _, g := range c.Children {
+			if g.Kind == NPunct && g.Text() == "," {
+				segments = append(segments, nil)
+				continue
+			}
+			if g.Kind == NTrivia || (g.Kind == NPunct && (g.Text() == "(" || g.Text() == ")")) {
+				continue
+			}
+			segments[len(segments)-1] = append(segments[len(segments)-1], g)
+		}
+		for _, seg := range segments {
+			if len(seg) == 0 {
+				continue
+			}
+			info := LambdaParamInfo{Name: seg[0].Name}
+			if info.Name == "" {
+				info.Name = seg[0].Text()
+			}
+			if len(seg) > 1 {
+				var tb strings.Builder
+				for _, g := range seg[1:] {
+					tb.WriteString(nodeFlatText(g))
+				}
+				info.TypeText = tb.String()
+			}
+			out = append(out, info)
+		}
+		return out
+	}
+	return nil
+}
+
+// callResultType 解析 `return ident()` / `return pkg.ident()` 形态，查函数返回类型表 / sig 表。
+func callResultType(expr string, funcRets map[string][]string, sigTypes map[string]string) string {
+	toks := significantTokens(expr)
+	// 形态 1：裸 ident —— sig 读（lowerSig 会变成 ident()），查 sig 表。
+	if len(toks) == 1 && toks[0].Kind == compiler.Ident {
+		if t, ok := sigTypes[toks[0].Text]; ok {
+			return t
+		}
+		return ""
+	}
+	// 形态 2：ident ( ) —— 单点函数调用 / sig getter。
+	if len(toks) != 3 || toks[0].Kind != compiler.Ident || toks[1].Text != "(" || toks[2].Text != ")" {
+		return ""
+	}
+	name := toks[0].Text
+	if t, ok := sigTypes[name]; ok {
+		return t
+	}
+	if rets := funcRets[name]; len(rets) == 1 {
+		return rets[0]
 	}
 	return ""
 }

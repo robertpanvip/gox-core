@@ -220,6 +220,9 @@ type Node struct {
 	LambdaResult string
 	LambdaBlock  bool
 	LambdaBody   string
+
+	// FuncNeedsReturnInfer 标记函数声明省略了返回类型（NFunc）——lower 阶段从 return 语句推断补全。
+	FuncNeedsReturnInfer bool
 }
 
 // LambdaParamInfo 是 lambda 参数的语义（名 + 显式类型源码文本，空表示需推断）。

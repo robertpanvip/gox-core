@@ -332,17 +332,23 @@ func (p *parser) parseFunc() *Node {
 	}
 	// 返回类型：单个类型 / 联合类型 / 括号元组 (T, error)。
 	// 单类型也包进 NResultList（无括号，printer 无输出），使签名收集统一。
+	hasResult := false
 	if !p.atEnd() && p.cur().Text == "(" {
 		n.Add(p.parseResultList())
 		p.eatTrivia(n)
+		hasResult = true
 	} else if !p.atEnd() && p.isTypeStart(p.cur()) {
 		rl := &Node{Kind: NResultList}
 		rl.Add(p.parseType())
 		n.Add(rl)
 		p.eatTrivia(n)
+		hasResult = true
 	}
 	// 函数体
 	if !p.atEnd() && p.cur().Text == "{" {
+		if !hasResult {
+			n.FuncNeedsReturnInfer = true
+		}
 		n.Add(p.parseBlock())
 	}
 	return n
