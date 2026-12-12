@@ -78,14 +78,10 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 }
 
 // jsxHasUnsupported 检测本轮 emit 未覆盖的方言，命中则整块透传。
+// style 对象已在建树期结构化识别（StyleObj）并由 emit 强类型降级，不再透传。
 func jsxHasUnsupported(root *JsxNode) bool {
 	if root.Component || root.Name == "For" {
 		return true
-	}
-	for _, a := range root.Attrs {
-		if a.Kind == JsxAttrString && a.Name == "style" && jsxIsObjectLit(a.Value) {
-			return true // style 对象强类型（后续切片）
-		}
 	}
 	for _, c := range root.Children {
 		if c.Kind == JsxChildElement && jsxHasUnsupported(c.Node) {
@@ -105,9 +101,25 @@ func (e *Emitter) walkJsxScene(node *JsxNode, ops *[]jsxSceneOp, getters *[]jsxS
 	*ops = append(*ops, jsxSceneOp{code: "OpElem", argQuote: strconv.Quote(node.Name), slot: -1})
 	for _, a := range node.Attrs {
 		key := jsxCamelToKebab(a.Name)
+		// style={{...}}：对象字面量 → 强类型 <契约StyleType>{...} getter。
+		// 类型名只读建树期旁挂的 a.ValueType（真相来自 runtime/scene 契约声明），
+		// 字段映射/值转换复用 compiler.LowerStyleObj，不在 frontast 手写。
+		if a.Name == "style" && a.Kind == JsxAttrExpr && a.StyleObj != nil {
+			typeName := a.ValueType // 如 "scene.Style"
+			text, ok := compiler.LowerStyleObj(a.Value, typeName)
+			if ok {
+				*ops = append(*ops, jsxSceneOp{code: "OpDynAttr", key: "style", slot: *slot})
+				*getters = append(*getters, jsxSceneGetter{expr: text})
+				*slot++
+				continue
+			}
+		}
 		// 事件属性 on*：无条件 OpEvent + getter（对齐 compiler 前端不设白名单）。
+		// 契约已声明的事件从旁挂 ValueType 取 handler 首参类型（如
+		// func(scene.EventContext) → scene.EventContext），替换箭头参数默认类型；
+		// 未声明事件退回 compiler 默认口径。
 		if jsxIsEventAttr(a.Name) {
-			expr := jsxNormalizeEventHandler(a)
+			expr := jsxNormalizeEventHandlerTyped(a)
 			*ops = append(*ops, jsxSceneOp{code: "OpEvent", key: a.Name, slot: *slot})
 			*getters = append(*getters, jsxSceneGetter{expr: expr})
 			*slot++
@@ -262,10 +274,14 @@ func jsxIsEventAttr(name string) bool {
 	return len(name) > 2 && name[0] == 'o' && name[1] == 'n' && name[2] >= 'A' && name[2] <= 'Z'
 }
 
-// jsxNormalizeEventHandler 对齐 compiler.normalizeEventHandlerExpr：
-// 顶层箭头 `params => body` 展开成 func 字面量（单标识符参数补 scene.EventContext）；
+// jsxNormalizeEventHandlerTyped 对齐 compiler.normalizeEventHandlerExpr：
+// 顶层箭头 `params => body` 展开成 func 字面量（单标识符参数补 handler 首参类型）；
 // 其余原样（含具名函数 / scene.Handler(...)）。
-func jsxNormalizeEventHandler(a JsxAttr) string {
+//
+// 参数类型取自建树期旁挂的 a.ValueType（如 "func(scene.EventContext)"）——真相来自
+// runtime/scene 的 Props 契约声明；未声明事件（ValueType 空）退回 compiler 默认
+// scene.EventContext，保持「on* 不设白名单、原样透传」口径。
+func jsxNormalizeEventHandlerTyped(a JsxAttr) string {
 	if a.Kind != JsxAttrExpr {
 		if a.Kind == JsxAttrString {
 			return jsxNormalizeStringLit(a.Value)
@@ -283,12 +299,30 @@ func jsxNormalizeEventHandler(a JsxAttr) string {
 	params = strings.TrimSuffix(params, ")")
 	params = strings.TrimSpace(params)
 	if params != "" && !strings.ContainsAny(params, " \t") && jsxIsGoIdent(params) {
-		params += " scene.EventContext"
+		params += " " + jsxHandlerParamType(a.ValueType)
 	}
 	if body == "" {
 		body = " _ = nil "
 	}
 	return "func(" + params + ") { " + body + " }"
+}
+
+// jsxHandlerParamType 从契约声明的 handler 类型文本取首参类型：
+// "func(scene.EventContext)" → "scene.EventContext"；空/无法解析 → 默认 scene.EventContext。
+func jsxHandlerParamType(valueType string) string {
+	if valueType == "" {
+		return "scene.EventContext"
+	}
+	s := strings.TrimSpace(valueType)
+	if strings.HasPrefix(s, "func(") {
+		if i := strings.IndexByte(s, ')'); i > 5 {
+			p := strings.TrimSpace(s[5:i])
+			if p != "" {
+				return p
+			}
+		}
+	}
+	return "scene.EventContext"
 }
 
 // jsxTopLevelArrow 找顶层 `=>` 下标（跳过括号/花括号/方括号内部）。

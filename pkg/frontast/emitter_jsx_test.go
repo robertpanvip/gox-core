@@ -3,7 +3,10 @@ package frontast
 import (
 	goparser "go/parser"
 	"go/token"
+	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // TestEmitterJSXSceneParity 对拍 compiler.transformJSXScene 的基础场景树：
@@ -119,6 +122,84 @@ func TestEmitterJSXCommentTreeReadOnly(t *testing.T) {
 		_ = GenerateGoFromTree(Parse(src))
 		if got := Print(Parse(src)); got != src {
 			t.Errorf("生成后树被污染：\n got=%q\nwant=%q", got, src)
+		}
+	}
+}
+
+// TestEmitterJSXPropsContractParity 对拍：style 对象强类型（含伪状态/JSON 形态）
+// 与强类型事件，证明从 Props 契约声明读出的类型能生成与 compiler 一致的产物。
+func TestEmitterJSXPropsContractParity(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"style-obj", "package main\nfunc main(){ _ = <div style={{fontSize:12, color:\"red\"}}>x</div> }\n"},
+		{"style-pseudo", "package main\nfunc main(){ _ = <div style={{hover:{bg:\"#eee\"}, bg:\"#fff\"}}>x</div> }\n"},
+		{"style-json", "package main\nfunc main(){ _ = <div style={\"bg\":\"#fff\",\"hover\":{\"bg\":\"#eee\"}}>x</div> }\n"},
+		{"style-span", "package main\nfunc main(){ _ = <span style={{fontSize:14, weight:\"bold\"}}>x</span> }\n"},
+		{"event-arrow", "package main\nfunc main(){ _ = <button onClick={e=>foo()}>x</button> }\n"},
+		{"event-path", "package main\nfunc main(){ _ = <path onClick={e=>foo()} d=\"M0 0\"/> }\n"},
+		{"event-custom", "package main\nfunc main(){ _ = <div onFoo={e=>foo()}>x</div> }\n"},
+		// 组件库真实形态：style 伪状态值里调用 sig / 普通标识符（走 sig/pub 横切）。
+		{"style-with-sig", "package main\nfunc bgGetter() int { return 1 }\nfunc main(){ _ = <button style={{hover:{bg:bgGetter()}}}>x</button> }\n"},
+		{"style-with-ident", "package main\nfunc main(){ c := \"red\"; _ = <div style={{color:c}}>x</div> }\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { assertGoParity(t, c.src) })
+	}
+}
+
+// TestEmitterJSXPropsContractTreeShape 断言建树期就识别了元素契约类型与属性类型：
+// 这是"信息长在树上"的核心——emit 只读旁挂，不再运行时查表。
+func TestEmitterJSXPropsContractTreeShape(t *testing.T) {
+	src := "package main\nfunc main(){ _ = <div style={{fontSize:12, hover:{bg:\"#eee\"}}} onClick={e=>foo()}>x</div> }\n"
+	var found *JsxNode
+	walk(Parse(src), func(n *Node) bool {
+		if n.Kind == NJsx && n.JsxInfo != nil && n.JsxInfo.Name == "div" {
+			found = n.JsxInfo
+		}
+		return true
+	})
+	if found == nil {
+		t.Fatal("未找到 div 的 JsxInfo")
+	}
+	if found.ContractType != "DivProps" {
+		t.Errorf("div 契约类型：got=%q want=DivProps", found.ContractType)
+	}
+	byName := map[string]JsxAttr{}
+	for _, a := range found.Attrs {
+		byName[a.Name] = a
+	}
+	if st, ok := byName["style"]; !ok {
+		t.Error("缺 style 属性")
+	} else {
+		if st.ValueType != "scene.Style" {
+			t.Errorf("style 类型：got=%q want=scene.Style", st.ValueType)
+		}
+		if st.StyleObj == nil || len(st.StyleObj.Fields) != 2 {
+			t.Errorf("style 未结构化：%+v", st.StyleObj)
+		}
+	}
+	if ev, ok := byName["onClick"]; !ok {
+		t.Error("缺 onClick 属性")
+	} else if ev.ValueType != "func(scene.EventContext)" {
+		t.Errorf("onClick 类型：got=%q want=func(scene.EventContext)", ev.ValueType)
+	}
+	// 生成不污染树。
+	_ = GenerateGoFromTree(Parse(src))
+	if got := Print(Parse(src)); got != src {
+		t.Errorf("生成后树被污染：\n got=%q\nwant=%q", got, src)
+	}
+}
+
+// TestEmitterJSXContractTypeInjection 证明 style 前缀类型来自参数（声明可驱动）：
+// 传入自定义类型名时前缀与伪状态递归都替换为该类型。
+func TestEmitterJSXContractTypeInjection(t *testing.T) {
+	raw := `{bg:"#fff", hover:{bg:"#eee"}}`
+	got, ok := compiler.LowerStyleObj(raw, "myui.Theme")
+	if !ok {
+		t.Fatal("LowerStyleObj 失败")
+	}
+	for _, want := range []string{"myui.Theme{", "&myui.Theme{"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("期望含 %q，got=%s", want, got)
 		}
 	}
 }
