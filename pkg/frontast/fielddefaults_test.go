@@ -34,6 +34,10 @@ var fieldDefaultsParityCases = []struct {
 	{"comment-field", "package main\ntype Style struct { a string = \"A\" // hi\n b string = \"B\" }\nfunc f(p Style) int { return 1 }\nfunc main() { _ = f(Style{}) }\n"},
 	{"nested-type", "package main\ntype Inner struct { x int = 1; y int = 2 }\ntype Outer struct { in Inner; z int = 3 }\nfunc f(p Outer) int { return 1 }\nfunc main() { _ = f(Outer{}) }\n"},
 	{"selector-arg", "package main\ntype Style struct { a string = \"A\"; b string = \"B\" }\nfunc f(p Style) int { return 1 }\nfunc main() { var s Style; _ = s; _ = f(Style{a: \"1\",}) }\n"},
+	// bool 字面量默认值：`true`/`false` 词法上是 Ident，曾被 parseStructBody 误当新字段。
+	{"bool-true", "package main\ntype P struct { flag bool = true }\nfunc f(p P) int { return 1 }\nfunc main() { _ = f(P{}) }\n"},
+	{"bool-false", "package main\ntype P struct { flag bool = false }\nfunc f(p P) int { return 1 }\nfunc main() { _ = f(P{}) }\n"},
+	{"bool-mixed", "package main\ntype P struct { a int = 1; flag bool = true }\nfunc f(p P) int { return 1 }\nfunc main() { _ = f(P{}) }\n"},
 }
 
 func TestFieldDefaultsRoundTrip(t *testing.T) {

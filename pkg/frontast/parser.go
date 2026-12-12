@@ -256,6 +256,7 @@ func (p *parser) parseTypeDecl() *Node {
 func (p *parser) parseStructBody() *Node {
 	blk := &Node{Kind: NBlock}
 	p.eatText(blk, "{", NPunct)
+	prevSig := "" // 上一个显著（非 trivia）token 文本，用于识别 `= expr` 默认值里的标识符
 	for !p.atEnd() {
 		t := p.cur()
 		idx := p.pos
@@ -269,11 +270,22 @@ func (p *parser) parseStructBody() *Node {
 			continue
 		}
 		if t.Kind == compiler.Ident {
-			blk.Add(p.parseField())
+			if prevSig == "=" {
+				// `= expr` 默认值里的标识符（true/false/nil/常量）是表达式叶子，
+				// 不是新字段；建成 NIdent 叶子让 collectFieldDefaults 能读到文本。
+				id := Leaf(NIdent, t, idx)
+				id.Name = t.Text
+				blk.Add(id)
+				p.pos++
+			} else {
+				blk.Add(p.parseField())
+			}
+			prevSig = t.Text
 			continue
 		}
 		// 其他标点保守透传
 		blk.Add(Leaf(NPunct, t, idx))
+		prevSig = t.Text
 		p.pos++
 	}
 	return blk
