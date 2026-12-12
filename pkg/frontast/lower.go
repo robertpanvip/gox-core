@@ -63,6 +63,7 @@ type lowerCtx struct {
 	funcParamTypes map[string][]string          // 降级函数名 → 形参类型文本列表（含 '*'）
 	sigVars        map[string]bool              // sig 变量名集合
 	sigFields      map[string]string            // sig 字段名 → 原始类型文本
+	sigFacts       *compiler.SigFacts           // sig 字段判据 Oracle（compiler 单一事实来源，按 Pos.Offset 索引）
 }
 
 var activeLowerCtx *lowerCtx
@@ -222,6 +223,25 @@ func Lower(root *Node) *Node {
 	return lowerAll(root)
 }
 
+// rebuildSourceTokens 从原始树的叶子 Tok 按 From 下标重建 token 流。
+// 用于把 compiler 的判据 Oracle 接进 frontast：判据要求原始未改写 token 流
+// （Pos.Offset 与扫描下标单调对应），而降级后会生成新节点，故必须在任何 pass 前调用。
+func rebuildSourceTokens(root *Node) []compiler.Token {
+	var leaves []*Node
+	walk(root, func(n *Node) bool {
+		if len(n.Children) == 0 && n.Tok.Text != "" {
+			leaves = append(leaves, n)
+		}
+		return true
+	})
+	sort.SliceStable(leaves, func(i, j int) bool { return leaves[i].From < leaves[j].From })
+	out := make([]compiler.Token, 0, len(leaves))
+	for _, l := range leaves {
+		out = append(out, l.Tok)
+	}
+	return out
+}
+
 func lowerAll(root *Node) *Node {
 	// 在任何 pass 前收集源码标识符（此时树里全是源码节点，无生成引用）。
 	sourceIdents = collectSourceIdents(root)
@@ -230,6 +250,10 @@ func lowerAll(root *Node) *Node {
 	prevCtx := activeLowerCtx
 	activeLowerCtx = collectLowerCtx(root)
 	defer func() { activeLowerCtx = prevCtx }()
+	// sig 字段判据 Oracle：从原始树重建 token 流，交给 compiler 的统一判据
+	// （collectSignalFieldDecls + buildSignalFieldTable + Bind + resolveSignalChainEx）。
+	// 必须在任何降级 pass 之前重建——降级会生成新节点、改写叶子，破坏原始 offset。
+	activeLowerCtx.sigFacts = compiler.AnalyzeSigFactsTokens(rebuildSourceTokens(root))
 	// 由跨文件 import 来源表 + 源码 import 声明，算出「包名 → GX 导出表」。
 	activeGXExports = buildGXExports(root)
 	// let 短声明语法糖最先降级（`let name = expr` → `name := expr`），
@@ -5529,8 +5553,7 @@ func lowerSignalFields(root *Node) {
 	//    跳过已被 wrap 标记 CallConverted 的 selector（构造点里的 sig 字段读已处理）。
 	//    按 receiver 真实类型判别（对齐 compiler.signalFieldTable），避免同名普通
 	//    字段被误调用化；判不出时保持按名字匹配的原行为。
-	recvTypes := collectRecvTypes(root)
-	rewriteSigFieldRefs(root, sigFields, recvTypes)
+	rewriteSigFieldRefs(root, sigFields)
 
 	// ③ 注入 import Signal（有别名）。
 	if !collectImportPaths(root)["signal"] && !hasSignalImport(root) {
@@ -6037,222 +6060,52 @@ func injectSignalFieldImport(root *Node) {
 }
 
 // ---------------------------------------------------------------------------
-// sig 字段读的接收者类型判别（对齐 compiler.signalFieldTable：只按 receiver
-// 真实类型 + 字段表判定，不做字段名全局猜测）。
+// sig 字段读写判据：单一事实来源（compiler.SigFacts Oracle）
 //
-// sigFields 是全局「字段名→类型」集合：只要有任一 struct 声明了 sig value，
-// 所有 `.value` 读都会被加 `()`。但同名普通字段（Other.value）不该调用化。
-// 这里收集变量名→类型，沿 selector 链逐段查 activeLowerCtx.structFields /
-// sigFieldByType，仅当明确判定接收者类型下该字段不是 sig 时跳过加 `()`；判不出
-// 则保持原行为（保守，不回归既有正确用例）。
+// 判据已收敛到 compiler 包：AnalyzeSigFactsTokens 在原始 token 流上跑
+// collectSignalFieldDecls + buildSignalFieldTable + Bind + resolveSignalChainEx，
+// 产出按 Pos.Offset 索引的判据事实表，注入 activeLowerCtx.sigFacts。
+//
+// frontast 的叶子改写只查这张表（isSigFieldIdent），不再用「变量名→类型」局部
+// 收集 + 沿链字符串裁剪 + 名字 fallback + protect* 补丁去逼近类型系统——那套
+// 启发式会误判同名普通字段/遮蔽形参/map key，且每补一个 case 就多一份代码。
+// 旧的 collectRecvTypes / selectorTailInfo / baseFieldTypeFront 已随之删除。
 // ---------------------------------------------------------------------------
 
-// collectRecvTypes 收集「变量名 → 降级类型名」，供 sig 字段读接收者判别。
-// pub 之后调用：树上类型名已是 emitted 形态（p_Other / Box 等）。
-func collectRecvTypes(root *Node) map[string]string {
-	out := map[string]string{}
-	// ① 函数形参：func f(p p_Box) / func (s *S) m(x T)。
-	walk(root, func(n *Node) bool {
-		if n.Kind != NFunc {
-			return true
-		}
-		for _, ch := range n.Children {
-			if ch.Kind != NParen {
-				continue
-			}
-			for _, seg := range fdParenSegs(ch.Children) {
-				name, typ := objParamNameType(ch.Children, seg[0], seg[1])
-				if name != "" && typ != "" {
-					out[name] = stripPtrPrefixFront(strings.TrimSpace(typ))
-				}
-			}
-			break
-		}
-		return true
-	})
-	// ② 叶子序列：`name := Type{...}` / `var name Type` / `name = Type{...}`。
-	var leaves []*Node
-	walk(root, func(n *Node) bool {
-		if len(n.Children) == 0 && n.Text() != "" && n.Kind != NTrivia {
-			leaves = append(leaves, n)
-		}
-		return true
-	})
-	sortLeavesByFrom(leaves)
-	for k, l := range leaves {
-		if l.Text() == ":=" || l.Text() == "=" {
-			pv := prevSigLeafAt(leaves, k)
-			nx := nextSigLeaf(leaves, k+1)
-			if pv != nil && nx >= 0 && nx < len(leaves) && (pv.Kind == NIdent || pv.Kind == NKeyword) {
-				// 跳过 & / *：name := &Type{...}。
-				t := nx
-				for t < len(leaves) && (leaves[t].Text() == "&" || leaves[t].Text() == "*") {
-					t++
-				}
-				// 切片类型：name := []Type{...} / []Type — '[' ']' 后跟元素标识符。
-				if t+1 < len(leaves) && leaves[t].Text() == "[" && leaves[t+1].Text() == "]" {
-					elemIdx := nextSigLeaf(leaves, t+2)
-					if elemIdx >= 0 && elemIdx < len(leaves) && leaves[elemIdx].Kind == NIdent {
-						out[pv.Text()] = "[]" + stripPtrPrefixFront(leaves[elemIdx].Text())
-						continue
-					}
-				}
-				// 判据：标识符后紧跟 '{'（Type{...}）或已知基础类型名。
-				// pub 之后具名类型是 p_Other（小写开头），不能用 isUpperStart 判。
-				after := nextSigLeaf(leaves, t+1)
-				isCtor := after >= 0 && after < len(leaves) && leaves[after].Text() == "{"
-				if t < len(leaves) && leaves[t].Kind == NIdent && (isCtor || objIsTypeName(leaves[t])) {
-					typeName := stripPtrPrefixFront(leaves[t].Text())
-					out[pv.Text()] = typeName
-				}
-			}
-		}
-	}
-	// ③ 索引表达式 receiver：name[idx] 的 ']' 叶 → 元素类型。
-	//    selector `rows[0].x` 的 base 是 ']' 散叶，需从 ']' 回溯到变量 rows，
-	//    查其 []T / list.List[T] 类型取元素 T。用特殊 key "@idx:<From>" 存。
-	for k, l := range leaves {
-		if l.Text() != "]" {
-			continue
-		}
-		depth := 0
-		openIdx := -1
-		for j := k - 1; j >= 0; j-- {
-			tx := leaves[j].Text()
-			if tx == "]" || tx == ")" || tx == "}" {
-				depth++
-			} else if tx == "[" || tx == "(" || tx == "{" {
-				if depth == 0 {
-					if tx == "[" {
-						openIdx = j
-					}
-					break
-				}
-				depth--
-			}
-		}
-		if openIdx <= 0 {
-			continue
-		}
-		prev := -1
-		for j := openIdx - 1; j >= 0; j-- {
-			if leaves[j].Kind != NTrivia {
-				prev = j
-				break
-			}
-		}
-		if prev < 0 {
-			continue
-		}
-		recvType := out[leaves[prev].Text()]
-		elem := sliceElemTypeFront(recvType)
-		if elem != "" {
-			out["@idx:"+strconv.Itoa(l.From)] = elem
-		}
-	}
-	return out
-}
 
-// sliceElemTypeFront 从类型文本取切片/列表元素类型：[]T / list.List[T] → T。
-func sliceElemTypeFront(t string) string {
-	s := strings.TrimSpace(t)
-	if strings.HasPrefix(s, "[]") {
-		return strings.TrimSpace(s[2:])
-	}
-	if strings.HasPrefix(s, "list.List[") && strings.HasSuffix(s, "]") {
-		return strings.TrimSpace(s[len("list.List[") : len(s)-1])
-	}
-	return ""
-}
-
-// stripPtrPrefixFront 去掉类型文本前导 '*' / '&' / 空格。
-func stripPtrPrefixFront(s string) string {
-	return strings.TrimLeft(s, "*& ")
-}
-
-// selectorTailInfo 返回 selector 链尾字段名与「进入尾字段前的接收者类型」。
-// ok=false 表示无法推断（判不出时调用方保持原行为）。
-func selectorTailInfo(sel *Node, recvTypes map[string]string) (tailField string, tailRecvType string, ok bool) {
-	if sel == nil || sel.Kind != NSelector || len(sel.Children) < 3 {
-		return "", "", false
-	}
-	base := sel.Children[0]
-	// 字段段从 Children[1] 起（Children[0] 是接收者，本身也是 NIdent，须排除）。
-	var fields []string
-	for _, c := range sel.Children[1:] {
-		if c.Kind == NIdent {
-			fields = append(fields, c.Name)
-		}
-	}
-	if len(fields) == 0 {
-		return "", "", false
-	}
-	tailField = fields[len(fields)-1]
-	curType := ""
-	if base.Kind == NIdent {
-		curType = recvTypes[base.Name]
-		if curType == "" {
-			curType = recvTypes[base.Text()]
-		}
-	} else if base.Kind == NPunct && base.Text() == "]" {
-		// 索引表达式 receiver：rows[0].field 的 base 是 ']' 散叶，
-		// 查 collectRecvTypes 预存的 "@idx:<From>" → 切片元素类型。
-		curType = recvTypes["@idx:"+strconv.Itoa(base.From)]
-	}
-	if curType == "" {
-		return tailField, "", false
+// isSigFieldIdent 判定字段标识符叶子是否是判据认定的 sig 字段段。
+// 单一事实来源：优先查 compiler 判据 Oracle（按原始 Pos.Offset 索引）；
+// Oracle 不可用（无 sig 字段 / 早期调用）时才退回名字表兜底。
+//
+// 关键点：用 Tok.Pos.Offset 而非 Name——lowerPub 会把字段名降级成 p_name，
+// 名字匹配随之失效，而源码 offset 稳定不变，判据始终准确。
+func isSigFieldIdent(fieldLeaf *Node, sigFields map[string]string) bool {
+	if fieldLeaf == nil {
+		return false
 	}
 	ctx := activeLowerCtx
-	if ctx == nil {
-		return tailField, "", false
+	if ctx != nil && ctx.sigFacts != nil && ctx.sigFacts.HasSigFields {
+		// 判据可达：完全以 Oracle 为准。未标注即"非 sig 字段段"（保守不补），
+		// 彻底消灭同名普通字段/遮蔽形参/map key 的名字误匹配。
+		return ctx.sigFacts.IsSigSeg(fieldLeaf.Tok.Pos.Offset)
 	}
-	// 沿链传播到尾字段前的类型。
-	for i := 0; i < len(fields)-1; i++ {
-		ft := ctx.structFields[curType][fields[i]]
-		if ft == "" {
-			return tailField, "", false
-		}
-		curType = baseFieldTypeFront(ft, ctx)
-		if curType == "" {
-			return tailField, "", false
-		}
-	}
-	return tailField, curType, true
+	return sigFields[fieldLeaf.Name] != "" // Oracle 不可用时的兜底
 }
 
-// baseFieldTypeFront 从字段类型文本取「读取该字段得到的元素类型」：
-// Signal.Signal[T] → T；list.List[T] → T；*T → T；具名类型按降级映射。
-func baseFieldTypeFront(ft string, ctx *lowerCtx) string {
-	s := strings.TrimSpace(ft)
-	if strings.HasPrefix(s, "Signal.Signal[") && strings.HasSuffix(s, "]") {
-		s = s[len("Signal.Signal[") : len(s)-1]
-	} else if strings.HasPrefix(s, "list.List[") && strings.HasSuffix(s, "]") {
-		s = s[len("list.List[") : len(s)-1]
+// sigReadByTypeAllowed 判定 selector 读是否应按 sig 字段调用化。
+// 收敛后完全委托给 isSigFieldIdent（查 Oracle 判据），不再按名字/局部类型猜。
+func sigReadByTypeAllowed(sel *Node, sigFields map[string]string) bool {
+	if sel == nil {
+		return false
 	}
-	s = strings.TrimLeft(s, "*& ")
-	if strings.Contains(s, ",") {
-		return ""
+	// 取 selector 链尾字段名（最后一个 NIdent），不能用 Children[0]——那是 receiver。
+	var field *Node
+	for _, c := range sel.Children {
+		if c.Kind == NIdent {
+			field = c
+		}
 	}
-	if ctx != nil {
-		s = ctx.renameTypeText(s)
-	}
-	return s
-}
-
-// sigReadByTypeAllowed 判定 selector 读是否应按 sig 字段调用化：
-// 能推断接收者类型时按类型表判定；判不出时保持原行为（返回 true）。
-func sigReadByTypeAllowed(sel *Node, recvTypes map[string]string, sigFields map[string]string) bool {
-	field, recvType, ok := selectorTailInfo(sel, recvTypes)
-	if !ok || activeLowerCtx == nil {
-		return true
-	}
-	if activeLowerCtx.sigFieldByType[recvType][field] {
-		return true
-	}
-	if _, exists := activeLowerCtx.structFields[recvType][field]; exists {
-		return false // 接收者类型已知且字段存在但非 sig → 跳过
-	}
-	return sigFields[field] != "" // 字段表无此字段：保守保持原行为
+	return isSigFieldIdent(field, sigFields)
 }
 
 // rewriteSigFieldRefs 改写 sig 字段引用：读 recv.field → recv.field()；
@@ -6270,7 +6123,7 @@ func lowerSigFieldIncDec(root *Node, sigFields map[string]string) {
 	sortLeavesByFrom(leaves)
 	for i := 0; i < len(leaves); i++ {
 		fld := leaves[i]
-		if fld.Kind != NIdent || sigFields[fld.Name] == "" {
+		if fld.Kind != NIdent || !isSigFieldIdent(fld, sigFields) {
 			continue
 		}
 		// 前驱必须是 '.'，再前是 receiver（标识符或链）。
@@ -6321,7 +6174,7 @@ func lowerSigFieldIncDec(root *Node, sigFields map[string]string) {
 	}
 }
 
-func rewriteSigFieldRefs(root *Node, sigFields map[string]string, recvTypes map[string]string) {
+func rewriteSigFieldRefs(root *Node, sigFields map[string]string) {
 	// 先处理写（NAssign 左值是 selector 且字段是 sig 字段）——整段换成 NCall。
 	var assigns []*Node
 	walk(root, func(n *Node) bool {
@@ -6331,7 +6184,7 @@ func rewriteSigFieldRefs(root *Node, sigFields map[string]string, recvTypes map[
 		return true
 	})
 	for i := len(assigns) - 1; i >= 0; i-- {
-		rewriteSigFieldAssign(assigns[i], sigFields, recvTypes)
+		rewriteSigFieldAssign(assigns[i], sigFields)
 	}
 	// 再处理读：所有剩余 NSelector 右侧是 sig 字段 → 追加 ()。
 	// 用标记避免二次包裹（已改写的 selector 的父是 NCall 且其左值已处理）。
@@ -6346,11 +6199,11 @@ func rewriteSigFieldRefs(root *Node, sigFields map[string]string, recvTypes map[
 				right = c
 			}
 		}
-		if right == nil || sigFields[right.Name] == "" {
+		if right == nil || !isSigFieldIdent(right, sigFields) {
 			return true
 		}
 		// 按 receiver 真实类型判别：同名普通字段不调用化。
-		if !sigReadByTypeAllowed(n, recvTypes, sigFields) {
+		if !sigReadByTypeAllowed(n, sigFields) {
 			return true
 		}
 		// 构造点包装已在 wrap 前标记 CallConverted（透传裸 getter / Computed body
@@ -6400,7 +6253,7 @@ func wrapSigRead(sel *Node) {
 }
 
 // rewriteSigFieldAssign 把 sig 字段赋值改写为 Signal setter 调用。
-func rewriteSigFieldAssign(n *Node, sigFields map[string]string, recvTypes map[string]string) {
+func rewriteSigFieldAssign(n *Node, sigFields map[string]string) {
 	// 找 NAssign 左值 selector 与赋值运算符。
 	var lhsSel *Node
 	var assignOp *Node
@@ -6414,7 +6267,7 @@ func rewriteSigFieldAssign(n *Node, sigFields map[string]string, recvTypes map[s
 					right = g
 				}
 			}
-			if right != nil && sigFields[right.Name] != "" && sigReadByTypeAllowed(c, recvTypes, sigFields) {
+			if right != nil && isSigFieldIdent(right, sigFields) && sigReadByTypeAllowed(c, sigFields) {
 				lhsSel = c
 				continue
 			}
