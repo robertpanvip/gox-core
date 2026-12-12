@@ -298,6 +298,14 @@ type Node struct {
 	LambdaResult string
 	LambdaBlock  bool
 	LambdaBody   string
+	// LambdaParamTypes 是推断出的参数类型，与 LambdaParams 按位对应。
+	// LambdaParams[i].TypeText 始终保留源码原始显式类型（空=未标注），推断结果单独放这里，
+	// 以区分「源码事实」与「推断结论」（见 infer_lambda.go）。
+	LambdaParamTypes []string
+	// LambdaBodyExpr 是 body 的结构化表达式子树（旁挂，不进 Children，故不影响无损打印）。
+	// 由 parseLambdaTail/parseParenLambda 从 body token 区间复用 parseExpr 建出，供
+	// 类型推断与 emit 精确取用；block body 时为 nil。
+	LambdaBodyExpr *Node
 
 	// FuncNeedsReturnInfer 标记函数声明省略了返回类型（NFunc）——lower 阶段从 return 语句推断补全。
 	FuncNeedsReturnInfer bool

@@ -126,6 +126,14 @@ func InferTypes(root *Node, r *Resolver) {
 		return true
 	})
 
+	// 1.5) lambda 参数/返回类型推断（函数返回已就绪，可判 body 调用是否 void）。
+	walk(root, func(n *Node) bool {
+		if n.Kind == NLambda {
+			inferLambdaSemantics(n, e)
+		}
+		return true
+	})
+
 	// 2) var / sig 声明：非字面量初值（尤其调用）递归推断。
 	walk(root, func(n *Node) bool {
 		if n.Kind != NVar {

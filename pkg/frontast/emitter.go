@@ -213,6 +213,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NUnion:
 		b.WriteString("any")
 		return
+	case n.Kind == NLambda:
+		e.emitLambda(n, b)
+		return
 	case n.Kind == NBlock && n.Parent != nil && n.Parent.Kind == NFunc && len(funcUnionParams(n.Parent)) > 0:
 		e.emitUnionGuardBlock(n, b)
 		return
@@ -405,6 +408,88 @@ func (e *Emitter) emitSigFieldDecl(n *Node, b *strings.Builder) {
 		}
 		e.emitNode(c, b)
 	}
+}
+
+// ---------- lambda：x => expr → func(x T) R { return expr } ----------
+
+// emitLambda 把箭头函数降级为 Go func 字面量。参数/返回类型在建树阶段已推断回填
+// （见 infer_lambda.go），这里只做机械拼装：
+//
+//	x => x+1          → func(x int) int {return x+1}
+//	() => 42          → func() int {return 42}
+//	x => { return x } → func(x any) { return x }   （花括号体：无结果、不包 return）
+//
+// body 表达式走 emitNode，故 sig 读/pub 改名等横切仍生效。
+func (e *Emitter) emitLambda(n *Node, b *strings.Builder) {
+	b.WriteString("func(")
+	for i, lp := range n.LambdaParams {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(lp.Name)
+		// 推断结果优先（LambdaParamTypes），回退源码显式类型，最终 any。
+		t := ""
+		if i < len(n.LambdaParamTypes) {
+			t = n.LambdaParamTypes[i]
+		}
+		if strings.TrimSpace(t) == "" {
+			t = strings.TrimSpace(lp.TypeText)
+		}
+		if t == "" {
+			t = "any"
+		}
+		b.WriteString(" ")
+		b.WriteString(e.emitTypeText(t))
+	}
+	b.WriteString(")")
+
+	isVoid := n.LambdaResult == "void" || n.LambdaResult == ""
+	if n.LambdaBlock {
+		// 花括号体：把 '=>' 之后的 { ... } 原文透传（走 emitNode 保横切）。
+		b.WriteString(" ")
+		arrow := -1
+		for i, c := range n.Children {
+			if c.Kind == NPunct && c.Text() == "=>" {
+				arrow = i
+				break
+			}
+		}
+		started := arrow < 0
+		for _, c := range n.Children {
+			if !started {
+				if c.Kind == NPunct && c.Text() == "=>" {
+					started = true
+				}
+				continue
+			}
+			e.emitNode(c, b)
+		}
+		return
+	}
+
+	if !isVoid {
+		b.WriteString(" ")
+		b.WriteString(e.emitTypeText(n.LambdaResult))
+	}
+	b.WriteString(" {")
+	if !isVoid {
+		b.WriteString("return ")
+	}
+	if n.LambdaBodyExpr != nil {
+		e.emitNode(n.LambdaBodyExpr, b)
+	} else {
+		b.WriteString(n.LambdaBody)
+	}
+	b.WriteString("}")
+}
+
+// emitTypeText 输出已推断的类型文本。union（A|B）按类型擦除降级为 any；
+// 其余类型文本原样输出（推断阶段写入的是规范类型名，如 int/any/[]int）。
+func (e *Emitter) emitTypeText(t string) string {
+	if strings.Contains(t, "|") {
+		return "any"
+	}
+	return t
 }
 
 // ---------- union：类型擦除 + 函数参数守卫 ----------

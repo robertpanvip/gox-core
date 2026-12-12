@@ -629,9 +629,30 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 	// block body：body 首 token 是 '{' 且非对象字面量（{ x: a } 形态保留为返回值）。
 	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
 		n.LambdaBlock = true
+	} else {
+		// 表达式体：复用 parseExpr 从 bodyFrom 建结构化子树（旁挂，不动 Children）。
+		n.LambdaBodyExpr = p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
 	}
 	p.pos = bodyEnd
 	return n
+}
+
+// parseLambdaBodyExpr 从 token 区间 [from,to) 复用 parseExpr 建一棵表达式子树。
+// 只在临时 pos 上解析，解析完恢复调用方的 pos（由调用方置回 bodyEnd）。
+// 子树是新 Node（叶子引用同批 token），旁挂不进 Children，故不影响无损打印。
+func (p *parser) parseLambdaBodyExpr(from, to int) *Node {
+	saved := p.pos
+	p.pos = from
+	var expr *Node
+	if !p.atEnd() && !isTrivia(p.cur()) {
+		expr = p.parseExpr(0)
+	}
+	p.pos = saved
+	// 投影视图，使旁挂子树也带 BinaryView/CallView 等（供推断/emit 使用）。
+	if expr != nil {
+		annotate(expr)
+	}
+	return expr
 }
 
 // lambdaParamsFromNode 从参数区节点提取参数语义。单 Ident → 1 参数；
@@ -844,6 +865,8 @@ func (p *parser) parseParenLambda() *Node {
 	n.LambdaBody = bodyText.String()
 	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
 		n.LambdaBlock = true
+	} else {
+		n.LambdaBodyExpr = p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
 	}
 	p.pos = bodyEnd
 	return n
