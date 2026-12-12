@@ -6,9 +6,9 @@
 //  2. 视图是 Children 的「命名指针别名」，不是第二棵树：每个视图字段都指向宿主节点
 //     Children 里已存在的子节点。annotate() 在 Parse 时投影【一次】，此后永不重投影、
 //     永不失效——因为树不变。
-//  3. 代码生成在【旁路】进行：generate.go 只读 AST + 视图，另建输出并产出 Go 文本，
-//     绝不修改输入树。旧 Lower 的原地改树路径保留作过渡/对拍基准（见 lower.go），
-//     新 Generate 路径逐步替换它。
+//  3. 代码生成在【旁路】进行：generate.go / emitter.go 只读 AST + 视图，另建输出
+//     并产出 Go 文本，绝不修改输入树。旧 lower.go（原地改树的对拍管线）已删除，
+//     全部走只读树旁路生成。
 //
 // 为什么要有这一层：当前的降级决策散落在 lower.go 的十几个函数里，靠叶子文本 +
 // offset + 名字猜类型（见批次7 的判据收敛）。视图把「这个函数的名字节点是哪一个、
@@ -602,4 +602,20 @@ func isExprKind(k NodeKind) bool {
 		return true
 	}
 	return false
+}
+
+// nodeFlatText 拼接节点子树的原文 token 文本（从 lower.go 迁入的公共工具）。
+// 只读遍历，不改树；叶子取原始 Tok.Text，递归拼出整棵子树的源码文本。
+func nodeFlatText(n *Node) string {
+	if n == nil {
+		return ""
+	}
+	if len(n.Children) == 0 {
+		return n.Text()
+	}
+	var b strings.Builder
+	for _, c := range n.Children {
+		b.WriteString(nodeFlatText(c))
+	}
+	return b.String()
 }

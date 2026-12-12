@@ -2,8 +2,6 @@ package frontast
 
 import (
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 构造点显式 sig 字段值三档字节对拍（对齐 compiler.buildSignalFieldValue）：
@@ -11,6 +9,7 @@ import (
 //   - 派生：值含 sig 读的表达式 → Signal.Computed(func() T { return E })，E 里
 //     sig 读补 ()；
 //   - 独立值：字面量 / 裸变量 / 普通调用 → Signal.New(E)。
+//
 // 值本身已是 Signal.New/Computed → 幂等跳过。改写用叶子序列（parser 把 T{...}
 // 拆成散叶子），首值叶 setText + 其余 Dropped，标记 CallConverted 防 lowerSig 二次补。
 var sigComputedCases = []struct{ name, src string }{
@@ -35,21 +34,6 @@ func TestSigComputedRoundTrip(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := Print(Parse(c.src)); got != c.src {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
-			}
-		})
-	}
-}
-
-func TestSigComputedLowerParity(t *testing.T) {
-	for _, c := range sigComputedCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
 			}
 		})
 	}

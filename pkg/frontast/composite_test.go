@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 复合字段提升字节对拍（对应 compiler.transformCompositeFields 的 Go 来源档）：
@@ -44,35 +41,6 @@ func TestCompositeFieldRoundTrip(t *testing.T) {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
 			}
 		})
-	}
-}
-
-func TestCompositeFieldLowerParity(t *testing.T) {
-	for _, c := range compositeFieldCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestCompositeFieldPromotes 断言字段名提升、本包类型不碰。
-func TestCompositeFieldPromotes(t *testing.T) {
-	src := "package main\nimport \"net/http\"\nfunc f() { _ = http.Client{timeout: 1} }\n"
-	out := Print(Lower(Parse(src)))
-	if !strings.Contains(out, "{Timeout: 1}") {
-		t.Errorf("期望字段名提升为 Timeout，实际: %q", out)
-	}
-	src2 := "package main\ntype Box struct{ value int }\nfunc f() { _ = Box{value: 1} }\n"
-	out2 := Print(Lower(Parse(src2)))
-	if !strings.Contains(out2, "{value: 1}") {
-		t.Errorf("本包类型字段名不应提升，实际: %q", out2)
 	}
 }
 

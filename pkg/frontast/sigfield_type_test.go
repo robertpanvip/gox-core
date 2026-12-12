@@ -2,8 +2,6 @@ package frontast
 
 import (
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // sigfieldTypeCases 是旧管线审计中 sig 字段读接收者类型判别的用例。
@@ -28,21 +26,5 @@ func TestSigfieldTypeRoundTrip(t *testing.T) {
 		if got := Print(Parse(c.src)); got != c.src {
 			t.Errorf("%s round-trip 不一致\n got: %q\nwant: %q", c.name, got, c.src)
 		}
-	}
-}
-
-// TestSigfieldTypeParity 对拍：sig 字段读按接收者类型判别 + 复合字面量值快照档。
-func TestSigfieldTypeParity(t *testing.T) {
-	for _, c := range sigfieldTypeCases {
-		t.Run(c.name, func(t *testing.T) {
-			got := Print(Lower(Parse(c.src)))
-			wantRes, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			if got != wantRes.GoSource {
-				t.Errorf("sig 字段类型判别对拍不一致\n--- frontast got ---\n%q\n--- compiler want ---\n%q", got, wantRes.GoSource)
-			}
-		})
 	}
 }

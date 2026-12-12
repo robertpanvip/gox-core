@@ -1,7 +1,6 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/robertpanvip/gox-core/pkg/compiler"
@@ -88,37 +87,3 @@ func TestGXImportsRoundTrip(t *testing.T) {
 		})
 	}
 }
-
-func TestGXImportsLowerParity(t *testing.T) {
-	for _, c := range gxImportsParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			imports := gxImportsFor(c.depSrc)
-			res, err := compiler.CompileWithProject(c.name+".gx", c.src, "", imports)
-			if err != nil {
-				t.Fatalf("compiler.CompileWithProject 失败: %v", err)
-			}
-			got := Print(LowerWithImports(Parse(c.src), imports))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-			for _, sub := range c.wantSubs {
-				if !strings.Contains(got, sub) {
-					t.Errorf("期望含 %q，实际: %q", sub, got)
-				}
-			}
-		})
-	}
-}
-
-// TestGXImportsNilCompat 验证 LowerWithImports(nil) / LowerWithProject(nil,nil) 等价于 Lower。
-func TestGXImportsNilCompat(t *testing.T) {
-	src := "package main\nimport \"net/http\"\nfunc main() { _ = http.get }\n"
-	want := Print(Lower(Parse(src)))
-	if got := Print(LowerWithImports(Parse(src), nil)); got != want {
-		t.Errorf("LowerWithImports(nil) 不等价 Lower\n got=%q\nwant=%q", got, want)
-	}
-	if got := Print(LowerWithProject(Parse(src), nil, nil)); got != want {
-		t.Errorf("LowerWithProject(nil,nil) 不等价 Lower\n got=%q\nwant=%q", got, want)
-	}
-}
-

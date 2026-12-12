@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：objectlit 省略类型元素补全与 compiler.Compile 一致。
@@ -32,35 +29,6 @@ func TestObjectLitRoundTrip(t *testing.T) {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
 			}
 		})
-	}
-}
-
-func TestObjectLitLowerParity(t *testing.T) {
-	for _, c := range objectlitParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-func TestObjectLitFillsOmittedType(t *testing.T) {
-	src := "package main\ntype P struct { X int }\nfunc f() { ps := []P{{X:1}}; _ = ps }\n"
-	out := Print(Lower(Parse(src)))
-	if !strings.Contains(out, "[]p_P{p_P{p_X:1}}") {
-		t.Errorf("省略类型未补全: %q", out)
-	}
-	// 无字段值元素不补。
-	src2 := "package main\ntype P struct { X int }\nfunc f() { ps := []P{{1}}; _ = ps }\n"
-	out2 := Print(Lower(Parse(src2)))
-	if strings.Contains(out2, "p_P{1}") {
-		t.Errorf("无字段值元素不应补类型: %q", out2)
 	}
 }
 
@@ -92,23 +60,4 @@ var objectlitBareCases = []struct {
 	{"bare-var-field", "package main\nfunc main() {\n\tvar age int = 20\n\tp := { a: age }\n\t_ = p\n}\n"},
 	{"bare-short-field", "package main\nfunc main() {\n\ts := \"hi\"\n\tp := { v: s }\n\t_ = p\n}\n"},
 	{"bare-runtime-ctor", "package main\nimport (\n\tapp \"github.com/robertpanvip/gox-core/runtime/app\"\n)\nfunc main() {\n\t_, _ = app.open({ Title: \"Gox\", Width: 800, Height: 600 })\n\t_, _ = app.openWith({ Title: \"Gox\", Width: 800 }, nil)\n}\n"},
-}
-
-func TestObjectLitBareParity(t *testing.T) {
-	for _, c := range objectlitBareCases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := Print(Parse(c.src)); got != c.src {
-				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
-			}
-			snap := compiler.ScanPackageContracts(map[string]string{"self.gx": c.src}).Snapshot()
-			res, err := compiler.CompileScene("bare.gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.CompileScene 失败: %v", err)
-			}
-			got := Print(LowerWithContracts(Parse(c.src), snap))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
 }

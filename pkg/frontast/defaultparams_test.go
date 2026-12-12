@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 函数参数默认值字节对拍（对应 compiler.collectDefaults + stripDefaults + expandDefaults）。
@@ -41,34 +38,5 @@ func TestDefaultParamsRoundTrip(t *testing.T) {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
 			}
 		})
-	}
-}
-
-func TestDefaultParamsLowerParity(t *testing.T) {
-	for _, c := range defaultParamsCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestDefaultParamsDowngrades 断言声明默认值剥离、调用点补齐。
-func TestDefaultParamsDowngrades(t *testing.T) {
-	src := "package main\nfunc f(a int = 1, b string = \"x\") int { return a }\nfunc main() { _ = f() }\n"
-	out := Print(Lower(Parse(src)))
-	for _, want := range []string{"a int ", "b string ", "f(1,\"x\")"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("期望含 %q，实际: %q", want, out)
-		}
-	}
-	if strings.Contains(out, "= 1") || strings.Contains(out, "= \"x\"") {
-		t.Errorf("声明默认值未剥离: %q", out)
 	}
 }

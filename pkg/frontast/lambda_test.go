@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：箭头 lambda 展开为 func 字面量与 compiler.Compile 一致。
@@ -82,38 +79,5 @@ func TestLambdaNodeStructure(t *testing.T) {
 		if !found {
 			t.Errorf("未建立 NLambda 节点: %q", c.src)
 		}
-	}
-}
-
-func TestLambdaLowerParity(t *testing.T) {
-	for _, c := range lambdaParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestLambdaExpands 断言 lambda 确实展开为 func 字面量（不是透传）。
-func TestLambdaExpands(t *testing.T) {
-	src := "package main\nfunc f() { g := x => x + 1; _ = g }\n"
-	out := Print(Lower(Parse(src)))
-	if !strings.Contains(out, "func(x int) int {return x + 1}") {
-		t.Errorf("lambda 未正确展开: %q", out)
-	}
-	if strings.Contains(out, "=>") {
-		t.Errorf("箭头残留: %q", out)
-	}
-	// 嵌套 lambda 两层都展开。
-	src2 := "package main\nfunc f() { g := x => y => x + y; _ = g }\n"
-	out2 := Print(Lower(Parse(src2)))
-	if strings.Count(out2, "func(") != 2 {
-		t.Errorf("嵌套 lambda 展开层数错误: %q", out2)
 	}
 }

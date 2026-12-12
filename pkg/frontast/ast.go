@@ -300,9 +300,8 @@ type Node struct {
 	// 与参数括号区分：返回类型推断/参数收集应跳过 receiver 括号。
 	IsRecv bool
 
-	// Gen 标记该节点由降级 pass 生成（非源码原有）。lowerReconcileImports 据此
-	// 识别「生成的 import / 换行 trivia」，统一重排并去除多余的注入空行，
-	// 与 compiler.ReconcileImports 的一次性注入对齐。
+	// Gen 标记该节点由代码生成阶段注入（非源码原有），如旁路生成时补入的
+	// import / 换行 trivia。打印/遍历时据此区分原始叶与注入叶。
 	Gen bool
 
 	// IsTypeSwitch 标记 NSwitch 是否为类型开关 `switch x.(type)`。

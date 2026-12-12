@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：let 声明降级（对应 compiler.transformLetDecls）
@@ -36,41 +33,5 @@ func TestLetSigRoundTrip(t *testing.T) {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
 			}
 		})
-	}
-}
-
-func TestLetSigLowerParity(t *testing.T) {
-	for _, c := range letSigCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestLetDowngrades 断言 let 确实降级（无类型 → :=，带类型 → var）。
-func TestLetDowngrades(t *testing.T) {
-	if out := Print(Lower(Parse("package main\n\nlet n = 1\n"))); !strings.Contains(out, "n := 1") {
-		t.Errorf("无类型 let 未降级为 :=: %q", out)
-	}
-	if out := Print(Lower(Parse("package main\n\nlet n int = 1\n"))); !strings.Contains(out, "var n int = 1") {
-		t.Errorf("带类型 let 未降级为 var: %q", out)
-	}
-}
-
-// TestTypedSigAnyBranch 断言带类型 sig 走 var any 分支：不注入 Signal import、类型是 any。
-func TestTypedSigAnyBranch(t *testing.T) {
-	out := Print(Lower(Parse("package main\n\nsig n int = 1\nfunc f() int { return n }\n")))
-	if !strings.Contains(out, "var n any int = 1") {
-		t.Errorf("带类型 sig 未走 var any 分支: %q", out)
-	}
-	if strings.Contains(out, "runtime/signal") {
-		t.Errorf("带类型 sig 不应注入 Signal import: %q", out)
 	}
 }

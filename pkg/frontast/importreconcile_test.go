@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：runtime import 统一归一化（对应 compiler.ReconcileImports）。
@@ -36,42 +33,5 @@ func TestImportReconcileRoundTrip(t *testing.T) {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
 			}
 		})
-	}
-}
-
-func TestImportReconcileLowerParity(t *testing.T) {
-	for _, c := range importReconcileCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestImportReconcileOrder 断言生成 import 按 compiler deps 顺序排列、彼此无空行。
-func TestImportReconcileOrder(t *testing.T) {
-	src := "package main\n\npub enum color { red }\nsig n = 1\nfunc f() string {\n    _ = color.red\n    return `v ${n}`\n}\n"
-	out := Print(Lower(Parse(src)))
-	want := "package main\n\nimport Signal \"github.com/robertpanvip/gox-core/runtime/signal\"\nimport \"strconv\"\nimport \"fmt\"\n\n"
-	if !strings.HasPrefix(out, want) {
-		t.Errorf("import 顺序/空行不符\n got=%q\nwant prefix=%q", out, want)
-	}
-}
-
-// TestImportReconcileAlias 断言源码已有别名时被复用，生成引用随之改名（不重复注入）。
-func TestImportReconcileAlias(t *testing.T) {
-	src := "package main\n\nimport L \"github.com/robertpanvip/gox-core/runtime/list\"\nfunc f() int {\n    xs := []int{1,2,3}\n    return xs.len()\n}\n"
-	out := Print(Lower(Parse(src)))
-	if strings.Count(out, "github.com/robertpanvip/gox-core/runtime/list") != 1 {
-		t.Errorf("list import 被重复注入: %q", out)
-	}
-	if !strings.Contains(out, "xs := L.List[int]{1,2,3}") {
-		t.Errorf("生成引用未随别名改名: %q", out)
 	}
 }

@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：函数返回类型推断（省略返回类型 → 从 return 补全）与 compiler.Compile 一致。
@@ -70,40 +67,9 @@ func TestReturnInferNodeStructure(t *testing.T) {
 	}
 }
 
-func TestReturnInferLowerParity(t *testing.T) {
-	for _, c := range returnInferParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestReturnInferFillsType 断言返回类型确实被补全（不是透传）。
-func TestReturnInferFillsType(t *testing.T) {
-	src := "package main\nfunc add(x int, y int) { return x + y }\n"
-	out := Print(Lower(Parse(src)))
-	if !strings.Contains(out, "func add(x int, y int) int {") {
-		t.Errorf("返回类型未补全: %q", out)
-	}
-	// 显式返回类型不应被改动（无重复插入）。
-	src2 := "package main\nfunc f() int { return 42 }\n"
-	out2 := Print(Lower(Parse(src2)))
-	if strings.Contains(out2, "int int") {
-		t.Errorf("显式返回类型被重复插入: %q", out2)
-	}
-}
-
-// returnInferAuditCases 来自旧管线 funcreturninfer_test.go 全量压测中 unaligned 的用例，
-// 覆盖多返回值、跨函数拓扑传播、递归排除、混合裸 return、嵌套 func、lambda 函数类型、
-// 方法字段返回、带数字函数名等 compiler.transformFuncReturnInfer 的完整行为。
-// oracle 统一为 compiler.Compile，要求 Print(Lower(Parse(src))) 字节一致。
+// returnInferAuditCases 覆盖多返回值、跨函数拓扑传播、递归排除、混合裸 return、
+// 嵌套 func、lambda 函数类型、方法字段返回、带数字函数名等返回推断相关语法形态。
+// 旧管线（Lower 对拍）已删除，这些源码现作为 AST round-trip 无损的验证语料。
 var returnInferAuditCases = []struct {
 	name string
 	src  string
@@ -129,19 +95,4 @@ var returnInferAuditCases = []struct {
 	{"chain-recursive-callee", "package main\nfunc a(n int) { if n <= 1 { return 1 }; return n * a(n-1) }\nfunc b() { return a(3) }\nfunc main() { _ = b() }\n"},
 	{"names-with-digits", "package main\nfunc f0() { return f1() }\nfunc f1() { return f2() }\nfunc f2() { return 42 }\nfunc main() { _ = f0() }\n"},
 	{"recursive-digits", "package main\nfunc fib2(n int) { if n < 2 { return n }; return fib2(n-1) + fib2(n-2) }\nfunc main() { _ = fib2(3) }\n"},
-}
-
-func TestReturnInferAuditParity(t *testing.T) {
-	for _, c := range returnInferAuditCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
 }

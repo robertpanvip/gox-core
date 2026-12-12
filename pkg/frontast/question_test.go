@@ -61,38 +61,3 @@ func TestQuestionNodeStructure(t *testing.T) {
 		t.Error("语句节点下未挂 NQuestion 叶")
 	}
 }
-
-// TestQuestionLowerParity 对拍：question 语句 desugar 产物必须与 compiler.Compile
-// 逐字节一致。覆盖赋值/语句形式、基础类型零值、多返回值、外部函数、if/for 内嵌、
-// 多 question、与 pub/union 混合。
-func TestQuestionLowerParity(t *testing.T) {
-	cases := []struct {
-		name string
-		src  string
-	}{
-		{"assign-string", "package main\n\nfunc fetch(s string) (string, error) { return s, nil }\nfunc handle(s string) (string, error) {\n    data := fetch(s)?\n    return data, nil\n}\n"},
-		{"assign-int", "package main\n\nfunc parse(s string) (int, error) { return 0, nil }\nfunc handle(s string) (int, error) {\n    n := parse(s)?\n    return n, nil\n}\n"},
-		{"multi-result", "package main\n\nfunc f() (int, error) { return 1, nil }\nfunc handle() (int, string, error) {\n    n := f()?\n    return n, \"ok\", nil\n}\n"},
-		{"stmt-tuple", "package main\n\nfunc save() (int, error) { return 0, nil }\nfunc handle() error {\n    save()?\n    return nil\n}\n"},
-		{"single-error", "package main\n\nfunc save() error { return nil }\nfunc handle() error {\n    save()?\n    return nil\n}\n"},
-		{"external-assign", "package main\n\nimport \"strconv\"\nfunc handle(s string) (int, error) {\n    n := strconv.Atoi(s)?\n    return n, nil\n}\n"},
-		{"two-questions", "package main\n\nfunc f() (int, error) { return 1, nil }\nfunc g() (int, error) { return 2, nil }\nfunc handle() (int, error) {\n    a := f()?\n    b := g()?\n    return a + b, nil\n}\n"},
-		{"question-in-if", "package main\n\nfunc f() (int, error) { return 1, nil }\nfunc handle(x int) (int, error) {\n    if x > 0 {\n        a := f()?\n        return a, nil\n    }\n    return 0, nil\n}\n"},
-		{"question-in-for", "package main\n\nfunc f() (int, error) { return 1, nil }\nfunc handle() error {\n    for i := 0; i < 3; i++ {\n        f()?\n    }\n    return nil\n}\n"},
-		{"question-in-else", "package main\n\nfunc f() (int, error) { return 1, nil }\nfunc handle(x int) (int, error) {\n    if x > 0 {\n        return 0, nil\n    } else {\n        a := f()?\n        return a, nil\n    }\n}\n"},
-		{"question-pub", "package main\n\nfunc Fetch() (int, error) { return 1, nil }\npub func Handle() (int, error) {\n    n := Fetch()?\n    return n, nil\n}\n"},
-		{"union-question", "package main\n\nfunc f(x int|string) (int, error) { return 1, nil }\nfunc handle(x int|string) (int, error) {\n    n := f(x)?\n    return n, nil\n}\n"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("对拍不一致\n--- frontast got ---\n%q\n--- compiler want ---\n%q", got, res.GoSource)
-			}
-		})
-	}
-}

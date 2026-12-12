@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 var templateParityCases = []struct {
@@ -59,35 +56,5 @@ func TestTemplateSplitParts(t *testing.T) {
 	}
 	if parts[4].text != " end" || parts[4].isExpr {
 		t.Errorf("parts[4]=%+v", parts[4])
-	}
-}
-
-func TestTemplateLowerParity(t *testing.T) {
-	for _, c := range templateParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestTemplateExpands 断言模板确实展开（不是透传），且 import 被注入。
-func TestTemplateExpands(t *testing.T) {
-	src := "package main\nfunc main() {\n    name := \"gx\"\n    s := `hi ${name}`\n    println(s)\n}\n"
-	out := Print(Lower(Parse(src)))
-	if !strings.Contains(out, `"hi "+fmt.Sprint(name)`) {
-		t.Errorf("模板未正确展开: %q", out)
-	}
-	if !strings.Contains(out, `import "fmt"`) {
-		t.Errorf("fmt import 未注入: %q", out)
-	}
-	if strings.Contains(out, "`hi") {
-		t.Errorf("反引号模板残留: %q", out)
 	}
 }

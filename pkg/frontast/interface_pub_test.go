@@ -2,8 +2,6 @@ package frontast
 
 import (
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // interfacePubCases 是旧管线 interface 方法 pub 降级的审计用例（含实现方法名联动）。
@@ -24,21 +22,5 @@ func TestInterfacePubRoundTrip(t *testing.T) {
 		if got := Print(Parse(c.src)); got != c.src {
 			t.Errorf("%s round-trip 不一致\n got: %q\nwant: %q", c.name, got, c.src)
 		}
-	}
-}
-
-// TestInterfacePubParity 对拍：interface 方法 pub 提升/大写私有降级 + 实现方法名与引用联动。
-func TestInterfacePubParity(t *testing.T) {
-	for _, c := range interfacePubCases {
-		t.Run(c.name, func(t *testing.T) {
-			got := Print(Lower(Parse(c.src)))
-			wantRes, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			if got != wantRes.GoSource {
-				t.Errorf("interface 对拍不一致\n--- frontast got ---\n%q\n--- compiler want ---\n%q", got, wantRes.GoSource)
-			}
-		})
 	}
 }

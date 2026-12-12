@@ -3,8 +3,6 @@ package frontast
 import (
 	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：destructure 语句级 desugar 与 compiler.Compile 一致。
@@ -69,32 +67,5 @@ func TestDestructureNodeStructure(t *testing.T) {
 		if !found {
 			t.Errorf("未建立 NDestructure 节点: %q", c.src)
 		}
-	}
-}
-
-func TestDestructureLowerParity(t *testing.T) {
-	for _, c := range destructureParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestDestructureRaisesField 断言 desugar 确实展开（不是透传），且字段名被 external 提升。
-func TestDestructureRaisesField(t *testing.T) {
-	src := "package main\nfunc f(p any) {\n    { name } := p\n    _ = name\n}\n"
-	out := Print(Lower(Parse(src)))
-	if !strings.Contains(out, "name := p.Name") {
-		t.Errorf("期望 name := p.Name，实际: %q", out)
-	}
-	if strings.Contains(out, "{ name }") {
-		t.Errorf("解构语句未被展开: %q", out)
 	}
 }

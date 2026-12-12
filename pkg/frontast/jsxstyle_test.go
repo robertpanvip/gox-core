@@ -2,8 +2,6 @@ package frontast
 
 import (
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // JSX style/ref 档字节对拍（对齐 compiler.styleObjToTokens + walkScene 的 ref 分支）：
@@ -33,21 +31,6 @@ func TestJSXStyleRefRoundTrip(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := Print(Parse(c.src)); got != c.src {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
-			}
-		})
-	}
-}
-
-func TestJSXStyleRefLowerParity(t *testing.T) {
-	for _, c := range jsxStyleRefCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
 			}
 		})
 	}

@@ -2,8 +2,6 @@ package frontast
 
 import (
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // TestIfForRoundTrip 验证 if/for 升级为语义节点后仍无损：所有 token（含 trivia）
@@ -122,34 +120,4 @@ func TestIfForNodeStructure(t *testing.T) {
 				countKind(root, NFor), countKind(root, NIf))
 		}
 	})
-}
-
-// TestIfForLowerParity 对拍：含 if/for 的函数经 Lower 后必须与 compiler.Compile
-// 逐字节一致。case 中刻意放入大写函数名调用，验证块内符号引用在语句节点下仍被
-// pubonly 正确改写（证明语义化后的节点对降级 pass 透明）。
-func TestIfForLowerParity(t *testing.T) {
-	cases := []struct {
-		name string
-		src  string
-	}{
-		{"if-return", "package main\n\nfunc F(x int) int {\n    if x > 0 {\n        return 1\n    }\n    return 0\n}\n"},
-		{"if-else", "package main\n\nfunc F(x int) int {\n    if x > 0 {\n        return 1\n    } else {\n        return 0\n    }\n}\n"},
-		{"if-else-if", "package main\n\nfunc F(x int) int {\n    if x > 5 {\n        return 1\n    } else if x > 0 {\n        return 2\n    } else {\n        return 0\n    }\n}\n"},
-		{"for-three-clause", "package main\n\nfunc G() {\n    for i := 0; i < 3; i++ {\n        println(i)\n    }\n}\n"},
-		{"for-range", "package main\n\nfunc G(xs []int) {\n    for _, v := range xs {\n        println(v)\n    }\n}\n"},
-		{"if-call-private-func", "package main\n\nfunc Get() int {\n    return 3\n}\n\nfunc Use(x int) int {\n    if x > 0 {\n        return Get()\n    }\n    return 0\n}\n"},
-		{"for-call-private-func", "package main\n\nfunc Tick() {\n    println(1)\n}\n\nfunc G() {\n    for i := 0; i < 3; i++ {\n        Tick()\n    }\n}\n"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("对拍不一致\n--- frontast got ---\n%q\n--- compiler want ---\n%q", got, res.GoSource)
-			}
-		})
-	}
 }

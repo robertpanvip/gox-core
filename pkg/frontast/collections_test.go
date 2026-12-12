@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：collections 按需 []T → list.List[T] 与 compiler.Compile 一致。
@@ -35,36 +32,5 @@ func TestCollectionsRoundTrip(t *testing.T) {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
 			}
 		})
-	}
-}
-
-func TestCollectionsLowerParity(t *testing.T) {
-	for _, c := range collectionsParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-func TestCollectionsPromotes(t *testing.T) {
-	src := "package main\n\nfunc f() { xs := []int{1,2,3}; n := xs.len(); _ = n }\n"
-	out := Print(Lower(Parse(src)))
-	for _, want := range []string{"import \"github.com/robertpanvip/gox-core/runtime/list\"", "list.List[int]{1,2,3}", "xs.Len()"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("期望含 %q，实际: %q", want, out)
-		}
-	}
-	// 无链式调用时不提升。
-	src2 := "package main\n\nfunc f(xs []int) { _ = xs }\n"
-	out2 := Print(Lower(Parse(src2)))
-	if strings.Contains(out2, "list.List") || strings.Contains(out2, "runtime/list") {
-		t.Errorf("无链式调用不应提升: %q", out2)
 	}
 }

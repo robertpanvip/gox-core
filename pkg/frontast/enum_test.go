@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：enum 声明展开与点号引用改写与 compiler.Compile 一致。
@@ -60,34 +57,5 @@ func TestEnumNodeStructure(t *testing.T) {
 	})
 	if !found {
 		t.Error("未建立 NEnum 节点")
-	}
-}
-
-func TestEnumLowerParity(t *testing.T) {
-	for _, c := range enumParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestEnumExpands 断言 enum 声明确实展开为 type/const/String/Parse，点号引用被改写。
-func TestEnumExpands(t *testing.T) {
-	src := "package main\n\npub enum color { red }\nfunc f() color { return color.red }\n"
-	out := Print(Lower(Parse(src)))
-	for _, want := range []string{"type Color int", "ColorRed Color = iota", "func (x Color) String()", "func ParseColor(", "return ColorRed"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("期望含 %q，实际: %q", want, out)
-		}
-	}
-	if strings.Contains(out, "enum color") {
-		t.Errorf("enum 声明未展开: %q", out)
 	}
 }

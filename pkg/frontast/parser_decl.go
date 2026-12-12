@@ -61,7 +61,7 @@ func (p *parser) parseTypeDecl() *Node {
 		return n
 	}
 	// 类型别名 `type T = A|B|C` 或底层类型 `type T A|B|C`：
-	// '=' 原样纳入，之后按类型解析（含联合），使 lowerUnion 能擦除。
+	// '=' 原样纳入，之后按类型解析（含联合），联合建成 NUnion 节点供旁路生成读取。
 	if !p.atEnd() && p.cur().Text == "=" {
 		p.eatText(n, "=", NPunct)
 		p.eatTrivia(n)
@@ -218,7 +218,7 @@ func (p *parser) parseVar() *Node {
 	n.IsLet = kw == "let"
 	p.eatTrivia(n)
 	// var 分组声明 `var ( name Type; ... )`：逐条解析为子声明，类型走 parseType
-	// （使联合建成 NUnion，供 lowerUnion 擦除）。整块由本 NVar 消费到 ')'。
+	// （使联合建成 NUnion 节点）。整块由本 NVar 消费到 ')'。
 	if !p.atEnd() && p.cur().Text == "(" {
 		p.eatText(n, "(", NPunct)
 		p.parseVarGroupBody(n)

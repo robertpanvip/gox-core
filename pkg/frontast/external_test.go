@@ -1,10 +1,7 @@
 package frontast
 
 import (
-	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 字节对拍用例：external pass（selector 右侧大小写还原）与 compiler.Compile 一致。
@@ -86,29 +83,5 @@ func TestExternalImportPkgName(t *testing.T) {
 		if got != c.want {
 			t.Errorf("importPackageName(%q)=%q want %q", c.src, got, c.want)
 		}
-	}
-}
-
-func TestExternalLowerParity(t *testing.T) {
-	for _, c := range externalParityCases {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := compiler.Compile(c.name+".gx", c.src)
-			if err != nil {
-				t.Fatalf("compiler.Compile 失败: %v", err)
-			}
-			got := Print(Lower(Parse(c.src)))
-			if got != res.GoSource {
-				t.Errorf("字节对拍不一致\n got=%q\nwant=%q", got, res.GoSource)
-			}
-		})
-	}
-}
-
-// TestExternalRaisesUnqualifiedField 断言 external 确实提升了无声明字段（不是透传）。
-func TestExternalRaisesUnqualifiedField(t *testing.T) {
-	src := "package main\n\nfunc f(p any) { _ = p.name }\n"
-	out := Print(Lower(Parse(src)))
-	if !strings.Contains(out, "p.Name") {
-		t.Errorf("期望无声明字段被提升为 p.Name，实际: %q", out)
 	}
 }

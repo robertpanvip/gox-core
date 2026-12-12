@@ -9,8 +9,6 @@ package frontast
 
 import (
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 func TestVarStmtStructure(t *testing.T) {
@@ -31,26 +29,5 @@ func TestVarStmtStructure(t *testing.T) {
 	})
 	if varCount != 1 {
 		t.Errorf("期望函数体内 1 个 NVar{x}，实际 %d", varCount)
-	}
-}
-
-func TestVarStmtLowerParity(t *testing.T) {
-	cases := []struct{ name, src string }{
-		{"simple", "package main\nfunc main() { var x = 1; _ = x }\n"},
-		{"typed", "package main\nfunc main() { var x int = 1; _ = x }\n"},
-		{"multi", "package main\nfunc main() { var a = 1; var b = 2; _,_=a,b }\n"},
-		{"in-if", "package main\nfunc main() { if true { var x = 1; _ = x } }\n"},
-		{"not-ident", "package main\nfunc main() { sig := 1; _ = sig }\n"},
-	}
-	for _, c := range cases {
-		res, err := compiler.Compile(c.name+".gx", c.src)
-		if err != nil {
-			t.Errorf("[%s] compiler 报错：%v", c.name, err)
-			continue
-		}
-		got := Print(Lower(Parse(c.src)))
-		if got != res.GoSource {
-			t.Errorf("[%s] 字节不对拍\n got =%q\nwant=%q", c.name, got, res.GoSource)
-		}
 	}
 }
