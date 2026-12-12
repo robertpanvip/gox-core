@@ -15,7 +15,11 @@
 // 后续把 lower pass 逐个改写为「读视图 → 产出 plan」。
 package frontast
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+)
 
 // GenPlan 是旁路生成的改写计划。键均为输入树中的节点指针（稳定身份）。
 type GenPlan struct {
@@ -82,15 +86,39 @@ func (p *GenPlan) merged(other *GenPlan) {
 // Generate 从只读 AST + 改写计划产出 Go 文本。它只读取节点与 plan，
 // 绝不修改输入树（不设 TextOverride/Dropped、不动 Children）。
 func Generate(root *Node, plan *GenPlan) string {
+	return GenerateWithMap(root, plan).Text
+}
+
+// SourceSpan 是生成输出中的一段文本与其源码位置的对应关系（sourcemap 单条）。
+// 这是「生成的树/文本映射回源码」的核心：plan 的键是输入树的节点指针，节点自带
+// Tok.Pos 与 From/To，因此每个输出片段都能反查到唯一源码区间，不依赖下标漂移。
+type SourceSpan struct {
+	OutStart, OutEnd int          // 输出文本 [OutStart,OutEnd) 字节区间
+	SrcStart         compiler.Pos // 对应源码起点（含 Offset/Line/Col）
+	SrcEnd           compiler.Pos // 对应源码终点（按来源叶原文长度推算）
+	Origin           *Node        // 来源叶节点（只读指针）；插入片段为 nil
+	Generated        bool         // true=由 plan 插入/替换产生，非源码原文
+}
+
+// GenResult 是带 sourcemap 的生成产物。Text 为生成的 Go 文本，Spans 按输出顺序
+// 覆盖每一段非空输出；查询用 SourceToOutput / OutputToSource。
+type GenResult struct {
+	Text  string
+	Spans []SourceSpan
+}
+
+// GenerateWithMap 从只读 AST + plan 生成文本并同时产出 sourcemap。
+func GenerateWithMap(root *Node, plan *GenPlan) GenResult {
 	if plan == nil {
 		plan = NewGenPlan()
 	}
 	var b strings.Builder
-	genNode(&b, root, plan)
-	return b.String()
+	var spans []SourceSpan
+	genInto(&b, root, plan, &spans)
+	return GenResult{Text: b.String(), Spans: spans}
 }
 
-func genNode(b *strings.Builder, n *Node, plan *GenPlan) {
+func genInto(b *strings.Builder, n *Node, plan *GenPlan, spans *[]SourceSpan) {
 	if n == nil {
 		return
 	}
@@ -98,22 +126,66 @@ func genNode(b *strings.Builder, n *Node, plan *GenPlan) {
 		return
 	}
 	if t, ok := plan.insertBefore[n]; ok {
-		b.WriteString(t)
+		emit(b, spans, t, nil, true)
 	}
 	if len(n.Children) == 0 {
 		if t, ok := plan.replace[n]; ok {
-			b.WriteString(t)
+			emit(b, spans, t, n, true) // 替换文本映射回原叶的源码位置
 		} else {
-			b.WriteString(n.Tok.Text) // 只读原始 token，不看 TextOverride
+			emit(b, spans, n.Tok.Text, n, false) // 只读原始 token，不看 TextOverride
 		}
 	} else {
 		for _, c := range n.Children {
-			genNode(b, c, plan)
+			genInto(b, c, plan, spans)
 		}
 	}
 	if t, ok := plan.insertAfter[n]; ok {
-		b.WriteString(t)
+		emit(b, spans, t, nil, true)
 	}
+}
+
+// emit 写入一段文本并记录 sourcemap。origin 为 nil（插入片段）时只记输出区间。
+func emit(b *strings.Builder, spans *[]SourceSpan, text string, origin *Node, generated bool) {
+	start := b.Len()
+	b.WriteString(text)
+	if spans == nil || text == "" || origin == nil {
+		return
+	}
+	se := origin.Tok.Pos
+	se.Offset += len(origin.Tok.Text)
+	se.Col += len(origin.Tok.Text) // 单行 token 的列偏移，足够定位
+	*spans = append(*spans, SourceSpan{
+		OutStart:  start,
+		OutEnd:    b.Len(),
+		SrcStart:  origin.Tok.Pos,
+		SrcEnd:    se,
+		Origin:    origin,
+		Generated: generated,
+	})
+}
+
+// SourceToOutput 把源码字节偏移映射到输出偏移。若该偏移落在某来源叶的原文区间，
+// 返回对应输出起点；被 plan 改写/插入产生的片段按其 Origin 反查。找不到返回 ok=false。
+func (r GenResult) SourceToOutput(srcOff int) (int, bool) {
+	for _, sp := range r.Spans {
+		if sp.Origin == nil {
+			continue
+		}
+		if srcOff >= sp.SrcStart.Offset && srcOff < sp.SrcEnd.Offset {
+			return sp.OutStart, true
+		}
+	}
+	return 0, false
+}
+
+// OutputToSource 把输出偏移映射到源码位置（IDE hover / 诊断回填用）。
+func (r GenResult) OutputToSource(outOff int) (compiler.Pos, bool) {
+	for _, sp := range r.Spans {
+		if outOff >= sp.OutStart && outOff < sp.OutEnd {
+			return sp.SrcStart, true
+		}
+	}
+	return compiler.NoPos, false
 }
 
 // GenerateIdentity 是旁路生成的恒等原型：空计划下 Generate(Parse(src)) == src。

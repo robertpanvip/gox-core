@@ -72,6 +72,28 @@ const (
 	NTrivia                       // 空白/换行/注释叶
 	NPunct                        // 标点叶（{ } ( ) , ; 等）
 	NKeyword                      // 关键字叶
+
+	// --- Go 原生语法节点族（AST 完备性：每种语法都有对应 Node）---
+	// 设计原则：这些是"薄包装"语义节点，内部叶子沿用原 token，顺序与 From 不变，
+	// 因此 Print 无损、按叶子序列工作的 lower pass 仍可识别（见 coverage_test.go）。
+	NSwitch                       // switch 语句（含 switch x.(type) 类型开关，IsTypeSwitch 标记）
+	NCase                         // case/default 子句（IsDefault 标记区分 default）
+	NSelect                       // select 语句
+	NDefer                        // defer 语句
+	NGo                           // go 语句
+	NLabel                        // 标签语句 `L:`
+	NBranch                       // break/continue/goto/fallthrough（Name 存关键字，子叶含可选 label）
+	NConst                        // const 声明
+	NEmptyStmt                    // 空语句 `;`
+	NUnary                        // 一元运算 - ! + & * <-（Op 存运算符叶）
+	NIndex                        // 索引 xs[i]
+	NSliceExpr                    // 切片 xs[lo:hi] / xs[:hi] / xs[lo:]
+	NTypeAssert                   // 类型断言 x.(T)
+	NFuncLit                      // 函数字面量 func(params) results { body }
+	NArrayType                    // 数组类型 [N]T（区别于 NSliceType 的 []T）
+	NChanType                     // 通道类型 chan T / <-chan T / chan<- T
+	NFuncType                     // 函数类型 func(params) results（作为参数/变量/字段类型）
+	NJsx                          // JSX 元素（当前单 token 薄包装，后续可细化为子树）
 )
 
 func (k NodeKind) String() string {
@@ -150,6 +172,42 @@ func (k NodeKind) String() string {
 		return "punct"
 	case NKeyword:
 		return "keyword"
+	case NSwitch:
+		return "switch"
+	case NCase:
+		return "case"
+	case NSelect:
+		return "select"
+	case NDefer:
+		return "defer"
+	case NGo:
+		return "go"
+	case NLabel:
+		return "label"
+	case NBranch:
+		return "branch"
+	case NConst:
+		return "const"
+	case NEmptyStmt:
+		return "emptystmt"
+	case NUnary:
+		return "unary"
+	case NIndex:
+		return "index"
+	case NSliceExpr:
+		return "sliceexpr"
+	case NTypeAssert:
+		return "typeassert"
+	case NFuncLit:
+		return "funclit"
+	case NArrayType:
+		return "arraytype"
+	case NChanType:
+		return "chantype"
+	case NFuncType:
+		return "functype"
+	case NJsx:
+		return "jsx"
 	}
 	return "?"
 }
@@ -246,6 +304,11 @@ type Node struct {
 	// 识别「生成的 import / 换行 trivia」，统一重排并去除多余的注入空行，
 	// 与 compiler.ReconcileImports 的一次性注入对齐。
 	Gen bool
+
+	// IsTypeSwitch 标记 NSwitch 是否为类型开关 `switch x.(type)`。
+	// IsDefault 标记 NCase 是否为 default 子句（否则为 case）。
+	IsTypeSwitch bool
+	IsDefault    bool
 
 	// View 是强类型视图挂载点（阶段0）。Parse 时由 annotate() 投影【一次】填入，
 	// 持有指向 Children 中对应子节点的指针——视图是 Children 的「命名指针别名」，

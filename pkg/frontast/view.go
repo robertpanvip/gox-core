@@ -548,11 +548,11 @@ func projectBinary(n *Node) *BinaryView {
 func projectAssign(n *Node) *AssignView {
 	v := &AssignView{}
 	sig := significantChildren(n)
-	// 找赋值运算符位置。
+	// 找赋值运算符位置。parseExprStmt 把运算符建成 NAssign kind（不是 NPunct），
+	// 两种都要认，否则 AssignView 全空（AST 完备性 bug）。
 	opIdx := -1
 	for i, c := range sig {
-		if c.Kind == NPunct && (c.Text() == "=" || c.Text() == ":=" || c.Text() == "+=" ||
-			c.Text() == "-=" || c.Text() == "*=" || c.Text() == "/=" || c.Text() == "%=") {
+		if (c.Kind == NPunct || c.Kind == NAssign) && isAssignOp(c.Text()) {
 			opIdx = i
 			break
 		}

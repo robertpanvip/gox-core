@@ -1049,6 +1049,40 @@ type unionGuard struct {
 func collectAnonFuncUnionGuards(root *Node) []unionGuard {
 	var guards []unionGuard
 	walk(root, func(n *Node) bool {
+		// 新形态（AST 完备性）：func 字面量建成 NFuncLit，参数括号是子进程、body 是 NBlock，
+		// body 的首个 '{' 叶即 guard 注入锚点（插到 NBlock 内 '{' 之后 == 函数体开头）。
+		if n.Kind == NFuncLit {
+			var params, body *Node
+			for _, c := range n.Children {
+				if c.Kind == NParen && params == nil {
+					params = c
+				} else if c.Kind == NBlock && body == nil {
+					body = c
+				}
+			}
+			if params != nil && body != nil && len(body.Children) > 0 {
+				brace := body.Children[0]
+				if brace.Kind == NPunct && brace.Text() == "{" {
+					for i, c := range params.Children {
+						if c.Kind != NUnion {
+							continue
+						}
+						members := unionMembers(c)
+						if len(members) < 2 {
+							continue
+						}
+						for _, pname := range paramNamesBefore(params, i) {
+							guards = append(guards, unionGuard{
+								param: pname, members: members, funcName: "anonymous",
+								braceNode: brace, braceFrom: brace.From,
+							})
+						}
+					}
+				}
+			}
+			return true
+		}
+		// 旧形态兼容：func 被建成 NCall{head=NIdent(func), paren} + 散叶 body。
 		if n.Kind != NCall || len(n.Children) == 0 {
 			return true
 		}
@@ -7775,7 +7809,7 @@ func lowerJSX(root *Node) {
 		lctx:      activeLowerCtx,
 	}
 	walk(root, func(n *Node) bool {
-		if n.Kind == NPunct && n.Tok.Kind == compiler.JSX {
+		if (n.Kind == NPunct || n.Kind == NJsx) && n.Tok.Kind == compiler.JSX {
 			jsxLeaves = append(jsxLeaves, n)
 		}
 		if n.Kind == NVar && n.IsSig && n.Name != "" {

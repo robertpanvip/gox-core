@@ -35,7 +35,7 @@ func TestJSXStaticStructure(t *testing.T) {
 	root := Parse(src)
 	jsxCount := 0
 	walk(root, func(n *Node) bool {
-		if n.Kind == NPunct && n.Tok.Kind == compiler.JSX {
+		if (n.Kind == NPunct || n.Kind == NJsx) && n.Tok.Kind == compiler.JSX {
 			jsxCount++
 		}
 		return true
