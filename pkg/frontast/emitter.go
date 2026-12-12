@@ -204,6 +204,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NVar && n.IsSig:
 		e.emitSigDecl(n, b)
 		return
+	case n.Kind == NField && n.IsSig:
+		e.emitSigFieldDecl(n, b)
+		return
 	case n.Kind == NUnion:
 		b.WriteString("any")
 		return
@@ -368,6 +371,36 @@ func (e *Emitter) emitSigDecl(n *Node, b *strings.Builder) {
 		b.WriteString(")")
 	} else if eqIdx < 0 {
 		b.WriteString(" any")
+	}
+}
+
+// ---------- struct sig 字段：sig f T → f Signal.Signal[T] ----------
+
+// emitSigFieldDecl 降级 struct 内的 sig 字段声明：丢弃 sig 修饰符、把字段类型包成
+// Signal.Signal[T]、登记 Signal import；pub 修饰符/名字/trivia 走 emitNode（pub 横切生效）。
+// 字段的读/写调用化（t.f → t.f()、t.f=e → t.f(e)）由叶子/selector 分发按 Bind.Sig 完成，
+// 与本声明改写各管各的位置、无顺序依赖。
+func (e *Emitter) emitSigFieldDecl(n *Node, b *strings.Builder) {
+	v, ok := n.View.(*FieldView)
+	if !ok || v.Type == nil {
+		for _, c := range n.Children {
+			e.emitNode(c, b)
+		}
+		return
+	}
+	e.ctx.needImport(signalImportLine)
+	for _, c := range n.Children {
+		// 丢弃 sig 修饰符（NIdent("sig")，位于 NField 内）。
+		if c.Kind == NIdent && c.Text() == "sig" {
+			continue
+		}
+		if c == v.Type {
+			b.WriteString("Signal.Signal[")
+			e.emitNode(c, b)
+			b.WriteString("]")
+			continue
+		}
+		e.emitNode(c, b)
 	}
 }
 
