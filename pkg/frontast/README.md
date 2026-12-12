@@ -38,7 +38,7 @@ GX 源码 → Parse（递归下降 + Pratt 表达式）→ 语法树 → Lower�
 - `TestLambdaRoundTrip` + `TestLambdaNodeStructure` + `TestLambdaLowerParity` + `TestLambdaExpands`：箭头 lambda 降级（对应 `compiler.transformLambdas`）。parser 在 Pratt 表达式层把 `=>` 建成 `NLambda`（参数 / body / block 语义，含括号内实参形态）；round-trip 17 例无损；结构断言确认参数分段（`(x, y int)`→x 无类型/y int）与 block 标记；字节对拍 17 例覆盖单参数/多参数/空参数/显式联合→any/比较→bool/len→int/void 调用/block 体/map·filter·forEach 回调（集合元素类型推断）/嵌套 lambda/pub/sig/selector body 提升/续行 body，全绿。参数类型受控推断（显式标注 > body 反推 > 集合元素类型 > any）；body 在 lower 时用 parser 重建成表达式树（selector 交 external、嵌套 lambda 迭代展开），迭代上限 32。匿名对象体 `() => { x: 1 }` 的 struct 转换归边界。
 - `TestObjectLitRoundTrip` + `TestObjectLitLowerParity` + `TestObjectLitFillsOmittedType`：objectlit 降级（省略类型元素补全，对应 `compiler.transformObjectLits` 的一部分）。`[]T{ {X:1}, ... }` 的具名裸 `{...}` 元素补成 `T{...}`（仅含 ':' 的具名字段元素补，无字段值元素 `{1}` 不补，与 compiler 一致）；与 collections 提升混合（`[]T`→`list.List[T]` 后补元素类型）已对拍。round-trip 9 例 + 字节对拍 9 例（具名字面量/裸对象/嵌套切片/单元素/空/无字段值/三元素/与 collections 混合/混合元素）全绿。字段默认值/genD mask 与 lambda 体内引用改写归边界。
 - `TestCollectionsRoundTrip` + `TestCollectionsLowerParity` + `TestCollectionsPromotes`：collections 降级（对应 `compiler.transformCollections`）。文件级链式方法检测（方法名大小写兼容 external 提升）触发全局 `[]T → list.List[T]`：NSliceType 与 NCompositeLit 前缀替换 + 嵌套类型下钻 + runtime/list import 注入；非机械方法映射（forEach→Each）按 chainMethods 覆盖 external 的 upperFirst；`gx:nocollections` pragma 抑制。round-trip 13 例 + 字节对拍 13 例（无链式/len/includes/join/多 receiver/字面量 receiver/map/filter/foreach/嵌套类型/pub/pragma）全绿。
-- `TestCompositeFieldRoundTrip` + `TestCompositeFieldLowerParity` + `TestCompositeFieldPromotes`：复合字段提升（对应 `compiler.transformCompositeFields` 的 Go 来源档）。`pkg.Type{field: v}` 的顶层字段名首字母大写（value→Value、url→Url，全大写 URL/ID 原样）；external pass 只处理 selector 右侧，这里补复合字面量字段名。用按 From 排序的全局叶子序列做模式匹配（parser 把 selector 与 body 拆成兄弟节点，不依赖节点分组），嵌套 `pkg.Type{...}` 由循环单独识别各自提升。round-trip 16 例无损；字节对拍 16 例覆盖 json/http/scene(别名)/全大写混合/嵌套/本包类型不碰/selector 值/别名 import/值含 selector/map 共存/函数实参/嵌套值/两层嵌套/全大写/尾逗号/空字面量，全绿。
+- `TestCompositeFieldRoundTrip` + `TestCompositeFieldLowerParity` + `TestCompositeFieldPromotes`：复合字段提升（对应 `compiler.transformCompositeFields` 的 Go 来源档）。`pkg.Type{field: v}` 的顶层字段名首字母大写（value→Value、url→Url，全大写 URL/ID 原样）；external pass 只处理 selector 右侧，这里补复合字面量字段名。用按 From 排序的全局叶子序列做模式匹配（parser 把 selector 与 body 拆成兄弟节点，不依赖节点分组），嵌套 `pkg.Type{...}` 由循环单独识别各自提升。round-trip 18 例无损；字节对拍 18 例覆盖 json/http/scene(别名)/全大写混合/嵌套/本包类型不碰/selector 值/别名 import/值含 selector/map 共存/函数实参/嵌套值/两层嵌套/全大写/尾逗号/空字面量/import 块/import 块别名，全绿。
 - `TestDefaultParamsRoundTrip` + `TestDefaultParamsLowerParity` + `TestDefaultParamsDowngrades`：函数参数默认值（对应 `compiler.collectDefaults` + `stripDefaults` + `expandDefaults`）。声明 `func f(a int = 1)` 的 `= expr` 叶子 Dropped（保留类型后空格与逗号）；调用点 `f()`/`f(5)` 按缺失的尾部参数位补默认值，补值前按需加 `,`，补缺失位必须全有默认值。查表用标识符原始名（pub 只改 TextOverride，与编译器在 pub 前查表等价）。round-trip 16 例无损；字节对拍 16 例覆盖全缺失/单缺失/无缺失/pub/mixed-sig/表达式默认值(1+2)/前导无默认值参数/多调用点/字符串表达式/默认值含调用/部分默认/pub 间调用/负数/bool/多函数/带空格表达式，全绿。
 - `TestFieldDefaultsRoundTrip` + `TestFieldDefaultsLowerParity` + `TestFieldDefaultsDowngrades` + `TestFieldDefaultsGenD` + `TestExplicitSigValueParity`：struct 字段默认值收集/剥离 + 具名字面量补全 + applyDefaults bitmask（对应 `compiler.collectAndStripFieldDefaults` + `transformObjectLits` 的默认值补全 + `applyDefaults`）。声明 `a string = "A"` 的 `= expr` 叶子 Dropped（保留类型后空格与 `;`）；构造点 `Style{...}` 按 struct 声明顺序补缺失的有默认值字段，格式 `field:value,`（无前导逗号），sig 默认值包 `Signal.New(...)`。普通默认字段 ≤5 调用点内联、>5 生成 `genD<Type>(T{...}, mask)` 函数（mask 位按显式赋值的普通默认字段，追加到 EOF 前）。显式写出的 sig 字段值按三档包装（字面量/变量/调用 → `Signal.New(value)`；按 struct 类型分组判定，避免同名普通字段误包）。round-trip 19 例无损；字节对拍 19 例覆盖内联/空字面量/多缺失/sig 默认值/无默认值 sig 零值/genD/无默认值/必填缺失/多行/pub/多调用点/无尾逗号/显式空串/mask 位/genD 全缺失/sig×genD/字段注释/嵌套 struct/selector 实参，全绿；显式 sig 值 5 例（字面量/变量/调用/非 sig 同名字段/双 sig 字段）全绿。
 - `TestSignalFieldsRoundTrip` + `TestSignalFieldsNodeStructure` + `TestSignalFieldsLowerParity` + `TestSignalFieldsDowngrades`：struct 内 `sig` 字段降级（对应 `compiler.transformSigWithType`）。parser 把 `sig count int` 建成单个 `NField{IsSig:true}`（不再拆成两个字段）；lower 把声明类型改为 `Signal.Signal[int]`、Dropped `sig` 关键字及其排版空格，把读 `p.count` 调用化为 `p.count()`、写 `p.count = 1` 改写为 `p.count( 1 )`，并注入 `import Signal "github.com/robertpanvip/gox-core/runtime/signal"`。round-trip 13 例无损；结构断言确认 sig 字段解析；字节对拍 13 例覆盖仅声明/读/写/读写/多字段/混合字段/string 字段/两 struct/pub/非 sig 字段/读两次/嵌套 struct，全部一致。与第 26 行的 sig 语句降级（`sig name = expr`→`Signal.New`）是两套不同语义：这里是 struct 字段类型的降级。
@@ -49,7 +49,7 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 
 ## 覆盖语法子集
 
-- `package` / `import`
+- `package` / `import`（单行 `import "path"` / `import alias "path"` / 块 `import (...)`，块内每条独立提取包名）
 - `var` / `sig` 声明、`func` 声明（参数含默认值 `param type = expr`、返回类型、函数体）
 - `type T struct { ... }` 声明（含 `pub type` / `pub` 字段 / 字段联合类型 / `sig` 信号字段 / 字段默认值 `field type = expr`）
 - 具名字面量 `T{...}`（缺失默认值字段补全、显式 sig 字段值包装、applyDefaults `genD` 包裹）
@@ -75,7 +75,7 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 - **signal fields 边界**：方法 receiver 语法 `func (p *P) Get()` 的解析与私有方法降级；多级链 deep write、复合赋值 setter（`p.count += v`，受控子集暂只处理 `=`）；sigWithType 字段名全局匹配（不做 receiver 类型精确归属，跨 struct 同名 sig 字段会一起改写）。构造点显式 sig 字段值包装已覆盖字面量/变量/调用三档（按 struct 类型分组判定）；`Signal.Computed` 派生档（值含 sig 读参与的表达式）与 sig 变量透传档（`P{name: name}` 中 name 是 sig 变量）归边界，需结合 sig 变量降级后的 getter 语义。核心 13 形态 + 显式值 5 形态全绿。
 - **field defaults 边界**：裸对象字面量 `{...}`（JSX 生成路径，需 component 契约与 scene opcode，未迁移）；指针期望类型 `&genD...`（`inferArgExpectType` 的 `*T` 判定）；泛型 struct 默认值、跨文件 struct 契约注入；`applyDefaults` 函数名撞名检测（编译器报错，frontast 不做诊断）；>64 普通默认字段溢出（uint64 装不下，编译器报错）。核心 19 形态全绿。
 - **参数默认值边界**：方法 receiver（`func (t *T) f(a = 1)`，parser 既有边界，显式跳过收集）；实参位置的嵌套调用（`f(f())` 的内层调用被 parser 建成散叶子而非 NCall，walk 无法定位补齐）；可变参数、默认值含 union/模板等需后续 pass 的 GX 语法。核心 16 形态全绿。
-- **composite fields 边界**：`import (...)` 块（parser 只支持单行 import，块内包名未被 collectImportPaths 收集）；外部 GX 模块按导出表还原字段名（promoteGXFields，需 PackageContracts）；泛型实例化 `Type[T]{...}`。核心 16 形态全绿。
+- **composite fields 边界**：外部 GX 模块按导出表还原字段名（promoteGXFields，需 PackageContracts）；泛型实例化 `Type[T]{...}`。核心 18 形态全绿。`import (...)` 块已由 parser 支持（见下）。
 
 **明确不做的路**：fork Go parser/scanner——GX 语法（union/JSX/sig/`?`）在降级前不是合法 Go，fork 会连带绑定 3.5 万行 `go/types` 与整条工具链，年年 rebase 冲突，且破坏当前「出口边界复用 Go AST」的最大优势。
 
@@ -96,8 +96,9 @@ sig 与 union 两个 pass 证明了**代码生成型降级也能在树上完成*
 13. ~~迁移 signal fields（struct `sig` 字段降级）~~ **已完成**：parser 建成 `NField{IsSig}`，树上降级类型/读写调用化/import 注入，13 例对拍全绿；显式构造点 sig 字段值三档包装另 5 例全绿。
 14. ~~迁移 field defaults / applyDefaults（字段默认值补全 + bitmask）~~ **已完成**：声明默认值剥离 + 具名字面量补全（内联/genD）+ mask + 显式 sig 值包装，19 例对拍全绿。
 15. ~~迁移函数参数默认值（expandDefaults）~~ **已完成**：声明剥离 + 调用点尾部补齐，16 例对拍全绿。
-16. ~~迁移复合字段提升（composite fields）~~ **已完成**：import 包复合字面量顶层字段名 upperFirst，16 例对拍全绿。
-17. 迁移剩余约 12 个 transform（jsx / switch / import reconciliation / sig 派生 Computed 档 / 外部 GX 模块导出表 等）。jsx 依赖 component 契约与 scene opcode；裸对象字面量补全、指针期望类型 `&` 需随 jsx 一并设计；`import (...)` 块需先扩展 parser。
-18. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
+16. ~~迁移复合字段提升（composite fields）~~ **已完成**：import 包复合字面量顶层字段名 upperFirst，18 例对拍全绿。
+17. ~~扩展 parser 支持 `import (...)` 块~~ **已完成**：块内每条建成独立 NImport，包名提取与 round-trip 全绿，解锁 composite fields 的 import 块场景。
+18. 迁移剩余约 11 个 transform（jsx / switch / import reconciliation / sig 派生 Computed 档 / 外部 GX 模块导出表 等）。jsx 依赖 component 契约与 scene opcode；裸对象字面量补全、指针期望类型 `&` 需随 jsx 一并设计。
+19. 只有当所有 transform 都能在树上表达、且对拍全绿，才可考虑替换旧管线。在此之前，两套并存，旧管线是唯一生产路径。
 
 一句话：本切片证明了「完整前端 AST」这条路走得通、且能字节对齐；它是地基验证，不是成品。

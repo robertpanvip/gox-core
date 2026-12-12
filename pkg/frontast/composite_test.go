@@ -33,6 +33,8 @@ var compositeFieldCases = []struct {
 	{"all-caps", "package main\nimport \"x/y\"\nfunc f() { _ = y.Box{URL: \"a\", ID: 1, value: 2} }\n"},
 	{"blank-field", "package main\nimport \"x/y\"\nfunc f() { _ = y.Box{value: 1, } }\n"},
 	{"no-fields", "package main\nimport \"x/y\"\nfunc f() { _ = y.Box{} }\n"},
+	{"import-block", "package main\nimport (\n\"x/y\"\n\"x/z\"\n)\nfunc f() { _ = y.Box{value: 1}; _ = z.Item{name: 2} }\n"},
+	{"import-block-alias", "package main\nimport (\ne \"encoding/json\"\n\"net/http\"\n)\nfunc f() { _ = e.RawMessage{value: 1}; _ = http.Client{timeout: 2} }\n"},
 }
 
 func TestCompositeFieldRoundTrip(t *testing.T) {
@@ -71,5 +73,31 @@ func TestCompositeFieldPromotes(t *testing.T) {
 	out2 := Print(Lower(Parse(src2)))
 	if !strings.Contains(out2, "{value: 1}") {
 		t.Errorf("本包类型字段名不应提升，实际: %q", out2)
+	}
+}
+
+// TestImportBlockParsing 验证 parser 对 import (...) 块的支持：块内每条 import
+// 建成独立 NImport 子节点，collectImportPaths 能逐条提取包名，round-trip 无损。
+func TestImportBlockParsing(t *testing.T) {
+	src := "package main\nimport (\n\t\"x/y\"\n\talias \"x/z\"\n)\nfunc f() {}\n"
+	root := Parse(src)
+	if got := Print(root); got != src {
+		t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, src)
+	}
+	for _, want := range []string{"y", "alias"} {
+		if !collectImportPaths(root)[want] {
+			t.Errorf("import 块未提取包名 %q（got=%v）", want, collectImportPaths(root))
+		}
+	}
+	// 块内应有两个独立 NImport（各带包名/别名），外加外层容器 NImport。
+	entries := 0
+	walk(root, func(n *Node) bool {
+		if n.Kind == NImport && importPackageName(n) != "" {
+			entries++
+		}
+		return true
+	})
+	if entries != 2 {
+		t.Errorf("期望块内 2 条 import，实际 %d", entries)
 	}
 }

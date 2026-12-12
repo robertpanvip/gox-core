@@ -167,6 +167,47 @@ func (p *parser) parseImport() *Node {
 	n := &Node{Kind: NImport}
 	p.eatText(n, "import", NKeyword)
 	p.eatTrivia(n)
+	// import 块：`import ( "a"; alias "b"; ... )`。块内每条建成独立 NImport
+	// 子节点（无 import 关键字），供 collectImportPaths 逐条提取包名；'(',')'
+	// 与全部 trivia 作为叶保留，保证 round-trip 无损。
+	if !p.atEnd() && p.cur().Text == "(" {
+		p.eatText(n, "(", NPunct)
+		for !p.atEnd() {
+			t := p.cur()
+			if t.Text == ")" {
+				p.eatText(n, ")", NPunct)
+				break
+			}
+			if isTrivia(t) {
+				n.Add(Leaf(NTrivia, t, p.pos))
+				p.pos++
+				continue
+			}
+			// 一条 import：[alias] "path"
+			entry := &Node{Kind: NImport}
+			if p.cur().Kind == compiler.Ident {
+				idx := p.pos
+				id := Leaf(NIdent, p.cur(), idx)
+				id.Name = p.cur().Text
+				entry.Add(id)
+				p.pos++
+				for !p.atEnd() && isTrivia(p.cur()) {
+					entry.Add(Leaf(NTrivia, p.cur(), p.pos))
+					p.pos++
+				}
+			}
+			if !p.atEnd() && p.cur().Kind == compiler.String {
+				entry.Add(Leaf(NLit, p.cur(), p.pos))
+				p.pos++
+			}
+			n.Add(entry)
+			for !p.atEnd() && isTrivia(p.cur()) {
+				n.Add(Leaf(NTrivia, p.cur(), p.pos))
+				p.pos++
+			}
+		}
+		return n
+	}
 	// 可选别名
 	if !p.atEnd() && p.cur().Kind == compiler.Ident {
 		idx := p.pos
