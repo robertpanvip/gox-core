@@ -51,3 +51,40 @@ func main() {
 		})
 	}
 }
+
+// TestEmitterJSXForPubType 验证 For 元素类型的 pub 降级：源码大写类型 User 降级到
+// Go 后是 p_User（结构体声明已降级），For 的泛型参数/函数签名也必须同步降级，
+// 否则产物里 type p_User 与 []User 并存、Go 编译不过。对齐 compiler 下游 caseMap pass。
+// 用无 key 场景隔离 pub 这一维（避开 typed key / 表达式二次改写的独立遗留）。
+func TestEmitterJSXForPubType(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"显式注解类型", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type User struct { id int; name string }
+func main() {
+	sig users = []User{{1,"Tom"}}
+	_ = <ul><For each={users}>{(u User) => <li>{u.name}</li>}</For></ul>
+}
+`},
+		{"推断元素类型", `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+type User struct { id int; name string }
+func main() {
+	sig users = []User{{1,"Tom"}}
+	_ = <ul><For each={users}>{(u) => <li>{u.name}</li>}</For></ul>
+}
+`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := GenerateGoFromTree(Parse(c.src))
+			if !strings.Contains(got, "p_User") {
+				t.Errorf("类型应降级为 p_User，got:\n%s", got)
+			}
+			if strings.Contains(got, "[]User") || strings.Contains(got, "[User]") {
+				t.Errorf("不应残留未降级的大写类型 User，got:\n%s", got)
+			}
+			assertGoParity(t, c.src)
+		})
+	}
+}

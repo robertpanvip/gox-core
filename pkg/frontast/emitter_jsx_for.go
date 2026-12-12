@@ -75,6 +75,11 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 			elemType = inferred
 		}
 	}
+	// pub 类型降级：compiler 在下游 token pass 统一把大写类型名改成 p_ 前缀；
+	// frontast 是一次性 emit、无下游 pass，故在各写入点自己查 nameCase。
+	// 基础类型（int/string…）不在表里，查不到原样返回。
+	elemType = e.pubType(elemType)
+
 	// 逃逸判断只发生在组件 props 边界，且只看两个量（对齐 compiler.nodeHasItemInCompProps）：
 	//  量① 目标字段是不是 sig（直接查 AST 组件契约表，无需猜）；
 	//  量② 传进来的值是不是 item 信号（表达式是否提到 item 参数）。
@@ -96,7 +101,7 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 				kName = kParams.name
 			}
 			if kParams.typ != "" {
-				kType = kParams.typ
+				kType = e.pubType(kParams.typ)
 			}
 		}
 		// body 是单标识符（通常是 key 参数自身，如 v => v）：K = 参数类型。
@@ -137,7 +142,7 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 				kName = kParams.name
 			}
 			if kParams.typ != "" {
-				kType = kParams.typ
+				kType = e.pubType(kParams.typ)
 			}
 		}
 		b.WriteString("func(")
@@ -369,6 +374,17 @@ func (e *Emitter) jsxNodeItemEscapes(node JsxNodeI, param string) bool {
 		}
 	}
 	return false
+}
+
+// pubType 对类型名做 pub 降级（对齐 compiler 下游 caseMap token pass）：
+// 已在 nameCase 里的（大写非 pub → p_X，小写 pub → X）替换，其余（基础类型/
+// 未声明名/带括号复合类型）原样。frontast 一次性 emit 无下游 pass，需在此自做。
+func (e *Emitter) pubType(name string) string {
+	n := strings.TrimSpace(name)
+	if mapped, ok := e.ctx.nameCase[n]; ok {
+		return mapped
+	}
+	return n
 }
 
 // exprMentionsIdentFront 判断表达式源码里是否出现标识符 name（对齐 compiler.exprMentionsIdent）。
