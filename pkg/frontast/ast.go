@@ -327,6 +327,13 @@ type Node struct {
 	// sig 变量被局部参数/变量遮蔽时，引用叶 Bind 指向遮蔽声明，IsSig 为 false。
 	// 与 View 一样是只读旁挂，不参与打印；见 scope.go。
 	Bind *Binding
+
+	// InferredType / HasInferredType 是建树阶段递归类型推断的回填结果。
+	// HasInferredType 区分「零值」与「已推断」；与 View/Bind 一样是旁挂只读信息，
+	// 不参与打印、不改 Children/Tok，故 Print(Parse(src))==src 仍成立。
+	// 见 infer.go。
+	InferredType    TypeInfo
+	HasInferredType bool
 }
 
 // LambdaParamInfo 是 lambda 参数的语义（名 + 显式类型源码文本，空表示需推断）。

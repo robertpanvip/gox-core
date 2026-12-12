@@ -92,10 +92,31 @@ func (p *parser) parseStmt() *Node {
 	if p.isIdentText("return") {
 		n := &Node{Kind: NReturn}
 		p.eatText(n, "return", NKeyword)
-		// return 后的 trivia 与表达式
-		p.eatTrivia(n)
-		if !p.atEnd() && p.cur().Text != "}" && p.cur().Text != "\n" && p.cur().Kind != compiler.EOF {
+		// 多返回值 `return a, b`：把每个表达式解析成独立子节点，逗号与空白
+		// 作为叶按原序挂进 NReturn——printer 只读 Children 故 round-trip 无损，
+		// 语义层由 ReturnView.Values 投影出「返回值表达式列表」供递归推断消费。
+		// parseExpr 在 ',' / ';' / ')' / '}' 处自然停止，循环逐个吃表达式。
+		for !p.atEnd() {
+			t := p.cur()
+			if t.Text == "}" || t.Text == ")" || t.Text == ";" || t.Text == "\n" || t.Kind == compiler.EOF {
+				break
+			}
+			if t.Text == "," {
+				n.Add(Leaf(NPunct, t, p.pos))
+				p.pos++
+				p.eatTrivia(n)
+				continue
+			}
+			if isTrivia(t) {
+				n.Add(Leaf(NTrivia, t, p.pos))
+				p.pos++
+				continue
+			}
+			before := p.pos
 			n.Add(p.parseExpr(0))
+			if p.pos <= before {
+				break // 防死循环
+			}
 		}
 		return n
 	}

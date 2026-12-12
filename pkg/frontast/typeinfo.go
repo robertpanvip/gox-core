@@ -100,6 +100,10 @@ func TypeOf(n *Node) TypeInfo {
 	if n == nil {
 		return TypeInfo{Kind: TUnknown, Unknown: true}
 	}
+	// 建树阶段已递归推断并回填，直接读旁挂结果（见 infer.go）。
+	if n.HasInferredType {
+		return n.InferredType
+	}
 	switch n.Kind {
 	case NPtrType:
 		inner := childType(n)

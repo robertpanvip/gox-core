@@ -224,7 +224,7 @@ func (p *parser) parseVar() *Node {
 		p.parseVarGroupBody(n)
 		return n
 	}
-	// 名称
+	// 名称（支持多名字 `var x, y = pair()`：名字后方逗号与空白按原序挂进节点）
 	if !p.atEnd() && p.cur().Kind == compiler.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
@@ -234,12 +234,28 @@ func (p *parser) parseVar() *Node {
 		p.pos++
 	}
 	p.eatTrivia(n)
+	// 多名字：逗号后的标识符同样作为声明名叶，VarView.Names 按位投影，
+	// 供推断阶段把多返回值 `pair()` 的 [int,string] 分给 x、y。
+	for !p.atEnd() && p.cur().Text == "," {
+		n.Add(Leaf(NPunct, p.cur(), p.pos))
+		p.pos++
+		p.eatTrivia(n)
+		if !p.atEnd() && p.cur().Kind == compiler.Ident {
+			id := Leaf(NIdent, p.cur(), p.pos)
+			id.Name = p.cur().Text
+			n.Add(id)
+			p.pos++
+		}
+		p.eatTrivia(n)
+	}
 	// 可选类型（标识符或联合类型），直到 '=' 或换行
 	if !p.atEnd() && p.isTypeStart(p.cur()) {
 		n.Add(p.parseType())
 		p.eatTrivia(n)
 	}
-	// 可选 = expr
+	// 可选 = expr。单右值即可承载多返回值调用 `var x, y = pair()`：
+	// 名字按位投影，类型在推断阶段从 pair() 的 [int,string] 分配。
+	// 这里不循环吞逗号后的表达式——那会把换行后的下一条声明误吞进本 var。
 	if !p.atEnd() && p.cur().Text == "=" {
 		p.eatText(n, "=", NPunct)
 		p.eatTrivia(n)

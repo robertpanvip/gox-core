@@ -129,6 +129,9 @@ func Resolve(root *Node) *Resolver {
 	r.nodeScope[root] = fs
 	r.collect(root, fs, false)
 	r.resolveRefs(root)
+	// 名字解析完成后立刻做递归类型推断：省略返回类型的函数、var x = fn() 的
+	// 非字面量初值都在这里定下来，并旁挂回树（见 infer.go）。
+	InferTypes(root, r)
 	return r
 }
 

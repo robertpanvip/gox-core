@@ -136,6 +136,10 @@ type FuncView struct {
 	Body           *Node
 	ParamsList     []ParamView
 	TypeParamsList []TypeParamView
+
+	// InferredReturn 是省略返回类型时由递归推断补出的返回类型。
+	// 仅当节点 FuncNeedsReturnInfer 为 true 时有意义；与 View 其余字段一样是旁挂信息。
+	InferredReturn TypeInfo
 }
 
 // VarView 是 NVar/NLet 的视图。Names 为声明名叶（var a, b int 多名字）；
@@ -176,6 +180,12 @@ type CallView struct {
 	Callee *Node
 	Paren  *Node
 	Args   []*Node
+}
+
+// ReturnView 是 NReturn 的视图。Values 按源码顺序持有每个返回值表达式节点；
+// `return a, b` → [a, b]。逗号与 trivia 不作为表达式，但仍挂在 Children 中保 round-trip。
+type ReturnView struct {
+	Values []*Node
 }
 
 // BinaryView 是 NBinary 的视图。
@@ -241,6 +251,8 @@ func projectView(n *Node) any {
 		return projectLambda(n)
 	case NCall:
 		return projectCall(n)
+	case NReturn:
+		return projectReturn(n)
 	case NBinary:
 		return projectBinary(n)
 	case NAssign:
@@ -539,6 +551,19 @@ func projectCall(n *Node) *CallView {
 				v.Args = append(v.Args, c)
 			}
 		}
+	}
+	return v
+}
+
+// projectReturn 把 NReturn 的显著表达式子节点投影成返回值列表。
+// 跳过关键字（return）、逗号标点与 trivia；这些叶仍在 Children 里供 printer 无损输出。
+func projectReturn(n *Node) *ReturnView {
+	v := &ReturnView{}
+	for _, c := range n.Children {
+		if c.Kind == NTrivia || c.Kind == NKeyword || c.Kind == NPunct {
+			continue
+		}
+		v.Values = append(v.Values, c)
 	}
 	return v
 }
