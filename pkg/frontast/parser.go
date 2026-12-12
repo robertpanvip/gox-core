@@ -673,6 +673,42 @@ func (p *parser) parseResultList() *Node {
 	return n
 }
 
+// parseCallArgsParen 解析调用实参括号 `( arg, arg, ... )`。
+// 与 parseParenGroup（按 token 逐叶、用于函数签名/类型列表/分组表达式）不同，
+// 调用实参必须是真正的表达式节点——否则实参里的嵌套调用 `println(greet())`、
+// 嵌套 lambda `apply(x => x*2)`、复合表达式 `f(a+b)` 会被拆成散叶，导致
+// lowerDefaults（补全默认值调用）、lowerLambda（desugar 嵌套箭头）、
+// rewriteSigFieldRefs（selector 读）等依赖 NCall/NSelector 的 pass 全部失效。
+// parseExpr 在 ',' 与 ')' 处自然停止（binaryPrec 不含它们，且后缀循环遇 ')' 停），
+// 因此可逐个实参解析；所有 token 由表达式节点叶子持有，round-trip 无损。
+func (p *parser) parseCallArgsParen() *Node {
+	n := &Node{Kind: NParen}
+	p.eatText(n, "(", NPunct)
+	depth := 1
+	for !p.atEnd() && depth > 0 {
+		t := p.cur()
+		if t.Text == ")" {
+			p.eatText(n, ")", NPunct)
+			break
+		}
+		if isTrivia(t) || t.Text == "," {
+			n.Add(Leaf(classifyLeaf(t), t, p.pos))
+			p.pos++
+			continue
+		}
+		// 逐个实参按表达式解析：形成 NCall/NSelector/NLambda/NBinary 等真实节点。
+		arg := p.parseExpr(0)
+		if arg == nil {
+			// 兜底：无法解析则当普通叶子推进，避免死循环。
+			n.Add(Leaf(classifyLeaf(p.cur()), p.cur(), p.pos))
+			p.pos++
+			continue
+		}
+		n.Add(arg)
+	}
+	return n
+}
+
 // parseParenGroup 解析一对括号及其内部内容（保留内部所有 token）。
 func (p *parser) parseParenGroup() *Node {
 	n := &Node{Kind: NParen}
@@ -1503,7 +1539,14 @@ func (p *parser) parsePrimary() *Node {
 			break
 		}
 		if t2.Text == "(" {
-			grp := p.parseParenGroup()
+			// func 字面量 `func(v int|string){}` 的参数括号是类型列表，不是调用实参：
+			// 若走 parseCallArgsParen 会把 int|string 拆成散叶、丢失 NUnion（union guard 失效）。
+			var grp *Node
+			if base.Kind == NIdent && base.Name == "func" {
+				grp = p.parseParenGroup()
+			} else {
+				grp = p.parseCallArgsParen()
+			}
 			n := &Node{Kind: NCall}
 			n.Add(base)
 			n.Add(grp)
