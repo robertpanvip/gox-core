@@ -110,24 +110,27 @@ func (s *Scope) insert(b *Binding) *Binding {
 // Resolver 是一次解析的结果。nodeScope 记录每个节点所处的查找作用域；
 // fieldTable 按「类型名 → 字段名」索引 struct 字段，供选择器尾部精确查表。
 type Resolver struct {
-	File        *Scope
-	nodeScope   map[*Node]*Scope
-	fieldTable  map[string]map[string]*Binding
-	declLeaves  map[*Node]bool // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
+	File         *Scope
+	nodeScope    map[*Node]*Scope
+	fieldTable   map[string]map[string]*Binding
+	methodTable  map[string]map[string]*Binding // receiver 类型名 → 方法名 → BFunc 绑定（属性/方法判定的事实源）
+	declLeaves   map[*Node]bool // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
 }
 
 // Resolve 对整棵树做一次名字解析，把结果挂到每个标识符叶的 Node.Bind。
 // 幂等：已有 Bind 的声明名叶不会被覆盖。
 func Resolve(root *Node) *Resolver {
 	r := &Resolver{
-		nodeScope:  map[*Node]*Scope{},
-		fieldTable: map[string]map[string]*Binding{},
-		declLeaves: map[*Node]bool{},
+		nodeScope:   map[*Node]*Scope{},
+		fieldTable:  map[string]map[string]*Binding{},
+		methodTable: map[string]map[string]*Binding{},
+		declLeaves:  map[*Node]bool{},
 	}
 	fs := newScope(nil, root)
 	r.File = fs
 	r.nodeScope[root] = fs
 	r.collect(root, fs, false)
+	r.collectMethods(root)
 	r.resolveRefs(root)
 	// 名字解析完成后立刻做递归类型推断：省略返回类型的函数、var x = fn() 的
 	// 非字面量初值都在这里定下来，并旁挂回树（见 infer.go）。
@@ -173,12 +176,30 @@ func (r *Resolver) TypeOfRef(n *Node) TypeInfo {
 	return n.Bind.Type
 }
 
-// FieldBinding 按 receiver 类型名精确查 struct 字段绑定。
+// FieldBinding 按 receiver 类型名精确查 struct 字段绑定（属性）。
 func (r *Resolver) FieldBinding(typeName, field string) *Binding {
 	if r == nil || typeName == "" {
 		return nil
 	}
 	return r.fieldTable[typeName][field]
+}
+
+// MethodBinding 按 receiver 类型名精确查方法绑定。
+// 命中即为「a.b 的 b 是方法」，其 Kind 恒为 BFunc；未命中说明不是该类型的方法。
+func (r *Resolver) MethodBinding(typeName, method string) *Binding {
+	if r == nil || typeName == "" {
+		return nil
+	}
+	return r.methodTable[typeName][method]
+}
+
+// MemberBinding 按 receiver 类型名查选择器尾字段：先字段（属性）后方法。
+// 返回的 Binding.Kind 是区分「属性 vs 方法」的事实依据：BField → 属性，BFunc → 方法。
+func (r *Resolver) MemberBinding(typeName, name string) *Binding {
+	if b := r.FieldBinding(typeName, name); b != nil {
+		return b
+	}
+	return r.MethodBinding(typeName, name)
 }
 
 // ---------------------------------------------------------------------------
@@ -338,6 +359,59 @@ func (r *Resolver) collectStructFields(typeNode *Node, tv *TypeView) {
 		fields[fv.Name.Name] = b
 		r.attach(fv.Name, b)
 	}
+}
+
+// collectMethods 建「receiver 类型名 → 方法名 → BFunc 绑定」表，
+// 让选择器尾字段可按 receiver 静态类型判定是方法还是属性。
+// 覆盖两种声明形态：
+//   - func (t T) Inc() ... / func (t *T) Inc() ...  → NFunc + FuncView.Recv
+//   - type I interface { Foo() }                    → NType(interface) 内的 NMethod
+func (r *Resolver) collectMethods(root *Node) {
+	walk(root, func(n *Node) bool {
+		switch n.Kind {
+		case NFunc:
+			fv, _ := n.View.(*FuncView)
+			if fv == nil || fv.Recv == nil || fv.Name == nil || fv.Name.Name == "" {
+				return true
+			}
+			// receiver 类型名取 receiver 括号首个参数的类型，统一去指针 '*'。
+			for _, pv := range projectParams(fv.Recv) {
+				if pv.Type == nil {
+					continue
+				}
+				recv := derefTypeName(TypeOf(pv.Type))
+				if recv == "" {
+					continue
+				}
+				b := &Binding{Name: fv.Name.Name, Kind: BFunc, Decl: n, Scope: r.File}
+				r.methodPut(recv, fv.Name.Name, b)
+				break
+			}
+		case NType:
+			tv, _ := n.View.(*TypeView)
+			if tv == nil || tv.Name == nil || tv.Name.Name == "" {
+				return true
+			}
+			// interface 方法：NMethod 是散叶签名（无结构化 Results），返回类型由推断兜底。
+			for _, m := range tv.Methods {
+				if m == nil || m.Name == "" {
+					continue
+				}
+				b := &Binding{Name: m.Name, Kind: BFunc, Decl: m, Scope: r.File}
+				r.methodPut(tv.Name.Name, m.Name, b)
+			}
+		}
+		return true
+	})
+}
+
+func (r *Resolver) methodPut(typeName, name string, b *Binding) {
+	methods := r.methodTable[typeName]
+	if methods == nil {
+		methods = map[string]*Binding{}
+		r.methodTable[typeName] = methods
+	}
+	methods[name] = b
 }
 
 // collectFuncBindings 把 receiver / 参数 / 命名返回值登记进函数作用域。
@@ -505,9 +579,10 @@ func (r *Resolver) resolveRefs(root *Node) {
 		if n.Kind != NIdent || n.Name == "" || n.Bind != nil {
 			return true // 声明名叶已在 pass1 绑定
 		}
-		// 选择器尾部字段：按 receiver 类型查字段表，不走普通作用域查找。
+		// 选择器尾部：按 receiver 静态类型查成员表——先字段（属性）后方法。
+		// 于是遍历到 a.b 时，b.Bind.Kind 直接告诉我们 b 是属性（BField）还是方法（BFunc）。
 		if sel, ok := n.Parent.View.(*SelectorView); ok && sel.Field == n {
-			n.Bind = r.FieldBinding(r.typeNameOf(sel.Base), n.Name)
+			n.Bind = r.MemberBinding(r.typeNameOf(sel.Base), n.Name)
 			return true
 		}
 		if s := r.nodeScope[n]; s != nil {
@@ -517,6 +592,14 @@ func (r *Resolver) resolveRefs(root *Node) {
 	})
 }
 
+// derefTypeName 逐层去指针/取具名类型名，用于把 *T / **T 归一到 T。
+func derefTypeName(t TypeInfo) string {
+	for t.Kind == TPointer && len(t.Elem) > 0 {
+		t = t.Elem[0]
+	}
+	return t.Name
+}
+
 // typeNameOf 求表达式的静态类型名（受控子集：标识符/链式选择器/调用取返回）。
 func (r *Resolver) typeNameOf(n *Node) string {
 	if n == nil {
@@ -524,8 +607,11 @@ func (r *Resolver) typeNameOf(n *Node) string {
 	}
 	switch n.Kind {
 	case NIdent:
-		if n.Bind != nil && n.Bind.Type.Name != "" {
-			return n.Bind.Type.Name
+		if n.Bind != nil {
+			// 指针 receiver（t *T）去 '*' 取元素类型名，与 methodTable/fieldTable 的键对齐。
+			if name := derefTypeName(n.Bind.Type); name != "" {
+				return name
+			}
 		}
 		// 未解析身份的裸标识符（如包名）——保守返回空，避免误匹配字段表。
 		return ""

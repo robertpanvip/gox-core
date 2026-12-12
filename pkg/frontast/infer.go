@@ -491,7 +491,7 @@ func (e *inferEngine) callReturn(call *Node) TypeInfo {
 			}
 			if b != nil {
 				if b.Kind == BFunc {
-					return e.funcReturn(b.Decl)
+					return e.methodReturnType(b.Decl)
 				}
 				if b.Type.Kind == TFunc && len(b.Type.Elem) > 0 {
 					return b.Type.Elem[len(b.Type.Elem)-1]
@@ -602,10 +602,42 @@ func (e *inferEngine) selectorType(n *Node) TypeInfo {
 	if sv == nil || sv.Field == nil {
 		return unknownType()
 	}
-	if sv.Field.Bind != nil {
-		return sv.Field.Bind.Type
+	b := sv.Field.Bind
+	if b == nil {
+		b = e.r.MemberBinding(e.r.typeNameOf(sv.Base), sv.Field.Name)
 	}
-	return e.r.FieldBinding(e.r.typeNameOf(sv.Base), sv.Field.Name).TypeOrUnknown()
+	if b == nil {
+		return unknownType()
+	}
+	if b.Kind == BFunc {
+		// 方法值 a.b（未调用）：函数类型，结果类型取方法返回类型。
+		ret := e.methodReturnType(b.Decl)
+		return TypeInfo{Kind: TFunc, Elem: []TypeInfo{ret}, Text: "func() " + ret.String()}
+	}
+	return b.Type
+}
+
+// methodReturnType 返回方法声明的结果类型，统一 NFunc（结构化结果/推断）与
+// NMethod（interface 散叶签名）两种形态。
+func (e *inferEngine) methodReturnType(decl *Node) TypeInfo {
+	if decl == nil {
+		return unknownType()
+	}
+	if decl.Kind == NMethod {
+		// interface 方法签名是散叶：')' 之后的第一个类型节点即结果类型。
+		seenClose := false
+		for _, c := range decl.Children {
+			if c.Kind == NPunct && c.Text() == ")" {
+				seenClose = true
+				continue
+			}
+			if seenClose && isTypeKind(c.Kind) {
+				return TypeOf(c)
+			}
+		}
+		return unknownType()
+	}
+	return e.funcReturn(decl)
 }
 
 // TypeOrUnknown 是 FieldBinding 结果的安全读取（nil → Unknown）。

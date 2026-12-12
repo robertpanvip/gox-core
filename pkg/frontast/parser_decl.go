@@ -158,10 +158,12 @@ func (p *parser) parseInterfaceMethod() *Node {
 		m.Name = p.toks[mi].Text
 		p.pos++
 	}
-	// 余下签名 tokens（参数括号/结果类型/空白），到换行或 '}' 为止，逐个叶子透传。
+	// 余下签名 tokens（参数括号/结果类型/空白），到换行、';' 或 '}' 为止，逐个叶子透传。
+	// 分号是 interface 内相邻方法的分隔符：`Foo() int; Bar()` 必须拆成两个 NMethod，
+	// ';' 本身由 parseInterfaceBody 作为 NPunct 透传，保证 round-trip 无损。
 	for !p.atEnd() {
 		t := p.cur()
-		if t.Kind == compiler.Newline || t.Text == "}" {
+		if t.Kind == compiler.Newline || t.Text == "}" || t.Text == ";" {
 			break
 		}
 		idx := p.pos
