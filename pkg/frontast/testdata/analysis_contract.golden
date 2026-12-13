@@ -1,0 +1,91 @@
+===== CASE simple-vars =====
+SYM s|unknown
+SYM x|unknown
+FUNC main params=[package] results=[]
+FUNCTOK main params=[package] results=[]
+FUNCGX main results=[]
+===== CASE union-is-guard =====
+DIAG 6:3: union-member: 类型 A 不属于 v 的联合类型 struct{Xint}|struct{Yint}
+SYM v|struct{Xint}|struct{Yint}
+TYPE v => type=A shadowed=A
+TYPE v => type=struct{Xint}|struct{Yint} shadowed=struct{Xint}|struct{Yint}
+TYPEGX v => A
+TYPEGX v => struct{Xint}|struct{Yint}
+FUNC f params=[struct{Xint}|struct{Yint}] results=[int]
+FUNCTOK f params=[struct{Xint}|struct{Yint}] results=[int]
+FUNCGX f results=[int]
+NAMED A => struct{Xint}
+NAMED B => struct{Yint}
+NAMED U => struct{Xint}|struct{Yint}
+NAMED p_U => struct{Xint}|struct{Yint}
+NAMED u => struct{Xint}|struct{Yint}
+GUARD recv=v target=A neg=false thenUse=true condUse=true
+===== CASE union-else-shadow =====
+SYM v|int|string
+TYPE v => type=int shadowed=int
+TYPE v => type=int|string shadowed=int|string
+TYPEGX v => int
+TYPEGX v => int|string
+FUNC f params=[int|string] results=[int]
+FUNCTOK f params=[int|string] results=[int]
+FUNCGX f results=[int]
+NAMED U => int|string
+NAMED p_U => int|string
+NAMED u => int|string
+GUARD recv=v target=int neg=false thenUse=true condUse=true
+===== CASE func-sig =====
+SYM a|int
+SYM b|int
+SYM name|string
+TYPE a => type=int shadowed=int
+TYPE b => type=int shadowed=int
+TYPE name => type=string shadowed=string
+TYPEGX a => int
+TYPEGX b => int
+TYPEGX name => string
+FUNC add params=[int,int] results=[int]
+FUNC greet params=[string] results=[string]
+FUNC main params=[package] results=[]
+FUNCTOK add params=[int,int] results=[int]
+FUNCTOK greet params=[string] results=[string]
+FUNCTOK main params=[package] results=[]
+FUNCGX add results=[int]
+FUNCGX greet results=[string]
+FUNCGX main results=[]
+===== CASE method-sig =====
+SYM t|struct{nint}
+TYPE t => type=struct{nint} shadowed=struct{nint}
+TYPEGX t => struct{nint}
+FUNC Get params=[package] results=[int]
+FUNC main params=[package] results=[]
+FUNCTOK Get params=[package] results=[int]
+FUNCTOK main params=[package] results=[]
+FUNCGX Get results=[int]
+FUNCGX main results=[]
+NAMED T => struct{nint}
+NAMED t => struct{nint}
+===== CASE named-union =====
+SYM v|int|string
+TYPE v => type=int|string shadowed=int|string
+TYPEGX v => int|string
+FUNC f params=[int|string] results=[int]
+FUNC main params=[package] results=[]
+FUNCTOK f params=[int|string] results=[int]
+FUNCTOK main params=[package] results=[]
+FUNCGX f results=[int]
+FUNCGX main results=[]
+NAMED MyU => int|string
+NAMED myU => int|string
+NAMED p_MyU => int|string
+===== CASE infer-mismatch =====
+DIAG 2:6: infer-return-mismatch: 多个 return 的类型不一致（int 与 string），请显式写出返回类型
+FUNC f params=[package] results=[]
+FUNC main params=[package] results=[]
+FUNCTOK f params=[package] results=[]
+FUNCTOK main params=[package] results=[]
+FUNCGX f results=[]
+FUNCGX main results=[]
+===== CASE sig-var =====
+FUNC main params=[package] results=[]
+FUNCTOK main params=[package] results=[]
+FUNCGX main results=[]
