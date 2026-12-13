@@ -86,6 +86,10 @@ type EmitCtx struct {
 	//   - mergeFieldDefaultsSnapshot 把跨文件 struct 字段默认值并入 structLayouts。
 	// nil 时完全等价 NewEmitCtx（单文件模式零回归）。
 	contractSnap *compiler.ContractSnapshot
+
+	// localCompParams 是本文件声明的组件函数 → 首参类型文本。用于 JSX 组件调用时
+	// 校验跨文件契约是否与本文件签名一致（不一致则回退 scene.Props，对齐 compiler）。
+	localCompParams map[string]string
 }
 
 // signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
@@ -118,9 +122,36 @@ func NewEmitCtxWithSnapshot(root *Node, snap *compiler.ContractSnapshot) *EmitCt
 	c.signalAlias = collectSignalAlias(root)
 	c.rootImports = collectRootImports(root)
 	c.collectDefaults(root)
+	c.localCompParams = collectLocalCompParams(root)
 	// 跨文件字段默认值：把兄弟文件的 struct 字段默认值并入（本文件优先）。
 	c.mergeFieldDefaultsSnapshot()
 	return c
+}
+
+// collectLocalCompParams 收集本文件 func Name(p T) 的首参类型文本（T 为书写名）。
+// 与 compiler.collectCompContracts 不同，这里不要求 T 是本文件具名 struct——
+// scene.Props 等selector 类型也收集，用于拦截跨文件契约误覆盖本文件组件定义。
+func collectLocalCompParams(root *Node) map[string]string {
+	out := map[string]string{}
+	if root == nil {
+		return out
+	}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NFunc {
+			return true
+		}
+		fv, _ := n.View.(*FuncView)
+		if fv == nil || fv.Name == nil || len(fv.ParamsList) == 0 {
+			return true
+		}
+		p := fv.ParamsList[0]
+		if p.Type == nil {
+			return true
+		}
+		out[fv.Name.Name] = strings.TrimSpace(TypeOf(p.Type).String())
+		return true
+	})
+	return out
 }
 
 // collectRootImports 建 import path → 别名的映射（ReconcileImports 复用别名）。

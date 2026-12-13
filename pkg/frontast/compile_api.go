@@ -44,27 +44,13 @@ func CompileWithContracts(file, src, module string, contracts *compiler.PackageC
 // compiler.CompileWithProjectContracts。GoSource/SourceMap 走 frontast AST；
 // Analysis 走 compiler 权威语义层。
 func CompileWithProjectContracts(file, src, module string, imports map[string]compiler.ImportInfo, contracts *compiler.PackageContracts) (*CompileResult, error) {
-	// 1) 语义层 + 致命诊断闸门：复用 compiler（与旧管线完全一致的诊断行为）。
-	var analysis *compiler.Analysis
-	if contracts != nil {
-		cres, err := compiler.CompileWithProjectContracts(file, src, module, imports, contracts)
-		if err != nil {
-			return nil, err
-		}
-		analysis = cres.Analysis
-	} else if imports != nil {
-		cres, err := compiler.CompileWithProject(file, src, module, imports)
-		if err != nil {
-			return nil, err
-		}
-		analysis = cres.Analysis
-	} else {
-		cres, err := compiler.CompileWithModule(file, src, module)
-		if err != nil {
-			return nil, err
-		}
-		analysis = cres.Analysis
+	// 1) 语义层 + 致命诊断闸门：复用 compiler 权威语义层（绕过前端钩子避免递归）。
+	//    与旧管线完全一致的诊断行为；GoSource 在下一步换成 AST 产物。
+	cres, err := compiler.CompileWithoutFrontend(file, src, module, imports, contracts)
+	if err != nil {
+		return nil, err
 	}
+	analysis := cres.Analysis
 
 	// 2) AST 生成：GoSource + 主 Emit 路径采集的 sourcemap。
 	//    携带跨文件契约时注入快照：跨文件组件调用命中 struct props 契约 + 默认值补全。
@@ -131,4 +117,24 @@ func spansToSourceMap(file string, spans []SourceSpan, text string) *sourcemap.S
 		})
 	}
 	return sourcemap.Build(file, raw)
+}
+
+// InstallAsCompilerFrontend 把 frontast 安装为 compiler 的默认编译前端。安装后所有
+// compiler.Compile* 调用点（CLI/module/LSP/cabi，无需改动）都会走 frontast AST 生成：
+// GoSource/SourceMap 由 AST 产出，Analysis 仍复用 compiler 语义层。
+// 这是「切换成 AST 方式」的唯一开关；不调用则完全保持旧管线（默认零回归）。
+func InstallAsCompilerFrontend() {
+	compiler.SetFrontend(func(file, src, module string, imports map[string]compiler.ImportInfo, contracts *compiler.PackageContracts) (*compiler.Result, error) {
+		res, err := CompileWithProjectContracts(file, src, module, imports, contracts)
+		if err != nil {
+			return nil, err
+		}
+		return &compiler.Result{
+			File:      res.File,
+			GoSource:  res.GoSource,
+			SourceMap: res.SourceMap,
+			Analysis:  res.Analysis,
+			InvalidGo: res.InvalidGo,
+		}, nil
+	})
 }

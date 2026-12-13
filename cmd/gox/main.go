@@ -14,11 +14,18 @@ import (
 	"github.com/robertpanvip/gox-core/internal/check"
 	"github.com/robertpanvip/gox-core/internal/lsp"
 	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/module"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
 
 func main() {
+	// 编译前端切换开关：GOX_FRONTEND=ast 时把全部 compiler.Compile* 调用点切到
+	// pkg/frontast 的只读 AST 前端（GoSource/SourceMap 走 AST，Analysis 复用 compiler）。
+	// 未设置或为其它值时保持默认 token 流管线，零回归。
+	if os.Getenv("GOX_FRONTEND") == "ast" {
+		frontast.InstallAsCompilerFrontend()
+	}
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)

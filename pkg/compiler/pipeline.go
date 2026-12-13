@@ -110,6 +110,17 @@ func compileWithMode(file, src, module string, imports map[string]ImportInfo) (*
 // CLI 对同目录兄弟 .gx 的预扫描（ScanPackageContracts），使逐文件 build 下跨文件
 // 组件调用命中 struct props 契约；nil 时行为与 compileWithMode 完全一致。
 func compileWithModeContracts(file, src, module string, imports map[string]ImportInfo, contracts *PackageContracts) (*Result, error) {
+	// 可插拔前端：非 nil 时把整条编译委托给替代前端（如 pkg/frontast AST 前端）。
+	// 默认 nil 走下面的既有 token 流管线，零回归。
+	if activeFrontend != nil {
+		return activeFrontend(file, src, module, imports, contracts)
+	}
+	return compileWithoutFrontend(file, src, module, imports, contracts)
+}
+
+// compileWithoutFrontend 是绕过可插拔前端的原始 token 流管线。供替代前端自身
+// 复用权威语义层（Analysis）时调用，避免钩子递归。
+func compileWithoutFrontend(file, src, module string, imports map[string]ImportInfo, contracts *PackageContracts) (*Result, error) {
 	// 文件级原生 Go 开关：组件库等纯 Go + 手写 opcode 源码可声明 gx:nocollections，
 	// 跳过会误伤原生 Go 的两类 desugar——全局切片提升（[]T → list.List[T]）与
 	// 裸对象字面量补全（[]T{{...}} 里的省略类型元素被误判成 GX 对象字面量）。

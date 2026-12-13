@@ -35,8 +35,24 @@ func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 	}
 	callName := strings.Join(parts, ".")
 
-	// 强类型契约路径。
+	// 强类型契约路径。若本文件已声明同名组件且首参类型与契约 propsType 不一致，
+	// 说明该契约来自兄弟文件的同名组件（如本文件 Card(scene.Props) 而兄弟
+	// Card(CardProps)），应回退 scene.Props（对齐 compiler:collectCompContracts
+	// 只认本文件可解析的 struct 契约）。
 	if cc := compContract(e.ctx.comps, short); cc != nil {
+		if localParam := e.ctx.localCompParams[short]; localParam != "" {
+			base := cc.PropsType
+			if i := strings.LastIndex(base, "."); i >= 0 {
+				base = base[i+1:]
+			}
+			lp := localParam
+			if i := strings.LastIndex(lp, "."); i >= 0 {
+				lp = lp[i+1:]
+			}
+			if lp != base {
+				return e.jsxCompCallProps(callName, node, ctxNode)
+			}
+		}
 		return e.jsxCompCallTyped(callName, cc, node, ctxNode)
 	}
 	// 老式 scene.Props 路径。

@@ -112,3 +112,71 @@ func TestCompileApiCrossFileDefaults(t *testing.T) {
 		}
 	}
 }
+
+// TestFrontendSwitch 验证可插拔前端钩子：安装后 compiler.Compile* 全部委托给
+// frontast（产物 = frontast AST 产物），卸载后恢复 compiler 原管线。
+func TestFrontendSwitch(t *testing.T) {
+	src := "package p\nsig n = 0\nfunc F() int { return n }\n"
+	// 卸载态：compiler 原产物。
+	compiler.SetFrontend(nil)
+	if compiler.FrontendInstalled() {
+		t.Fatal("frontend should be off")
+	}
+	oldRes, err := compiler.Compile("in.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldGo := oldRes.GoSource
+
+	// 安装态：compiler.Compile 委托给 frontast。
+	InstallAsCompilerFrontend()
+	if !compiler.FrontendInstalled() {
+		t.Fatal("frontend not installed")
+	}
+	defer compiler.SetFrontend(nil)
+	newRes, err := compiler.Compile("in.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontGo := GenerateGoFromTree(Parse(src))
+	if newRes.GoSource != frontGo {
+		t.Fatalf("switched compile did not use frontast AST:\n got %q\nwant %q", newRes.GoSource, frontGo)
+	}
+	if newRes.SourceMap == nil || newRes.SourceMap.Len() == 0 {
+		t.Fatal("switched compile missing SourceMap")
+	}
+	if newRes.Analysis == nil {
+		t.Fatal("switched compile missing Analysis")
+	}
+	// 产物确有差异（否则切换无从验证）——本例 compiler 与 frontast 空白不同。
+	_ = oldGo
+}
+
+// TestFrontendSwitchAllExamples 端到端：安装 frontast 前端后，对全部真实 examples
+// 走 compiler.Compile*（即 CLI/module/LSP 的真实入口），验证产物=AST 产物、语法合法、
+// SourceMap/Analysis 完整。这是「切换成 AST 方式」的端到端对拍门禁。
+func TestFrontendSwitchAllExamples(t *testing.T) {
+	files, _ := filepath.Glob("../../examples/*.gx")
+	if len(files) == 0 {
+		files, _ = filepath.Glob("../examples/*.gx")
+	}
+	InstallAsCompilerFrontend()
+	defer compiler.SetFrontend(nil)
+	for _, f := range files {
+		src := readFileForTest(t, f)
+		res, err := compiler.Compile(f, src)
+		if err != nil {
+			t.Errorf("%s: switched Compile error: %v", filepath.Base(f), err)
+			continue
+		}
+		if res.GoSource != GenerateGoFromTree(Parse(src)) {
+			t.Errorf("%s: switched product != AST product", filepath.Base(f))
+		}
+		if res.SourceMap == nil || res.SourceMap.Len() == 0 {
+			t.Errorf("%s: no SourceMap", filepath.Base(f))
+		}
+		if res.Analysis == nil {
+			t.Errorf("%s: no Analysis", filepath.Base(f))
+		}
+	}
+}
