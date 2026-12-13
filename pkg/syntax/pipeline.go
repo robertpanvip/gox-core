@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Result 是一次完整转译的产物。
@@ -16,7 +17,8 @@ type Result struct {
 	SourceMap *sourcemap.SourceMap
 	// Analysis 是 desugar 之前 GX 语义层的产物（符号表 / 收窄 / 诊断）。
 	// 供 CLI / LSP 消费 GX 原生诊断；仅 Compile 路径填充，CompileStage 为 nil。
-	Analysis *Analysis
+	// 类型为中立接口 syntaxapi.Analyzer：token 语义层与 AST 语义层均可填充。
+	Analysis syntaxapi.Analyzer
 	// InvalidGo 表示本次编译报告了「产出非法 Go」的致命诊断，产物已被抑制
 	// （GoSource/SourceMap 清空）。诊断仍保留在 Analysis 中供 LSP/CLI 展示。
 	// 下游若把 GoSource 直接落盘/展示，必须先检查此标志，避免拿到坏产物。

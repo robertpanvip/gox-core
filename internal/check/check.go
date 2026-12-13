@@ -27,7 +27,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Diagnostic 是一条 GX 类型检查诊断，位置为 GX 源码坐标（1 基）。
@@ -43,13 +43,15 @@ func (d Diagnostic) String() string {
 }
 
 // Checker 持有 sourcemap 与 GX 语义层 side table，检查一份降级后的 Go 源码。
+// an 为中立接口 syntaxapi.Analyzer：syntax.Analysis（token 语义层）与
+// frontast.AstAnalysis（AST 语义层）均实现它，check 不依赖任一具体实现。
 type Checker struct {
 	sm *sourcemap.SourceMap
-	an *syntax.Analysis
+	an syntaxapi.Analyzer
 }
 
 // New 构造检查器。an 或 sm 为 nil 时仍可检查 Go 语法，但 GX 规则会跳过。
-func New(sm *sourcemap.SourceMap, an *syntax.Analysis) *Checker {
+func New(sm *sourcemap.SourceMap, an syntaxapi.Analyzer) *Checker {
 	return &Checker{sm: sm, an: an}
 }
 

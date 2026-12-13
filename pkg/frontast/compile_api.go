@@ -57,17 +57,16 @@ func CompileWithContracts(file, src, module string, contracts *syntax.PackageCon
 // syntax.CompileWithProjectContracts。GoSource/SourceMap 走 frontast AST；
 // Analysis 走 compiler 权威语义层。
 func CompileWithProjectContracts(file, src, module string, imports map[string]syntax.ImportInfo, contracts *syntax.PackageContracts) (*CompileResult, error) {
-	// 1) 语义层：用精简语义入口 syntax.AnalyzeSemantics 构建权威语义查询
-	//    （符号 / 收窄 / 函数签名 / 命名类型），不再跑完整 token 管线。
-	//    实证见 compiler/zz_light_analysis_spike_test：语义字段只在 Analyze +
-	//    返回类型推断中写入，后续 desugar/emit 只产出将被丢弃的 GoSource。
-	//    结构诊断（signal-deep-write / style-unknown-prop 等）改由 AST 侧 Diagnose
-	//    提供并经 InstallAsCompilerFrontend 的 MergeDiags 合入。
-	analysis := syntax.AnalyzeSemantics(src)
-
-	// 2) AST 生成：GoSource + 主 Emit 路径采集的 sourcemap。
+	// 1) AST 建树：GoSource / SourceMap / 语义查询共用同一棵只读树。
 	//    携带跨文件契约时注入快照：跨文件组件调用命中 struct props 契约 + 默认值补全。
 	root := Parse(src)
+
+	// 2) 语义层：阶段 D 起生产路径改由 AST 语义层 AstAnalysis 接管（阶段 B 契约
+	//    对拍已锁定其与旧 syntax.Analysis 的核心查询面严格相等）。全部语义来自
+	//    只读 AST（Node.Bind / infer / FuncView / NTypeGuard / Diagnose），不再跑
+	//    token 语义管线。接口类型为 syntaxapi.Analyzer，调用点零改动。
+	analysis := NewAstAnalysisFromTree(root, src)
+
 	ctx := NewEmitCtx(root)
 	if contracts != nil {
 		ctx = NewEmitCtxWithSnapshot(root, contracts.Snapshot())

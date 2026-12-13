@@ -15,6 +15,7 @@ import (
 
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Prefer 定义本地 GX 包与 Go 包同名时的歧义裁决。
@@ -57,8 +58,8 @@ type CompiledFile struct {
 	Package    string // 所属 GX 包 importPath
 	GoSource   string
 	SourceMap  *sourcemap.SourceMap
-	Analysis   *syntax.Analysis // GX 语义层产物（含大小写诊断），供 check.CheckAll 消费
-	InvalidGo  bool             // 编译器闸门判定产物非法 Go：GoSource 已清空，落盘前必须报错
+	Analysis   syntaxapi.Analyzer // GX 语义层产物（含大小写诊断），供 check.CheckAll 消费
+	InvalidGo  bool               // 编译器闸门判定产物非法 Go：GoSource 已清空，落盘前必须报错
 }
 
 // LoadProject 从根目录扫描所有 .gx，按 package 分组建立项目视图。

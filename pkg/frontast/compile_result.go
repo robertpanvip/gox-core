@@ -12,7 +12,7 @@ import (
 	"go/token"
 
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // CompileResult 是 frontast 的完整生成结果，字段与 syntax.Result 一一对应。
@@ -22,7 +22,7 @@ type CompileResult struct {
 	File      string               // 源文件名（生产级入口填充）
 	GoSource  string               // 生成的 Go 文本（语法非法时也保留）
 	SourceMap *sourcemap.SourceMap // 基于 AST span 的行列映射（生产级入口填充）
-	Analysis  *syntax.Analysis     // 复用 syntax 的 GX 语义层（生产级入口填充）
+	Analysis  syntaxapi.Analyzer   // GX 语义层（token/AST 实现皆可通过中立接口填充）
 	Diags     []Diag               // frontast 自身只读诊断
 	InvalidGo bool                 // go/parser 语法校验失败标志（对齐 syntax.Result.InvalidGo）
 }
