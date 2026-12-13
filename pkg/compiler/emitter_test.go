@@ -153,3 +153,74 @@ func TestEmitterJsxArrowFuncSigWrite(t *testing.T) {
 		})
 	}
 }
+
+// TestEmitterJsxHandlerParamTypeOptional 验证 onclick 等事件处理器不写参数类型时，
+// 编译器自动补 handler 首参类型（原生元素默认 scene.EventContext）：
+//   - 箭头函数 e => / (e) => / func(e){} 单参无类型 → func(e scene.EventContext)
+//   - 多参时只有首参用契约类型，其余补 any（保证生成合法 Go）
+//   - 已显式声明类型的参数保持原样
+//   - 函数体内嵌套回调 lambda 不继承 handler 首参类型（首参仍 any）
+func TestEmitterJsxHandlerParamTypeOptional(t *testing.T) {
+	header := "package p\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\n"
+	cases := []struct {
+		name      string
+		expr      string
+		want      string
+		forbidden string
+	}{
+		{
+			name:      "箭头单参无括号",
+			expr:      `e => { scene.println(e) }`,
+			want:      "func(e scene.EventContext)",
+			forbidden: "func(e any)",
+		},
+		{
+			name:      "箭头单参带括号",
+			expr:      `(e) => { scene.println(e) }`,
+			want:      "func(e scene.EventContext)",
+			forbidden: "func(e any)",
+		},
+		{
+			name:      "箭头多参只补首参",
+			expr:      `(e, x) => { scene.println(e) }`,
+			want:      "func(e scene.EventContext,x any)",
+			forbidden: "func(e scene.EventContext,x scene.EventContext)",
+		},
+		{
+			name:      "普通函数字面量单参无类型",
+			expr:      `func(e) { scene.println(e) }`,
+			want:      "func(e scene.EventContext)",
+			forbidden: "func(e)",
+		},
+		{
+			name:      "普通函数字面量多参",
+			expr:      `func(e, x) { scene.println(e) }`,
+			want:      "func(e scene.EventContext, x any)",
+			forbidden: "func(e, x)",
+		},
+		{
+			name:      "显式类型保持原样",
+			expr:      `func(e scene.EventContext) { scene.println(e) }`,
+			want:      "func(e scene.EventContext)",
+			forbidden: "",
+		},
+		{
+			name:      "嵌套回调不继承 handler 类型",
+			expr:      `e => { items.map(x => x + 1) }`,
+			want:      "func(e scene.EventContext)",
+			forbidden: "func(e scene.EventContext) { items.Map(func(x scene.EventContext)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := header + "func f() any { return <div onClick={" + tc.expr + "}>x</div> }\n"
+			got := GenerateGoFromTree(Parse(src))
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("生成结果不含 %q:\n%s", tc.want, got)
+			}
+			if tc.forbidden != "" && strings.Contains(got, tc.forbidden) {
+				t.Errorf("生成结果含非法/错误形态 %q:\n%s", tc.forbidden, got)
+			}
+		})
+	}
+}

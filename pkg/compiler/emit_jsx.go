@@ -352,20 +352,34 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 			}
 		}
 	}
-	walk(frag, func(n *Node) bool {
-		if n.Kind == NLambda {
-			// 事件/handler 契约的首参类型回填到 lambda 参数（原字符串路径在此处补
-			// scene.EventContext）。显式类型优先，提示只填无类型的参数。
-			if paramHint != "" {
-				for i, lp := range n.LambdaParams {
-					if strings.TrimSpace(lp.TypeText) == "" {
-						lp.TypeText = paramHint
-						if i < len(n.LambdaParamTypes) {
-							n.LambdaParamTypes[i] = paramHint
-						}
+	// handler 首参类型只补到【最外层那个函数】（即插值本身作为事件处理器）。
+	// 函数体里嵌套的回调 lambda 不应继承 handler 的 EventContext 语义。
+	if paramHint != "" && (frag.Kind == NLambda || frag.Kind == NFuncLit) {
+		if frag.Kind == NLambda {
+			// 箭头函数：LambdaParamTypes 已被推断为 any，这里用 hint 覆盖首个
+			// 无类型参数（写回结构化字段 + 字符串字段两处）。其余参数保持 any。
+			for i := range frag.LambdaParams {
+				lp := &frag.LambdaParams[i] // 取地址写回；值拷贝改不到节点
+				if strings.TrimSpace(lp.TypeText) == "" {
+					lp.TypeText = paramHint
+					if i < len(frag.LambdaParamTypes) {
+						frag.LambdaParamTypes[i] = paramHint
 					}
+					if i < len(frag.LambdaParamTypeInfos) {
+						frag.LambdaParamTypeInfos[i] = TypeOfText(paramHint)
+					}
+					break
 				}
 			}
+		} else {
+			// 普通函数字面量 func(e){...}：参数是散叶（NParen 下裸 ident），
+			// 不走 LambdaParams。给所有裸参数补类型——首参用 hint，其余 any，
+			// 否则 func(e, x) 这类生成非法 Go（参数必须带类型）。
+			jsxFillFuncLitParamTypes(frag, paramHint)
+		}
+	}
+	walk(frag, func(n *Node) bool {
+		if n.Kind == NLambda {
 			// 块体 body 是旁挂子树（不在 Children），emitLambda 走它——必须同样投影 View
 			// 并回填绑定，否则块体内 sig 写因无 View/Bind 而降级成普通赋值 name = s。
 			for _, sub := range []*Node{n.LambdaBodyBlock, n.LambdaBodyExpr} {
@@ -381,6 +395,64 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 	var b strings.Builder
 	e.emitNode(frag, &b)
 	return b.String(), true
+}
+
+// jsxFillFuncLitParamTypes 给普通函数字面量 func(e, x){...} 的裸参数补类型。
+// func(e) 在 Go 里非法（参数必须带类型）；事件/handler 场景首参语义固定，
+// 用 paramHint（如 scene.EventContext）补首参，其余裸参数补 any。
+// 已显式声明类型的参数保持原样（其后是类型节点而非 ')'/','）。
+func jsxFillFuncLitParamTypes(fn *Node, paramHint string) {
+	var paren *Node
+	for _, c := range fn.Children {
+		if c.Kind == NParen {
+			paren = c
+			break
+		}
+	}
+	if paren == nil {
+		return
+	}
+	// 收集要补的参数位置（从后往前插，避免下标失效）。首个裸参数用 hint，其余 any。
+	type ins struct {
+		after int
+		text  string
+	}
+	var todo []ins
+	first := true
+	for i, c := range paren.Children {
+		if c.Kind != NIdent || c.Name == "" {
+			continue
+		}
+		// 首个非 trivia 兄弟是 ')' 或 ',' ⇒ 裸参数（无显式类型）。
+		nxt := -1
+		for j := i + 1; j < len(paren.Children); j++ {
+			if paren.Children[j].Kind == NTrivia {
+				continue
+			}
+			nxt = j
+			break
+		}
+		if nxt < 0 || (paren.Children[nxt].Text() != ")" && paren.Children[nxt].Text() != ",") {
+			first = false // 遇到显式类型参数，后续裸参不再是首参
+			continue
+		}
+		t := "any"
+		if first && paramHint != "" {
+			t = paramHint
+		}
+		first = false
+		todo = append(todo, ins{after: i, text: t})
+	}
+	for k := len(todo) - 1; k >= 0; k-- {
+		it := todo[k]
+		typeNode := parseExprFragmentForJsx(it.text) // scene.EventContext / any
+		if typeNode == nil {
+			continue
+		}
+		sp := Leaf(NTrivia, syntaxapi.Token{Kind: syntaxapi.Space, Text: " "}, 0)
+		rest := append([]*Node{sp, typeNode}, paren.Children[it.after+1:]...)
+		paren.Children = append(paren.Children[:it.after+1], rest...)
+	}
 }
 
 // parseExprFragmentForJsx 把一段表达式文本解析成单棵表达式子树（跳过前导 trivia）。
