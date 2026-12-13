@@ -303,9 +303,33 @@ scanLoop:
 			typeEndTok = i
 		}
 	}
-	// 段 C：剩余 token（= expr 默认值 / tag / trivia）保守逐叶透传。
+	// 段 C：剩余 token（= expr 默认值 / tag / trivia）。
+	// 字段默认值 `name Type = expr`：把 `=` 后的表达式建成完整子树并旁挂到
+	// MemberDefault，使字段默认值收集可直接取文本/整棵 drop，无需逐叶扫描拼回
+	// （原散叶实现与函数参数默认值同属建树欠债）。与 parseVar/parseParenGroup
+	// 的 `= expr` 处理对齐：parseExpr 遇 tag 字面量/换行/';' 等非运算符自然停，
+	// trivia 与 tag 仍由本循环逐叶透传，Print(Parse(src)) 恒等成立。
 	for i < end {
 		t := p.toks[i]
+		if t.Text == "=" && f.MemberDefault == nil {
+			f.Add(Leaf(classifyTok(t), t, i)) // '=' 叶子保留，供 emit 期定位
+			i++
+			// '=' 与表达式之间的行内 trivia 逐叶挂接（不跨行）。
+			for i < end && isTrivia(p.toks[i]) && p.toks[i].Kind != syntaxapi.Newline {
+				f.Add(Leaf(NTrivia, p.toks[i], i))
+				i++
+			}
+			if i < end && !isTrivia(p.toks[i]) {
+				p.pos = i
+				def := p.parseExpr(0)
+				if def != nil {
+					f.Add(def)
+					f.MemberDefault = def
+					i = p.pos
+				}
+			}
+			continue
+		}
 		switch {
 		case isTrivia(t):
 			f.Add(Leaf(NTrivia, t, i))

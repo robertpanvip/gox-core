@@ -159,6 +159,7 @@ type FieldView struct {
 	Names      []*Node
 	Type       *Node
 	Tag        *Node
+	Default    *Node // 顶层 `= expr` 的完整默认值子树（parseField 填入）
 	IsEmbedded bool
 }
 
@@ -481,6 +482,9 @@ func projectField(n *Node) *FieldView {
 	}
 	if n.MemberTag != nil {
 		v.Tag = n.MemberTag
+	}
+	if n.MemberDefault != nil {
+		v.Default = n.MemberDefault
 	}
 	if v.Name != nil && v.Type != nil {
 		return v

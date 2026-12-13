@@ -1,16 +1,5 @@
-// emit_defaults.go —— 默认值整套机制（对齐 compiler 的 6 环节连锁）。
-//
-// 覆盖 compiler 的：
-//   - stripDefaults：函数声明参数 `= expr` 剥离（声明处只留类型）。
-//   - expandDefaultsByTree：调用点按缺失的尾部参数位补默认值。
-//   - collectAndStripFieldDefaults / mergeFieldDefaults：struct 字段默认值收集与剥离。
-//   - transformObjectLitsWithDefaults/WithContracts：具名字面量缺失字段补全。
-//   - wrapNamedCompositeWithDefaults / injectApplyDefaultFuncs：genD mask + applyDefaults。
-//   - wrapSignalFieldLiterals：sig 字段构造三档包装（New / computed / 透传）。
-//
-// 全部信息在 NewEmitCtx 预收集旁挂（不改主树），emit 期只读消费。声明处的
-// `= expr` 通过 defaultDrop 集合在输出时跳过；调用点/字面量补全通过 emit 期
-// 改写输出文本实现。Print(Parse(src))==src 恒等成立（defaultDrop 只影响 emit）。
+// emit_structdefaults.go —— struct 字段默认值：布局收集/剥离、具名字面量补全、genD 掩码函数、sig 字段三档包装、跨文件 snapshot 合并。
+// 从 emit_defaults.go 按特性机械拆分，函数体逐字不变。
 package compiler
 
 import (
@@ -19,18 +8,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-// funcDefaultDef 是一个带默认值函数的参数定义（对齐 compiler.funcDefault）。
-type funcDefaultDef struct {
-	Params []paramDefaultSlot
-}
-
-// paramDefaultSlot 是单个参数位（对齐 compiler.paramDefault）。
-type paramDefaultSlot struct {
-	Name       string
-	HasDefault bool
-	DefText    string // 默认值表达式源码文本（cleanDefaultTokens 口径）
-}
 
 // structDefaultLayout 是一个 struct 的字段顺序 + 默认值布局（对齐 compiler.structInfo
 // + fieldDefaultTable + applyDefaultLayout）。
@@ -67,6 +44,7 @@ type applySlot struct {
 }
 
 const minApplyDefaultFields = 6
+
 const maxApplyDefaultBits = 64
 
 // mergeFieldDefaultsSnapshot 把同包兄弟文件的 struct 字段默认值并入本文件的
@@ -146,120 +124,6 @@ func (c *EmitCtx) mergeFieldDefaultsSnapshot() {
 	}
 }
 
-// collectDefaults 是默认值机制的预收集入口：扫描函数参数默认值 + struct 字段默认值，
-// 标注声明处的 defaultDrop，构建 funcDefaults / structLayouts / pendingGenDFuncs。
-func (c *EmitCtx) collectDefaults(root *Node) {
-	c.funcDefaults = map[string]*funcDefaultDef{}
-	c.structLayouts = map[string]*structDefaultLayout{}
-	c.defaultDrop = map[*Node]bool{}
-	c.pendingGenDFuncs = []string{}
-	c.ptrArgs = map[*Node]bool{}
-
-	if root == nil {
-		return
-	}
-	// 1) 函数参数默认值。
-	walk(root, func(n *Node) bool {
-		if n.Kind != NFunc {
-			return true
-		}
-		fv, _ := n.View.(*FuncView)
-		if fv == nil || fv.Name == nil || fv.Params == nil || len(fv.ParamsList) == 0 {
-			return true
-		}
-		def := &funcDefaultDef{}
-		anyDefault := false
-		for _, pv := range fv.ParamsList {
-			slot := paramDefaultSlot{}
-			if pv.Name != nil {
-				slot.Name = pv.Name.Name
-			}
-			if pv.Default != nil {
-				slot.HasDefault = true
-				anyDefault = true
-				// 声明处：把参数段里的 `=` 与默认表达式叶子标记 drop，并返回
-				// 完整表达式文本（复合表达式如 `1 + 2` 是散叶，不能直接取首节点）。
-				slot.DefText = c.markParamDefaultDrop(fv.Params, pv)
-			}
-			def.Params = append(def.Params, slot)
-		}
-		if anyDefault {
-			c.funcDefaults[fv.Name.Name] = def
-		}
-		return true
-	})
-
-	// 2.5) 指针实参补 &（adaptPtrCompositeArgs）：扫描调用点，标记期望 *T 而实参
-	// 写作裸 T{...} 的复合字面量节点。放在 struct 布局收集之后，以便用到类型信息。
-	c.collectPtrArgs(root)
-
-	// 3) struct 字段默认值。
-	walk(root, func(n *Node) bool {
-		if n.Kind != NType {
-			return true
-		}
-		tv, _ := n.View.(*TypeView)
-		if tv == nil || tv.Kind != "struct" || tv.Name == nil {
-			return true
-		}
-		lay := c.buildStructLayout(tv)
-		if lay != nil {
-			c.structLayouts[tv.Name.Name] = lay
-			// ≥6 普通默认字段：生成 applyDefaults 函数。
-			if lay.Apply != nil && !lay.Apply.Overflow {
-				fnName := "genD" + lay.Name
-				fn := c.genApplyDefaultFunc(lay, fnName)
-				c.pendingGenDFuncs = append(c.pendingGenDFuncs, fn)
-			}
-		}
-		return true
-	})
-}
-
-// markParamDefaultDrop 标记参数括号里 `= expr` 为 emit 期跳过，并返回完整默认
-// 表达式文本。建树阶段（parseParenGroup）已把 `= expr` 建成完整子树，pv.Default
-// 直接指向它，无需再按段边界扫描散叶：定位紧邻的 '=' 标记 drop，整棵子树标记
-// drop，文本从子树递归取（TypeText 跳过 trivia，与对拍口径一致）。
-func (c *EmitCtx) markParamDefaultDrop(paren *Node, pv ParamView) string {
-	if pv.Default == nil {
-		return ""
-	}
-	// '=' 是 Default 之前最近的显著兄弟节点（跳过 trivia）。
-	children := paren.Children
-	di := -1
-	for i, ch := range children {
-		if ch == pv.Default {
-			di = i
-			break
-		}
-	}
-	if di > 0 {
-		for i := di - 1; i >= 0; i-- {
-			ch := children[i]
-			if ch.Kind == NTrivia {
-				continue
-			}
-			if ch.Kind == NPunct && ch.Text() == "=" {
-				c.defaultDrop[ch] = true
-			}
-			break
-		}
-	}
-	markTreeDrop(c.defaultDrop, pv.Default)
-	return TypeText(pv.Default)
-}
-
-// markTreeDrop 递归标记子树所有节点为 drop（供 emitNode 顶部命中）。
-func markTreeDrop(set map[*Node]bool, n *Node) {
-	if n == nil {
-		return
-	}
-	set[n] = true
-	for _, ch := range n.Children {
-		markTreeDrop(set, ch)
-	}
-}
-
 // buildStructLayout 从 TypeView 构建 struct 默认值布局。
 func (c *EmitCtx) buildStructLayout(tv *TypeView) *structDefaultLayout {
 	lay := &structDefaultLayout{
@@ -320,37 +184,25 @@ func (c *EmitCtx) buildStructLayout(tv *TypeView) *structDefaultLayout {
 	return lay
 }
 
-// fieldDefaultFromChildren 从字段节点提取 `= expr` 的表达式文本与节点列表。
-// 返回 (表达式文本, 需 drop 的节点列表)。若字段无默认值返回 ("", nil)。
+// fieldDefaultFromChildren 从字段节点提取 `= expr` 的表达式文本与需 drop 的节点。
+// 建树阶段 parseField 已把 `=` 后的表达式建成完整子树并旁挂到 MemberDefault，
+// 这里直接取子树文本（TypeText）并把子树根交给 markTreeDrop 递归 drop，无需再
+// 逐叶扫描 Children 拼文本（原实现与函数参数默认值同属散叶建树欠债）。
+// 返回 ("", nil) 表示字段无默认值。
 func fieldDefaultFromChildren(f *Node) (string, []*Node) {
-	// 定位顶层 '='（NField 的直接子节点中 punct '='）。
-	eq := -1
-	for i, ch := range f.Children {
-		if ch.Kind == NPunct && ch.Text() == "=" {
-			eq = i
-			break
-		}
-	}
-	if eq < 0 {
+	def := f.MemberDefault
+	if def == nil {
 		return "", nil
 	}
 	var nodes []*Node
-	var b strings.Builder
-	for i := eq + 1; i < len(f.Children); i++ {
-		ch := f.Children[i]
-		if ch.Kind == NTrivia {
-			continue
+	for _, ch := range f.Children {
+		if ch.Kind == NPunct && ch.Text() == "=" {
+			nodes = append(nodes, ch) // '=' 叶子
+			break
 		}
-		nodes = append(nodes, ch)
-		b.WriteString(ch.Text())
 	}
-	text := strings.TrimSpace(b.String())
-	if text == "" {
-		return "", nil
-	}
-	// '=' 本身也 drop。
-	nodes = append([]*Node{f.Children[eq]}, nodes...)
-	return text, nodes
+	nodes = append(nodes, def) // 子树根，markTreeDrop 递归 drop 整棵
+	return TypeText(def), nodes
 }
 
 // emittedTypeName 返回类型名的 emit 产物名（pub 降级）。
@@ -397,79 +249,6 @@ func (c *EmitCtx) emittedFieldName(typeName, field string) string {
 // ---------------------------------------------------------------------------
 // emit 期消费：调用点补默认参数 / 对象字面量补全 / sig 字段包装
 // ---------------------------------------------------------------------------
-
-// emitCallWithDefaults 在 emit NCall 时调用：若 callee 是带默认值的本文件函数，
-// 且实参个数不足，则在参数表 ')' 前插入缺失的尾部默认参数（对齐 expandDefaults）。
-// 返回 true 表示已接管整个 NCall 的输出。
-func (e *Emitter) emitCallWithDefaults(n *Node, b *strings.Builder) bool {
-	if n.Kind != NCall || e.ctx.funcDefaults == nil {
-		return false
-	}
-	v, _ := n.View.(*CallView)
-	if v == nil || v.Callee == nil || v.Paren == nil {
-		return false
-	}
-	// 只处理裸标识符调用（selector 方法调用不补默认值，对齐 compiler）。
-	if v.Callee.Kind != NIdent {
-		return false
-	}
-	name := v.Callee.Name
-	fd := e.ctx.funcDefaults[name]
-	if fd == nil {
-		return false
-	}
-	// 实参个数：括号内的顶层段数（忽略空参数）。
-	argc := len(splitParenArgs(v.Paren))
-	want := len(fd.Params)
-	if argc >= want {
-		return false
-	}
-	// 从 argc 到 want 必须全部有默认值，否则整个调用放弃补参。
-	for i := argc; i < want; i++ {
-		if i >= len(fd.Params) || !fd.Params[i].HasDefault {
-			return false
-		}
-	}
-	// 逐个 emit：callee → '(' → 原参数（到 ')' 前）→ 补默认值 → ')'。
-	e.emitNode(v.Callee, b)
-	parens := v.Paren.Children
-	closeIdx := -1
-	for i, ch := range parens {
-		if ch.Kind == NPunct && ch.Text() == ")" {
-			closeIdx = i
-			break
-		}
-	}
-	if closeIdx < 0 {
-		return false
-	}
-	// 原参数区（'(' 之后到 ')' 之前）：emit。
-	for i := 0; i < closeIdx; i++ {
-		e.emitNode(parens[i], b)
-	}
-	// 补默认值：若原参数非空且最后不是 ','，先补逗号。
-	hadArg := false
-	for _, ch := range parens[1:closeIdx] {
-		if ch.Kind != NTrivia {
-			hadArg = true
-			break
-		}
-	}
-	for i := argc; i < want; i++ {
-		if hadArg {
-			b.WriteString(",")
-		}
-		b.WriteString(fd.Params[i].DefText)
-		hadArg = true
-	}
-	e.emitNode(parens[closeIdx], b)
-	return true
-}
-
-// splitParenArgs 返回参数括号里的顶层实参节点列表（每段首节点）。
-func splitParenArgs(paren *Node) [][]*Node {
-	return splitTopParenSegs(paren)
-}
 
 // emitCompositeLitWithDefaults 在 emit NCompositeLit 时调用：对具名 struct 字面量
 // `Type{...}`，补全缺失字段（sig 包 Signal.New、普通默认字段内联或 genD mask），
@@ -675,104 +454,3 @@ func (e *Emitter) writeFieldAssign(b *strings.Builder, name string, lay *structD
 // ---------------------------------------------------------------------------
 // adaptPtrCompositeArgs：期望 *T 而实参写作裸 T{...} 时补 '&'
 // ---------------------------------------------------------------------------
-
-// collectPtrArgs 扫描所有调用点，对期望类型为 *T、实参为裸 T{...}（无 & 前缀、
-// 非 pkg.T）的 NCompositeLit 节点，标记到 c.ptrArgs，emit 期补 '&'。
-// 期望类型来源：本文件函数声明的参数类型（FuncView.ParamsList）；外部包函数/方法
-// 走 queryExternalType 注入点（默认磁盘 go/types，wasm 可注入）。
-func (c *EmitCtx) collectPtrArgs(root *Node) {
-	if root == nil || c.resolver == nil {
-		return
-	}
-	walk(root, func(n *Node) bool {
-		if n.Kind != NCall {
-			return true
-		}
-		v, _ := n.View.(*CallView)
-		if v == nil || v.Paren == nil {
-			return true
-		}
-		segs := splitTopParenSegs(v.Paren)
-		for idx, seg := range segs {
-			if len(seg) == 0 {
-				continue
-			}
-			// 段首节点即实参（NCompositeLit 或 &NCompositeLit）。
-			arg := seg[0]
-			// 排除 &T{...}（已带取址）。
-			if arg.Kind == NUnary && len(arg.Children) > 0 && arg.Children[0].Kind == NPunct && arg.Children[0].Text() == "&" {
-				continue
-			}
-			if arg.Kind != NCompositeLit || len(arg.Children) == 0 {
-				continue
-			}
-			// 字面量类型名（裸标识符，排除 pkg.T selector）。
-			tn := arg.Children[0]
-			if tn.Kind != NIdent || tn.Name == "" {
-				continue
-			}
-			// 查期望类型。
-			expect := c.callParamType(v.Callee, idx)
-			if !strings.HasPrefix(expect, "*") {
-				continue
-			}
-			elem := strings.TrimSpace(strings.TrimPrefix(expect, "*"))
-			if elem != tn.Name {
-				continue
-			}
-			c.ptrArgs[arg] = true
-		}
-		return true
-	})
-}
-
-// callParamType 返回调用 callee 的第 idx 个参数期望类型文本（源码口径）。
-func (c *EmitCtx) callParamType(callee *Node, idx int) string {
-	if callee == nil {
-		return ""
-	}
-	if callee.Kind == NIdent {
-		bd := c.resolver.LookupFrom(callee, callee.Name)
-		if bd != nil && bd.Kind == BFunc && bd.Decl != nil && bd.Decl.Kind == NFunc {
-			fv, ok := bd.Decl.View.(*FuncView)
-			if ok && idx < len(fv.ParamsList) && fv.ParamsList[idx].Type != nil {
-				return TypeOf(fv.ParamsList[idx].Type).String()
-			}
-		}
-		return ""
-	}
-	if callee.Kind == NSelector {
-		// selector 调用：取 receiver 变量名与方法名，走外部类型查询注入点。
-		recvName, method := "", ""
-		walk(callee, func(n *Node) bool {
-			if n.Kind == NSelector {
-				if n.Children[0].Kind == NIdent {
-					recvName = n.Children[0].Name
-				}
-				if n.Children[len(n.Children)-1].Kind == NIdent {
-					method = n.Children[len(n.Children)-1].Name
-				}
-				return false
-			}
-			return true
-		})
-		if recvName != "" && method != "" {
-			pkg, ctor := recvCtorCall(recvName, callee, c.resolver)
-			if pkg != "" && ctor != "" {
-				importPath := ""
-				for _, sp := range importSpecs(astRoot(callee)) {
-					if sp.alias == pkg {
-						importPath = sp.path
-						break
-					}
-				}
-				if importPath != "" {
-					if t, ok := queryExternalType(importPath, ctor, method, idx); ok && t != "" {
-						return t
-					}
-				}
-			}
-		}
-	}
-	return ""
-}
