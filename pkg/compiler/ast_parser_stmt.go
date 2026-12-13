@@ -1,4 +1,4 @@
-// parser_stmt.go —— 语句：块/if/for/switch/select/赋值/错误传播。
+// ast_parser_stmt.go —— 语句：块/if/for/switch/select/赋值/错误传播。
 // 从原 parser.go 按职能边界机械切分，函数体逐字不变。
 
 package compiler

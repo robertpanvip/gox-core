@@ -1,4 +1,4 @@
-// parser_expr.go —— 表达式 Pratt 解析、一元/调用/索引/字面量。
+// ast_parser_expr.go —— 表达式 Pratt 解析、一元/调用/索引/字面量。
 // 从原 parser.go 按职能边界机械切分，函数体逐字不变。
 
 package compiler

@@ -1,4 +1,4 @@
-// emitter_enum.go —— GX enum 枚举降级（对齐 syntax.transformEnum/genEnumCode）。
+// emit_enum.go —— GX enum 枚举降级（对齐 syntax.transformEnum/genEnumCode）。
 //
 // enum Color { red, green } → type p_Color int + const 组（iota）+ String() + parseColor()。
 // enum 名/成员/类型引用在 pre-pass 建注册表，声明生成与引用改写共享，避免按名字猜。

@@ -1,4 +1,4 @@
-// emitter_collections.go —— GX 集合链式调用降级（对齐 compiler.transformCollections）。
+// emit_collections.go —— GX 集合链式调用降级（对齐 compiler.transformCollections）。
 //
 // compiler 在源码含链式小写方法调用时做四件事，本文件在只读树上等价实现：
 //  1. 切片类型提升 []T → list.List[T]（NSliceType 分发，注入 list import）；

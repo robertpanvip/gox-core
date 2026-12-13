@@ -1,4 +1,4 @@
-// emitter_external.go —— 外部符号大小写还原（对应 compiler.transformExternal +
+// emit_external.go —— 外部符号大小写还原（对应 compiler.transformExternal +
 // transformCompositeFields）在只读 AST 上的等价实现。
 //
 // compiler 在 token 流上用 Scope（import 包名 / 私有字段 / pubNames）把 selector
@@ -105,7 +105,7 @@ func (e *Emitter) externalFieldName(field *Node, base *Node) string {
 // enum 成员 / 集合链 / sig 读三类 selector 已在 emitNode 更早分支短路，不会走到这里。
 func (e *Emitter) emitExternalSelector(n *Node, b *strings.Builder) {
 	// 泛型实例化类型 T[A] / pkg.T[A,B] 在 parser 里也用 NSelector 承载（见
-	// parser_type.go 的 ensureContainer），但它不是 a.b 选择器。若按 external
+	// ast_parser_type.go 的 ensureContainer），但它不是 a.b 选择器。若按 external
 	// selector 处理，'[' 会被当成字段名 emit 成 '.'、类型实参丢失，产出 *T.]
 	// 这类非法 Go（widgets/theme.gx 的 *Context[Theme] 即此）。识别这种形态：
 	// 子树扁平文本含 '['，则原样透传所有叶子，只对 base 标识符做 external 还原。
@@ -275,7 +275,7 @@ func fieldFollowedByColon(parent, field *Node) bool {
 }
 
 // selectorHasGenericArgs 判断 NSelector 是否为泛型实例化类型 T[A] / pkg.T[A]。
-// 判据：'[' 必须是 selector 的【直接平铺叶】（parser_type.go 的 ensureContainer
+// 判据：'[' 必须是 selector 的【直接平铺叶】（ast_parser_type.go 的 ensureContainer
 // 把泛型实参作为叶子直接 Add 进 selector）。索引 xs[0].f() 的 '[' 位于 NIndex
 // 子节点内部、不是 selector 直接叶，故不会被误判——避免回归链式索引调用。
 func selectorHasGenericArgs(n *Node) bool {

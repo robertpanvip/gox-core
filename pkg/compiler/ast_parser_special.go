@@ -1,4 +1,4 @@
-// parser_special.go —— is 守卫/解构/enum/复合字面量/lambda 解析。
+// ast_parser_special.go —— is 守卫/解构/enum/复合字面量/lambda 解析。
 // 从原 parser.go 按职能边界机械切分，函数体逐字不变。
 
 package compiler

@@ -1,4 +1,4 @@
-// emitter_imports.go —— ReconcileImports 对齐：源码已有 import 别名时复用别名，
+// emit_imports.go —— ReconcileImports 对齐：源码已有 import 别名时复用别名，
 // 不重复注入默认 import，并把生成引用里的默认包名前缀改成源码别名。
 //
 // compiler.ReconcileImports 用 IsGen 标记的占位别名改名；compiler 是字符串旁路生成，

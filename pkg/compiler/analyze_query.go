@@ -1,4 +1,4 @@
-// astanalysis_query.go —— AstAnalysis 的守卫/诊断收集与 Analyzer 接口方法实现。
+// analyze_query.go —— AstAnalysis 的守卫/诊断收集与 Analyzer 接口方法实现。
 package compiler
 
 import (

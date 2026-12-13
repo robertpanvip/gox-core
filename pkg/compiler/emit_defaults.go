@@ -1,4 +1,4 @@
-// emitter_defaults.go —— 默认值整套机制（对齐 compiler 的 6 环节连锁）。
+// emit_defaults.go —— 默认值整套机制（对齐 compiler 的 6 环节连锁）。
 //
 // 覆盖 compiler 的：
 //   - stripDefaults：函数声明参数 `= expr` 剥离（声明处只留类型）。

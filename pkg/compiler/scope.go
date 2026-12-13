@@ -76,7 +76,7 @@ type Binding struct {
 	Scope *Scope   // 声明所在作用域
 	Sig   bool     // 是否响应式信号（BSig 或 sig 字段）
 
-	// Pkg 是跨包语义旁挂（见 project.go）。BImport 绑定指向被导入的包；
+	// Pkg 是跨包语义旁挂（见 analyze_project.go）。BImport 绑定指向被导入的包；
 	// 顶层导出绑定指向其所属包。单文件 Parse 时为 nil，不影响既有行为。
 	Pkg *Package
 }
@@ -138,7 +138,7 @@ type Resolver struct {
 	// LambdaBodyBlock 的结构化子树解析复用（散叶块本身无结构化节点、无法解析）。
 	lambdaScope map[*Node]*Scope
 
-	// project 是跨包语义入口（见 project.go）。单文件 Parse 时为 nil；
+	// project 是跨包语义入口（见 analyze_project.go）。单文件 Parse 时为 nil；
 	// 被 Project.Link 接管后指向所属项目，使本文件查不到的符号/成员能跨包解析。
 	project *Project
 	pkg     *Package // 本文件所属包（Link 后填入）

@@ -1,9 +1,9 @@
-// emitter_lit_expect.go —— 匿名对象字面量的类型前缀改名辅助。
+// emit_lit_expect.go —— 匿名对象字面量的类型前缀改名辅助。
 //
 // 期望类型的【推断】已前移到建树阶段（infer_objlit.go）：匿名 `{...}` 在 Parse 时
 // 建成 NCompositeLit，InferTypes 从父上下文把期望类型旁挂到节点 InferredType。
 // emit 侧只剩两件事：
-//   - 在 emitNode 的 NCompositeLit 分支读旁挂类型、输出前缀（见 emitter.go）；
+//   - 在 emitNode 的 NCompositeLit 分支读旁挂类型、输出前缀（见 emit_core.go）；
 //   - 这里把类型文本按 pub 可见性规则改名（P → p_P），与标识符叶的横切一致。
 //
 // 不再有 splitCallArgs / argIsAnonObject 这类 token 偷看逻辑。

@@ -1,4 +1,4 @@
-// emitter_typeguard.go —— GX is 类型守卫降级（对齐 compiler.transformTypeGuard）。
+// emit_typeguard.go —— GX is 类型守卫降级（对齐 compiler.transformTypeGuard）。
 //
 // if x is T { body }         → if v, ok := x.(T); ok { x := v; body }
 // if !(x is T) { body }      → if _, ok := x.(T); !ok { body }

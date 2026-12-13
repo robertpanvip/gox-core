@@ -1,4 +1,4 @@
-// parser_type.go —— 括号、类型表达式与类型 atom 解析。
+// ast_parser_type.go —— 括号、类型表达式与类型 atom 解析。
 // 从原 parser.go 按职能边界机械切分，函数体逐字不变。
 
 package compiler

@@ -345,7 +345,7 @@ type Node struct {
 	// View 是强类型视图挂载点（阶段0）。Parse 时由 annotate() 投影【一次】填入，
 	// 持有指向 Children 中对应子节点的指针——视图是 Children 的「命名指针别名」，
 	// 不是第二棵树，不参与打印（printer 只读 Children）。AST 只读，故视图一次投影
-	// 后不再重投影、不失效。具体类型按 Kind 区分（NFunc→*FuncView 等），见 view.go。
+	// 后不再重投影、不失效。具体类型按 Kind 区分（NFunc→*FuncView 等），见 analyze_view.go。
 	View any
 
 	// Bind 是名字解析挂载点（语义地基）。Parse 时由 resolve() 填入，指向该标识符

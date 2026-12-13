@@ -1,4 +1,4 @@
-// parser_decl.go —— 类型/变量/函数/结果列表声明解析。
+// ast_parser_decl.go —— 类型/变量/函数/结果列表声明解析。
 // 从原 parser.go 按职能边界机械切分，函数体逐字不变。
 
 package compiler

@@ -1,4 +1,4 @@
-// emitter_jsx_cond.go —— JSX if/else-if/else 属性指令 → scene.BranchGetter 降级。
+// emit_jsx_cond.go —— JSX if/else-if/else 属性指令 → scene.BranchGetter 降级。
 //
 // 对齐 compiler.jsxscene.branchGetterTokens：
 //

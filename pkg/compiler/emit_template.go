@@ -1,4 +1,4 @@
-// emitter_template.go —— GX 模板字符串插值降级（对齐 syntax.transformTemplates）。
+// emit_template.go —— GX 模板字符串插值降级（对齐 syntax.transformTemplates）。
 //
 // 含 ${expr} 的模板降级为字符串拼接：
 //

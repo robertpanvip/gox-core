@@ -1,4 +1,4 @@
-// astanalysis.go —— AST 驱动的 GX 语义查询层。
+// analyze.go —— AST 驱动的 GX 语义查询层。
 //
 // 目标：替代 syntax.AnalyzeSemantics（token 流语义层）。所有语义值都从
 // compiler 的只读 AST 树取得——名字解析靠 Parse 阶段挂在标识符叶上的

@@ -1,4 +1,4 @@
-// emitter_jsx_for.go —— JSX <For> 组件 → scene.ForGetterOf* 工厂调用降级。
+// emit_jsx_for.go —— JSX <For> 组件 → scene.ForGetterOf* 工厂调用降级。
 //
 // 对齐 syntax.jsxscene.forTokens：
 //

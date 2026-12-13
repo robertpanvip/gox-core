@@ -1,4 +1,4 @@
-// emitter_jsx_comp.go —— JSX 复合组件 → OpComp + 组件调用 getter 降级。
+// emit_jsx_comp.go —— JSX 复合组件 → OpComp + 组件调用 getter 降级。
 //
 // 两条路径（对齐 syntax.compCallTokens）：
 //   - 强类型契约（component→props struct）：<Card n={42}/> → Card(CardProps{n:42})

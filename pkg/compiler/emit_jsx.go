@@ -1,4 +1,4 @@
-// emitter_jsx.go —— JSX 原生元素 → scene opcode 模板降级（对齐 syntax.jsxscene.walkScene）。
+// emit_jsx.go —— JSX 原生元素 → scene opcode 模板降级（对齐 syntax.jsxscene.walkScene）。
 //
 //	<div class="a">{n}</div>
 //	→ scene.Render(scene.Template{Ops:[]scene.Op{
