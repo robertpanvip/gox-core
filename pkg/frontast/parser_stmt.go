@@ -480,11 +480,17 @@ func (p *parser) parseIfStmt() *Node {
 	// 条件：优先尝试 is 守卫（x is T / (x is T) / !(x is T) / 复合 &&），
 	// 命中则建成带语义的 NTypeGuard；否则回退普通表达式解析。
 	if !p.atEnd() && p.cur().Text != "{" && p.cur().Text != "\n" {
+		// 条件末尾的 '{' 是 then-block 起始，禁止把 `T {` 误判成具名复合字面量
+		// 而吞掉整个 body（否则 body 内 JSX 会作为普通叶子原样残留）。
+		// 用 defer 式复位保证嵌套 if / guard 解析后恢复外层状态。
+		prev := p.noNamedComposite
+		p.noNamedComposite = true
 		if g := p.tryParseGuardCond(); g != nil {
 			n.Add(g)
 		} else {
 			n.Add(p.parseExpr(0))
 		}
+		p.noNamedComposite = prev
 	}
 	p.eatTrivia(n)
 	if !p.atEnd() && p.cur().Text == "{" {

@@ -10,6 +10,12 @@ import (
 type parser struct {
 	toks []compiler.Token
 	pos  int
+
+	// noNamedComposite 在 if 条件表达式解析期间置位：if 条件末尾的 '{' 必是
+	// then-block 起始，不是具名复合字面量 `T{...}` 的开头。禁用后 `if true {`
+	// 不会再被误判成 `true{...}` 而吞掉整个 body（body 内的 JSX 因此能走
+	// NJsx→emitJsx 降级，而不是作为普通叶子原样残留）。
+	noNamedComposite bool
 }
 
 // Parse 从 GX 源码构建语法树。复用 compiler 的 Lexer，保证词法层一致。

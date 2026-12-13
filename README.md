@@ -687,3 +687,8 @@ bash build.sh        # 门禁 → 严格 TS → wasm → 单文件 playground.ht
 
 ### JSX style 对象尾逗号（第 93 发修复）
 `style={{ ... }}` 字面量对象支持本身完好（建树期 `parseJsxStyleObj` 旁挂 `StyleObj`、`compiler.LowerStyleObj` 降级为强类型 `scene.Style{...}`）。但对象**末尾多一个逗号**（`style={{ color: "red", }}`）时，`jsxSplitTopLevel` 会切出一个纯空白空段；`parseJsxStyleObj` 遇到空段 `colon<0` 直接 `return nil`，导致整段 `StyleObj` 旁挂失败，emitter 退回原文吐出 `return { ... }`（非法 Go、被语法闸门拦下）。对齐 `compiler.styleObjToTokens` 的「空段跳过（`firstSig<0` continue）」语义后修复。回归覆盖单行/多行/表达式值三种尾逗号形态，并对拍 `compiler.Compile` 产物合法性。
+
+### 控制流块内 `return <JSX/>`（第 94 发修复）
+独立 JSX 表达式本身早已支持（`return <div/>` 在函数体顶层正常降级为 `scene.Render`）。但嵌在 `if`/`for`/`switch` 块内时曾原样残留：根因是 `tryParseNamedCompositeLit` 在 if 条件解析期间把 `if true {` 的 `{`（then-block 起始）误判成具名复合字面量 `true{...}` 的开头，吞掉整个 body，使 body 内的 JSX token 作为普通叶子输出、绕过 `emitJsx`。纯 Go 语句下 token 原样输出看不出差异，直到 body 内出现 JSX 才暴露（真实触发于 `if i >= len(xs) { return <div/> }`）。修法：parser 加 `noNamedComposite` 标志，if 条件解析期间禁用具名复合字面量判定并用前值复位保证嵌套安全；条件里括号包裹的合法复合字面量 `(T{...})` 不受影响。回归覆盖 if/else/else-if/嵌套 if/for/switch 内 return JSX + 条件复合字面量，全部对拍 compiler 且产物合法。gox-core AST 编译 44→49/50。
+
+> 已知遗留：`widgets/nav.gx` 的顶层 `pub` 上下文解析（独立的 parser 缺口，非 JSX/return 相关），是 50 个 GX 中最后一个 AST 未覆盖项。

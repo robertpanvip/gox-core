@@ -2,6 +2,8 @@ package frontast
 
 import (
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // TestIfForRoundTrip 验证 if/for 升级为语义节点后仍无损：所有 token（含 trivia）
@@ -120,4 +122,33 @@ func TestIfForNodeStructure(t *testing.T) {
 				countKind(root, NFor), countKind(root, NIf))
 		}
 	})
+}
+
+// TestIfCondBraceIsBlock 回归：if 条件末尾的 '{' 必须是 then-block，不能被
+// tryParseNamedCompositeLit 误判成具名复合字面量 `true{...}` 而吞掉整个 body。
+// 该误判会让 body 内的 JSX 作为普通叶子原样残留（非法的 `return <div/>`），
+// 且因 token 原样输出在纯 Go 语句里看不出差异，直到出现 JSX 才暴露。
+// 真实触发于 gox-sample app.gx 的 `if i >= len(xs) { return <div/> }`。
+func TestIfCondBraceIsBlock(t *testing.T) {
+	cases := []struct {
+		name, src string
+	}{
+		{"if-return-jsx", "package p\nfunc f() any { if true { return <div/> }; return nil }\n"},
+		{"if-else-jsx", "package p\nfunc f(a bool) any { if a { return <span/> } else { return <b/> } }\n"},
+		{"else-if-jsx", "package p\nfunc f(a bool) any { if a { return <span/> } else if !a { return <b/> }; return nil }\n"},
+		{"nested-if-jsx", "package p\nfunc f(a,b bool) any { if a { if b { return <div/> } }; return nil }\n"},
+		{"for-return-jsx", "package p\nfunc f() any { for i:=0;i<3;i++ { return <div/> }; return nil }\n"},
+		{"switch-return-jsx", "package p\nfunc f(x int) any { switch x { case 1: return <div/> }; return nil }\n"},
+		// if 条件里合法的复合字面量（括号包裹）不能被误伤。
+		{"if-cond-composite", "package p\ntype T struct{ ok bool }\nfunc f() any { if (T{ok:true}).ok { return 1 }; return 0 }\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assertGoParity(t, c.src)
+			// 产物必须是合法 Go（走语法闸门，防止 JSX 残留蒙混过关）。
+			if _, err := compiler.Compile("check.go", GenerateGoFromTree(Parse(c.src))); err != nil {
+				t.Errorf("产物非法: %v", err)
+			}
+		})
+	}
 }

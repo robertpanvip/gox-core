@@ -466,6 +466,10 @@ finishDone:
 // 把类型叶子与花括号元素整体收进 NCompositeLit（叶子保序、round-trip 无损），
 // 使 `t := T{}` 的右值是 NCompositeLit、短声明能推断出类型 T。
 func (p *parser) tryParseNamedCompositeLit() *Node {
+	// if 条件解析期间，标识符后的 '{' 是 then-block 而非复合字面量。
+	if p.noNamedComposite {
+		return nil
+	}
 	start := p.pos
 	toks := p.toks
 	// 类型名：Ident ('.' Ident)*，允许其中 trivia。
