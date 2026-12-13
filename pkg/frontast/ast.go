@@ -258,6 +258,10 @@ type Node struct {
 	// 用独立布尔字段而非复用 Name，防止干扰 pub/sig 按名字判定。
 	CallConverted bool
 
+	// Issues 是建树期就地捕获的形态诊断候选（只读旁挂，不进打印/生成）。
+	// 目前供 NReturn 的 jsx-multi-root / jsx-return-if 使用；坐标取节点 Tok。
+	Issues []DiagSeed
+
 	// HasQuestion / QMarkFrom 标记语句带错误传播后缀 `?`（f(args)?）。
 	// QMarkFrom 是 `?` 的原始 token 下标，用于生成与编译器一致的 __gx_err_N 变量名。
 	HasQuestion bool

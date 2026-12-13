@@ -33,6 +33,14 @@ type Diag struct {
 	Pos     compiler.Pos // GX 源码坐标（行/列/偏移）
 }
 
+// DiagSeed 是建树期就地捕获的诊断候选：只有码 + 消息，坐标在建树期拿不到
+// （JSX 整块是单个 token，块内属性/子节点无独立 Pos），由 Diagnose 收集时
+// 统一补 NJsx token 坐标（与既有 jsx-comp-undeclared 口径一致）。
+type DiagSeed struct {
+	Code    string
+	Message string
+}
+
 // Diagnose 对 root 做单文件保守诊断，返回诊断列表（只读，不修改树）。
 // 当前覆盖：未声明 / 未导入的 JSX 组件；<For each> 非列表类型（for-not-list）。
 func Diagnose(root *Node) []Diag {
@@ -46,6 +54,13 @@ func Diagnose(root *Node) []Diag {
 		if n.Kind == NJsx && n.JsxInfo != nil {
 			collectCompDiags(n, n.JsxInfo, declared, hasImport, &out)
 			collectForDiags(n, n.JsxInfo, r, &out)
+			// 建树期就地捕获的形态诊断（attr-unknown / attr-unsupported /
+			// event-handler-signature / jsx-control-statement / jsx-block-comment）。
+			collectTreeIssues(n, n.JsxInfo, &out)
+		}
+		// 语句层建树期诊断（NReturn 的 jsx-multi-root / jsx-return-if）。
+		for _, seed := range n.Issues {
+			out = append(out, Diag{Code: seed.Code, Message: seed.Message, Pos: n.Tok.Pos})
 		}
 		return true
 	})

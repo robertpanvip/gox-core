@@ -118,6 +118,9 @@ func (p *parser) parseStmt() *Node {
 				break // 防死循环
 			}
 		}
+		// 建树期就地判定 return 层的 JSX 形态诊断（对齐 compiler B9）：
+		// return 后两个相邻 JSX 根 → jsx-multi-root；return 后直接跟 if → jsx-return-if。
+		n.Issues = append(n.Issues, returnIssues(n)...)
 		return n
 	}
 	if p.isIdentText("if") {

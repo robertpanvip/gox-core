@@ -202,6 +202,11 @@ type JsxNode struct {
 	// ContractType 是建树时识别出的元素属性契约类型名（如 "DivProps"、
 	// "PathProps"）；空串表示无声明契约的自定义 tag。类型真相在 runtime/scene。
 	ContractType string
+
+	// Issues 是建树期就地捕获的形态诊断候选（只读旁挂，不进 Children/打印）。
+	// 判定只依赖节点自身信息（属性名/值、子节点文本），与 compiler 的 token 流
+	// 诊断同口径；收集时由 Diagnose 补 NJsx token 坐标（块内无独立 Pos）。
+	Issues []DiagSeed
 }
 
 // jsxParser 是 frontast 侧精简的 JSX 原文解析器（对齐 compiler.jsxParser 口径）。
@@ -377,6 +382,8 @@ func (p *jsxParser) newAttr(n *JsxNode, name, value string, kind JsxAttrKind, op
 			a.StyleObj = obj
 		}
 	}
+	// 建树期就地捕获属性形态诊断（对齐 compiler.walkScene 的 A5/A2/A3/B10/BUG-3）。
+	n.Issues = append(n.Issues, attrIssues(name, value, kind)...)
 	return a
 }
 
@@ -489,6 +496,8 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 			// 对齐 compiler.isBlockCommentExpr：以 /* 开头的 { /* ... */ } 整块丢弃。
 			// 仅含 // 行注释的 {...} 保留为 childExpr（compiler 照常生成 getter）。
 			if jsxIsBlockCommentExpr(expr) {
+				// 建树期就地捕获块注释诊断（compiler walkSceneChildren 同口径）。
+				n.Issues = append(n.Issues, jsxBlockCommentIssue())
 				continue
 			}
 			n.Children = append(n.Children, JsxChild{Kind: JsxChildExpr, Text: expr})
@@ -503,6 +512,10 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 		}
 		txt := normalizeJsxText(b.String())
 		if txt != "" {
+			// 建树期就地捕获文本节点里的 Go 控制语句（for/switch）。
+			if s := jsxControlStmtIssue(txt); s.Code != "" {
+				n.Issues = append(n.Issues, s)
+			}
 			n.Children = append(n.Children, JsxChild{Kind: JsxChildText, Text: txt})
 		}
 	}
