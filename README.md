@@ -684,3 +684,6 @@ cd examples/playground/web
 bash build.sh        # 门禁 → 严格 TS → wasm → 单文件 playground.html
 # 直接双击 playground.html，或：python3 -m http.server 8080
 ```
+
+### JSX style 对象尾逗号（第 93 发修复）
+`style={{ ... }}` 字面量对象支持本身完好（建树期 `parseJsxStyleObj` 旁挂 `StyleObj`、`compiler.LowerStyleObj` 降级为强类型 `scene.Style{...}`）。但对象**末尾多一个逗号**（`style={{ color: "red", }}`）时，`jsxSplitTopLevel` 会切出一个纯空白空段；`parseJsxStyleObj` 遇到空段 `colon<0` 直接 `return nil`，导致整段 `StyleObj` 旁挂失败，emitter 退回原文吐出 `return { ... }`（非法 Go、被语法闸门拦下）。对齐 `compiler.styleObjToTokens` 的「空段跳过（`firstSig<0` continue）」语义后修复。回归覆盖单行/多行/表达式值三种尾逗号形态，并对拍 `compiler.Compile` 产物合法性。

@@ -1,7 +1,10 @@
 package frontast
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // JSX style/ref 档字节对拍（对齐 compiler.styleObjToTokens + walkScene 的 ref 分支）：
@@ -33,5 +36,46 @@ func TestJSXStyleRefRoundTrip(t *testing.T) {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
 			}
 		})
+	}
+}
+
+// TestJSXStyleTrailingComma 回归：style={{ a: 1, }} 的尾逗号空段曾导致
+// parseJsxStyleObj 整体返回 nil（对齐 compiler.styleObjToTokens 的空段跳过），
+// StyleObj 旁挂失败后 emitter 退回原文吐出 `return { a: 1, }`（非法 Go）。
+// 真实触发于 gox-sample app.gx 的 sampleRow/projectRow 等 style 对象。
+func TestJSXStyleTrailingComma(t *testing.T) {
+	cases := []string{
+		"package main\nfunc main() { _ = <div style={{ color: \"red\", }}>x</div> }\n",
+		"package main\nfunc main() { c := \"red\"; _ = <div style={{ color: c, padding: 0, }}>x</div>; _ = c }\n",
+		"package main\nfunc main() { _ = <div style={{\n color: \"red\",\n padding: 0,\n}}>x</div> }\n",
+	}
+	for i, src := range cases {
+		// 建树期：style 必须被结构化为 StyleObj（旁挂成功）。
+		root := Parse(src)
+		var obj *JsxStyleObj
+		walk(root, func(n *Node) bool {
+			if obj != nil || n.Kind != NJsx || n.JsxInfo == nil {
+				return true
+			}
+			for _, a := range n.JsxInfo.ElemAttrs() {
+				if a.Name == "style" && a.StyleObj != nil {
+					obj = a.StyleObj
+				}
+			}
+			return true
+		})
+		if obj == nil {
+			t.Errorf("case %d 尾逗号 style 未结构化（StyleObj 旁挂失败）", i)
+			continue
+		}
+		// 产物必须含降级后的 scene.Style，且语法合法（不残留裸 `return {`）。
+		got := GenerateGoFromTree(root)
+		// 降级成功：含 Style 复合字面量；且不再有裸 `return {`（原文残留）。
+		if !strings.Contains(got, "Style") || strings.Contains(got, "return {") {
+			t.Errorf("case %d 尾逗号 style 降级异常:\n%s", i, got)
+		}
+		if _, err := compiler.Compile("check.go", got); err != nil {
+			t.Errorf("case %d 产物非法: %v\n%s", i, err, got)
+		}
 	}
 }

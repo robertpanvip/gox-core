@@ -72,6 +72,12 @@ func parseJsxStyleObj(raw string) *JsxStyleObj {
 	segs := jsxSplitTopLevel(toks, 0, len(toks))
 	obj := &JsxStyleObj{}
 	for _, seg := range segs {
+		// 跳过尾逗号产生的空段（对齐 compiler.styleObjToTokens 的 firstSig < 0）。
+		// 否则 style={{ a: 1, }} 会因末尾空段 colon<0 整体解析失败、旁挂不到
+		// StyleObj，emitter 退回原文吐出 `return { ... }`（非法 Go）。
+		if jsxNextSig(toks, seg[0], seg[1]) < 0 {
+			continue
+		}
 		colon := -1
 		depth := 0
 		for k := seg[0]; k < seg[1]; k++ {
