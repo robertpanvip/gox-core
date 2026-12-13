@@ -13,8 +13,6 @@ package frontast
 import (
 	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // ---------------------------------------------------------------------------
@@ -157,9 +155,6 @@ func TestInvalidGoGate(t *testing.T) {
 		t.Errorf("InvalidGo 时 GoSource 应保留")
 	}
 }
-
-// 保留对 syntax.Compile 的引用（对拍基准），确保包可用。
-var _ = syntax.Compile
 
 // ---------------------------------------------------------------------------
 // 9. 泛型实例化类型 T[A] 的 emit（widgets/theme.gx 等组件库真实缺口）

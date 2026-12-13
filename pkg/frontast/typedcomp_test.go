@@ -2,8 +2,6 @@ package frontast
 
 import (
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // 字节对拍用例：强类型组件契约（func Card(props CardProps)）下，<Card .../>
@@ -118,7 +116,7 @@ type CardProps struct {
 }
 func Card(props CardProps) *scene.Instance { return nil }
 `
-	snap := syntax.ScanPackageContracts(map[string]string{"card.gx": src}).Snapshot()
+	snap := ScanPackageContracts(map[string]string{"card.gx": src})
 	if snap == nil {
 		t.Fatal("Snapshot 不应为 nil")
 	}

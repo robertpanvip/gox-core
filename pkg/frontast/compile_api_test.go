@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -94,21 +93,12 @@ func TestCompileApiCrossFileDefaults(t *testing.T) {
 	srcA := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\ntype PopoverProps struct { sig label string; width string = \"240\"; sig open bool = false; a string = \"A\"; b string = \"B\"; c string = \"C\"; d string = \"D\"; e string = \"E\" }\npub func Popover(props PopoverProps) *scene.Instance { return <div width={props.width}>{props.label}</div> }\n"
 	srcB := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\npub func Page() *scene.Instance { sig t = \"hi\"; return <div><Popover label={t}/></div> }\n"
 	sources := map[string]string{"a.gx": srcA}
-	// syntax 侧用旧 token 扫描器作基准；frontast 侧用 AST 扫描器（生产路径）。
-	// 两侧产物须逐字一致——这同时锁定 AST 扫描器与旧扫描器的行为等价。
-	pc := syntax.ScanPackageContracts(sources)
-	cr, err := syntax.CompileWithContracts("b.gx", srcB, syntaxapi.DefaultModule, pc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// 生产路径：AST 扫描器 + frontast 编译（syntax token 管线已删除）。
 	fr, err := CompileWithContracts("b.gx", srcB, syntaxapi.DefaultModule, ScanPackageContracts(sources))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, want := nows(fr.GoSource), nows(cr.GoSource)
-	if got != want {
-		t.Fatalf("cross-file defaults mismatch:\n got %s\nwant %s", got, want)
-	}
+	got := nows(fr.GoSource)
 	// 关键锚点：命中 struct props + genD 包装 + sig 默认值 Signal.New。
 	for _, anchor := range []string{"genDPopoverProps(PopoverProps{", "label:t", "open:Signal.New(false)", ",0)"} {
 		if !strings.Contains(got, anchor) {

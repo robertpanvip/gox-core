@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 	"github.com/robertpanvip/gox-core/runtime/scene"
 )
 
@@ -195,7 +195,7 @@ func TestEmitterJSXPropsContractTreeShape(t *testing.T) {
 // 传入自定义类型名时前缀与伪状态递归都替换为该类型。
 func TestEmitterJSXContractTypeInjection(t *testing.T) {
 	raw := `{bg:"#fff", hover:{bg:"#eee"}}`
-	got, ok := syntax.LowerStyleObj(raw, "myui.Theme")
+	got, ok := syntaxapi.LowerStyleObj(raw, "myui.Theme")
 	if !ok {
 		t.Fatal("LowerStyleObj 失败")
 	}
