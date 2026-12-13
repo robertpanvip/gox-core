@@ -117,6 +117,24 @@ func TestEmitterJsxArrowFuncSigWrite(t *testing.T) {
 			want:      "name(fmt.Sprint(count()))",
 			forbidden: "name() =",
 		},
+		{
+			name:      "箭头块体多语句",
+			expr:      `(e) => { name = s; count = count + 1 }`,
+			want:      "name(s); count(count() + 1)",
+			forbidden: "name() =",
+		},
+		{
+			name:      "箭头块体嵌套 if",
+			expr:      `(e) => { if count > 0 { count = count - 1 } }`,
+			want:      "if count() > 0 { count(count() - 1) }",
+			forbidden: "count() =",
+		},
+		{
+			name:      "箭头块体 return",
+			expr:      `(e) => { name = s; return }`,
+			want:      "name(s); return",
+			forbidden: "name() =",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

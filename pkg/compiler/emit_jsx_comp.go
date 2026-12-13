@@ -212,12 +212,9 @@ func (e *Emitter) jsxPropValue(cc *CompContract, a JsxAttr, ctxNode *Node) strin
 		case JsxAttrString:
 			return jsxNormalizeStringLit(a.Value)
 		case JsxAttrExpr:
-			// 组件 props 里的箭头函数（如 onClick={() => {...}}）须降级为 Go func
-			// 字面量，否则原文 `() =>` 残留产出非法 Go（对齐 syntax.compCallTyped）。
-			if l := jsxPropLambdaExpr(a); l != "" {
-				return l
-			}
-			return e.jsxExprText(a.Value, ctxNode)
+			// 箭头函数识别成 NLambda 走 emitLambda（与普通函数同路）；首参类型取
+			// 建树期旁挂的 handler 契约 ValueType。非函数表达式仍走 token 流。
+			return e.jsxExprTextHint(a.Value, ctxNode, jsxPropHandlerParamType(a.ValueType))
 		}
 		return "nil"
 	}

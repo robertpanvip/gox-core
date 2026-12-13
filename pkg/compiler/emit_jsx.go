@@ -40,8 +40,9 @@ type jsxSceneOp struct {
 // raw=true 时 expr 本身已是一个完整 getter（如 BranchGetter / ForGetter 工厂调用），
 // 直接发射，不再包 func() any{return ...}（对齐 syntax.sceneGetter.raw）。
 type jsxSceneGetter struct {
-	expr string
-	raw  bool
+	expr      string
+	raw       bool
+	valueType string // 事件/handler 属性的契约类型（如 func(scene.EventContext)），供 lambda 参数回填
 }
 
 // emitJsx 为一个 NJsx 节点生成完整 scene.Render 表达式。
@@ -100,7 +101,7 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 			continue
 		}
 		b.WriteString(",func() any{return ")
-		b.WriteString(e.jsxExprText(g.expr, ctxNode))
+		b.WriteString(e.jsxExprTextHint(g.expr, ctxNode, g.valueType))
 		b.WriteString("}")
 	}
 	b.WriteString(")")
@@ -142,9 +143,16 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 		// func(scene.EventContext) → scene.EventContext），替换箭头参数默认类型；
 		// 未声明事件退回 compiler 默认口径。
 		if jsxIsEventAttr(a.Name) {
-			expr := jsxNormalizeEventHandlerTyped(a)
+			// 箭头函数原样交给 AST 降级（parseExpr→NLambda→emitLambda，与普通函数同路），
+			// 参数类型由旁挂的契约 ValueType 在 AST 层回填，不再字符串拼 func。
+			eventExpr := a.Value
+			if a.Kind == JsxAttrString {
+				eventExpr = jsxNormalizeStringLit(a.Value)
+			} else if a.Kind != JsxAttrExpr {
+				eventExpr = "true"
+			}
 			*ops = append(*ops, jsxSceneOp{code: "OpEvent", key: a.Name, slot: *slot})
-			*getters = append(*getters, jsxSceneGetter{expr: expr})
+			*getters = append(*getters, jsxSceneGetter{expr: eventExpr, valueType: jsxHandlerParamType(a.ValueType)})
 			*slot++
 			continue
 		}
@@ -248,14 +256,19 @@ func jsxSceneOpText(op jsxSceneOp) string {
 // （如事件参数 `e scene.EventContext` 丢空格会变成 `escene`）；normGo 对拍忽略空格，
 // 故补空格不影响等价判定，只保证词法边界正确。
 func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
+	return e.jsxExprTextHint(text, ctxNode, "")
+}
+
+// jsxExprTextHint 同 jsxExprText，额外接受 lambda 首参类型提示（来自事件/handler 契约）。
+func (e *Emitter) jsxExprTextHint(text string, ctxNode *Node, paramHint string) string {
 	if strings.TrimSpace(text) == "" {
 		return "nil"
 	}
-	// 含箭头函数/函数字面量的插值（事件处理器、回调等）：函数本就是函数，
-	// 先解析成 AST 子树、复用主树绑定走 emitNode 按正常函数降级。函数体里的
-	// sig 写因此命中 emitSigAssign（name(s)），而非 token 流误补 name() = s。
+	// 含箭头函数/函数字面量的插值（事件处理器、回调等）：箭头函数本就是函数的一种，
+	// 解析成 AST 的 NLambda/NFuncLit 后走 emitNode→emitLambda，与普通函数完全同路。
+	// 函数体 sig 写自然命中 emitSigAssign（name(s)），块体/多语句/嵌套都由 emitLambda 处理。
 	// 纯值/表达式插值回退原 token 流路径（零回归）。
-	if out, ok := e.jsxFuncViaAst(text, ctxNode); ok {
+	if out, ok := e.jsxFuncViaAst(text, ctxNode, paramHint); ok {
 		return out
 	}
 	toks := syntaxapi.New(text).AllTokens()
@@ -311,17 +324,17 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 // 用主树 EmitCtx.resolver 给标识符回填绑定（sig 变量带 IsSig），再 emitNode，
 // 函数体内 NAssign 自然走 emitSigAssign 产出 `name(s)`，参数/遮蔽/external 大小写全部复用。
 // 只处理含 NLambda / NFuncLit 的插值：纯值/表达式插值保持原 token 流路径（零回归）。
-func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node) (string, bool) {
+func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (string, bool) {
 	frag := parseExprFragmentForJsx(text)
 	if frag == nil {
 		return "", false
 	}
-	// 门控：子树里须含箭头函数（NLambda）或函数字面量（NFuncLit）。
+	// 识别：子树里须含箭头函数（NLambda）或函数字面量（NFuncLit）。
+	// 只识别、不特判——这两种就是 compiler 的箭头函数节点，下面统一走 emitNode。
 	hasFunc := false
 	walk(frag, func(n *Node) bool {
 		if n.Kind == NLambda || n.Kind == NFuncLit {
 			hasFunc = true
-			return false
 		}
 		return true
 	})
@@ -332,12 +345,37 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node) (string, bool) {
 	// 用主树作用域回填绑定：sig 变量的 Bind.Sig 决定 NAssign 走 emitSigAssign。
 	// 遮蔽语义由 resolver.LookupFrom 保证；lambda 参数等局部名查不到主树绑定，
 	// 保持无 Bind（作普通标识符透传），与既有行为一致。
-	walk(frag, func(n *Node) bool {
+	bindCtx := func(n *Node) {
 		if n.Kind == NIdent && n.Name != "" && n.Bind == nil {
 			if b := e.ctx.resolver.LookupFrom(ctxNode, n.Name); b != nil {
 				n.Bind = b
 			}
 		}
+	}
+	walk(frag, func(n *Node) bool {
+		if n.Kind == NLambda {
+			// 事件/handler 契约的首参类型回填到 lambda 参数（原字符串路径在此处补
+			// scene.EventContext）。显式类型优先，提示只填无类型的参数。
+			if paramHint != "" {
+				for i, lp := range n.LambdaParams {
+					if strings.TrimSpace(lp.TypeText) == "" {
+						lp.TypeText = paramHint
+						if i < len(n.LambdaParamTypes) {
+							n.LambdaParamTypes[i] = paramHint
+						}
+					}
+				}
+			}
+			// 块体 body 是旁挂子树（不在 Children），emitLambda 走它——必须同样投影 View
+			// 并回填绑定，否则块体内 sig 写因无 View/Bind 而降级成普通赋值 name = s。
+			for _, sub := range []*Node{n.LambdaBodyBlock, n.LambdaBodyExpr} {
+				if sub != nil {
+					annotate(sub)
+					walk(sub, func(c *Node) bool { bindCtx(c); return true })
+				}
+			}
+		}
+		bindCtx(n)
 		return true
 	})
 	var b strings.Builder
@@ -402,69 +440,6 @@ func jsxIsEventAttr(name string) bool {
 	return len(name) > 2 && name[0] == 'o' && name[1] == 'n' && name[2] >= 'A' && name[2] <= 'Z'
 }
 
-// jsxNormalizeEventHandlerTyped 对齐 syntax.normalizeEventHandlerExpr：
-// 顶层箭头 `params => body` 展开成 func 字面量（单标识符参数补 handler 首参类型）；
-// 其余原样（含具名函数 / scene.Handler(...)）。
-//
-// 参数类型取建树期从具体节点 Props 契约识别并旁挂的 a.ValueType
-// （如 "func(scene.EventContext)" → scene.EventContext）；未声明事件退回 compiler 默认，
-// 保持「on* 不设白名单、原样透传」口径。
-func jsxNormalizeEventHandlerTyped(a JsxAttr) string {
-	if a.Kind != JsxAttrExpr {
-		if a.Kind == JsxAttrString {
-			return jsxNormalizeStringLit(a.Value)
-		}
-		return "true"
-	}
-	s := strings.TrimSpace(a.Value)
-	arrow := jsxTopLevelArrow(s)
-	if arrow < 0 {
-		return a.Value
-	}
-	params := strings.TrimSpace(s[:arrow])
-	body := strings.TrimSpace(s[arrow+2:])
-	params = strings.TrimPrefix(params, "(")
-	params = strings.TrimSuffix(params, ")")
-	params = strings.TrimSpace(params)
-	if params != "" && !strings.ContainsAny(params, " \t") && isGoIdentText(params) {
-		params += " " + jsxHandlerParamType(a.ValueType)
-	}
-	if body == "" {
-		body = " _ = nil "
-	}
-	return "func(" + params + ") { " + body + " }"
-}
-
-// jsxPropLambdaExpr 把组件 props 属性里的箭头函数降级为 Go func 字面量。
-// 与 jsxNormalizeEventHandlerTyped 同构，但不假定 on* 事件语义：参数类型只在
-// ValueType 明确声明 handler 时补，无法解析则留空（对齐 syntax 的零参降级）。
-// 非箭头表达式返回 ""，调用方回退到 jsxExprText。
-func jsxPropLambdaExpr(a JsxAttr) string {
-	if a.Kind != JsxAttrExpr {
-		return ""
-	}
-	s := strings.TrimSpace(a.Value)
-	arrow := jsxTopLevelArrow(s)
-	if arrow < 0 {
-		return ""
-	}
-	params := strings.TrimSpace(s[:arrow])
-	body := strings.TrimSpace(s[arrow+2:])
-	params = strings.TrimPrefix(params, "(")
-	params = strings.TrimSuffix(params, ")")
-	params = strings.TrimSpace(params)
-	if params != "" && !strings.ContainsAny(params, " \t") && isGoIdentText(params) {
-		// 单个裸参数名：仅在能解析出 handler 首参类型时补，否则保持裸名。
-		if pt := jsxPropHandlerParamType(a.ValueType); pt != "" {
-			params += " " + pt
-		}
-	}
-	if body == "" {
-		body = " _ = nil "
-	}
-	return "func(" + params + ") { " + body + " }"
-}
-
 // jsxPropHandlerParamType 从组件 props 的 handler 类型文本取首参类型；
 // 解析不出返回 ""（不猜默认类型，与原生事件属性的 scene.EventContext 默认不同）。
 func jsxPropHandlerParamType(valueType string) string {
@@ -493,22 +468,4 @@ func jsxHandlerParamType(valueType string) string {
 		}
 	}
 	return "scene.EventContext"
-}
-
-// jsxTopLevelArrow 找顶层 `=>` 下标（跳过括号/花括号/方括号内部）。
-func jsxTopLevelArrow(s string) int {
-	depth := 0
-	for i := 0; i+1 < len(s); i++ {
-		switch s[i] {
-		case '(', '{', '[':
-			depth++
-		case ')', '}', ']':
-			depth--
-		case '=':
-			if s[i+1] == '>' && depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
 }
