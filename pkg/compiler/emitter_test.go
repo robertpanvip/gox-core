@@ -86,3 +86,52 @@ func TestEmitterCustomRule(t *testing.T) {
 		t.Error("自定义规则改写了输入树")
 	}
 }
+
+// TestEmitterJsxArrowFuncSigWrite 验证 JSX 插值里的箭头函数按"函数"降级：
+// 函数体中的 sig 写必须命中 emitSigAssign（name(s) / count(count()+10)），
+// 而非被 token 流逐 token 误补成非法的 `name() = s`。
+// 覆盖 func(...){} 与 ()=> 两种箭头形态，并确保 sigh 读、外部函数大小写仍正确。
+func TestEmitterJsxArrowFuncSigWrite(t *testing.T) {
+	header := "package p\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\nimport \"fmt\"\nsig name = \"op\"\nsig count = 0\n"
+	cases := []struct {
+		name      string
+		expr      string
+		want      string
+		forbidden string
+	}{
+		{
+			name:      "func 字面量简单写",
+			expr:      `func(s string) { name = s }`,
+			want:      "name(s)",
+			forbidden: "name() = s",
+		},
+		{
+			name:      "func 字面量复合写",
+			expr:      `func(e scene.EventContext) { count = count + 10 }`,
+			want:      "count(count() + 10)",
+			forbidden: "count() = count() + 10",
+		},
+		{
+			name:      "箭头 lambda 写+sig 读",
+			expr:      `(e) => { name = fmt.sprint(count) }`,
+			want:      "name(fmt.Sprint(count()))",
+			forbidden: "name() =",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := header + "func f() any { return <div onClick={" + tc.expr + "}>x</div> }\n"
+			root := Parse(src)
+			got := GenerateGoFromTree(root)
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("生成结果不含 %q:\n%s", tc.want, got)
+			}
+			if strings.Contains(got, tc.forbidden) {
+				t.Errorf("生成结果含非法形态 %q:\n%s", tc.forbidden, got)
+			}
+			if Print(root) != src {
+				t.Errorf("输入树被改写:\ngot %q\nwant %q", Print(root), src)
+			}
+		})
+	}
+}

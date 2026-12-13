@@ -242,8 +242,10 @@ func (e *Emitter) jsxSigFieldValue(T string, a JsxAttr, ctxNode *Node) string {
 		return e.ctx.signalPrefix() + ".New(" + jsxNormalizeStringLit(a.Value) + ")"
 	}
 	if a.Kind == JsxAttrBool {
+		// 布尔 sig 属性（`dot` 无值写法）的 Value 为空串，真值是 true；
+		// 不能用 a.Value（否则产出 signal.New() 空参非法调用）。
 		e.ctx.needSignalImport()
-		return e.ctx.signalPrefix() + ".New(" + a.Value + ")"
+		return e.ctx.signalPrefix() + ".New(true)"
 	}
 	expr := a.Value
 	trim := strings.TrimSpace(expr)

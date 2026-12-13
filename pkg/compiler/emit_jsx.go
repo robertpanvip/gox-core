@@ -251,6 +251,13 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 	if strings.TrimSpace(text) == "" {
 		return "nil"
 	}
+	// 含箭头函数/函数字面量的插值（事件处理器、回调等）：函数本就是函数，
+	// 先解析成 AST 子树、复用主树绑定走 emitNode 按正常函数降级。函数体里的
+	// sig 写因此命中 emitSigAssign（name(s)），而非 token 流误补 name() = s。
+	// 纯值/表达式插值回退原 token 流路径（零回归）。
+	if out, ok := e.jsxFuncViaAst(text, ctxNode); ok {
+		return out
+	}
 	toks := syntaxapi.New(text).AllTokens()
 	var parts []string
 	var rawSeq []string // 已输出有效 token 的原始文本，用于 selector 大小写还原判据
@@ -295,6 +302,62 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 		rawSeq = append(rawSeq, t.Text)
 	}
 	return strings.Join(parts, " ")
+}
+
+// jsxFuncViaAst 把"含箭头函数/函数字面量"的 JSX 插值表达式走 AST 降级，返回 (文本, 是否处理)。
+// 根因：JsxAttr.Value 建树时只是 { } 内源码字符串，里面写的箭头函数（func(...){} / ()=>{}）
+// 从未建成函数 AST；jsxExprText 只能逐 token 猜，函数体里的 sig 写被误补 `()` → `name() = s`。
+// 箭头函数本就是函数的一种——正解是把插值重新 parseExpr 成子树，让函数节点按正常函数降级：
+// 用主树 EmitCtx.resolver 给标识符回填绑定（sig 变量带 IsSig），再 emitNode，
+// 函数体内 NAssign 自然走 emitSigAssign 产出 `name(s)`，参数/遮蔽/external 大小写全部复用。
+// 只处理含 NLambda / NFuncLit 的插值：纯值/表达式插值保持原 token 流路径（零回归）。
+func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node) (string, bool) {
+	frag := parseExprFragmentForJsx(text)
+	if frag == nil {
+		return "", false
+	}
+	// 门控：子树里须含箭头函数（NLambda）或函数字面量（NFuncLit）。
+	hasFunc := false
+	walk(frag, func(n *Node) bool {
+		if n.Kind == NLambda || n.Kind == NFuncLit {
+			hasFunc = true
+			return false
+		}
+		return true
+	})
+	if !hasFunc {
+		return "", false
+	}
+	annotate(frag)
+	// 用主树作用域回填绑定：sig 变量的 Bind.Sig 决定 NAssign 走 emitSigAssign。
+	// 遮蔽语义由 resolver.LookupFrom 保证；lambda 参数等局部名查不到主树绑定，
+	// 保持无 Bind（作普通标识符透传），与既有行为一致。
+	walk(frag, func(n *Node) bool {
+		if n.Kind == NIdent && n.Name != "" && n.Bind == nil {
+			if b := e.ctx.resolver.LookupFrom(ctxNode, n.Name); b != nil {
+				n.Bind = b
+			}
+		}
+		return true
+	})
+	var b strings.Builder
+	e.emitNode(frag, &b)
+	return b.String(), true
+}
+
+// parseExprFragmentForJsx 把一段表达式文本解析成单棵表达式子树（跳过前导 trivia）。
+// 复用 compiler.parser.parseExpr，保证与整文件解析同口径（箭头函数体含 NAssign）。
+func parseExprFragmentForJsx(text string) *Node {
+	toks := syntaxapi.New(text).AllTokens()
+	i := 0
+	for i < len(toks) && (toks[i].Kind == syntaxapi.Space || toks[i].Kind == syntaxapi.Newline || toks[i].Kind == syntaxapi.Comment) {
+		i++
+	}
+	if i >= len(toks) {
+		return nil
+	}
+	p := &parser{toks: toks[i:]}
+	return p.parseExpr(0)
 }
 
 // jsxNormalizeStringLit 对齐 syntax.normalizeStringLit：反引号/单引号去壳、双引号 Unquote 后 Quote。
