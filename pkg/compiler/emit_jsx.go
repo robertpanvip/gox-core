@@ -253,6 +253,7 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 	}
 	toks := syntaxapi.New(text).AllTokens()
 	var parts []string
+	var rawSeq []string // 已输出有效 token 的原始文本，用于 selector 大小写还原判据
 	for _, t := range toks {
 		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
@@ -262,6 +263,7 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 			// 让子树 getter 登记对 item sig 的依赖（对齐 syntax.forItemParam）。
 			if e.forItemParam != "" && t.Text == e.forItemParam {
 				parts = append(parts, t.Text+"()")
+				rawSeq = append(rawSeq, t.Text)
 				continue
 			}
 			if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil {
@@ -273,10 +275,24 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 					mapped += "()"
 				}
 				parts = append(parts, mapped)
+				rawSeq = append(rawSeq, t.Text)
 				continue
 			}
+			// selector 大小写还原：`pkg.fn` 中 fn 跨包引用须写 Go 导出名。
+			// 仅当左邻是 '.'、且 selector 根是已 import 的包别名时还原；
+			// 局部变量字段（如 props.title）与已在 nameCase 的名字一律不动。
+			mapped := t.Text
+			n := len(rawSeq)
+			if _, hasNC := e.ctx.nameCase[t.Text]; !hasNC && isLowerStartFront(t.Text) &&
+				n >= 2 && rawSeq[n-1] == "." && e.ctx.importPkgs[rawSeq[n-2]] {
+				mapped = upperFirst(t.Text)
+			}
+			parts = append(parts, mapped)
+			rawSeq = append(rawSeq, t.Text)
+			continue
 		}
 		parts = append(parts, t.Text)
+		rawSeq = append(rawSeq, t.Text)
 	}
 	return strings.Join(parts, " ")
 }

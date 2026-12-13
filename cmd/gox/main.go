@@ -391,6 +391,14 @@ func cmdBuild(args []string) error {
 		return err
 	}
 	contracts := scanSiblingContracts(f.file)
+	// 跨包组件契约：扫描 import 依赖包（如 widgets）的 .gx，让 <widgets.card>
+	// 一步生成 widgets.Card(widgets.CardProps{...})，不再靠 propsmigrate 手改产物。
+	importContracts := scanImportContracts(f.file, src)
+	if contracts == nil {
+		contracts = importContracts
+	} else if importContracts != nil {
+		mergeContractSnapshots(contracts, importContracts)
+	}
 	var res *compiler.CompileResult
 	if contracts == nil || contracts.IsEmpty() {
 		res, err = compiler.CompileWithModule(f.file, src, f.module)

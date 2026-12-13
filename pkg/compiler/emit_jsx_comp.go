@@ -33,14 +33,31 @@ func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 			parts[i] = mapped
 		}
 	}
+	// 限定名末段的大小写还原：GX 源码里跨包组件名大小写混用（`<widgets.card>` /
+	// `<widgets.Card>` 都可书写），但 Go 侧跨包引用必须写导出名（`widgets.Card`）。
+	// 仅当末段是小写开头、且前缀是已 import 的包别名时还原；本地组件（无 '.'）
+	// 与私有小写名一律不动，避免误伤（对齐 emit_external.externalFieldName 口径）。
+	qualShort := short
+	if len(parts) >= 2 && isLowerStartFront(parts[len(parts)-1]) && e.ctx.importPkgs[parts[0]] {
+		parts[len(parts)-1] = upperFirst(parts[len(parts)-1])
+		qualShort = parts[len(parts)-1]
+	}
 	callName := strings.Join(parts, ".")
 
+	// 强类型契约查询：书写名 short 优先，未命中时用还原后的导出名 qualShort
+	// （跨包注入的契约 key 是导出名 `Card`，JSX 书写名是 `card`）。
+	cc := compContract(e.ctx.comps, short)
+	lookupName := short
+	if cc == nil && qualShort != short {
+		cc = compContract(e.ctx.comps, qualShort)
+		lookupName = qualShort
+	}
 	// 强类型契约路径。若本文件已声明同名组件且首参类型与契约 propsType 不一致，
 	// 说明该契约来自兄弟文件的同名组件（如本文件 Card(scene.Props) 而兄弟
 	// Card(CardProps)），应回退 scene.Props（对齐 compiler:collectCompContracts
 	// 只认本文件可解析的 struct 契约）。
-	if cc := compContract(e.ctx.comps, short); cc != nil {
-		if localParam := e.ctx.localCompParams[short]; localParam != "" {
+	if cc != nil {
+		if localParam := e.ctx.localCompParams[lookupName]; localParam != "" {
 			base := cc.PropsType
 			if i := strings.LastIndex(base, "."); i >= 0 {
 				base = base[i+1:]
@@ -131,7 +148,11 @@ func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNo
 		b.WriteString(",")
 	}
 	if len(node.ElemChildren()) > 0 {
-		b.WriteString("children:")
+		// children 字段名按契约实际书写名输出：同包私有字段是 children（小写），
+		// 跨包组件库字段是 Children（pub 导出）。用 matchCompField 兼容两者。
+		childField := matchCompField(cc, "children")
+		b.WriteString(e.ctx.emittedTypeName(childField))
+		b.WriteString(":")
 		// 强类型路径 children 直接是 scene.Render 表达式（对齐 syntax.compCallTyped
 		// 的 wrap #frag + genSceneExpr），不包 func() any getter。
 		b.WriteString(e.jsxCondBranchScene(node.ElemChildren(), ctxNode))
