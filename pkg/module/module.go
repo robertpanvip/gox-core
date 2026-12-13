@@ -15,7 +15,6 @@ import (
 
 	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -316,7 +315,7 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 				pkgSources[pf] = string(b)
 			}
 		}
-		contracts := syntax.ScanPackageContracts(pkgSources)
+		contracts := frontast.ScanPackageContracts(pkgSources)
 		for _, f := range g.Files {
 			src, err := os.ReadFile(f)
 			if err != nil {

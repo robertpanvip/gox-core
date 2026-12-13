@@ -125,7 +125,7 @@ func readFile(path string) (string, error) {
 // 逐文件 build（如组件库 Makefile 的 gxbuild）据此让跨文件 <Popover/> 调用命中
 // struct props 契约，生成 Popover(PopoverProps{...}) 而非退化的 scene.Props map。
 // 读取失败的文件被忽略（诊断交给各自 build），保证扫描本身不阻断转译。
-func scanSiblingContracts(file string) *syntax.PackageContracts {
+func scanSiblingContracts(file string) *syntaxapi.ContractSnapshot {
 	dir := filepath.Dir(file)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -151,7 +151,7 @@ func scanSiblingContracts(file string) *syntax.PackageContracts {
 	if len(sources) == 0 {
 		return nil
 	}
-	return syntax.ScanPackageContracts(sources)
+	return frontast.ScanPackageContracts(sources)
 }
 
 // buildFlags 解析 build 子命令参数。

@@ -93,12 +93,15 @@ func nows(s string) string { return strings.Join(strings.Fields(s), "") }
 func TestCompileApiCrossFileDefaults(t *testing.T) {
 	srcA := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\ntype PopoverProps struct { sig label string; width string = \"240\"; sig open bool = false; a string = \"A\"; b string = \"B\"; c string = \"C\"; d string = \"D\"; e string = \"E\" }\npub func Popover(props PopoverProps) *scene.Instance { return <div width={props.width}>{props.label}</div> }\n"
 	srcB := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\npub func Page() *scene.Instance { sig t = \"hi\"; return <div><Popover label={t}/></div> }\n"
-	pc := syntax.ScanPackageContracts(map[string]string{"a.gx": srcA})
+	sources := map[string]string{"a.gx": srcA}
+	// syntax 侧用旧 token 扫描器作基准；frontast 侧用 AST 扫描器（生产路径）。
+	// 两侧产物须逐字一致——这同时锁定 AST 扫描器与旧扫描器的行为等价。
+	pc := syntax.ScanPackageContracts(sources)
 	cr, err := syntax.CompileWithContracts("b.gx", srcB, syntaxapi.DefaultModule, pc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := CompileWithContracts("b.gx", srcB, syntaxapi.DefaultModule, pc)
+	fr, err := CompileWithContracts("b.gx", srcB, syntaxapi.DefaultModule, ScanPackageContracts(sources))
 	if err != nil {
 		t.Fatal(err)
 	}

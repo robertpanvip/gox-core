@@ -17,7 +17,6 @@ import (
 	"go/token"
 
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -37,14 +36,14 @@ func CompileWithProject(file, src, module string, imports map[string]syntaxapi.I
 }
 
 // CompileWithContracts 携带同包组件契约，对齐 syntax.CompileWithContracts。
-func CompileWithContracts(file, src, module string, contracts *syntax.PackageContracts) (*CompileResult, error) {
+func CompileWithContracts(file, src, module string, contracts *syntaxapi.ContractSnapshot) (*CompileResult, error) {
 	return CompileWithProjectContracts(file, src, module, nil, contracts)
 }
 
 // CompileWithProjectContracts 同时携带 import 来源表与同包组件契约，对齐
 // syntax.CompileWithProjectContracts。GoSource/SourceMap 走 frontast AST；
 // Analysis 走 compiler 权威语义层。
-func CompileWithProjectContracts(file, src, module string, imports map[string]syntaxapi.ImportInfo, contracts *syntax.PackageContracts) (*CompileResult, error) {
+func CompileWithProjectContracts(file, src, module string, imports map[string]syntaxapi.ImportInfo, contracts *syntaxapi.ContractSnapshot) (*CompileResult, error) {
 	// 1) AST 建树：GoSource / SourceMap / 语义查询共用同一棵只读树。
 	//    携带跨文件契约时注入快照：跨文件组件调用命中 struct props 契约 + 默认值补全。
 	root := Parse(src)
@@ -57,7 +56,7 @@ func CompileWithProjectContracts(file, src, module string, imports map[string]sy
 
 	ctx := NewEmitCtx(root)
 	if contracts != nil {
-		ctx = NewEmitCtxWithSnapshot(root, contracts.Snapshot())
+		ctx = NewEmitCtxWithSnapshot(root, contracts)
 	}
 	gen := NewEmitter(ctx).EmitWithMap(root)
 	res := &CompileResult{

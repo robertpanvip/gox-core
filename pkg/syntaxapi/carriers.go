@@ -32,7 +32,7 @@ type ImportInfo struct {
 type BindingKind uint8
 
 const (
-	BkParam      BindingKind = iota
+	BkParam BindingKind = iota
 	BkReceiver
 	BkLocal
 	BkVar
@@ -148,4 +148,9 @@ type ContractStruct struct {
 type ContractFieldDefault struct {
 	Expr  string
 	IsSig bool
+}
+
+// IsEmpty 报告契约快照是否为空（无任何组件签名）。
+func (s *ContractSnapshot) IsEmpty() bool {
+	return s == nil || len(s.Comps) == 0
 }
