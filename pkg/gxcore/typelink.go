@@ -3,7 +3,7 @@ package gxcore
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -57,7 +57,7 @@ type wsTypeIndex struct {
 	methods map[string]map[string]*methodInfo // 接收者类型名 → 方法名 → 声明
 }
 
-// buildTypeIndex 从联合 AST 建类型/方法索引。名字锚点取 frontast 声明名叶，
+// buildTypeIndex 从联合 AST 建类型/方法索引。名字锚点取 compiler 声明名叶，
 // 保证 Definition/Rename 的编辑区间与声明名严格一致。
 func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 	idx := &wsTypeIndex{
@@ -66,11 +66,11 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 	}
 
 	// 第一遍：类型声明（NType → TypeView.Kind/Name）。
-	frontWalk(g.q.root, func(n *frontast.Node) bool {
-		if n.Kind != frontast.NType {
+	frontWalk(g.q.root, func(n *compiler.Node) bool {
+		if n.Kind != compiler.NType {
 			return true
 		}
-		v, ok := n.View.(*frontast.TypeView)
+		v, ok := n.View.(*compiler.TypeView)
 		if !ok || v.Name == nil || v.Name.Name == "" {
 			return true
 		}
@@ -105,9 +105,9 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 	// 第二遍：方法声明。两种形态：
 	//   (a) 接口内方法（NMethod，父链最近 NType kind=interface）；
 	//   (b) 具名 receiver 方法（NFunc 带 FuncView.Recv）。
-	frontWalk(g.q.root, func(n *frontast.Node) bool {
+	frontWalk(g.q.root, func(n *compiler.Node) bool {
 		switch n.Kind {
-		case frontast.NMethod:
+		case compiler.NMethod:
 			leaf := frontNameLeaf(n)
 			if leaf == nil || leaf.Name == "" {
 				return true
@@ -135,8 +135,8 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 				td.methods[name] = mi
 				idx.addMethod(mi)
 			}
-		case frontast.NFunc:
-			v, ok := n.View.(*frontast.FuncView)
+		case compiler.NFunc:
+			v, ok := n.View.(*compiler.FuncView)
 			if !ok || v.Recv == nil || v.Name == nil || v.Name.Name == "" {
 				return true
 			}
@@ -168,11 +168,11 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 	})
 
 	// 第三遍：struct 字段（字段名 → 类型文本），供链式 receiver `b.inner.Method()`。
-	frontWalk(g.q.root, func(n *frontast.Node) bool {
-		if n.Kind != frontast.NField {
+	frontWalk(g.q.root, func(n *compiler.Node) bool {
+		if n.Kind != compiler.NField {
 			return true
 		}
-		v, ok := n.View.(*frontast.FieldView)
+		v, ok := n.View.(*compiler.FieldView)
 		if !ok || v.Name == nil || v.Name.Name == "" {
 			return true
 		}
@@ -408,14 +408,14 @@ func paramTypeText(seg []syntaxapi.Token) string {
 	return typeTokensText(seg[start:])
 }
 
-// frontEnclosingInterface 沿 frontast 父链找最近的 interface 类型声明，返回其 typeInfo。
+// frontEnclosingInterface 沿 compiler 父链找最近的 interface 类型声明，返回其 typeInfo。
 // 遇到 NFunc/NMethod 之外即停（避免在函数体里把嵌套方法误判为接口方法）。
-func frontEnclosingInterface(n *frontast.Node, idx *wsTypeIndex) *typeDeclInfo {
+func frontEnclosingInterface(n *compiler.Node, idx *wsTypeIndex) *typeDeclInfo {
 	for p := n.Parent; p != nil; p = p.Parent {
-		if p.Kind != frontast.NType {
+		if p.Kind != compiler.NType {
 			continue
 		}
-		v, ok := p.View.(*frontast.TypeView)
+		v, ok := p.View.(*compiler.TypeView)
 		if !ok || v.Kind != "interface" || v.Name == nil {
 			return nil
 		}
@@ -427,13 +427,13 @@ func frontEnclosingInterface(n *frontast.Node, idx *wsTypeIndex) *typeDeclInfo {
 	return nil
 }
 
-// frontEnclosingTypeName 沿 frontast 父链找最近的 NType 声明名（字段名归属）。
-func frontEnclosingTypeName(n *frontast.Node) string {
+// frontEnclosingTypeName 沿 compiler 父链找最近的 NType 声明名（字段名归属）。
+func frontEnclosingTypeName(n *compiler.Node) string {
 	for p := n.Parent; p != nil; p = p.Parent {
-		if p.Kind != frontast.NType {
+		if p.Kind != compiler.NType {
 			continue
 		}
-		if v, ok := p.View.(*frontast.TypeView); ok && v.Name != nil {
+		if v, ok := p.View.(*compiler.TypeView); ok && v.Name != nil {
 			return v.Name.Name
 		}
 	}
@@ -442,7 +442,7 @@ func frontEnclosingTypeName(n *frontast.Node) string {
 
 // frontReceiverTypeName 从 receiver 括号节点的字节范围文本提取接收者类型名，
 // 复用与 receiverTypeName 相同的 token 规则（剥变量名、剥泛型、coreTypeText 归一）。
-func frontReceiverTypeName(src string, recv *frontast.Node) string {
+func frontReceiverTypeName(src string, recv *compiler.Node) string {
 	start, end := frontByteRange(recv)
 	if start < 0 || end > len(src) || start >= end {
 		return ""
@@ -878,15 +878,15 @@ func (w *Workspace) methodRenameTarget(uri string, line, byteCol int) *FileRenam
 func (w *Workspace) methodCallRefsTo(target *methodInfo) []FileRange {
 	out := []FileRange{}
 	for _, g := range w.groups {
-		frontWalk(g.q.root, func(n *frontast.Node) bool {
-			if n.Kind != frontast.NCall {
+		frontWalk(g.q.root, func(n *compiler.Node) bool {
+			if n.Kind != compiler.NCall {
 				return true
 			}
-			v, ok := n.View.(*frontast.CallView)
-			if !ok || v.Callee == nil || v.Callee.Kind != frontast.NSelector {
+			v, ok := n.View.(*compiler.CallView)
+			if !ok || v.Callee == nil || v.Callee.Kind != compiler.NSelector {
 				return true
 			}
-			sv, ok := v.Callee.View.(*frontast.SelectorView)
+			sv, ok := v.Callee.View.(*compiler.SelectorView)
 			if !ok || sv.Field == nil || sv.Field.Name != target.name {
 				return true
 			}

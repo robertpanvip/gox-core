@@ -1,12 +1,12 @@
 package gxcore
 
 // semantics_test.go —— 语义符号表的「行为」验证（遮蔽/解析/确定性/边目标）。
-// 定位改用 frontast 标识符叶（NodeID = 字节偏移 +1），不再依赖自建 AST 结构。
+// 定位改用 compiler 标识符叶（NodeID = 字节偏移 +1），不再依赖自建 AST 结构。
 
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // refsOfName 收集语义符号里所有名为 name 的引用。
@@ -20,15 +20,15 @@ func refsOfName(s *Semantics, name string) []*Symbol {
 	return out
 }
 
-// declIDOf 从 frontast 树里找名为 name 的声明锚点叶，返回其 NodeID。
+// declIDOf 从 compiler 树里找名为 name 的声明锚点叶，返回其 NodeID。
 // 声明锚点叶 = Bind.Decl 子树里第一个标识符叶且等于自身。
 func declIDOf(q *Query, name string) NodeID {
 	id := NullNodeID
-	frontWalk(q.root, func(n *frontast.Node) bool {
+	frontWalk(q.root, func(n *compiler.Node) bool {
 		if id != NullNodeID || n == nil {
 			return true
 		}
-		if n.Kind == frontast.NIdent && n.Name == name && n.Bind != nil {
+		if n.Kind == compiler.NIdent && n.Name == name && n.Bind != nil {
 			if frontDeclLeaf(n.Bind) == n {
 				id = nodeIDAt(n.Tok.Pos.Offset)
 				return false
@@ -120,11 +120,11 @@ func B() { A() }
 	def := declIDOf(q, "A")
 	// A 在调用处的引用叶（非声明锚点）。
 	ref := NullNodeID
-	frontWalk(q.root, func(n *frontast.Node) bool {
+	frontWalk(q.root, func(n *compiler.Node) bool {
 		if ref != NullNodeID || n == nil {
 			return true
 		}
-		if n.Kind == frontast.NIdent && n.Name == "A" && n.Bind != nil && frontDeclLeaf(n.Bind) != n {
+		if n.Kind == compiler.NIdent && n.Name == "A" && n.Bind != nil && frontDeclLeaf(n.Bind) != n {
 			ref = nodeIDAt(n.Tok.Pos.Offset)
 			return false
 		}
@@ -163,15 +163,15 @@ func B() { A() }
 }
 
 func TestSemanticsEdgeTargetIsDecl(t *testing.T) {
-	// 所有 ref→def 边的目标必须是声明锚点叶（frontast 标识符叶）。
+	// 所有 ref→def 边的目标必须是声明锚点叶（compiler 标识符叶）。
 	src := `pub func Greet(name string) string { return name }
 func main() { Greet("x") }
 `
 	q := NewQuery(src)
 	s := q.Sema
 	declAnchors := map[NodeID]bool{}
-	frontWalk(q.root, func(n *frontast.Node) bool {
-		if n.Kind == frontast.NIdent && n.Name != "" && n.Bind != nil && frontDeclLeaf(n.Bind) == n {
+	frontWalk(q.root, func(n *compiler.Node) bool {
+		if n.Kind == compiler.NIdent && n.Name != "" && n.Bind != nil && frontDeclLeaf(n.Bind) == n {
 			declAnchors[nodeIDAt(n.Tok.Pos.Offset)] = true
 		}
 		return true

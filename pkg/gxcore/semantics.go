@@ -3,7 +3,7 @@ package gxcore
 import (
 	"sort"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // 本文件实现 gxcore 语义层：用 gox-core 已有的词法作用域引擎 syntax.Bind/ResolveAt
@@ -59,10 +59,10 @@ type Semantics struct {
 	bindings         *frontBindings
 }
 
-// Analyze 在源码之上构建语义表：语义权威来自 frontast 的 Node.Bind
-// （Parse 时已按词法作用域解析，遮蔽/字段/方法/enum 均由 frontast 语义地基保证）。
+// Analyze 在源码之上构建语义表：语义权威来自 compiler 的 Node.Bind
+// （Parse 时已按词法作用域解析，遮蔽/字段/方法/enum 均由 compiler 语义地基保证）。
 func Analyze(src string) *Semantics {
-	// 语义查询源走 frontast facade；符号表 NodeID 取标识符叶字节偏移 +1。
+	// 语义查询源走 compiler facade；符号表 NodeID 取标识符叶字节偏移 +1。
 	bindings := newFrontBindingsWithSrc(src)
 
 	s := &Semantics{
@@ -72,19 +72,19 @@ func Analyze(src string) *Semantics {
 		bindings:  bindings,
 	}
 
-	// 语义权威来自 frontast：Parse 时每个标识符叶已按词法作用域挂好 Bind，
+	// 语义权威来自 compiler：Parse 时每个标识符叶已按词法作用域挂好 Bind，
 	// 声明名叶与引用叶共享同一 Binding（遮蔽天然处理）。这里直接物化为
 	// Symbols/RefToDef/DefToRefs，NodeID 取标识符叶的字节偏移 +1，与 Query 一致。
 	root := bindings.root
 	// 声明锚点：对每个 Binding，取其声明名叶 → NodeID。
-	declByBinding := map[*frontast.Binding]NodeID{}
+	declByBinding := map[*compiler.Binding]NodeID{}
 	seenDecl := map[NodeID]bool{}
-	var collectDecl func(*frontast.Node)
-	collectDecl = func(n *frontast.Node) {
+	var collectDecl func(*compiler.Node)
+	collectDecl = func(n *compiler.Node) {
 		if n == nil {
 			return
 		}
-		if n.Kind == frontast.NIdent && n.Name != "" && n.Bind != nil {
+		if n.Kind == compiler.NIdent && n.Name != "" && n.Bind != nil {
 			declLeaf := frontDeclLeaf(n.Bind)
 			if declLeaf == n && !seenDecl[nodeIDAt(n.Tok.Pos.Offset)] {
 				id := nodeIDAt(n.Tok.Pos.Offset)
@@ -108,12 +108,12 @@ func Analyze(src string) *Semantics {
 
 	// 引用叶：Bind 指向声明但自身非声明锚点 → 物化精确边；Bind=nil 的标识符
 	// （未解析符号，如外部函数）仍记为未解析引用（ResolvedTo=Null）。
-	var collectRef func(*frontast.Node)
-	collectRef = func(n *frontast.Node) {
+	var collectRef func(*compiler.Node)
+	collectRef = func(n *compiler.Node) {
 		if n == nil {
 			return
 		}
-		if n.Kind == frontast.NIdent && n.Name != "" && !isFrontDeclModifier(n) {
+		if n.Kind == compiler.NIdent && n.Name != "" && !isFrontDeclModifier(n) {
 			id := nodeIDAt(n.Tok.Pos.Offset)
 			if n.Bind != nil {
 				declLeaf := frontDeclLeaf(n.Bind)
@@ -156,7 +156,7 @@ func Analyze(src string) *Semantics {
 }
 
 // isFrontDeclModifier 判断标识符叶是否是声明修饰符/关键字（非引用）。
-func isFrontDeclModifier(n *frontast.Node) bool {
+func isFrontDeclModifier(n *compiler.Node) bool {
 	if n == nil {
 		return true
 	}
@@ -170,17 +170,17 @@ func isFrontDeclModifier(n *frontast.Node) bool {
 // frontDeclLeaf 返回绑定对应的声明名叶：Binding.Decl 子树里第一个与 b.Name 同名
 // 的标识符叶。必须按名字匹配——参数的 Decl 指向整个 NFunc，子树首个标识符是函数名，
 // 按名字才能定位到参数名本身。与 Query.declLeafOf 同口径。
-func frontDeclLeaf(b *frontast.Binding) *frontast.Node {
+func frontDeclLeaf(b *compiler.Binding) *compiler.Node {
 	if b == nil || b.Decl == nil {
 		return nil
 	}
-	var found *frontast.Node
-	var walk func(*frontast.Node)
-	walk = func(n *frontast.Node) {
+	var found *compiler.Node
+	var walk func(*compiler.Node)
+	walk = func(n *compiler.Node) {
 		if n == nil || found != nil {
 			return
 		}
-		if n.Kind == frontast.NIdent && n.Name == b.Name {
+		if n.Kind == compiler.NIdent && n.Name == b.Name {
 			found = n
 			return
 		}
@@ -200,8 +200,8 @@ func (s *Semantics) buildControlFlowLinks() {
 	if s.src == "" {
 		return
 	}
-	root := frontast.Parse(s.src)
-	// frontast 对嵌套 for 可能只建一个 NFor 节点（内层 for 关键字作为子树叶存在），
+	root := compiler.Parse(s.src)
+	// compiler 对嵌套 for 可能只建一个 NFor 节点（内层 for 关键字作为子树叶存在），
 	// 故不依赖 NFor 父链，而是收集所有 for/break/continue 关键字叶，按源码顺序用
 	// "最近的前置 for" 归属每个 break/continue——这与词法嵌套一致。
 	type cfSym struct {
@@ -209,11 +209,11 @@ func (s *Semantics) buildControlFlowLinks() {
 		kind     string // for / break / continue
 	}
 	var syms []cfSym
-	frontWalk(root, func(n *frontast.Node) bool {
+	frontWalk(root, func(n *compiler.Node) bool {
 		if n == nil {
 			return true
 		}
-		if n.Kind == frontast.NKeyword || n.Kind == frontast.NIdent {
+		if n.Kind == compiler.NKeyword || n.Kind == compiler.NIdent {
 			t := n.Text()
 			if t == "for" || t == "break" || t == "continue" {
 				syms = append(syms, cfSym{off: n.Tok.Pos.Offset, end: n.Tok.Pos.Offset + len(t), kind: t})

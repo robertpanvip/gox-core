@@ -5,7 +5,7 @@ import (
 )
 
 // NodeID 是节点的稳定身份。0 保留为 null（对齐 framework 的 NULL_ID）。
-// 语义来源已切到 frontast：NodeID 直接取标识符叶的字节偏移 +1（0 留给 Null），
+// 语义来源已切到 compiler：NodeID 直接取标识符叶的字节偏移 +1（0 留给 Null），
 // 稳定且唯一，仅在单次查询内往返，调用方不跨查询持久化。
 type NodeID uint64
 

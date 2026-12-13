@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
@@ -315,7 +315,7 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 				pkgSources[pf] = string(b)
 			}
 		}
-		contracts := frontast.ScanPackageContracts(pkgSources)
+		contracts := compiler.ScanPackageContracts(pkgSources)
 		for _, f := range g.Files {
 			src, err := os.ReadFile(f)
 			if err != nil {
@@ -324,7 +324,7 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 			imports := p.importMapFor(string(src))
 			// 运行时 import 路径用 gox 的 module，而非项目 module——
 			// runtime/scene、runtime/signal 等永远在 gox 自己的 module 下。
-			res, err := frontast.CompileWithProjectContracts(f, string(src), p.RuntimeModule, imports, contracts)
+			res, err := compiler.CompileWithProjectContracts(f, string(src), p.RuntimeModule, imports, contracts)
 			if err != nil {
 				return nil, fmt.Errorf("转译 %s: %w", f, err)
 			}

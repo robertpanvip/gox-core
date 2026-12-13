@@ -10,7 +10,7 @@ import (
 // 对拍：gxcore 精确语义的 Resolve 目标声明位置，应与 goxlsp.DefinitionAt
 // （P3 起本地符号也走 gxcore）一致。两消费者同源的回归守卫（docs/24 §2.3 P1）。
 //
-// gxcore 自建 AST 已删除，语义权威为 frontast 叶：NodeID = 标识符叶字节偏移 +1
+// gxcore 自建 AST 已删除，语义权威为 compiler 叶：NodeID = 标识符叶字节偏移 +1
 // （0 留给 Null）。引用位置取源码中该名字最后一次出现（声明在前、调用在后），
 // 经公开的 Analyze/Resolve 得到声明偏移，独立于 Query.Definition，保持对拍强度。
 func TestParityWithGxcoreDefinition(t *testing.T) {

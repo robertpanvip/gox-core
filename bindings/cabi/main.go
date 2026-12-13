@@ -13,7 +13,7 @@ import (
 	"encoding/json"
 	"unsafe"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
 
@@ -35,7 +35,7 @@ type translateResult struct {
 //export gx_translate
 func gx_translate(source *C.char) *C.char {
 	src := C.GoString(source)
-	res, err := frontast.Compile("input.gx", src)
+	res, err := compiler.Compile("input.gx", src)
 	out := translateResult{}
 	if err != nil {
 		out.Error = err.Error()
@@ -66,7 +66,7 @@ func gx_translate(source *C.char) *C.char {
 //export gx_validate
 func gx_validate(goSource *C.char) *C.char {
 	src := C.GoString(goSource)
-	res := &frontast.CompileResult{File: "check.go", GoSource: src}
+	res := &compiler.CompileResult{File: "check.go", GoSource: src}
 	err := res.Validate()
 	out := map[string]any{"valid": err == nil}
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/gxquery"
 	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // navIdentByte 薄转发到共享标识符规则（阶段 4：消除第四套重复实现）。
@@ -75,7 +75,7 @@ func (s *Server) navImporter() *typecheck.Importer {
 type compileCache struct {
 	mu   sync.Mutex
 	srcs []string                           // LRU 顺序，末尾最新
-	res  map[string]*frontast.CompileResult // 只缓存成功产物
+	res  map[string]*compiler.CompileResult // 只缓存成功产物
 }
 
 // compileCacheCap 从 4 提到 16：容量 4 时，一次编辑后的「快路径诊断 + hover +
@@ -83,10 +83,10 @@ type compileCache struct {
 // 编辑会话的多个稳定版本，且每个 Result 主要是 GoSource 文本，内存开销可控。
 const compileCacheCap = 16
 
-var queryCompileCache = &compileCache{res: map[string]*frontast.CompileResult{}}
+var queryCompileCache = &compileCache{res: map[string]*compiler.CompileResult{}}
 
 // compile 命中缓存直接返回，否则编译并缓存成功产物（编译在锁外并行）。
-func (c *compileCache) compile(src string) (*frontast.CompileResult, error) {
+func (c *compileCache) compile(src string) (*compiler.CompileResult, error) {
 	c.mu.Lock()
 	if r := c.res[src]; r != nil {
 		for i, s := range c.srcs {
@@ -100,7 +100,7 @@ func (c *compileCache) compile(src string) (*frontast.CompileResult, error) {
 		return r, nil
 	}
 	c.mu.Unlock()
-	res, err := frontast.Compile("input.gx", src)
+	res, err := compiler.Compile("input.gx", src)
 	if err == nil && res != nil {
 		c.mu.Lock()
 		if len(c.srcs) >= compileCacheCap {
@@ -116,7 +116,7 @@ func (c *compileCache) compile(src string) (*frontast.CompileResult, error) {
 
 // navCompile 把 .gx 光标坐标（0 基行；character 指向光标之后）映射到生成 Go 中
 // "光标前一字符"的字节偏移，并回传编译产物（SourceMap 供回投）。失败即 false。
-func navCompile(gxSrc string, line, character int) (int, *frontast.CompileResult, bool) {
+func navCompile(gxSrc string, line, character int) (int, *compiler.CompileResult, bool) {
 	if character <= 0 {
 		return 0, nil, false
 	}

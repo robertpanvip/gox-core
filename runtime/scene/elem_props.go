@@ -4,7 +4,7 @@
 // Arg 字符串；Node.Props 是 map[string]any（弱类型）。但组件库反复用到的那批
 // 基础元素，其属性其实有稳定契约：style 是强类型 Style，事件是 Handler。
 // 本文件把这层契约显式声明出来，供 host 侧降级时「从声明读期望类型」——
-// 类型真相在声明里，改声明即改产物，不在 compiler/frontast 里手写字段表。
+// 类型真相在声明里，改声明即改产物，不在 compiler/compiler 里手写字段表。
 //
 // 后端零改动：Node/Kind/Props 协议不变，这些结构体只是 host 侧的契约视图。
 package scene

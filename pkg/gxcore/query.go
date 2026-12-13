@@ -2,20 +2,20 @@ package gxcore
 
 // query.go —— gxcore 面向 LSP/IDE 的「位置 → 语义」门面（docs/24 §2.3 P3）。
 //
-// 语义权威来自 frontast 的只读 AST：每棵语法树的标识符叶在 Parse 时已按词法作用域
+// 语义权威来自 compiler 的只读 AST：每棵语法树的标识符叶在 Parse 时已按词法作用域
 // 解析好 Bind（声明名叶指向自身 Binding，引用叶指向最近的同名声明，遮蔽天然处理），
 // IsDeclName 区分声明锚点与引用。本门面只做「坐标 → 标识符叶 → Bind → 声明叶」的
 // 投影，不再自建 token 解析器、不按名字全局扫描。
 //
 // 对外 API（Loc/Range/DefResult/HoverResult/RenameTarget、NodeID）保持不变：
-// NodeID 取标识符叶的字节偏移 +1（0 留给 Null），由 frontast 叶反查得到，供
+// NodeID 取标识符叶的字节偏移 +1（0 留给 Null），由 compiler 叶反查得到，供
 // HoverByID 等 byId 消费者与 q.Sema 的既有边继续协作；自建 AST 与 token
-// 解析器已删除，位置查询的语义来源唯一为 frontast。
+// 解析器已删除，位置查询的语义来源唯一为 compiler。
 
 import (
 	"sort"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // Loc 是一个 0 基源码位置。Col 为 UTF-8 字节列（与 compiler.Position 一致）。
@@ -49,17 +49,17 @@ type HoverResult struct {
 	NodeID   NodeID
 }
 
-// Query 绑定一份源码的 frontast 语法树，提供位置查询。非并发安全（每 Session 一份）。
+// Query 绑定一份源码的 compiler 语法树，提供位置查询。非并发安全（每 Session 一份）。
 type Query struct {
 	Sema *Semantics
 
 	src  string
-	root *frontast.Node // frontast 语法树（Parse 时已完成名字解析）
+	root *compiler.Node // compiler 语法树（Parse 时已完成名字解析）
 	// lineStart[i] 是第 i 行的首字节偏移（0 基行）。
 	lineStart []int
 }
 
-// NewQuery 对源码建 frontast 语法树并返回查询门面。空源码也返回非 nil（查询全 miss）。
+// NewQuery 对源码建 compiler 语法树并返回查询门面。空源码也返回非 nil（查询全 miss）。
 func NewQuery(src string) *Query {
 	q := &Query{src: src}
 	q.lineStart = []int{0}
@@ -68,7 +68,7 @@ func NewQuery(src string) *Query {
 			q.lineStart = append(q.lineStart, i+1)
 		}
 	}
-	q.root = frontast.Parse(src)
+	q.root = compiler.Parse(src)
 	q.Sema = Analyze(src)
 	// 算法层的语义查询源指向与 q.root 同一棵树的 facade，避免二次 Parse 带来的
 	// binding 实例不一致；Node.Bind 在 Parse 时已解析好，遮蔽/字段/方法均可靠。
@@ -119,19 +119,19 @@ func (q *Query) lineCol(off int) Loc {
 	return Loc{Line: li, Col: off - q.lineStart[li]}
 }
 
-// leafAtOffset 返回起点恰好为 off 的 frontast 标识符叶（NIdent 且有名）。
+// leafAtOffset 返回起点恰好为 off 的 compiler 标识符叶（NIdent 且有名）。
 // 光标语义：off 落在 [start, start+len(Name)] 内视为命中，取覆盖它的最内层叶。
-func (q *Query) leafAtOffset(off int) *frontast.Node {
+func (q *Query) leafAtOffset(off int) *compiler.Node {
 	if off < 0 || q.root == nil {
 		return nil
 	}
-	var best *frontast.Node
-	var walk func(*frontast.Node)
-	walk = func(n *frontast.Node) {
+	var best *compiler.Node
+	var walk func(*compiler.Node)
+	walk = func(n *compiler.Node) {
 		if n == nil {
 			return
 		}
-		if n.Kind == frontast.NIdent && n.Name != "" {
+		if n.Kind == compiler.NIdent && n.Name != "" {
 			start := n.Tok.Pos.Offset
 			end := start + len(n.Text())
 			// 光标落在标识符内部或紧邻起点即命中；优先更短（更内层）者。
@@ -152,22 +152,22 @@ func (q *Query) leafAtOffset(off int) *frontast.Node {
 // declLeafOf 从 Binding 找到声明名叶。
 //
 // Binding.Decl 指向声明节点（NFunc/NVar/NField/NEnumMember/...），声明锚点是它
-// 子树里第一个同名的标识符叶。这里不要求叶的 Bind 指针与 b 相等：frontast 对方法
+// 子树里第一个同名的标识符叶。这里不要求叶的 Bind 指针与 b 相等：compiler 对方法
 // 引用（f.open）会经 methodTable 生成一个同信息的新 Binding 实例，指针与声明侧不同，
 // 但二者的 Decl 指向同一个 func 节点——按 Decl 子树 + 名字定位才是稳定的声明锚点。
-func (q *Query) declLeafOf(b *frontast.Binding) *frontast.Node {
+func (q *Query) declLeafOf(b *compiler.Binding) *compiler.Node {
 	if b == nil {
 		return nil
 	}
 	if b.Decl != nil {
 		// 先找 Bind 指针相等的叶（普通声明/引用共享 Binding 的常见情形）。
-		var found *frontast.Node
-		var walkBind func(*frontast.Node) bool
-		walkBind = func(n *frontast.Node) bool {
+		var found *compiler.Node
+		var walkBind func(*compiler.Node) bool
+		walkBind = func(n *compiler.Node) bool {
 			if found != nil || n == nil {
 				return false
 			}
-			if n.Kind == frontast.NIdent && n.Name == b.Name && n.Bind == b {
+			if n.Kind == compiler.NIdent && n.Name == b.Name && n.Bind == b {
 				found = n
 				return false
 			}
@@ -183,12 +183,12 @@ func (q *Query) declLeafOf(b *frontast.Binding) *frontast.Node {
 			return found
 		}
 		// 退化：按名字在 Decl 子树里定位（方法引用的新 Binding 实例）。
-		var walkName func(*frontast.Node) bool
-		walkName = func(n *frontast.Node) bool {
+		var walkName func(*compiler.Node) bool
+		walkName = func(n *compiler.Node) bool {
 			if found != nil || n == nil {
 				return false
 			}
-			if n.Kind == frontast.NIdent && n.Name == b.Name {
+			if n.Kind == compiler.NIdent && n.Name == b.Name {
 				found = n
 				return false
 			}
@@ -205,13 +205,13 @@ func (q *Query) declLeafOf(b *frontast.Binding) *frontast.Node {
 		}
 	}
 	// 兜底：binding 未带 Decl 时，从整棵树按 Bind 指针相等找声明锚点。
-	var found *frontast.Node
-	var walkAll func(*frontast.Node)
-	walkAll = func(n *frontast.Node) {
+	var found *compiler.Node
+	var walkAll func(*compiler.Node)
+	walkAll = func(n *compiler.Node) {
 		if found != nil || n == nil {
 			return
 		}
-		if n.Kind == frontast.NIdent && n.Name == b.Name && n.Bind == b {
+		if n.Kind == compiler.NIdent && n.Name == b.Name && n.Bind == b {
 			found = n
 			return
 		}
@@ -223,23 +223,23 @@ func (q *Query) declLeafOf(b *frontast.Binding) *frontast.Node {
 	return found
 }
 
-// roleOfFrontBinding 把 frontast 的 BindKind 映射到对外 SymbolRole。
-func roleOfFrontBinding(bk frontast.BindKind) SymbolRole {
+// roleOfFrontBinding 把 compiler 的 BindKind 映射到对外 SymbolRole。
+func roleOfFrontBinding(bk compiler.BindKind) SymbolRole {
 	switch bk {
-	case frontast.BFunc:
+	case compiler.BFunc:
 		return RoleFunction
-	case frontast.BParam, frontast.BRecv, frontast.BResult:
+	case compiler.BParam, compiler.BRecv, compiler.BResult:
 		return RoleParameter
-	case frontast.BType, frontast.BTypeParam:
+	case compiler.BType, compiler.BTypeParam:
 		return RoleType
-	case frontast.BEnumMember:
+	case compiler.BEnumMember:
 		return RoleEnum
 	}
 	return RoleVariable
 }
 
 // idOfLeaf 取标识符叶对应的 NodeID（= 字节偏移 +1，稳定且唯一）。
-func (q *Query) idOfLeaf(n *frontast.Node) NodeID {
+func (q *Query) idOfLeaf(n *compiler.Node) NodeID {
 	if n == nil {
 		return NullNodeID
 	}
@@ -248,7 +248,7 @@ func (q *Query) idOfLeaf(n *frontast.Node) NodeID {
 
 // resolveLeaf 把光标命中的叶解析到声明叶与绑定。
 // 规则：声明名叶 → 自身；引用叶 → 其 Bind 指向的声明叶。
-func (q *Query) resolveLeaf(n *frontast.Node) (*frontast.Node, *frontast.Binding) {
+func (q *Query) resolveLeaf(n *compiler.Node) (*compiler.Node, *compiler.Binding) {
 	if n == nil || n.Bind == nil {
 		return nil, nil
 	}
@@ -260,14 +260,14 @@ func (q *Query) resolveLeaf(n *frontast.Node) (*frontast.Node, *frontast.Binding
 }
 
 // NamedNodeAtOffset 返回覆盖 GX 字节偏移 off 的最内层标识符叶。
-// 保留其对外用途（std 类型层回退锚定），内部已走 frontast 命中规则。
-func (q *Query) NamedNodeAtOffset(off int) *frontast.Node {
+// 保留其对外用途（std 类型层回退锚定），内部已走 compiler 命中规则。
+func (q *Query) NamedNodeAtOffset(off int) *compiler.Node {
 	return q.leafAtOffset(off)
 }
 
 // typeRefAfterStar 在 off（指向 '*'）之后寻找类型标注的标识符叶：
 // 跳过空白后取起点恰在该位置的叶。仅服务 nearby 跳转，不改变节点编辑范围。
-func (q *Query) typeRefAfterStar(off int) *frontast.Node {
+func (q *Query) typeRefAfterStar(off int) *compiler.Node {
 	p := off + 1
 	for p < len(q.src) && (q.src[p] == ' ' || q.src[p] == '\t') {
 		p++
@@ -276,7 +276,7 @@ func (q *Query) typeRefAfterStar(off int) *frontast.Node {
 }
 
 // leafForOffset 先按精确命中找叶；'*' 上再走 nearby 兜底。
-func (q *Query) leafForOffset(off int) *frontast.Node {
+func (q *Query) leafForOffset(off int) *compiler.Node {
 	if n := q.leafAtOffset(off); n != nil {
 		return n
 	}
@@ -320,7 +320,7 @@ func (q *Query) ResolveIDAt(line, byteCol int) *NodeID {
 }
 
 // HoverByID 按 NodeID 返回类型/说明（byId 架构服务端用）。
-// NodeID 即声明名叶的字节偏移 +1，直接反查 frontast 叶。
+// NodeID 即声明名叶的字节偏移 +1，直接反查 compiler 叶。
 func (q *Query) HoverByID(id NodeID) *HoverResult {
 	off := offsetOfNodeID(id)
 	leaf := frontLeafAt(q.root, off)
@@ -378,7 +378,7 @@ func (q *Query) Hover(line, byteCol int) *HoverResult {
 }
 
 // References 返回光标处符号的全部引用位置。
-// 遍历 frontast 树，收集所有 Bind 指向同一声明的标识符叶；声明名叶本身不计入。
+// 遍历 compiler 树，收集所有 Bind 指向同一声明的标识符叶；声明名叶本身不计入。
 func (q *Query) References(line, byteCol int) []Range {
 	off := q.byteOffset(line, byteCol)
 	leaf := q.leafForOffset(off)
@@ -388,12 +388,12 @@ func (q *Query) References(line, byteCol int) []Range {
 	b := leaf.Bind
 	decl := q.declLeafOf(b)
 	var out []Range
-	var walk func(*frontast.Node)
-	walk = func(n *frontast.Node) {
+	var walk func(*compiler.Node)
+	walk = func(n *compiler.Node) {
 		if n == nil {
 			return
 		}
-		if n.Kind == frontast.NIdent && n.Name == b.Name && n.Bind == b && n != decl {
+		if n.Kind == compiler.NIdent && n.Name == b.Name && n.Bind == b && n != decl {
 			start := n.Tok.Pos.Offset
 			out = append(out, Range{Start: q.lineCol(start), End: q.lineCol(start + len(n.Text()))})
 		}

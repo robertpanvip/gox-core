@@ -2,7 +2,7 @@ package syntaxapi
 
 // carriers.go — 从 pkg/syntax 迁入的对外数据载体。
 //
-// 这些类型在 gxcore/frontast/module 的生产路径里仅作数据消费（读字段/构造字面量/作 map key），
+// 这些类型在 gxcore/compiler/module 的生产路径里仅作数据消费（读字段/构造字面量/作 map key），
 // 不依赖 token 流或 desugar/emit 管线。迁入中立包后，生产代码可零依赖 pkg/syntax。
 // 算法侧（Bk*/BindingKind/String）随载体一并迁入，保持行为逐字一致。
 

@@ -5,7 +5,7 @@
 // 词法器只依赖本包的 Pos / Token / Kind / GXDiagnostic / AppendDiag，
 // 是自包含的数据流生产者，不依赖 token 管线的任何 desugar 逻辑。
 //
-// 阶段 C 迁入后，frontast / gxcore 的生产调用点改指本包；pkg/syntax 保留
+// 阶段 C 迁入后，compiler / gxcore 的生产调用点改指本包；pkg/syntax 保留
 // 同名副本直到阶段 F 物理删除，期间两版逐字节等价（对拍测试锁定）。
 package syntaxapi
 

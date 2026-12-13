@@ -44,7 +44,7 @@ func (d Diagnostic) String() string {
 
 // Checker 持有 sourcemap 与 GX 语义层 side table，检查一份降级后的 Go 源码。
 // an 为中立接口 syntaxapi.Analyzer：syntax.Analysis（token 语义层）与
-// frontast.AstAnalysis（AST 语义层）均实现它，check 不依赖任一具体实现。
+// compiler.AstAnalysis（AST 语义层）均实现它，check 不依赖任一具体实现。
 type Checker struct {
 	sm *sourcemap.SourceMap
 	an syntaxapi.Analyzer

@@ -19,7 +19,7 @@ import (
 	"sync"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // typeAuthority 是 Workspace 的门面，懒缓存降级后的 Go 源码，并发安全。
@@ -93,7 +93,7 @@ func (a *typeAuthority) gxLookup() typecheck.Lookup {
 		files = make([]typecheck.File, 0, len(g.docs))
 		partial := false
 		for _, d := range g.docs {
-			res, err := frontast.Compile(d.URI, d.Src)
+			res, err := compiler.Compile(d.URI, d.Src)
 			if err != nil || res == nil || res.InvalidGo {
 				partial = true // 任一文档降级失败 → 部分包，方法集不可信
 				continue

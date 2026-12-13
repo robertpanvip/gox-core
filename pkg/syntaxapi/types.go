@@ -1,5 +1,5 @@
 // Package syntaxapi 承载 GX 语义层与编译管线的公共数据契约（纯数据类型 +
-// 词法位置编码），不依赖 token 流构建逻辑，供 frontast / gxcore / CLI / LSP
+// 词法位置编码），不依赖 token 流构建逻辑，供 compiler / gxcore / CLI / LSP
 // 等各层共享，避免相互之间形成对具体实现的耦合。
 //
 // 本文件从 pkg/syntax 迁入：Type 及其方法、Symbol / NarrowFact / Guard /
@@ -78,7 +78,7 @@ func (k Kind) String() string {
 }
 
 // Valid 报告位置是否有效（Line > 0）。原 syntax 包内为 unexported 的 valid()，
-// 类型迁入本包后导出，供 syntax / frontast 调用。
+// 类型迁入本包后导出，供 syntax / compiler 调用。
 func (p Pos) Valid() bool { return p.Line > 0 }
 
 // Is 报告 token 是否为指定文本的标识符。原 syntax 包内为 unexported 的 is()，

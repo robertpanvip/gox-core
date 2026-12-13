@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // checkGx 走完整链路：gx 源码 → Compile(降级 + side table) → go/parser AST → GX 诊断。
 func checkGx(t *testing.T, src string) []Diagnostic {
 	t.Helper()
-	res, err := frontast.Compile("input.gx", src)
+	res, err := compiler.Compile("input.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}

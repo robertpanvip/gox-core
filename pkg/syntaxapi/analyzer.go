@@ -1,10 +1,10 @@
 // analyzer.go —— GX 语义查询的公共接口契约。
 //
-// 背景：syntax.Analysis（token 流语义层）正被 frontast.AstAnalysis（AST 语义层）
+// 背景：syntax.Analysis（token 流语义层）正被 compiler.AstAnalysis（AST 语义层）
 // 取代。二者的对外查询能力一致——这一致性由阶段 0 冻结的契约快照
-// （frontast/analysis_contract_test.go 的 golden）保证。
+// （compiler/analysis_contract_test.go 的 golden）保证。
 //
-// 本接口把这份查询契约定为中立契约：syntax / frontast / check / module / LSP
+// 本接口把这份查询契约定为中立契约：syntax / compiler / check / module / LSP
 // 都只依赖本接口，不依赖任一具体实现。这样阶段 D 切换实现时调用点零改动，
 // 阶段 F 删除 syntax 包时本接口仍留在中立包，不受影响。
 package syntaxapi

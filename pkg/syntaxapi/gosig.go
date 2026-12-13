@@ -332,7 +332,7 @@ func importPathOf(toks []Token, pkg string) string {
 }
 
 // ExternalMethodParamType 是 externalMethodParamType 的导出薄包装，供基于 AST 的
-// 前端（pkg/frontast）在对象字面量期望类型推断中查询外部包方法实参类型。
+// 前端（pkg/compiler）在对象字面量期望类型推断中查询外部包方法实参类型。
 // importPath 是 receiver 变量构造函数所属包的完整导入路径（如
 // github.com/robertpanvip/gox-core/runtime/app）；ctorFn/method 为源码书写的
 // 构造函数名与调用方法名（大小写不敏感，内部 upperFirst），argIdx 为实参序号。

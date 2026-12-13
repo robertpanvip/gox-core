@@ -19,7 +19,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -261,13 +261,13 @@ func (w *Workspace) groupForImportPath(path string) *wsGroup {
 
 // packageNameOf 从源码提取 package 声明名；取不到返回空串（归为同组）。
 func packageNameOf(src string) string {
-	root := frontast.Parse(src)
+	root := compiler.Parse(src)
 	name := ""
-	frontWalk(root, func(n *frontast.Node) bool {
-		if n.Kind == frontast.NPackage && name == "" {
+	frontWalk(root, func(n *compiler.Node) bool {
+		if n.Kind == compiler.NPackage && name == "" {
 			// package 子句的名字叶。
-			frontWalk(n, func(c *frontast.Node) bool {
-				if c.Kind == frontast.NIdent && c.Name != "" {
+			frontWalk(n, func(c *compiler.Node) bool {
+				if c.Kind == compiler.NIdent && c.Name != "" {
 					name = c.Name
 					return false
 				}
@@ -286,7 +286,7 @@ func buildGroup(pkg string, docs []WSDoc) *wsGroup {
 	var joined []byte
 	line := 0
 	for _, d := range docs {
-		g.dotImports = append(g.dotImports, frontDotImportPaths(frontast.Parse(d.Src))...)
+		g.dotImports = append(g.dotImports, frontDotImportPaths(compiler.Parse(d.Src))...)
 		fl := wsFile{uri: d.URI, srcLines: []int{0}}
 		for i := 0; i < len(d.Src); i++ {
 			if d.Src[i] == '\n' {
@@ -314,7 +314,7 @@ func buildGroup(pkg string, docs []WSDoc) *wsGroup {
 // 声明锚点"索引。这是跨包 selector（pkg.Sym）解析的目标表：被导入方的 pub 声明
 // 才对导入方可见。名字锚点取声明节点的 NIdentExpr 子节点（安放跳转/rename 区间）。
 func (g *wsGroup) buildPubDecls() {
-	frontWalk(g.q.root, func(n *frontast.Node) bool {
+	frontWalk(g.q.root, func(n *compiler.Node) bool {
 		if !frontIsPub(n) {
 			return true
 		}

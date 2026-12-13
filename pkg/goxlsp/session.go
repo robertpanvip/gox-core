@@ -18,7 +18,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
@@ -80,7 +80,7 @@ func (s *Session) diagnostics() {
 	if strings.TrimSpace(s.src) == "" {
 		return
 	}
-	res, err := frontast.Compile("input.gx", s.src)
+	res, err := compiler.Compile("input.gx", s.src)
 	if err != nil {
 		// 编译期错误自带「行:列:」前缀（1 基），解析后填 Range，
 		// 避免诊断统一落在 0,0；解析失败回退 (0,0) 保持旧行为。

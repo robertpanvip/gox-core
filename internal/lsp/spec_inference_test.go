@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 type inferenceCase struct {
@@ -214,7 +214,7 @@ func TestSpecInference(t *testing.T) {
 	for _, tc := range inferenceCases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := frontast.Compile("spec.gx", tc.src)
+			res, err := compiler.Compile("spec.gx", tc.src)
 			if err != nil {
 				t.Fatalf("转译失败: %v", err)
 			}

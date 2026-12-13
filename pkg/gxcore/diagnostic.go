@@ -17,7 +17,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/check"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -41,7 +41,7 @@ func Diagnostics(src string) []Diagnostic {
 	}
 
 	// 语法/转译层：编译期错误自带「行:列:」前缀（1 基）。
-	res, err := frontast.Compile("input.gx", src)
+	res, err := compiler.Compile("input.gx", src)
 	if err != nil {
 		line, col, ok := syntaxapi.ParseErrorPos(err)
 		if !ok {

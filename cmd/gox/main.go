@@ -13,7 +13,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/check"
 	"github.com/robertpanvip/gox-core/internal/lsp"
-	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/module"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
@@ -150,7 +150,7 @@ func scanSiblingContracts(file string) *syntaxapi.ContractSnapshot {
 	if len(sources) == 0 {
 		return nil
 	}
-	return frontast.ScanPackageContracts(sources)
+	return compiler.ScanPackageContracts(sources)
 }
 
 // buildFlags 解析 build 子命令参数。
@@ -391,11 +391,11 @@ func cmdBuild(args []string) error {
 		return err
 	}
 	contracts := scanSiblingContracts(f.file)
-	var res *frontast.CompileResult
+	var res *compiler.CompileResult
 	if contracts == nil || contracts.IsEmpty() {
-		res, err = frontast.CompileWithModule(f.file, src, f.module)
+		res, err = compiler.CompileWithModule(f.file, src, f.module)
 	} else {
-		res, err = frontast.CompileWithContracts(f.file, src, f.module, contracts)
+		res, err = compiler.CompileWithContracts(f.file, src, f.module, contracts)
 	}
 	if err != nil {
 		return err
@@ -460,7 +460,7 @@ func invalidateArtifact(out string) {
 
 // reportGateFailure 打印编译器闸门失败的完整诊断与分层提示（GOX-1/7/8）。
 // parse/语法诊断经 check.CheckAll 回投 GX 坐标；gxDiags 是 Analysis 层诊断。
-func reportGateFailure(file string, res *frontast.CompileResult, gxDiags []gxFileDiagnostic) {
+func reportGateFailure(file string, res *compiler.CompileResult, gxDiags []gxFileDiagnostic) {
 	// 用与 cmdCheck 相同的检查器拿到 parse 诊断（经 sourcemap 回投 GX 坐标）。
 	// GoSource 在 InvalidGo 时保留（见 pipeline.go），CheckAll 能正常解析出语法错误。
 	var parseDiags []check.Diagnostic
@@ -706,7 +706,7 @@ func cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := frontast.Compile(file, src)
+	res, err := compiler.Compile(file, src)
 	if err != nil {
 		return err
 	}
@@ -866,19 +866,19 @@ func cmdStage(stage string, args []string) error {
 	if err != nil {
 		return err
 	}
-	// 阶段 D 起生产编译全面走 frontast AST，旧 token desugar 管线已移除。
+	// 阶段 D 起生产编译全面走 compiler AST，旧 token desugar 管线已移除。
 	// stage 调试命令改为展示 AST 结构与最终 Go 产物（对 AST 前端调试更有意义）。
-	root := frontast.Parse(src)
+	root := compiler.Parse(src)
 	var b strings.Builder
 	b.WriteString("=== AST ===\n")
 	dumpFrontAST(&b, root, 0)
 	b.WriteString("\n=== Go ===\n")
-	b.WriteString(frontast.GenerateGoFromTree(root))
+	b.WriteString(compiler.GenerateGoFromTree(root))
 	fmt.Print(b.String())
 	return nil
 }
 
-func dumpFrontAST(b *strings.Builder, n *frontast.Node, depth int) {
+func dumpFrontAST(b *strings.Builder, n *compiler.Node, depth int) {
 	if n == nil {
 		return
 	}
@@ -916,7 +916,7 @@ func cmdSourcemap(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := frontast.Compile(fileArgs[0], src)
+	res, err := compiler.Compile(fileArgs[0], src)
 	if err != nil {
 		return err
 	}
@@ -1010,7 +1010,7 @@ func cmdLspMap(args []string) error {
 		if err != nil {
 			return err
 		}
-		res, err := frontast.Compile(args[0], src)
+		res, err := compiler.Compile(args[0], src)
 		if err != nil {
 			return err
 		}
