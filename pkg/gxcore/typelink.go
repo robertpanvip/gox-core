@@ -5,6 +5,7 @@ import (
 
 	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // typelink.go —— 基于已有类型信息的轻量类型图（docs/24 §10.14）。
@@ -184,7 +185,7 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		if start < 0 || end > len(g.src) {
 			return true
 		}
-		toks := syntax.New(g.src[start:end]).AllTokens()
+		toks := syntaxapi.New(g.src[start:end]).AllTokens()
 		if len(toks) < 2 {
 			return true
 		}
@@ -230,7 +231,7 @@ func methodSignature(src string, start, end int, name string) string {
 	if start < 0 || end > len(src) || start >= end {
 		return ""
 	}
-	all := syntax.New(src[start:end]).AllTokens()
+	all := syntaxapi.New(src[start:end]).AllTokens()
 	// 去掉空白/换行/注释，保留有意义 token。
 	ts := make([]syntax.Token, 0, len(all))
 	for _, t := range all {
@@ -447,7 +448,7 @@ func frontReceiverTypeName(src string, recv *frontast.Node) string {
 	if start < 0 || end > len(src) || start >= end {
 		return ""
 	}
-	toks := syntax.New(src[start:end]).AllTokens()
+	toks := syntaxapi.New(src[start:end]).AllTokens()
 	meaningful := make([]syntax.Token, 0, len(toks))
 	for _, t := range toks {
 		if t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
@@ -482,7 +483,7 @@ func aliasTargetOf(src string, start, end int) string {
 	if start < 0 || end > len(src) || start >= end {
 		return ""
 	}
-	toks := syntax.New(src[start:end]).AllTokens()
+	toks := syntaxapi.New(src[start:end]).AllTokens()
 	for i, t := range toks {
 		if t.Text == "=" && i+1 < len(toks) {
 			var b strings.Builder

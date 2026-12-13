@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // compileGo 调用生产编译器转译，作为降级对拍基准。
@@ -29,7 +30,7 @@ func normWS(s string) string {
 // 标识符/关键字/标点/字面量，避免 strings.Fields 对 `n(1 )` vs `n(1)` 误判。
 func normGo(t *testing.T, src string) string {
 	t.Helper()
-	toks := syntax.New(src).AllTokens()
+	toks := syntaxapi.New(src).AllTokens()
 	var b strings.Builder
 	for _, tok := range toks {
 		switch tok.Kind {

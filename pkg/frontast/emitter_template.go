@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // fmtImportLine / strconvImportLine 是模板插值所需注入的 import。
@@ -65,7 +66,7 @@ func (e *Emitter) emitTemplate(n *Node, b *strings.Builder) {
 // templateExprText 把插值表达式 tokenize，逐 token 输出：标识符按主树绑定做 sig 读补 ()
 // 与 pub 改名（对齐 syntax.rewriteSignalReadsInTemplateExpr），其余原样（保序无损）。
 func (e *Emitter) templateExprText(text string, ctxNode *Node) string {
-	toks := syntax.New(text).AllTokens()
+	toks := syntaxapi.New(text).AllTokens()
 	var sb strings.Builder
 	// 记录最近两个显著 token 文本，用于识别 `pkg.Member` 形态（external 大小写还原）。
 	var prev1, prev2 string
@@ -116,7 +117,7 @@ func (e *Emitter) templateExprIsInt(text string, ctxNode *Node, generated string
 	if text == "" {
 		return false
 	}
-	toks := syntax.New(text).AllTokens()
+	toks := syntaxapi.New(text).AllTokens()
 	sig := []syntax.Token{}
 	for _, t := range toks {
 		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {

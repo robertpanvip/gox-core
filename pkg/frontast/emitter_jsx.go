@@ -23,6 +23,7 @@ import (
 	"unicode"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // sceneImportLine 是 JSX 降级所需注入的 scene 包 import（别名与默认包名同名，省略别名）。
@@ -251,7 +252,7 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 	if strings.TrimSpace(text) == "" {
 		return "nil"
 	}
-	toks := syntax.New(text).AllTokens()
+	toks := syntaxapi.New(text).AllTokens()
 	var parts []string
 	for _, t := range toks {
 		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {

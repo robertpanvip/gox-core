@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // identWithQualifier 取标识符及其可选的 `alias.` 前缀：光标在 `f.Thing` 的
@@ -215,7 +216,7 @@ func (w *Workspace) canonicalSig(sig, pkgID string) string {
 // `f.Alias` 限定形态）。结构符、空格与内置类型原样保留；限定名识别时跳过
 // 中间空白。seen 为跨递归的别名访问集合。
 func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string]bool) string {
-	toks := syntax.New(text).AllTokens()
+	toks := syntaxapi.New(text).AllTokens()
 	// 去掉 EOF；其余 token（含空格）原样参与重建。
 	if len(toks) > 0 && toks[len(toks)-1].Kind == syntax.EOF {
 		toks = toks[:len(toks)-1]

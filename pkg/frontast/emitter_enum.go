@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // enumInfo 是单个 enum 的降级计划（pre-pass 计算，emit 与引用改写共享）。
@@ -294,7 +295,7 @@ func duplicateEnumValue(info enumInfo, i int) bool {
 
 // compilerLexSignificant 用 syntax.Lexer tokenize 并返回显著 token 文本（去 trivia/EOF）。
 func compilerLexSignificant(text string) []string {
-	toks := syntax.New(text).AllTokens()
+	toks := syntaxapi.New(text).AllTokens()
 	var out []string
 	for _, t := range toks {
 		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {

@@ -2,6 +2,7 @@ package frontast
 
 import (
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // parser 把 syntax.Lexer 产出的 token 流解析成语法树。
@@ -21,7 +22,7 @@ type parser struct {
 // Parse 从 GX 源码构建语法树。复用 syntax 的 Lexer，保证词法层一致。
 // 建树后立刻做一次强类型视图投影 + 名字解析（AST 只读，二者一次投影永不失效）。
 func Parse(src string) *Node {
-	toks := syntax.New(src).AllTokens()
+	toks := syntaxapi.New(src).AllTokens()
 	p := &parser{toks: toks}
 	root := p.parseFile()
 	// 注入文件视图（保存原始源码，供位置/类型查询切片），再投影整棵树。

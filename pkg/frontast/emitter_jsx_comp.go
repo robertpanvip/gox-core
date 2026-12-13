@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // jsxCompCall 为一个复合组件节点生成完整组件调用表达式。
@@ -275,7 +276,7 @@ func (e *Emitter) transparentSigChain(s string) bool {
 	if strings.ContainsAny(s, "+-*/%,!<>=&|?: ") {
 		return false
 	}
-	toks := syntax.New(s).AllTokens()
+	toks := syntaxapi.New(s).AllTokens()
 	var ids []string
 	sawCall, sawDot := false, false
 	for _, t := range toks {
@@ -299,7 +300,7 @@ func (e *Emitter) transparentSigChain(s string) bool {
 
 // exprHasSigRead 判断表达式源码里是否含 sig 读（sig 变量读、item 读、或 sig 字段链）。
 func (e *Emitter) exprHasSigRead(expr string, ctxNode *Node) bool {
-	toks := syntax.New(expr).AllTokens()
+	toks := syntaxapi.New(expr).AllTokens()
 	for i, t := range toks {
 		if t.Kind != syntax.Ident {
 			continue

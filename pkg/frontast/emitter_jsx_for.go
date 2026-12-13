@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // forLambda 是 For 的 lambda 参数解析结果（对齐 syntax.forLambdaParam）。
@@ -231,7 +232,7 @@ func rootIdentOf(expr string) string {
 // 用 syntax.Lexer token 化，JSX token 递归走 emitJsx 降级，其余 token 原样保序
 // （item 读取走 sig 化语义：paramName 作为 item getter 参数，读它需补 ()）。
 func (e *Emitter) jsxForRenderBody(body, paramName string, ctxNode *Node) string {
-	toks := syntax.New(body).AllTokens()
+	toks := syntaxapi.New(body).AllTokens()
 	var b strings.Builder
 	for _, t := range toks {
 		if t.Kind == syntax.EOF {
@@ -403,7 +404,7 @@ func (e *Emitter) pubType(name string) string {
 // 因此传入的 kType 必须是未 pub 降级的源码名。
 func (e *Emitter) inferForKeyTypeFront(kBody, kName, kTypeSrc string) string {
 	var idxs []int
-	bodyToks := syntax.New(kBody).AllTokens()
+	bodyToks := syntaxapi.New(kBody).AllTokens()
 	for i, t := range bodyToks {
 		switch t.Kind {
 		case syntax.Space, syntax.Comment, syntax.Newline, syntax.EOF:
@@ -502,7 +503,7 @@ func (e *Emitter) isComparableTypeFront(t string, depth int) bool {
 
 // exprMentionsIdentFront 判断表达式源码里是否出现标识符 name（对齐 syntax.exprMentionsIdent）。
 func exprMentionsIdentFront(expr, name string) bool {
-	for _, t := range syntax.New(expr).AllTokens() {
+	for _, t := range syntaxapi.New(expr).AllTokens() {
 		if t.Kind == syntax.Ident && t.Text == name {
 			return true
 		}

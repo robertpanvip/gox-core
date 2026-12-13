@@ -84,7 +84,7 @@ func snapshotAnalysis(src string) string {
 // snapshotOf 把任意 Analyzer 实现的对外查询语义序列化为稳定文本。阶段 B 用它
 // 对拍旧 token 语义层（syntax.Analysis）与新 AST 语义层（AstAnalysis）。
 func snapshotOf(a syntaxapi.Analyzer, src string) string {
-	toks := syntax.New(src).AllTokens()
+	toks := syntaxapi.New(src).AllTokens()
 
 	var b strings.Builder
 

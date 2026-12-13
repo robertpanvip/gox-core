@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 	"github.com/robertpanvip/gox-core/runtime/scene"
 )
 
@@ -65,7 +66,7 @@ func parseJsxStyleObj(raw string) *JsxStyleObj {
 		return nil
 	}
 	inner := t[1 : len(t)-1]
-	toks := syntax.New(inner).AllTokens()
+	toks := syntaxapi.New(inner).AllTokens()
 	if len(toks) > 0 && toks[len(toks)-1].Kind == syntax.EOF {
 		toks = toks[:len(toks)-1]
 	}
