@@ -621,7 +621,8 @@ gox-core/
 │   │                       jsx / pub / enum / collections / sourcemap / map-lookup / lsp-map / lsp / test
 │   └── gox-lsp/        独立 LSP server 入口（stdin/stdout JSON-RPC）
 ├── pkg/                对外稳定 API
-│   ├── compiler/       转译引擎：词法 / union / typeguard / JSX / pub / enum / scope / external / collections / pipeline
+│   ├── compiler/       只读 AST 编译器：建树 / 语义分析 / 类型推断 / GX→Go 降级 / 诊断（文件按职责前缀分组，见下）
+│   ├── syntaxapi/      中立公共契约：Pos/Token/Kind、Binding/Analyzer 接口、词法器、Format/Scan、LowerStyleObj 等
 │   └── sourcemap/      双向位置映射（无业务依赖）
 ├── internal/           工具内部实现
 │   ├── check/          GX 类型检查器：go/parser AST + side table + 7 类诊断规则
@@ -643,6 +644,19 @@ gox-core/
 > 渲染后端（Skia / Rust / Web / GPU）已拆到 **gox-backend** 仓，命令行工具与平台示例在 **gox-sample** 仓，本仓不含这些目录。
 
 分层：`pkg` 是对外稳定 API，`internal` 仅供本仓库 cmd 使用；IDEA 插件等前端通过 `bindings/cabi` 或直接 import `pkg` 接入，不碰 `internal`。
+
+`pkg/compiler` 为单一 package（不拆子目录——AST 节点旁挂了语义/类型/JSX 旁挂类型，拆包会产生循环依赖），源码按职责用文件名前缀分组：
+
+| 前缀 | 职责 | 代表文件 |
+|---|---|---|
+| `ast_*` | AST 节点定义与建树 | `ast.go`、`ast_parser_*.go`、`ast_printer.go` |
+| `emit_*` | GX→Go 语义降级与编译入口 | `emit_core.go`、`emit_jsx*.go`、`emit_generate.go` |
+| `analyze_*` | 语义查询层（实现 `syntaxapi.Analyzer`） | `analyze.go`、`analyze_query.go`、`analyze_type.go` |
+| `infer_*` | 类型推断 | `infer.go`、`infer_lambda.go`、`infer_objlit.go` |
+| `diagnose_*` | 诊断 | `diagnose.go`、`diagnose_more.go`、`diagnose_tree.go` |
+| `jsx_*` | JSX 文本解析与元素模型 | `jsx_tree.go`、`jsx_elem.go` |
+
+> **关于 emit 的"对齐"注释**：`emit_*` 中大批"对齐 syntax.transformXxx / compiler.transformXxx"注释，对齐的是 GX 语言的**语义降级规则**（信号读写、`?` 错误传播、JSX→scene opcode、默认值补全、解构、enum、类型守卫、集合链式调用、大小写还原等），是产物合法性/正确性的刚需，不是可与旧管线"字节风格对齐"而删掉的兼容代码。唯一依赖源码 token 下标的是少量临时变量名后缀（`__gx_err_<下标>` 等），其保留可让诊断映射回源码位置。
 
 详细文档：[语言规范](docs/language-spec.md) · [架构](docs/architecture.md) · [后端架构（契约与拆分）](docs/backend-architecture.md) · [后端接入（host + 协议）](docs/backend-integration.md) · [桌面平台能力（platform 包）](docs/PLATFORM.md) · [JNA 集成](docs/CABI.md)
 
@@ -667,7 +681,7 @@ gox lsp-map ./examples                            # 项目符号 JSON
 gox lsp                                           # 启动 LSP
 ```
 
-> **编译前端**：CLI（`gox`）、独立 LSP（`gox-lsp`）、C-ABI（`libgox.so`）统一走 `pkg/compiler` 的**只读 AST 前端**（GoSource/SourceMap/Analysis 全部由 AST 生成，`compiler.AstAnalysis` 实现中立接口 `syntaxapi.Analyzer`）。阶段 D 起 `SetFrontend` 钩子与 `GOX_FRONTEND` 回退开关已彻底删除，生产调用点直接调用 `compiler.Compile*`；`pkg/syntax` 的旧 token 流管线仅作语法测试/对拍基准保留。生产代码已零依赖旧 `pkg/compiler`（该包已移除，全部能力归入 `pkg/syntax`）。
+> **编译前端**：CLI（`gox`）、独立 LSP（`gox-lsp`）、C-ABI（`libgox.so`）统一走 `pkg/compiler` 的**只读 AST 编译器**（GoSource/SourceMap/Analysis 全部由 AST 生成，`compiler.AstAnalysis` 实现中立接口 `syntaxapi.Analyzer`）。阶段 D 起 `SetFrontend` 钩子与 `GOX_FRONTEND` 回退开关已彻底删除，生产调用点直接调用 `compiler.Compile*`；原 `pkg/frontast` 已更名为 `pkg/compiler`，旧 token 管线 `pkg/syntax` 已物理删除、全仓 import 清零。全仓生产代码零依赖旧包。
 
 > **gxcore 语义引擎**：IDE/LSP 侧 `pkg/gxcore` 的语义查询已彻底重写为直接基于 compiler 树——删除自建 `ast.go`/`parse.go`、解析器结构测试与 benchmark，以 compiler 标识符叶的 `Node.Bind` 为唯一语义权威，经 `frontBindings` facade 与 `frontscan` 扫描 helper 服务声明/索引/符号表/控制流。NodeID = 标识符叶字节偏移 +1（0 留给 Null）。对外 API（`NewQuery`/`Definition`/`Hover`/`HoverByID`/`References`/`RenameTargetAt`、`Workspace` 同名方法、`Completion`/`SignatureAt`/`TypeDefinition`/`Implementations`）与 LSP 调用方保持不变；`Analyze` 退化为仅接收 `src`，位置行为测试与 goxlsp 对拍测试全绿。
 
