@@ -218,9 +218,7 @@ pub func Button(props ButtonProps) *scene.Instance {
 		style={{hover: {bg: pseudoStateColor(bgGetter(), false), border: pseudoStateColor(bgGetter(), false)},
 			active: {bg: pseudoStateColor(bgGetter(), true), border: pseudoStateColor(bgGetter(), true)}}}
 		onClick={props.onClick}>
-		if hasIcon {
-			<ButtonIcon/>
-		}
+		<ButtonIcon if={hasIcon}/>
 		{props.label}
 	</button>
 }
@@ -342,9 +340,7 @@ pub func Input(props InputProps) *scene.Instance {
 		borderWidth={HairlineWidth} padding="6" height={ControlHeight}
 		flexDirection="row" alignItems="center" width={w} overflow="hidden"
 		bg={inputBgOf()} border={border()} value={props.value} gx-input-icon={props.icon} onInput={onInputHandler}>
-		if hasIcon {
-			<InputIcon/>
-		}
+		<InputIcon if={hasIcon}/>
 		<span gx-role="caret-start" width={caretWidthStart()} height="13" bg={cursorBg()}/>
 		<span fontSize={FontBody} color={textColor()}>{beforeText()}</span>
 		<span gx-role="caret-mid" width={caretWidthMid()} height="13" bg={cursorBg()}/>
@@ -521,9 +517,7 @@ pub func Badge(props BadgeProps) *scene.Instance {
 		padding="5" fontSize={FontFootnote} weight="bold"
 		flexDirection="row" alignItems="center" gap="5"
 		bg={panelOf()} color={toneOf()}>
-		if props.dot {
-			<span width="7" height="7" borderRadius="4" bg={toneOf()}/>
-		}
+		<span width="7" height="7" borderRadius="4" bg={toneOf()} if={props.dot}/>
 		{props.label}
 	</span>
 }

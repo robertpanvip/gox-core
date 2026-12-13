@@ -553,17 +553,16 @@ func fpSearchBox(st *AppleFilePickerState) *scene.Instance {
 		bg={inputOf()} border={borderOf()} borderWidth={borderWidthOf()}>
 		<SearchIcon/>
 		<span fontSize={FontCallout} color={textColorOf()}>{queryText(st)}</span>
-		if st.Query() != "" {
-			// HIG macOS 最小点击目标 20×20pt：外层透明热区承载 onClick，
-			// 内层 16×16 保持视觉尺寸，避免放大圆点破坏观感。
-			<span gx-role="fp-search-clear-hit" width="20" height="20"
-				alignItems="center" justifyContent="center" onClick={onClear}>
-				<span gx-role="fp-search-clear" width="16" height="16" borderRadius="999"
-					bg={faintOf()} alignItems="center" justifyContent="center">
-					<ClearIcon/>
-				</span>
+		// HIG macOS 最小点击目标 20×20pt：外层透明热区承载 onClick，
+		// 内层 16×16 保持视觉尺寸，避免放大圆点破坏观感。
+		<span gx-role="fp-search-clear-hit" width="20" height="20"
+			alignItems="center" justifyContent="center" onClick={onClear}
+			if={st.Query() != ""}>
+			<span gx-role="fp-search-clear" width="16" height="16" borderRadius="999"
+				bg={faintOf()} alignItems="center" justifyContent="center">
+				<ClearIcon/>
 			</span>
-		}
+		</span>
 	</input>
 }
 
@@ -916,11 +915,9 @@ pub func AppleFilePicker(props scene.Props) *scene.Instance {
 	}
 	return <div gx-role="apple-filepicker" flexGrow="1"
 		flexDirection="column" alignItems?={rootAlign()} justifyContent?={rootJustify()}>
-		if !isWindow() {
-			<div gx-role="scrim" bg={ThemeScrim} onClick={onScrim}
-				opacity={panelOpacity()} pointer-events={panelPointer()}
-				transition="opacity 180ms ease"/>
-		}
+		<div gx-role="scrim" bg={ThemeScrim} onClick={onScrim}
+			opacity={panelOpacity()} pointer-events={panelPointer()}
+			transition="opacity 180ms ease" if={!isWindow()}/>
 		<div gx-role="modal" width?={panelWidth()} height?={panelHeight()}
 			flexGrow?={panelGrow()} bg={ThemeBg}
 			borderRadius?={panelRadius()} corner-style={CornerStyleContinuous}

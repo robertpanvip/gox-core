@@ -155,11 +155,9 @@ pub func Popover(props scene.Props) *scene.Instance {
 	// 不挡住相邻顶级菜单的点击切换，桌面语义）。
 	return <div gx-role="anchor" gx-anchor-id={uid} flexDirection="column">
 		<div onClick={onTriggerClick}><PopoverTrigger/></div>
-		if !noScrim() {
-			<div gx-role="scrim" onClick={onScrimClick}
-				opacity={floatOpacity()} pointer-events={floatPointer()}
-				transition="opacity 160ms ease"/>
-		}
+		<div gx-role="scrim" onClick={onScrimClick}
+			opacity={floatOpacity()} pointer-events={floatPointer()}
+			transition="opacity 160ms ease" if={!noScrim()}/>
 		<div gx-role="popover" gx-anchor={uid} gx-placement={floatPlacement()}
 			gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusCard}
 			corner-style={CornerStyleContinuous}

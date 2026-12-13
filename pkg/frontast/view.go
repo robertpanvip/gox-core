@@ -432,9 +432,11 @@ func splitTopParenSegs(paren *Node) [][]*Node {
 func projectVar(n *Node) *VarView {
 	v := &VarView{}
 	sig := significantChildren(n)
-	// 第一个显著子节点是 var/sig/let 关键字，跳过。
+	// 跳过前置关键字：var/sig/let，以及 pub 修饰符（pub sig / pub var / pub let）。
+	// pub 也是 NKeyword，若只跳过一个，pub sig 会把 sig 当名字导致 Names 为空、
+	// emitSigDecl fallback 成原样 emit（sig 残留、语法闸门失败）。
 	i := 0
-	if i < len(sig) && sig[i].Kind == NKeyword {
+	for i < len(sig) && sig[i].Kind == NKeyword {
 		i++
 	}
 	// 名字：关键字后的 NIdent。多名字用逗号分隔（var a, b int），

@@ -113,22 +113,19 @@ pub func Form(props scene.Props) *scene.Instance {
 		flexDirection="column" gap={g} bg={ThemePanel}
 		borderRadius={RadiusCard} corner-style={CornerStyleContinuous}
 		padding="16" width?={width()}>
-		if title() != "" {
-			<div gx-role="form-title" fontSize={FontTitle3} weight="bold"
-				color={ThemeText}>{title()}</div>
-		}
+		<div gx-role="form-title" fontSize={FontTitle3} weight="bold"
+			color={ThemeText} if={title() != ""}>{title()}</div>
 		<div><FormFields/></div>
 		<div gx-role="form-errors" flexDirection="column" gap="4">{errorsText()}</div>
-		if sl != "" {
-			<div gx-role="form-submit-wrap" flexDirection="row" justifyContent="center">
-				<button gx-role="form-submit" variant="primary" bg={ThemeAccent}
-					color={ThemeOnAccent} borderRadius={RadiusControl}
-					corner-style={CornerStyleContinuous}
-					height={ControlHeight} fontSize={FontBody} padding="10" width="100"
-					flexDirection="row" alignItems="center" justifyContent="center"
-					onClick={onSubmitClick}>{sl}</button>
-			</div>
-		}
+		<div gx-role="form-submit-wrap" flexDirection="row" justifyContent="center"
+			if={sl != ""}>
+			<button gx-role="form-submit" variant="primary" bg={ThemeAccent}
+				color={ThemeOnAccent} borderRadius={RadiusControl}
+				corner-style={CornerStyleContinuous}
+				height={ControlHeight} fontSize={FontBody} padding="10" width="100"
+				flexDirection="row" alignItems="center" justifyContent="center"
+				onClick={onSubmitClick}>{sl}</button>
+		</div>
 	</div>
 }
 
@@ -189,20 +186,14 @@ pub func FormItem(props scene.Props) *scene.Instance {
 	}
 	return <div gx-role="form-item" flexDirection="column" gap="4"
 		width?={width()} gx-field?={name()}>
-		if label() != "" {
-			<div gx-role="form-label" flexDirection="row" gap="4"
-				fontSize={FontBody} color={ThemeText}>
-				{label()}
-				if required() {
-					<span color={toneColor("danger")}>*</span>
-				}
-			</div>
-		}
+		<div gx-role="form-label" flexDirection="row" gap="4"
+			fontSize={FontBody} color={ThemeText} if={label() != ""}>
+			{label()}
+			<span color={toneColor("danger")} if={required()}>*</span>
+		</div>
 		<div><FormItemControl/></div>
-		if hint() != "" {
-			<div gx-role="form-hint" fontSize={FontCallout}
-				color={ThemeMuted}>{hint()}</div>
-		}
+		<div gx-role="form-hint" fontSize={FontCallout}
+			color={ThemeMuted} if={hint() != ""}>{hint()}</div>
 		<div gx-role="form-field-error" color={toneColor("danger")}
 			fontSize="12">{errorGet()}</div>
 	</div>

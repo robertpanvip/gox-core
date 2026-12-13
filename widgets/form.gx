@@ -336,9 +336,7 @@ pub func Slider(props scene.Props) *scene.Instance {
 	valueText := func() string { return fmt.sprintf("%s  %s", label(), fmtNum(curValue())) }
 
 	return <div gx-role="slider" flexDirection="column" gap="8" width={fmtNum(width)}>
-		if label() != "" {
-			<span fontSize={FontCallout} color={mutedOf()}>{valueText()}</span>
-		}
+		<span fontSize={FontCallout} color={mutedOf()} if={label() != ""}>{valueText()}</span>
 		<div position="relative" width={fmtNum(width)} height={fmtNum(trackH + 16)}>
 			<div position="absolute" top={fmtNum(8)} width={fmtNum(width)} height={fmtNum(trackH)}
 				borderRadius={fmtNum(trackH / 2)} bg={trackOf()}/>

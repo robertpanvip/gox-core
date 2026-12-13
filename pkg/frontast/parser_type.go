@@ -391,7 +391,10 @@ func (p *parser) parseTypeAtom() *Node {
 		if !p.atEnd() && p.cur().Text == "(" {
 			ft.Add(p.parseParenGroup())
 		}
-		p.eatTrivia(ft)
+		// 参数 ')' 后只吃行内空白，不吃换行：否则 `var f func()\npub func G()`
+		// 的换行被吞后，下一行的 pub（Ident）会被误当成函数类型的结果类型，
+		// 导致 pub func 声明被吸进 var 节点、pub 残留成非法 Go。
+		p.eatTriviaInline(ft)
 		// 结果：到类型边界为止的类型 token。
 		if !p.atEnd() && p.isTypeStart(p.cur()) {
 			ft.Add(p.parseTypeAtom())

@@ -206,11 +206,9 @@ pub func Modal(props scene.Props) *scene.Instance {
 		return "none"
 	}
 	return <div gx-modal-id={uid} flexDirection="column" flexGrow={panelGrow()}>
-		if !isWindow() {
-			<div gx-role="scrim" bg={scrim} onClick={onScrimClick}
-				opacity={floatOpacity()} pointer-events={floatPointer()}
-				transition="opacity 180ms ease"/>
-		}
+		<div gx-role="scrim" bg={scrim} onClick={onScrimClick}
+			opacity={floatOpacity()} pointer-events={floatPointer()}
+			transition="opacity 180ms ease" if={!isWindow()}/>
 		<div gx-role="modal" width?={panelWidth()} flexGrow?={panelGrow()}
 			bg={ThemeMaterial}
 			borderRadius?={panelRadius()} corner-style={CornerStyleContinuous} border?={borderOf()}

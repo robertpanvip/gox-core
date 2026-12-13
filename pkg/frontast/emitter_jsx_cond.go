@@ -35,7 +35,11 @@ func (e *Emitter) jsxCondGetter(cond *JsxCond, ctxNode *Node) string {
 		b.WriteString(e.jsxExprText(br.Test, ctxNode))
 		b.WriteString(" {return ")
 		b.WriteString(strconv.Itoa(i))
-		b.WriteString("}")
+		// Go 要求 if 的 '}' 与后续语句之间有分隔符；`{return 0}return -1`
+		// 会被 go/parser 报 "expected ';', found 'return'"（语法闸门失败）。
+		// 对齐 compiler.branchGetterTokens 用换行分隔（normGo 会丢弃换行，
+		// 保持 token 对拍等价；不能加分号否则多一个 ';' token）。
+		b.WriteString("}\n")
 	}
 	// 兜底：有 else 分支则返回其索引，否则 -1（渲染空）。
 	fallback := "-1"
