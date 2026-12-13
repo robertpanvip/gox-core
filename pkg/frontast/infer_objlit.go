@@ -19,7 +19,7 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // isAnonObjectLit 判断 NCompositeLit 是否为匿名对象字面量 `{...}`（首有效叶是 '{'）。
@@ -228,7 +228,7 @@ func (e *inferEngine) selectorArgExpectType(call, paren, arg *Node) TypeInfo {
 	// 查不到或不可信时回退文本签名法，保证零行为回归。
 	pt, ok := queryExternalType(importPath, ctorFn, method, idx)
 	if !ok || pt == "" {
-		pt = syntax.ExternalMethodParamType(importPath, ctorFn, method, idx)
+		pt = syntaxapi.ExternalMethodParamType(importPath, ctorFn, method, idx)
 	}
 	if pt == "" {
 		return unknownType()

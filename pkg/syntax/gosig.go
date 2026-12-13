@@ -14,6 +14,8 @@ package syntax
 // 即增强是「尽力而为」，不影响原有行为，符合零依赖/可预测的设计原则。
 
 import (
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
+
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -338,26 +340,5 @@ func importPathOf(toks []Token, pkg string) string {
 // 构造函数名与调用方法名（大小写不敏感，内部 upperFirst），argIdx 为实参序号。
 // 查不到返回空串。不改任何既有查询路径。
 func ExternalMethodParamType(importPath, ctorFn, method string, argIdx int) string {
-	if importPath == "" || ctorFn == "" || method == "" || argIdx < 0 {
-		return ""
-	}
-	dir := goListPkgDir(importPath, "")
-	info := parsePkgTypeInfo(dir)
-	ret, ok := info.funcReturns[upperFirst(ctorFn)]
-	if !ok || ret == "" {
-		return ""
-	}
-	recv := strings.TrimPrefix(ret, "*")
-	if i := strings.Index(recv, "."); i >= 0 {
-		recv = recv[i+1:]
-	}
-	methods, ok := info.methodParams[recv]
-	if !ok {
-		return ""
-	}
-	params, ok := methods[upperFirst(method)]
-	if !ok || argIdx >= len(params) || params[argIdx] == "" {
-		return ""
-	}
-	return params[argIdx]
+	return syntaxapi.ExternalMethodParamType(importPath, ctorFn, method, argIdx)
 }

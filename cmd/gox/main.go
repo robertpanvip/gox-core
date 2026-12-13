@@ -16,7 +16,6 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/module"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -867,12 +866,36 @@ func cmdStage(stage string, args []string) error {
 	if err != nil {
 		return err
 	}
-	out, err := syntax.CompileStage(src, stage)
-	if err != nil {
-		return err
-	}
-	fmt.Print(out)
+	// 阶段 D 起生产编译全面走 frontast AST，旧 token desugar 管线已移除。
+	// stage 调试命令改为展示 AST 结构与最终 Go 产物（对 AST 前端调试更有意义）。
+	root := frontast.Parse(src)
+	var b strings.Builder
+	b.WriteString("=== AST ===\n")
+	dumpFrontAST(&b, root, 0)
+	b.WriteString("\n=== Go ===\n")
+	b.WriteString(frontast.GenerateGoFromTree(root))
+	fmt.Print(b.String())
 	return nil
+}
+
+func dumpFrontAST(b *strings.Builder, n *frontast.Node, depth int) {
+	if n == nil {
+		return
+	}
+	b.WriteString(strings.Repeat("  ", depth))
+	b.WriteString(n.Kind.String())
+	label := n.Name
+	if label == "" && n.Tok.Text != "" {
+		label = n.Tok.Text
+	}
+	if label != "" {
+		b.WriteString(" ")
+		b.WriteString(strconv.Quote(label))
+	}
+	b.WriteString("\n")
+	for _, c := range n.Children {
+		dumpFrontAST(b, c, depth+1)
+	}
 }
 
 func cmdSourcemap(args []string) error {

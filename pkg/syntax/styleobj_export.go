@@ -1,6 +1,8 @@
 package syntax
 
-import "strings"
+import (
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
+)
 
 // styleobj_export.go —— 把 style 对象字面量的强类型降级能力以稳定接口暴露给
 // 旁路生成方（pkg/frontast）。字段映射、数字转字符串、伪状态递归、transition/
@@ -18,21 +20,5 @@ import "strings"
 // 使用最小 jsxSceneCtx：不挂诊断回投口（静默）、无 sig 表（值表达式按原文输出），
 // 与 frontast 自己的 pub/sig 横切互不干扰——frontast 拿到文本后再对值片段做横切。
 func LowerStyleObj(raw string, typeName string) (text string, ok bool) {
-	ctx := &jsxSceneCtx{}
-	toks, ok := styleObjToTokens(raw, Pos{}, ctx)
-	if !ok {
-		return "", false
-	}
-	var b strings.Builder
-	for _, t := range toks {
-		if t.Kind == EOF {
-			continue
-		}
-		b.WriteString(t.Text)
-	}
-	out := b.String()
-	if typeName != "" && typeName != "scene.Style" {
-		out = strings.ReplaceAll(out, "scene.Style", typeName)
-	}
-	return out, true
+	return syntaxapi.LowerStyleObj(raw, typeName)
 }

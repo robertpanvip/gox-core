@@ -22,7 +22,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -130,7 +129,7 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 		// 字段映射/值转换复用 syntax.LowerStyleObj，不在 frontast 手写。
 		if a.Name == "style" && a.Kind == JsxAttrExpr && a.StyleObj != nil {
 			typeName := a.ValueType // 建树期从具体节点 Props 契约识别并旁挂，如 "scene.Style"
-			text, ok := syntax.LowerStyleObj(a.Value, typeName)
+			text, ok := syntaxapi.LowerStyleObj(a.Value, typeName)
 			if ok {
 				*ops = append(*ops, jsxSceneOp{code: "OpDynAttr", key: "style", slot: *slot})
 				*getters = append(*getters, jsxSceneGetter{expr: text})
