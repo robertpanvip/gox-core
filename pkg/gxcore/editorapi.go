@@ -7,7 +7,7 @@ package gxcore
 //     包 pub 成员、类型方法、struct 字段；无法解析（std/universe）返回 nil，
 //     由调用方（LSP/PSI）回退 typecheck + GOROOT，零行为回归。
 //   - SignatureAt：光标在实参位置（`(` / `,` 后）反查被调函数，用
-//     gxsyntax.Bindings 已有的 FuncSigRaw 给出参数类型与返回类型，并算
+//     syntax.Bindings 已有的 FuncSigRaw 给出参数类型与返回类型，并算
 //     当前活动参数下标。
 //
 // 这里只产出语义结构，不含 LSP/PSI 协议类型——保持 LSP 与 PSI 同源共用。
@@ -15,7 +15,7 @@ package gxcore
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // CompletionItem 是一条语义补全候选。
@@ -75,7 +75,7 @@ func (w *Workspace) Completion(uri string, line, byteCol int) []CompletionItem {
 
 	// 形态A：包别名 `f.` → 列出被导入包的 pub 声明。
 	if recv != "" {
-		if bd := g.q.Sema.bindings.ResolveAt(recv, gxsyntax.Pos{Offset: recvOff}); bd != nil && bd.ImportPath != "" {
+		if bd := g.q.Sema.bindings.ResolveAt(recv, syntax.Pos{Offset: recvOff}); bd != nil && bd.ImportPath != "" {
 			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
 				return pubCompletions(tg)
 			}
@@ -135,7 +135,7 @@ func (w *Workspace) Completion(uri string, line, byteCol int) []CompletionItem {
 // resolveReceiver 把点号左侧标识符解析为类型 key：先查变量绑定 Type，
 // 再当作类型名直接解析（含别名展开）。
 func (w *Workspace) resolveReceiver(g *wsGroup, name string, off int) *typeKey {
-	if bd := g.q.Sema.bindings.ResolveAt(name, gxsyntax.Pos{Offset: off}); bd != nil && bd.Type != "" {
+	if bd := g.q.Sema.bindings.ResolveAt(name, syntax.Pos{Offset: off}); bd != nil && bd.Type != "" {
 		if k := w.resolveTypeRefDepth(g, bd.Type, off, map[typeKey]bool{}); k != nil {
 			return k
 		}
@@ -252,7 +252,7 @@ func (w *Workspace) SignatureAt(uri string, line, byteCol int) *SignatureInfo {
 	nameOff := s + 1
 
 	// 若 `alias.fn(`，切到被导入包组查签名。
-	bd := g.q.Sema.bindings.ResolveAt(fname, gxsyntax.Pos{Offset: nameOff})
+	bd := g.q.Sema.bindings.ResolveAt(fname, syntax.Pos{Offset: nameOff})
 	sg := g
 	if bd != nil && bd.ImportPath != "" {
 		if alt := w.groupForImportPath(bd.ImportPath); alt != nil {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // TestGenerateIdentityFullCorpus 验证只读旁路生成在所有已实现语法上恒等：
@@ -162,4 +162,4 @@ func min(a, b int) int {
 	return b
 }
 
-var _ = gxsyntax.NoPos // 保持 import 被使用（Pos 类型在源码里通过返回类型引用）
+var _ = syntax.NoPos // 保持 import 被使用（Pos 类型在源码里通过返回类型引用）

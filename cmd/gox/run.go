@@ -7,8 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/module"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 type runFlags struct {
@@ -103,7 +103,7 @@ func runSingle(f *runFlags, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	res, err := gxsyntax.CompileWithModule(f.file, src, f.modulePath)
+	res, err := syntax.CompileWithModule(f.file, src, f.modulePath)
 	if err != nil {
 		return err
 	}

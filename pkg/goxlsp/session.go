@@ -19,8 +19,8 @@ import (
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // Session 持有单份源码的 LSP 状态。非并发安全，始终在 UI 线程（wasm 主线程）访问。
@@ -79,11 +79,11 @@ func (s *Session) diagnostics() {
 	if strings.TrimSpace(s.src) == "" {
 		return
 	}
-	res, err := gxsyntax.Compile("input.gx", s.src)
+	res, err := syntax.Compile("input.gx", s.src)
 	if err != nil {
 		// 编译期错误自带「行:列:」前缀（1 基），解析后填 Range，
 		// 避免诊断统一落在 0,0；解析失败回退 (0,0) 保持旧行为。
-		line, col, ok := gxsyntax.ParseErrorPos(err)
+		line, col, ok := syntax.ParseErrorPos(err)
 		l, c := 0, 0
 		if ok {
 			l, c = line-1, col-1 // GX 1 基 → LSP 0 基
@@ -169,8 +169,8 @@ func (s *Session) Diagnostics() []Diagnostic {
 //
 // 列编码约定：本包所有 line/col 均为 0 基 UTF-8 **字节列**（与 GX 编译器内部一致），
 // 不是 LSP 默认的 UTF-16 code unit。宿主（JS/wasm）需自行保证传入的列与编辑器光标
-// 编码一致：若编辑器按 UTF-16 报告列，宿主应先用 gxsyntax.Utf16ColToByteCol 换算，
-// 并对返回的 Range.Character 用 gxsyntax.ByteColToUtf16Col 转回。
+// 编码一致：若编辑器按 UTF-16 报告列，宿主应先用 syntax.Utf16ColToByteCol 换算，
+// 并对返回的 Range.Character 用 syntax.ByteColToUtf16Col 转回。
 func (s *Session) HoverAt(line, col int) *Hover {
 	// P3：本地符号先走 gxcore 精确语义（按 NodeID 解析，处理遮蔽）。
 	// 命中声明后，用位置取该声明的富展示文本；取不到则用 gxcore 的类型文本。
@@ -364,7 +364,7 @@ func (s *Session) DocumentSymbols() []DocumentSymbol {
 }
 
 // Format 返回 gox fmt 格式化后的源码；无变化返回原串。
-func (s *Session) Format() string { return gxsyntax.Format(s.src) }
+func (s *Session) Format() string { return syntax.Format(s.src) }
 
 // ---- JSON 门面：syscall/js 侧只需要传字符串，避免逐字段转换 ----
 

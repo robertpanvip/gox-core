@@ -3,7 +3,7 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // TestDiagnoseTreeIssues 验证建树期就地捕获的 7 个 JSX 结构诊断码与 compiler
@@ -31,7 +31,7 @@ func TestDiagnoseTreeIssues(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// compiler 权威诊断码集合。
-			cr, err := gxsyntax.Compile("in.gx", tc.src)
+			cr, err := syntax.Compile("in.gx", tc.src)
 			if err != nil {
 				t.Fatalf("compiler: %v", err)
 			}
@@ -94,8 +94,8 @@ func TestDiagnoseTreeViaFrontend(t *testing.T) {
 	src := "package p\nfunc F() any { return <div bind:value={1}>for x in y {}</div> }\n"
 	want := []string{"attr-unknown", "jsx-control-statement"}
 	InstallAsCompilerFrontend()
-	defer gxsyntax.SetFrontend(nil)
-	res, err := gxsyntax.Compile("in.gx", src)
+	defer syntax.SetFrontend(nil)
+	res, err := syntax.Compile("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}

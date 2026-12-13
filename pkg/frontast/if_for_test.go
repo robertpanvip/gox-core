@@ -3,7 +3,7 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // TestIfForRoundTrip 验证 if/for 升级为语义节点后仍无损：所有 token（含 trivia）
@@ -146,7 +146,7 @@ func TestIfCondBraceIsBlock(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			assertGoParity(t, c.src)
 			// 产物必须是合法 Go（走语法闸门，防止 JSX 残留蒙混过关）。
-			if _, err := gxsyntax.Compile("check.go", GenerateGoFromTree(Parse(c.src))); err != nil {
+			if _, err := syntax.Compile("check.go", GenerateGoFromTree(Parse(c.src))); err != nil {
 				t.Errorf("产物非法: %v", err)
 			}
 		})

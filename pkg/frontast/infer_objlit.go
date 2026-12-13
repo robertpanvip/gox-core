@@ -5,7 +5,7 @@
 // 依据父上下文把期望类型推断出来，旁挂到节点 InferredType（AST 只读旁挂）。
 // emit 只读这个旁挂结果，给 `{...}` 加类型前缀。
 //
-// 期望类型来源（与 gxsyntax.resolveExpectType 的调用/返回档对齐）：
+// 期望类型来源（与 syntax.resolveExpectType 的调用/返回档对齐）：
 //   - 调用实参 f({...})：被调函数对应形参类型；
 //   - return {...}：所在函数的返回类型；
 //   - var p T = {...}：声明的显式类型；
@@ -19,7 +19,7 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // isAnonObjectLit 判断 NCompositeLit 是否为匿名对象字面量 `{...}`（首有效叶是 '{'）。
@@ -189,7 +189,7 @@ func expectableType(t TypeInfo) TypeInfo {
 // selectorArgExpectType 处理 selector 方法调用的裸对象字面量实参期望类型：
 // `handle.render(() => ..., {title:...})` → 找 handle 的构造调用 `handle := app.use(...)`
 // → 查外部包 app 的 Use 返回类型 Handle → Handle.Render 的第 argIdx 参数类型。
-// 对齐 gxsyntax.objectlit.inferArgExpectType 的 selector/varCtorCall 分支。
+// 对齐 syntax.objectlit.inferArgExpectType 的 selector/varCtorCall 分支。
 func (e *inferEngine) selectorArgExpectType(call, paren, arg *Node) TypeInfo {
 	cv, ok := call.View.(*CallView)
 	if !ok || cv.Callee == nil || cv.Callee.Kind != NSelector {
@@ -228,7 +228,7 @@ func (e *inferEngine) selectorArgExpectType(call, paren, arg *Node) TypeInfo {
 	// 查不到或不可信时回退文本签名法，保证零行为回归。
 	pt, ok := queryExternalType(importPath, ctorFn, method, idx)
 	if !ok || pt == "" {
-		pt = gxsyntax.ExternalMethodParamType(importPath, ctorFn, method, idx)
+		pt = syntax.ExternalMethodParamType(importPath, ctorFn, method, idx)
 	}
 	if pt == "" {
 		return unknownType()

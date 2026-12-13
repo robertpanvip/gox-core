@@ -3,14 +3,14 @@ package gxcore
 import (
 	"sort"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
-// 本文件实现 gxcore 语义层：用 gox-core 已有的词法作用域引擎 gxsyntax.Bind/ResolveAt
+// 本文件实现 gxcore 语义层：用 gox-core 已有的词法作用域引擎 syntax.Bind/ResolveAt
 // 物化精确引用边（ref→def / def→refs），全部以 AST 的 NodeID 为身份。
 //
 // 为什么不用 goxlsp.Session 的 SymbolMap：那是按名字的近似（SymbolMap.At 只按 name
-// 取首个），无法处理遮蔽/作用域；gxsyntax.Bindings.ResolveAt 是编译器同款词法作用域
+// 取首个），无法处理遮蔽/作用域；syntax.Bindings.ResolveAt 是编译器同款词法作用域
 // 引擎（沿作用域链从内到外），才是 PSI 语义该有的 ground truth。
 //
 // 边界：语义查询 by NodeID，不做任何按名全局扫描（用户明确否定过"按名字解析"）。
@@ -55,18 +55,18 @@ type Semantics struct {
 	// break/continue）互相链接，供 documentHighlight 成对高亮（对标 gopls
 	// highlight.txt）。嵌套循环按 parent 链最近的 NForStmt 归组，不串层。
 	ControlFlowLinks map[NodeID][]NodeID
-	bindings         *gxsyntax.Bindings
-	analysis         *gxsyntax.Analysis
+	bindings         *syntax.Bindings
+	analysis         *syntax.Analysis
 }
 
-// Analyze 在 AST 之上构建语义：复用 gxsyntax.Bind 作用域引擎 + gxsyntax.Analysis 类型信息。
+// Analyze 在 AST 之上构建语义：复用 syntax.Bind 作用域引擎 + syntax.Analysis 类型信息。
 func Analyze(ast *AST) *Semantics {
 	if ast == nil {
 		return nil
 	}
-	toks := gxsyntax.New(ast.Src).AllTokens()
-	bindings := gxsyntax.Bind(toks)
-	analysis := gxsyntax.Analyze(toks)
+	toks := syntax.New(ast.Src).AllTokens()
+	bindings := syntax.Bind(toks)
+	analysis := syntax.Analyze(toks)
 
 	s := &Semantics{
 		ast:       ast,
@@ -77,7 +77,7 @@ func Analyze(ast *AST) *Semantics {
 	}
 
 	// 声明索引：byte offset → 声明节点 ID。
-	// gxsyntax.Binding.DeclPos.Offset 落在标识符上，AST 里该偏移通常是 NIdentExpr
+	// syntax.Binding.DeclPos.Offset 落在标识符上，AST 里该偏移通常是 NIdentExpr
 	// 锚点；沿 parent 上溯到最近的 IsDeclaration 节点（FUNCTION_DECL/PARAMETER/...），
 	// 作为"声明"的稳定身份——精确边的目标必须是声明节点，不是标识符锚点。
 	declByOffset := map[int]NodeID{}
@@ -128,7 +128,7 @@ func Analyze(ast *AST) *Semantics {
 		if _, isDeclPos := declByOffset[n.Start]; isDeclPos {
 			continue
 		}
-		bd := bindings.ResolveAt(n.Name, gxsyntax.Pos{Offset: n.Start})
+		bd := bindings.ResolveAt(n.Name, syntax.Pos{Offset: n.Start})
 		if bd == nil {
 			// 词法作用域解析 miss：字段访问 `recv.Field` 的 Field 不在任何词法作用域里
 			// （struct 字段住在接收者类型的作用域，不在源码作用域链上）。走 selector
@@ -257,7 +257,7 @@ func (s *Semantics) References(id NodeID) []NodeID {
 	return out
 }
 
-// Hover 返回节点的类型文本（来自 gxsyntax.Bindings 的推断类型）。
+// Hover 返回节点的类型文本（来自 syntax.Bindings 的推断类型）。
 func (s *Semantics) Hover(id NodeID) string {
 	if s == nil {
 		return ""
@@ -283,16 +283,16 @@ func (s *Semantics) SymbolAt(id NodeID) *Symbol {
 	return nil
 }
 
-// roleOfBinding 把 gxsyntax.BindingKind 映射到 framework 语义 role。
-func roleOfBinding(k gxsyntax.BindingKind) SymbolRole {
+// roleOfBinding 把 syntax.BindingKind 映射到 framework 语义 role。
+func roleOfBinding(k syntax.BindingKind) SymbolRole {
 	switch k {
-	case gxsyntax.BkFunc:
+	case syntax.BkFunc:
 		return RoleFunction
-	case gxsyntax.BkParam:
+	case syntax.BkParam:
 		return RoleParameter
-	case gxsyntax.BkType:
+	case syntax.BkType:
 		return RoleType
-	case gxsyntax.BkEnumMember:
+	case syntax.BkEnumMember:
 		return RoleEnum
 	default:
 		return RoleVariable
@@ -311,15 +311,15 @@ func roleOfExpr(k NodeKind) SymbolRole {
 // resolveFieldBinding 解析两种字段引用到其 struct 字段声明：
 //
 //  1. selector 形态 `recv.Field`（p.Name / p.Age）：从 `.` 左侧 receiver 的推断类型
-//     查字段——gxsyntax.Bindings.SelAt 从 receiver binding 的类型定位 struct 作用域，
+//     查字段——syntax.Bindings.SelAt 从 receiver binding 的类型定位 struct 作用域，
 //     不按名字全局扫描。
 //  2. 对象字面量键形态 `Type{Field: ...}`（Person{Name: ...}）：键与类型名是同一
 //     字面量容器下的兄弟锚点，取该类型名经 Bindings.FieldOf 查字段作用域。
 //
-// 背景：gxsyntax.Bindings.ResolveAt 只查源码词法作用域链；struct 字段住在「类型
+// 背景：syntax.Bindings.ResolveAt 只查源码词法作用域链；struct 字段住在「类型
 // 作用域」里、不在词法链上，故 Field 在引用绑定循环里 ResolveAt 会 miss。这里补的
 // 精确边让 hover/跳转命中 FIELD_DECL。类型名/receiver 都来自 AST 局部锚点，非全局按名扫描。
-func resolveFieldBinding(ast *AST, b *gxsyntax.Bindings, n *Node) *gxsyntax.Binding {
+func resolveFieldBinding(ast *AST, b *syntax.Bindings, n *Node) *syntax.Binding {
 	src := ast.Src
 
 	// 形态 1：字段名左侧（跳过空白）是 '.'。
@@ -339,7 +339,7 @@ func resolveFieldBinding(ast *AST, b *gxsyntax.Bindings, n *Node) *gxsyntax.Bind
 		}
 		s++ // 跳回 receiver 首字节
 		if s <= e {
-			return b.SelAt(n.Name, gxsyntax.Pos{Offset: s}, gxsyntax.Pos{Offset: n.Start})
+			return b.SelAt(n.Name, syntax.Pos{Offset: s}, syntax.Pos{Offset: n.Start})
 		}
 		return nil
 	}
@@ -359,8 +359,8 @@ func resolveFieldBinding(ast *AST, b *gxsyntax.Bindings, n *Node) *gxsyntax.Bind
 		if c == n || c.Kind != NIdentExpr || c.Name == "" || c.Start >= n.Start {
 			continue // 跳过自身；类型名锚点在键之前
 		}
-		bd := b.ResolveAt(c.Name, gxsyntax.Pos{Offset: c.Start})
-		if bd != nil && bd.Kind == gxsyntax.BkType {
+		bd := b.ResolveAt(c.Name, syntax.Pos{Offset: c.Start})
+		if bd != nil && bd.Kind == syntax.BkType {
 			if f := b.FieldOf(c.Name, n.Name); f != nil {
 				return f
 			}

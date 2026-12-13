@@ -3,7 +3,7 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // TestQuestionRoundTrip 验证 `?` 错误传播语法无损：? 后缀与元组返回类型作为
@@ -49,7 +49,7 @@ func TestQuestionNodeStructure(t *testing.T) {
 		t.Fatal("未标记 HasQuestion 语句节点")
 	}
 	want := -1
-	for i, tok := range gxsyntax.New(src).AllTokens() {
+	for i, tok := range syntax.New(src).AllTokens() {
 		if tok.Text == "?" {
 			want = i
 		}

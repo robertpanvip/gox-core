@@ -1,4 +1,4 @@
-// emitter_jsx.go —— JSX 原生元素 → scene opcode 模板降级（对齐 gxsyntax.jsxscene.walkScene）。
+// emitter_jsx.go —— JSX 原生元素 → scene opcode 模板降级（对齐 syntax.jsxscene.walkScene）。
 //
 //	<div class="a">{n}</div>
 //	→ scene.Render(scene.Template{Ops:[]scene.Op{
@@ -22,13 +22,13 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // sceneImportLine 是 JSX 降级所需注入的 scene 包 import（别名与默认包名同名，省略别名）。
 const sceneImportLine = `import "github.com/robertpanvip/gox-core/runtime/scene"`
 
-// jsxSceneOp 是一条待输出的 opcode（对齐 gxsyntax.sceneOp）。
+// jsxSceneOp 是一条待输出的 opcode（对齐 syntax.sceneOp）。
 type jsxSceneOp struct {
 	code     string // OpElem / OpClose / ...
 	argQuote string // 已 quote 的 Arg（空=无）
@@ -38,7 +38,7 @@ type jsxSceneOp struct {
 
 // jsxSceneGetter 是一个动态插槽的取值表达式源码（插值 expr 原文）。
 // raw=true 时 expr 本身已是一个完整 getter（如 BranchGetter / ForGetter 工厂调用），
-// 直接发射，不再包 func() any{return ...}（对齐 gxsyntax.sceneGetter.raw）。
+// 直接发射，不再包 func() any{return ...}（对齐 syntax.sceneGetter.raw）。
 type jsxSceneGetter struct {
 	expr string
 	raw  bool
@@ -62,13 +62,13 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 		ctxNode = e.scopeAnchor
 	}
 	// 空名是内置 Fragment（<>）：正常走 scene.Render，输出 OpElem{Arg:""} + OpClose。
-	// 根是 <For>：直接产出 ForGetter 工厂调用（对齐 gxsyntax.genSceneExpr 的 For 分支）。
+	// 根是 <For>：直接产出 ForGetter 工厂调用（对齐 syntax.genSceneExpr 的 For 分支）。
 	if root.ElemName() == "For" {
 		e.ctx.needSceneImport()
 		b.WriteString(e.jsxForGetter(root, ctxNode))
 		return
 	}
-	// 根是复合组件：直接产出组件调用（对齐 gxsyntax.genSceneExpr 的 component 分支）。
+	// 根是复合组件：直接产出组件调用（对齐 syntax.genSceneExpr 的 component 分支）。
 	if root.IsComponent() {
 		b.WriteString(e.jsxCompCall(root, ctxNode))
 		return
@@ -118,7 +118,7 @@ func jsxIsObjectLit(raw string) bool {
 	return len(t) >= 2 && (t[0] == '{' && t[len(t)-1] == '}')
 }
 
-// walkJsxScene 递归生成 opcode（对齐 gxsyntax.walkScene / walkSceneChildren）。
+// walkJsxScene 递归生成 opcode（对齐 syntax.walkScene / walkSceneChildren）。
 func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxSceneGetter, slot *int, ctxNode *Node) {
 	// 空名 Fragment（<>...</> / `< if={cond}>...</>`）是透明容器：不产出 OpElem/OpClose，
 	// 仅透传 children。这样 Fragment 直接带 if 指令时，分支子树直接挂在条件 #frag 下，
@@ -131,10 +131,10 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 		key := jsxCamelToKebab(a.Name)
 		// style={{...}}：对象字面量 → 强类型 <契约StyleType>{...} getter。
 		// 类型名只读建树期旁挂的 a.ValueType（真相来自 runtime/scene 契约声明），
-		// 字段映射/值转换复用 gxsyntax.LowerStyleObj，不在 frontast 手写。
+		// 字段映射/值转换复用 syntax.LowerStyleObj，不在 frontast 手写。
 		if a.Name == "style" && a.Kind == JsxAttrExpr && a.StyleObj != nil {
 			typeName := a.ValueType // 建树期从具体节点 Props 契约识别并旁挂，如 "scene.Style"
-			text, ok := gxsyntax.LowerStyleObj(a.Value, typeName)
+			text, ok := syntax.LowerStyleObj(a.Value, typeName)
 			if ok {
 				*ops = append(*ops, jsxSceneOp{code: "OpDynAttr", key: "style", slot: *slot})
 				*getters = append(*getters, jsxSceneGetter{expr: text})
@@ -189,14 +189,14 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 			*getters = append(*getters, jsxSceneGetter{expr: c.Text})
 			*slot++
 		case JsxChildElement:
-			// <For> 专用路径：OpFor + ForGetter 工厂调用（对齐 gxsyntax.forTokens）。
+			// <For> 专用路径：OpFor + ForGetter 工厂调用（对齐 syntax.forTokens）。
 			if c.Node != nil && c.Node.ElemName() == "For" {
 				*ops = append(*ops, jsxSceneOp{code: "OpFor", slot: *slot})
 				*getters = append(*getters, jsxSceneGetter{expr: e.jsxForGetter(c.Node, ctxNode), raw: true})
 				*slot++
 				continue
 			}
-			// 复合组件（大写/含 '.'）：OpComp + 组件调用 getter（对齐 gxsyntax.compCallProps）。
+			// 复合组件（大写/含 '.'）：OpComp + 组件调用 getter（对齐 syntax.compCallProps）。
 			// 组件调用是已成型的 Go 代码（内部 sig 字段已补 ()），若走普通 expr 通道会被
 			// jsxExprText 二次 tokenize、把内部 u 再补一次 ()（u()().name）。对齐 compiler：
 			// 组件调用走 call 通道不改写、但包 func() any{return ...}。frontast 用 raw=true
@@ -264,15 +264,15 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 	if strings.TrimSpace(text) == "" {
 		return "nil"
 	}
-	toks := gxsyntax.New(text).AllTokens()
+	toks := syntax.New(text).AllTokens()
 	var parts []string
 	for _, t := range toks {
-		if t.Kind == gxsyntax.EOF || t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
+		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
 			continue
 		}
-		if t.Kind == gxsyntax.Ident {
+		if t.Kind == syntax.Ident {
 			// <For> render body 的 item 参数是 func() T getter：读它必须补 ()，
-			// 让子树 getter 登记对 item sig 的依赖（对齐 gxsyntax.forItemParam）。
+			// 让子树 getter 登记对 item sig 的依赖（对齐 syntax.forItemParam）。
 			if e.forItemParam != "" && t.Text == e.forItemParam {
 				parts = append(parts, t.Text+"()")
 				continue
@@ -294,7 +294,7 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 	return strings.Join(parts, " ")
 }
 
-// jsxNormalizeStringLit 对齐 gxsyntax.normalizeStringLit：反引号/单引号去壳、双引号 Unquote 后 Quote。
+// jsxNormalizeStringLit 对齐 syntax.normalizeStringLit：反引号/单引号去壳、双引号 Unquote 后 Quote。
 func jsxNormalizeStringLit(raw string) string {
 	if raw == "" {
 		return strconv.Quote("")
@@ -312,7 +312,7 @@ func jsxNormalizeStringLit(raw string) string {
 	return strconv.Quote(raw)
 }
 
-// jsxCamelToKebab 对齐 gxsyntax.styleKeyCamelToKebab（含 '-' / ':' 幂等）。
+// jsxCamelToKebab 对齐 syntax.styleKeyCamelToKebab（含 '-' / ':' 幂等）。
 func jsxCamelToKebab(s string) string {
 	if s == "" || strings.ContainsAny(s, "-:") {
 		return s
@@ -336,7 +336,7 @@ func jsxIsEventAttr(name string) bool {
 	return len(name) > 2 && name[0] == 'o' && name[1] == 'n' && name[2] >= 'A' && name[2] <= 'Z'
 }
 
-// jsxNormalizeEventHandlerTyped 对齐 gxsyntax.normalizeEventHandlerExpr：
+// jsxNormalizeEventHandlerTyped 对齐 syntax.normalizeEventHandlerExpr：
 // 顶层箭头 `params => body` 展开成 func 字面量（单标识符参数补 handler 首参类型）；
 // 其余原样（含具名函数 / scene.Handler(...)）。
 //

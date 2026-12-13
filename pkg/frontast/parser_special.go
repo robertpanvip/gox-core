@@ -4,7 +4,7 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"strings"
 )
 
@@ -17,7 +17,7 @@ func (p *parser) tryParseGuardCond() *Node {
 	depth := 0
 	for k := start; k < len(toks); k++ {
 		t := toks[k]
-		if t.Kind == gxsyntax.EOF {
+		if t.Kind == syntax.EOF {
 			return nil
 		}
 		if isTrivia(t) {
@@ -50,7 +50,7 @@ func (p *parser) tryParseGuardCond() *Node {
 	// 定位 is（其后紧跟类型起始 token）。
 	isPos := -1
 	for i, si := range sigs {
-		if toks[si].Kind == gxsyntax.Ident && toks[si].Text == "is" &&
+		if toks[si].Kind == syntax.Ident && toks[si].Text == "is" &&
 			i+1 < len(sigs) && isTypeStartTok(toks[sigs[i+1]]) {
 			isPos = i
 			break
@@ -89,7 +89,7 @@ func (p *parser) tryParseGuardCond() *Node {
 	// recv：从 recvFrom 到 isPos 的标识符（selector 链取每段 ident）。
 	var recvToks []string
 	for i := recvFrom; i < isPos; i++ {
-		if toks[sigs[i]].Kind == gxsyntax.Ident {
+		if toks[sigs[i]].Kind == syntax.Ident {
 			recvToks = append(recvToks, toks[sigs[i]].Text)
 		}
 	}
@@ -138,7 +138,7 @@ func (p *parser) tryParseGuardCond() *Node {
 	n.GuardNegated = negated
 	n.GuardLead = lead
 	n.GuardTail = tail
-	// 变量名后缀取 if token 的行列（对齐 gxsyntax.Guard.Pos = toks[ifIdx].Pos）。
+	// 变量名后缀取 if token 的行列（对齐 syntax.Guard.Pos = toks[ifIdx].Pos）。
 	// start 是条件起点（if 后第一个 token），往前跳过 trivia 找 'if'。
 	for k := start - 1; k >= 0; k-- {
 		if isTrivia(toks[k]) {
@@ -170,7 +170,7 @@ func (p *parser) tryParseDestructure() *Node {
 	k := start
 	for k < len(toks) {
 		t := toks[k]
-		if t.Kind == gxsyntax.EOF {
+		if t.Kind == syntax.EOF {
 			break
 		}
 		// 语句边界：换行/分号（含其 trivia 属性）先判，避免被 isTrivia 吞掉。
@@ -190,7 +190,7 @@ func (p *parser) tryParseDestructure() *Node {
 	// 形态：可选 var，然后 '{'。
 	i := 0
 	useVar := false
-	if toks[sig[i]].Kind == gxsyntax.Ident && toks[sig[i]].Text == "var" {
+	if toks[sig[i]].Kind == syntax.Ident && toks[sig[i]].Text == "var" {
 		useVar = true
 		i++
 	}
@@ -205,7 +205,7 @@ func (p *parser) tryParseDestructure() *Node {
 		if tt.Text == "}" {
 			break
 		}
-		if tt.Kind == gxsyntax.Ident && tt.Text != "" {
+		if tt.Kind == syntax.Ident && tt.Text != "" {
 			// 排除关键字 var（字段名不会是 var）。
 			names = append(names, tt.Text)
 		} else if tt.Text != "," {
@@ -234,7 +234,7 @@ func (p *parser) tryParseDestructure() *Node {
 	// 语句结束位置：rhsFrom 之后到换行/`;`/`}`/EOF（不含 trivia 尾部）。
 	// 与开头 sig 扫描的边界一致：分号必须终止解构，否则会把后续语句吞进节点。
 	end := k
-	for end < len(toks) && toks[end].Kind != gxsyntax.EOF && toks[end].Text != "\n" && toks[end].Text != ";" && toks[end].Text != "}" {
+	for end < len(toks) && toks[end].Kind != syntax.EOF && toks[end].Text != "\n" && toks[end].Text != ";" && toks[end].Text != "}" {
 		end++
 	}
 
@@ -257,7 +257,7 @@ func (p *parser) parseEnum() *Node {
 	p.eatText(n, "enum", NKeyword)
 	p.eatTrivia(n)
 	// 名字
-	if !p.atEnd() && p.cur().Kind == gxsyntax.Ident {
+	if !p.atEnd() && p.cur().Kind == syntax.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
 		id.Name = p.cur().Text
@@ -267,7 +267,7 @@ func (p *parser) parseEnum() *Node {
 	}
 	p.eatTrivia(n)
 	// 可选底层类型（int / string）
-	if !p.atEnd() && p.cur().Kind == gxsyntax.Ident && (p.cur().Text == "int" || p.cur().Text == "string") {
+	if !p.atEnd() && p.cur().Kind == syntax.Ident && (p.cur().Text == "int" || p.cur().Text == "string") {
 		n.EnumUnderlying = p.cur().Text
 		idx := p.pos
 		n.Add(Leaf(NIdent, p.cur(), idx))
@@ -294,7 +294,7 @@ func (p *parser) parseEnum() *Node {
 				continue
 			}
 			// 成员：ident [= value]
-			if p.cur().Kind == gxsyntax.Ident {
+			if p.cur().Kind == syntax.Ident {
 				mem := &Node{Kind: NEnumMember}
 				idx := p.pos
 				mn := Leaf(NIdent, p.cur(), idx)
@@ -393,7 +393,7 @@ func (p *parser) tryParseCompositeLit() *Node {
 	depth := 0
 	for ; k < len(toks); k++ {
 		t := toks[k]
-		if t.Kind == gxsyntax.EOF {
+		if t.Kind == syntax.EOF {
 			break
 		}
 		n.Add(Leaf(classifyLeaf(t), t, k))
@@ -438,7 +438,7 @@ func (p *parser) finishCompositeFromType(typeNode *Node) *Node {
 	depth := 0
 	for ; k < len(toks); k++ {
 		tk := toks[k]
-		if tk.Kind == gxsyntax.EOF {
+		if tk.Kind == syntax.EOF {
 			break
 		}
 		n.Add(Leaf(classifyLeaf(tk), tk, k))
@@ -481,7 +481,7 @@ func (p *parser) tryParseNamedCompositeLit() *Node {
 			k++
 			continue
 		}
-		if expectIdent && t.Kind == gxsyntax.Ident {
+		if expectIdent && t.Kind == syntax.Ident {
 			expectIdent = false
 			k++
 			continue
@@ -515,7 +515,7 @@ func (p *parser) tryParseNamedCompositeLit() *Node {
 	depth := 0
 	for ; b < len(toks); b++ {
 		tk := toks[b]
-		if tk.Kind == gxsyntax.EOF {
+		if tk.Kind == syntax.EOF {
 			break
 		}
 		n.Add(Leaf(classifyLeaf(tk), tk, b))
@@ -571,7 +571,7 @@ func (p *parser) tryParseMapCompositeLit() *Node {
 	depth := 0
 	for ; k < len(toks); k++ {
 		t := toks[k]
-		if t.Kind == gxsyntax.EOF {
+		if t.Kind == syntax.EOF {
 			break
 		}
 		n.Add(Leaf(classifyLeaf(t), t, k))
@@ -624,7 +624,7 @@ func (p *parser) buildObjectLitAt(start int) (*Node, int) {
 	end := -1
 	for k := start; k < len(toks); k++ {
 		tk := toks[k]
-		if tk.Kind == gxsyntax.EOF {
+		if tk.Kind == syntax.EOF {
 			break
 		}
 		switch tk.Text {
@@ -678,7 +678,7 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 	for bodyFrom < len(toks) && isTrivia(toks[bodyFrom]) {
 		bodyFrom++
 	}
-	if bodyFrom >= len(toks) || toks[bodyFrom].Kind == gxsyntax.EOF {
+	if bodyFrom >= len(toks) || toks[bodyFrom].Kind == syntax.EOF {
 		return nil
 	}
 	// body 终点：深度扫描。
@@ -699,7 +699,7 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 	// body 原文（显著 token 拼接，推断用）。
 	var bodyText strings.Builder
 	for k := bodyFrom; k < bodyEnd; k++ {
-		if isTrivia(toks[k]) || toks[k].Kind == gxsyntax.EOF {
+		if isTrivia(toks[k]) || toks[k].Kind == syntax.EOF {
 			continue
 		}
 		bodyText.WriteString(toks[k].Text)
@@ -802,7 +802,7 @@ func lambdaParamsFromNode(n *Node) []LambdaParamInfo {
 
 // lambdaBodyEndIdx 从 body 起点按括号深度扫描，返回 body 结束下标（开区间）。
 // 顶层分隔符：逗号/分号/右括号/右方括号/右花括号/换行(非续行)/EOF。
-func lambdaBodyEndIdx(toks []gxsyntax.Token, start int) int {
+func lambdaBodyEndIdx(toks []syntax.Token, start int) int {
 	depth := 0
 	lastSig := -1
 	for i := start; i < len(toks); i++ {
@@ -826,16 +826,16 @@ func lambdaBodyEndIdx(toks []gxsyntax.Token, start int) int {
 			lastSig = i
 			continue
 		}
-		if t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Comment {
+		if t.Kind == syntax.Space || t.Kind == syntax.Comment {
 			continue
 		}
-		if t.Kind == gxsyntax.Newline {
+		if t.Kind == syntax.Newline {
 			if depth == 0 && !lambdaContinuesAfter(lastSig, toks) {
 				return i
 			}
 			continue
 		}
-		if t.Kind == gxsyntax.EOF {
+		if t.Kind == syntax.EOF {
 			return i
 		}
 		lastSig = i
@@ -844,7 +844,7 @@ func lambdaBodyEndIdx(toks []gxsyntax.Token, start int) int {
 }
 
 // lambdaContinuesAfter 判断换行前最后有效 token 是否表示表达式未完结（续行）。
-func lambdaContinuesAfter(lastSig int, toks []gxsyntax.Token) bool {
+func lambdaContinuesAfter(lastSig int, toks []syntax.Token) bool {
 	if lastSig < 0 {
 		return false
 	}
@@ -857,7 +857,7 @@ func lambdaContinuesAfter(lastSig int, toks []gxsyntax.Token) bool {
 }
 
 // lambdaIsObjectLiteralBody 判断花括号 body 是否为对象字面量 `{ x: a, y: b }`（非语句块）。
-func lambdaIsObjectLiteralBody(toks []gxsyntax.Token, from, to int) bool {
+func lambdaIsObjectLiteralBody(toks []syntax.Token, from, to int) bool {
 	if from >= to || toks[from].Text != "{" {
 		return false
 	}
@@ -866,7 +866,7 @@ func lambdaIsObjectLiteralBody(toks []gxsyntax.Token, from, to int) bool {
 	for i < to && isTrivia(toks[i]) {
 		i++
 	}
-	if i >= to || toks[i].Kind != gxsyntax.Ident {
+	if i >= to || toks[i].Kind != syntax.Ident {
 		return false
 	}
 	j := i + 1
@@ -896,11 +896,11 @@ func (p *parser) parenHasTopArrow(from int) bool {
 		case "]", "}":
 			depth--
 		case "=>":
-			if depth == 0 && t.Kind == gxsyntax.Operator {
+			if depth == 0 && t.Kind == syntax.Operator {
 				return true
 			}
 		}
-		if t.Kind == gxsyntax.EOF {
+		if t.Kind == syntax.EOF {
 			return false
 		}
 	}
@@ -928,11 +928,11 @@ func (p *parser) parseParenLambda() *Node {
 		case "]", "}":
 			depth--
 		case "=>":
-			if depth == 0 && t.Kind == gxsyntax.Operator {
+			if depth == 0 && t.Kind == syntax.Operator {
 				arrow = i
 			}
 		}
-		if arrow >= 0 || t.Kind == gxsyntax.EOF {
+		if arrow >= 0 || t.Kind == syntax.EOF {
 			break
 		}
 	}
@@ -946,7 +946,7 @@ func (p *parser) parseParenLambda() *Node {
 	for bodyFrom < len(toks) && isTrivia(toks[bodyFrom]) {
 		bodyFrom++
 	}
-	if bodyFrom >= len(toks) || toks[bodyFrom].Kind == gxsyntax.EOF {
+	if bodyFrom >= len(toks) || toks[bodyFrom].Kind == syntax.EOF {
 		return nil
 	}
 	bodyEnd := lambdaBodyEndIdx(toks, bodyFrom)
@@ -958,7 +958,7 @@ func (p *parser) parseParenLambda() *Node {
 	n.LambdaParams = params
 	var bodyText strings.Builder
 	for k := bodyFrom; k < bodyEnd; k++ {
-		if isTrivia(toks[k]) || toks[k].Kind == gxsyntax.EOF {
+		if isTrivia(toks[k]) || toks[k].Kind == syntax.EOF {
 			continue
 		}
 		bodyText.WriteString(toks[k].Text)
@@ -975,7 +975,7 @@ func (p *parser) parseParenLambda() *Node {
 }
 
 // lambdaParamsFromTokenRange 从 token 区间按逗号分段提取 lambda 参数语义。
-func lambdaParamsFromTokenRange(toks []gxsyntax.Token, from, to int) []LambdaParamInfo {
+func lambdaParamsFromTokenRange(toks []syntax.Token, from, to int) []LambdaParamInfo {
 	segments := make([][]*Node, 1)
 	for i := from; i < to; i++ {
 		t := toks[i]
@@ -984,10 +984,10 @@ func lambdaParamsFromTokenRange(toks []gxsyntax.Token, from, to int) []LambdaPar
 		}
 		// 跳过参数区包裹括号 `()`：parseParenLambda 从 '(' 起调用时，区间首/尾
 		// 是参数区自己的括号，不是参数名（否则空参数 `()` 会解析出一个名为 '(' 的参数）。
-		if t.Kind == gxsyntax.Operator && (t.Text == "(" || t.Text == ")") {
+		if t.Kind == syntax.Operator && (t.Text == "(" || t.Text == ")") {
 			continue
 		}
-		if t.Kind == gxsyntax.Operator && t.Text == "," {
+		if t.Kind == syntax.Operator && t.Text == "," {
 			segments = append(segments, nil)
 			continue
 		}

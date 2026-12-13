@@ -6,11 +6,11 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/internal/gxsymbol"
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 func TestGoOffset(t *testing.T) {
-	res, err := gxsyntax.Compile("input.gx", "package main\nfunc f() int { return 1 }\n")
+	res, err := syntax.Compile("input.gx", "package main\nfunc f() int { return 1 }\n")
 	if err != nil || res == nil || res.SourceMap == nil {
 		t.Fatalf("compile: %v", err)
 	}

@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/runtime/scene"
 )
 
-// TestEmitterJSXSceneParity 对拍 gxsyntax.transformJSXScene 的基础场景树：
+// TestEmitterJSXSceneParity 对拍 syntax.transformJSXScene 的基础场景树：
 // 原生元素（含嵌套/自闭合）、静态字符串/布尔属性、{expr} 属性、事件 on*、
 // ref、文本子节点、{expr} 子节点、camel→kebab、模板属性。断言 token 级等价。
 func TestEmitterJSXSceneParity(t *testing.T) {
@@ -90,7 +90,7 @@ func TestEmitterJSXSideInfo(t *testing.T) {
 }
 
 // TestEmitterJSXCommentParity 对拍 compiler 的 JSX 注释口径（进阶方言第1切片）：
-//   - { /* ... */ } 块注释整块丢弃（gxsyntax.isBlockCommentExpr，含后面的表达式也丢）
+//   - { /* ... */ } 块注释整块丢弃（syntax.isBlockCommentExpr，含后面的表达式也丢）
 //   - 仅含 // 行注释的 {...} 保留为 childExpr（生成空 getter，与 compiler 一致）
 //   - 文本里的 //（紧跟标签或 URL 中）不得误判为注释吞掉文本节点
 func TestEmitterJSXCommentParity(t *testing.T) {
@@ -195,7 +195,7 @@ func TestEmitterJSXPropsContractTreeShape(t *testing.T) {
 // 传入自定义类型名时前缀与伪状态递归都替换为该类型。
 func TestEmitterJSXContractTypeInjection(t *testing.T) {
 	raw := `{bg:"#fff", hover:{bg:"#eee"}}`
-	got, ok := gxsyntax.LowerStyleObj(raw, "myui.Theme")
+	got, ok := syntax.LowerStyleObj(raw, "myui.Theme")
 	if !ok {
 		t.Fatal("LowerStyleObj 失败")
 	}

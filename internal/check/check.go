@@ -2,7 +2,7 @@
 //
 // 与 token 流分析不同，本包用 go/parser 解析「降级后的 Go 源码」拿到
 // 完整 AST（作用域、控制流、表达式结构都由 Go 官方解析器提供），再把 AST
-// 节点的 Go 坐标经 sourcemap 映射回 GX 坐标，从 gxsyntax.Analysis 这张 side
+// 节点的 Go 坐标经 sourcemap 映射回 GX 坐标，从 syntax.Analysis 这张 side
 // table 里取回 desugar 中被擦除的联合类型 / 收窄信息，应用 GX 自己的规则。
 //
 // 这就是 TS 对 JS 的关系在本项目的落地：
@@ -26,8 +26,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // Diagnostic 是一条 GX 类型检查诊断，位置为 GX 源码坐标（1 基）。
@@ -45,11 +45,11 @@ func (d Diagnostic) String() string {
 // Checker 持有 sourcemap 与 GX 语义层 side table，检查一份降级后的 Go 源码。
 type Checker struct {
 	sm *sourcemap.SourceMap
-	an *gxsyntax.Analysis
+	an *syntax.Analysis
 }
 
 // New 构造检查器。an 或 sm 为 nil 时仍可检查 Go 语法，但 GX 规则会跳过。
-func New(sm *sourcemap.SourceMap, an *gxsyntax.Analysis) *Checker {
+func New(sm *sourcemap.SourceMap, an *syntax.Analysis) *Checker {
 	return &Checker{sm: sm, an: an}
 }
 

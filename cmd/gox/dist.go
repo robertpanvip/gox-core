@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/module"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // dist.go — gox dist：把 GX 项目转译并与手写 Go 依赖整体外迁到独立目录。
@@ -259,7 +259,7 @@ func collectGXFiles(root, out string) ([]string, error) {
 			if rerr != nil {
 				return rerr
 			}
-			if gxsyntax.ScanPackageName(string(src)) == "" {
+			if syntax.ScanPackageName(string(src)) == "" {
 				return nil
 			}
 			outFiles = append(outFiles, path)

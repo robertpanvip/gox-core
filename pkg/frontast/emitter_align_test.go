@@ -1,6 +1,6 @@
 // emitter_align_test.go —— 第26发：剩余 6 个 examples 差异的机制回归。
 //
-// 覆盖五类机制（均与 gxsyntax.Compile 逐 token 对拍，忽略空白）：
+// 覆盖五类机制（均与 syntax.Compile 逐 token 对拍，忽略空白）：
 //  1. computed 变量（let x = Signal.computed(...)）像 sig 一样读补 ()；
 //  2. signal 包别名 reconcile（源码已 import → 复用别名、不重复注入）；
 //  3. 复合组件调用的命名空间前缀保留（widgets.ThemeProvider）；
@@ -16,10 +16,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
-// TestAlignComputedSigRead computed 派生信号读补 ()（对齐 gxsyntax.collectSignalVars）。
+// TestAlignComputedSigRead computed 派生信号读补 ()（对齐 syntax.collectSignalVars）。
 func TestAlignComputedSigRead(t *testing.T) {
 	cases := []string{
 		"package main\nsig count = 0\nlet doubled = Signal.computed(() => count * 2)\nfunc f(){ _ = doubled }\n",
@@ -90,11 +90,11 @@ func TestAlignAllExamples(t *testing.T) {
 		}
 		src := string(srcB)
 		var want string
-		r, e := gxsyntax.Compile(f, src)
+		r, e := syntax.Compile(f, src)
 		if e == nil {
 			want = r.GoSource
 		} else {
-			r2, e2 := gxsyntax.CompileScene(f, src)
+			r2, e2 := syntax.CompileScene(f, src)
 			if e2 != nil {
 				t.Fatalf("%s: compiler error: %v", filepath.Base(f), e2)
 			}

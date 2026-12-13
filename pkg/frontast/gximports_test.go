@@ -3,12 +3,12 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // GX 跨模块导出表对拍：外部 GX 包（ImportGX）的符号与复合字面量字段名严格按
-// 被导入方 pub 导出表还原（不 upperFirst 猜测），与 gxsyntax.CompileWithProject
-// 产物字节一致。导出表用 gxsyntax.ScanExports 从被导入方源码生成，贴近项目模式。
+// 被导入方 pub 导出表还原（不 upperFirst 猜测），与 syntax.CompileWithProject
+// 产物字节一致。导出表用 syntax.ScanExports 从被导入方源码生成，贴近项目模式。
 var gxImportsParityCases = []struct {
 	name     string
 	src      string
@@ -68,12 +68,12 @@ var gxImportsParityCases = []struct {
 	},
 }
 
-func gxImportsFor(depSrc string) map[string]gxsyntax.ImportInfo {
-	return map[string]gxsyntax.ImportInfo{
+func gxImportsFor(depSrc string) map[string]syntax.ImportInfo {
+	return map[string]syntax.ImportInfo{
 		"example.com/proj/util": {
 			Path:    "example.com/proj/util",
-			Origin:  gxsyntax.ImportGX,
-			Exports: gxsyntax.ScanExports(depSrc),
+			Origin:  syntax.ImportGX,
+			Exports: syntax.ScanExports(depSrc),
 		},
 	}
 }

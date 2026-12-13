@@ -15,7 +15,7 @@ import (
 	"sync"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // Candidate 是一条成员候选。Kind ∈ package|function|method|field|variable|constant|type。
@@ -86,7 +86,7 @@ func (s *Session) Members(gxSrc string, cursor int) []Candidate {
 
 	// 插入占位符，让 `obj.` / `obj.pr` 变成语法完整的 `obj.GxCompleteX_`。
 	mods := gxSrc[:dot] + placeholder + gxSrc[cursor:]
-	res, err := gxsyntax.Compile("input.gx", mods)
+	res, err := syntax.Compile("input.gx", mods)
 	if err != nil || res == nil || res.GoSource == "" {
 		return nil
 	}

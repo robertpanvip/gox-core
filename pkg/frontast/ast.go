@@ -24,11 +24,11 @@
 //   - trivia：空格、换行、行/块注释（无损保留）
 //
 // 当前阶段：parser + printer 已能无损 round-trip；降级 passes 逐步补齐，每个 pass
-// 用对拍测试（新管线 vs gxsyntax.Compile）保证字节等价。
+// 用对拍测试（新管线 vs syntax.Compile）保证字节等价。
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // NodeKind 是语法节点类别。
@@ -224,7 +224,7 @@ type Node struct {
 	Kind NodeKind
 
 	// Tok 是叶节点对应的原始 token（内部节点为零值）。
-	Tok gxsyntax.Token
+	Tok syntax.Token
 
 	// TextOverride 非 nil 时 printer 用它替代 Tok.Text（降级改写用）。
 	TextOverride *string
@@ -278,7 +278,7 @@ type Node struct {
 	GuardNegated bool
 	GuardLead    string
 	GuardTail    string
-	// GuardPosLine/GuardPosCol 是 if 关键字 token 的行列（与 gxsyntax.Guard.Pos
+	// GuardPosLine/GuardPosCol 是 if 关键字 token 的行列（与 syntax.Guard.Pos
 	// 一致），用于生成变量名后缀 __gx_v_<line>_<col> / __gx_ok_<line>_<col>。
 	GuardPosLine int
 	GuardPosCol  int
@@ -407,7 +407,7 @@ func (n *Node) Add(c *Node) {
 }
 
 // Leaf 构造叶节点。标识符叶自动带 Name，便于降级阶段按名字判定（sig/pub 引用）。
-func Leaf(k NodeKind, tok gxsyntax.Token, idx int) *Node {
+func Leaf(k NodeKind, tok syntax.Token, idx int) *Node {
 	n := &Node{Kind: k, Tok: tok, From: idx, To: idx + 1}
 	if k == NIdent {
 		n.Name = tok.Text
@@ -430,23 +430,23 @@ func walk(n *Node, fn func(*Node) bool) {
 
 // --- token 构造 helper（供降级时生成子树）---
 
-func tokIdent(s string, off int) gxsyntax.Token {
-	return gxsyntax.Token{Kind: gxsyntax.Ident, Text: s, Pos: gxsyntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokIdent(s string, off int) syntax.Token {
+	return syntax.Token{Kind: syntax.Ident, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokOp(s string, off int) gxsyntax.Token {
-	return gxsyntax.Token{Kind: gxsyntax.Operator, Text: s, Pos: gxsyntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokOp(s string, off int) syntax.Token {
+	return syntax.Token{Kind: syntax.Operator, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokSpace(s string, off int) gxsyntax.Token {
-	return gxsyntax.Token{Kind: gxsyntax.Space, Text: s, Pos: gxsyntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokSpace(s string, off int) syntax.Token {
+	return syntax.Token{Kind: syntax.Space, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokString(s string, off int) gxsyntax.Token {
-	return gxsyntax.Token{Kind: gxsyntax.String, Text: s, Pos: gxsyntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokString(s string, off int) syntax.Token {
+	return syntax.Token{Kind: syntax.String, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokNumber(s string, off int) gxsyntax.Token {
-	return gxsyntax.Token{Kind: gxsyntax.Number, Text: s, Pos: gxsyntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokNumber(s string, off int) syntax.Token {
+	return syntax.Token{Kind: syntax.Number, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokNewline(off int) gxsyntax.Token {
-	return gxsyntax.Token{Kind: gxsyntax.Newline, Text: "\n", Pos: gxsyntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokNewline(off int) syntax.Token {
+	return syntax.Token{Kind: syntax.Newline, Text: "\n", Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
 
 // replaceSelf 在父节点中把 n 换成 repl。

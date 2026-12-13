@@ -1,6 +1,6 @@
 // emitter_jsx_for.go —— JSX <For> 组件 → scene.ForGetterOf* 工厂调用降级。
 //
-// 对齐 gxsyntax.jsxscene.forTokens：
+// 对齐 syntax.jsxscene.forTokens：
 //
 //	<For each={users} key={(u) => u.id}>{(u) => <li>{u.name}</li>}</For>
 //	→ scene.ForGetterOfSignal[User](
@@ -16,10 +16,10 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
-// forLambda 是 For 的 lambda 参数解析结果（对齐 gxsyntax.forLambdaParam）。
+// forLambda 是 For 的 lambda 参数解析结果（对齐 syntax.forLambdaParam）。
 type forLambda struct {
 	name string
 	typ  string
@@ -82,7 +82,7 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 	// 基础类型（int/string…）不在表里，查不到原样返回。
 	elemType = e.pubType(elemType)
 
-	// 逃逸判断只发生在组件 props 边界，且只看两个量（对齐 gxsyntax.nodeHasItemInCompProps）：
+	// 逃逸判断只发生在组件 props 边界，且只看两个量（对齐 syntax.nodeHasItemInCompProps）：
 	//  量① 目标字段是不是 sig（直接查 AST 组件契约表，无需猜）；
 	//  量② 传进来的值是不是 item 信号（表达式是否提到 item 参数）。
 	// item 进 sig 字段 = 信号传信号，透传保鲜，不算逃逸；进普通字段 = 求值成死值，逃逸。
@@ -90,7 +90,7 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 
 	// 零装箱快路径：从 key lambda body 沿 `.field` 链推断具体 K，且 elemType 与 K
 	// 都 comparable 时，用 ForGetterOfSignalTyped[T,K]（key 返回具体 K 而非 any），
-	// 对齐 gxsyntax.inferForKeyType + isComparableType。任一环节推不出即回退通用版。
+	// 对齐 syntax.inferForKeyType + isComparableType。任一环节推不出即回退通用版。
 	factory := "ForGetterOfSignal"
 	typedKeyType := ""
 	keyRetType := "any"
@@ -162,7 +162,7 @@ func (e *Emitter) jsxForGetter(node JsxNodeI, ctxNode *Node) string {
 	b.WriteString(",")
 
 	// render getter: 常规 func(param func() T)（item 信号化，读补 ()）；
-	// 逃逸 func(param T)（值快照，读不补 ()；整项重建取新值）。对齐 gxsyntax.forTokens。
+	// 逃逸 func(param T)（值快照，读不补 ()；整项重建取新值）。对齐 syntax.forTokens。
 	b.WriteString("func(")
 	b.WriteString(paramName)
 	if !escaped {
@@ -228,16 +228,16 @@ func rootIdentOf(expr string) string {
 }
 
 // jsxForRenderBody 降级 render lambda 的 body：body 是含 JSX 的表达式源码，
-// 用 gxsyntax.Lexer token 化，JSX token 递归走 emitJsx 降级，其余 token 原样保序
+// 用 syntax.Lexer token 化，JSX token 递归走 emitJsx 降级，其余 token 原样保序
 // （item 读取走 sig 化语义：paramName 作为 item getter 参数，读它需补 ()）。
 func (e *Emitter) jsxForRenderBody(body, paramName string, ctxNode *Node) string {
-	toks := gxsyntax.New(body).AllTokens()
+	toks := syntax.New(body).AllTokens()
 	var b strings.Builder
 	for _, t := range toks {
-		if t.Kind == gxsyntax.EOF {
+		if t.Kind == syntax.EOF {
 			continue
 		}
-		if t.Kind == gxsyntax.JSX {
+		if t.Kind == syntax.JSX {
 			// 嵌套 render body JSX：建树 + 递归降级（item sig 读补 ()）。
 			sub := parseJsxTree(t.Text)
 			if sub == nil {
@@ -247,13 +247,13 @@ func (e *Emitter) jsxForRenderBody(body, paramName string, ctxNode *Node) string
 			b.WriteString(e.jsxNodeExpr(sub, ctxNode))
 			continue
 		}
-		if t.Kind == gxsyntax.Ident && t.Text == paramName {
-			// item 参数 sig 化：读 u → u()（对齐 gxsyntax.forItemParam 改写）。
+		if t.Kind == syntax.Ident && t.Text == paramName {
+			// item 参数 sig 化：读 u → u()（对齐 syntax.forItemParam 改写）。
 			b.WriteString(paramName)
 			b.WriteString("()")
 			continue
 		}
-		if t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
+		if t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
 			continue
 		}
 		b.WriteString(t.Text)
@@ -271,7 +271,7 @@ func (e *Emitter) jsxNodeExpr(node JsxNodeI, ctxNode *Node) string {
 		return e.jsxForGetter(node, ctxNode)
 	}
 	// 根是复合组件（如 render body 直接写 <Item .../>）：走组件调用
-	// （对齐 gxsyntax.genSceneExpr 的 component 分支与 emitJsx 入口）。
+	// （对齐 syntax.genSceneExpr 的 component 分支与 emitJsx 入口）。
 	if node.IsComponent() {
 		return e.jsxCompCall(node, ctxNode)
 	}
@@ -321,7 +321,7 @@ func isComparableGoType(t string) bool {
 }
 
 // itemEscapesForFront 检测 render body 里 item 参数是否"逃逸"进组件 props。
-// 对齐 gxsyntax.nodeHasItemInCompProps，判断只看两个量：
+// 对齐 syntax.nodeHasItemInCompProps，判断只看两个量：
 //   - 量② value：属性表达式是否提到 item（exprMentionsIdentFront）——值是不是 item 信号；
 //   - 量① field：该 props 字段是不是 sig（查 AST 组件契约 CompContract）——目标能不能保鲜。
 //
@@ -393,7 +393,7 @@ func (e *Emitter) pubType(name string) string {
 }
 
 // inferForKeyTypeFront 从 <For key={...}> 的 body 推断具体 key 类型 K（对齐
-// gxsyntax.inferForKeyType）。只认「参数名(.字段)*」纯 selector 链：首 token 必须是
+// syntax.inferForKeyType）。只认「参数名(.字段)*」纯 selector 链：首 token 必须是
 // kName，其后必须是 .Ident；每级用 Resolver.FieldBinding 沿链查字段声明类型。
 // 任一环节查不到 / 非 selector / 落到 any 就返回 ""，调用方回退通用 func(T) any，
 // 绝不误判导致生成的 Go 代码编译失败。
@@ -403,10 +403,10 @@ func (e *Emitter) pubType(name string) string {
 // 因此传入的 kType 必须是未 pub 降级的源码名。
 func (e *Emitter) inferForKeyTypeFront(kBody, kName, kTypeSrc string) string {
 	var idxs []int
-	bodyToks := gxsyntax.New(kBody).AllTokens()
+	bodyToks := syntax.New(kBody).AllTokens()
 	for i, t := range bodyToks {
 		switch t.Kind {
-		case gxsyntax.Space, gxsyntax.Comment, gxsyntax.Newline, gxsyntax.EOF:
+		case syntax.Space, syntax.Comment, syntax.Newline, syntax.EOF:
 			continue
 		}
 		idxs = append(idxs, i)
@@ -420,7 +420,7 @@ func (e *Emitter) inferForKeyTypeFront(kBody, kName, kTypeSrc string) string {
 			return ""
 		}
 		p++
-		if p >= len(idxs) || bodyToks[idxs[p]].Kind != gxsyntax.Ident {
+		if p >= len(idxs) || bodyToks[idxs[p]].Kind != syntax.Ident {
 			return ""
 		}
 		field := bodyToks[idxs[p]].Text
@@ -445,7 +445,7 @@ func (e *Emitter) inferForKeyTypeFront(kBody, kName, kTypeSrc string) string {
 }
 
 // isComparableTypeFront 报告源码类型文本 t 是否满足 Go comparable 约束（对齐
-// gxsyntax.isComparableType）。比 isComparableGoType 多一步：具名类型查 resolver
+// syntax.isComparableType）。比 isComparableGoType 多一步：具名类型查 resolver
 // 的 struct 字段表，递归判定每个字段——这样 `type User struct{id int; name string}`
 // 能被认出 comparable，从而打开 For key 的零装箱快路径。查不到声明 / map / slice /
 // func / interface / any 一律 false（保守回退，绝不误切导致编译失败）。
@@ -493,17 +493,17 @@ func (e *Emitter) isComparableTypeFront(t string, depth int) bool {
 		return true
 	}
 	// 具名底层类型（type ID int / type ID = int / type IDs []int）：查底层声明递归，
-	// 对齐 gxsyntax.isComparableType 找到 type 声明后取底层类型文本再递归。
+	// 对齐 syntax.isComparableType 找到 type 声明后取底层类型文本再递归。
 	if under := e.ctx.resolver.typeUnderlying[name]; under != "" && under != s {
 		return e.isComparableTypeFront(under, depth+1)
 	}
 	return false
 }
 
-// exprMentionsIdentFront 判断表达式源码里是否出现标识符 name（对齐 gxsyntax.exprMentionsIdent）。
+// exprMentionsIdentFront 判断表达式源码里是否出现标识符 name（对齐 syntax.exprMentionsIdent）。
 func exprMentionsIdentFront(expr, name string) bool {
-	for _, t := range gxsyntax.New(expr).AllTokens() {
-		if t.Kind == gxsyntax.Ident && t.Text == name {
+	for _, t := range syntax.New(expr).AllTokens() {
+		if t.Kind == syntax.Ident && t.Text == name {
 			return true
 		}
 	}

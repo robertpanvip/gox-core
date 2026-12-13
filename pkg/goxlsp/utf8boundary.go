@@ -13,7 +13,7 @@ package goxlsp
 //
 // 本文件只做单行文本换算；越界列由 compiler 的纯函数夹到行尾。
 
-import "github.com/robertpanvip/gox-core/pkg/gxsyntax"
+import "github.com/robertpanvip/gox-core/pkg/syntax"
 
 // lineAt 返回 .gx 源码第 line 行（0 基）原文；越界返回空串。
 func (s *Session) lineAt(line int) string {
@@ -26,12 +26,12 @@ func (s *Session) lineAt(line int) string {
 
 // inByteCol 把门面入参 rune 列换成底层字节列。
 func (s *Session) inByteCol(line, col int) int {
-	return gxsyntax.RuneColToByteCol(s.lineAt(line), col)
+	return syntax.RuneColToByteCol(s.lineAt(line), col)
 }
 
 // outRuneCol 把底层字节列换成门面出参 rune 列。
 func (s *Session) outRuneCol(line, col int) int {
-	return gxsyntax.ByteColToRuneCol(s.lineAt(line), col)
+	return syntax.ByteColToRuneCol(s.lineAt(line), col)
 }
 
 // posToRune 把一个 Position 的 Character（字节列）就地换成 rune 列。

@@ -15,9 +15,9 @@ import (
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/check"
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/module"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // replacesEqual 判断两个 replace 集合内容是否一致（buildcheck 也用同名
@@ -134,7 +134,7 @@ func (s *Server) projectCheck(ctx context.Context, proj *gxProjectCfg, entryPath
 		return nil
 	}
 	// 运行时 import 路径（runtime/scene 等）永远在 gox 自己的 module 下。
-	mp.RuntimeModule = gxsyntax.DefaultModule
+	mp.RuntimeModule = syntax.DefaultModule
 	compiled, err := mp.Build(entryPath)
 	if err != nil {
 		// 入口片段没有 package 声明等场景：交给单文件路径。

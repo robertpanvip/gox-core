@@ -4,7 +4,7 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 func (p *parser) parseCallArgsParen() *Node {
@@ -49,7 +49,7 @@ func (p *parser) parseParenGroup() *Node {
 		//   - 参数区是单个标识符 `apply(x => x*2, 5)`：在 Ident 处前瞻到 '=>'，
 		//     同样交给 parseParenLambda，避免 'x' 被误当成类型解析掉。
 		// 两者都保证参数区被纳入 lambda 节点，desugar 后不会多出前缀 '()' 或残留 '=>'。
-		if depth == 1 && (t.Text == "(" || t.Kind == gxsyntax.Ident) && p.parenHasTopArrow(idx) {
+		if depth == 1 && (t.Text == "(" || t.Kind == syntax.Ident) && p.parenHasTopArrow(idx) {
 			if lam := p.parseParenLambda(); lam != nil {
 				n.Add(lam)
 				break // lambda 已消费到本层 ')' 前的 body，收尾 ')' 由下一轮处理
@@ -78,7 +78,7 @@ func (p *parser) parseParenGroup() *Node {
 				break // lambda 已消费到 ')' 前的 body，循环收尾 ')' 由下一轮处理
 			}
 		}
-		if depth == 1 && t.Kind == gxsyntax.Ident {
+		if depth == 1 && t.Kind == syntax.Ident {
 			n.Add(p.parseType())
 			continue
 		}
@@ -107,7 +107,7 @@ func (p *parser) parseParenGroup() *Node {
 
 // parseType 解析类型（标识符 / 复合类型 / A|B|C 联合类型）。
 //
-// 联合检测对齐 gxsyntax.unionSpan + typeEnd：先用 token 级 typeEnd 消费一个
+// 联合检测对齐 syntax.unionSpan + typeEnd：先用 token 级 typeEnd 消费一个
 // 完整类型原子（支持 selector `pkg.Type`、指针 `*T`、切片/数组 `[]T`/`[N]T`、
 // map[K]V、泛型 `T[Args]` 等），再检测顶层 `|` 组成联合。含联合时把整段区间
 // 的叶子原样纳入 NUnion（无损 + unionMembers 可提取复合成员）；无联合时保留
@@ -150,9 +150,9 @@ func (p *parser) parseType() *Node {
 	for i := start; i < end; i++ {
 		k := NPunct
 		switch p.toks[i].Kind {
-		case gxsyntax.Ident:
+		case syntax.Ident:
 			k = NIdent
-		case gxsyntax.String, gxsyntax.Number, gxsyntax.Rune, gxsyntax.Template:
+		case syntax.String, syntax.Number, syntax.Rune, syntax.Template:
 			k = NLit
 		}
 		if isTrivia(p.toks[i]) {
@@ -169,16 +169,16 @@ func (p *parser) parseType() *Node {
 	return un
 }
 
-// isTypeStartTok 判断 token 是否可能是类型起始（对齐 gxsyntax.isTypeStartTok）。
-func (p *parser) isTypeStartTok(t gxsyntax.Token) bool {
-	if t.Kind == gxsyntax.Operator {
+// isTypeStartTok 判断 token 是否可能是类型起始（对齐 syntax.isTypeStartTok）。
+func (p *parser) isTypeStartTok(t syntax.Token) bool {
+	if t.Kind == syntax.Operator {
 		switch t.Text {
 		case "*", "[", "<-", "(":
 			return true
 		}
 		return false
 	}
-	if t.Kind != gxsyntax.Ident {
+	if t.Kind != syntax.Ident {
 		return false
 	}
 	switch t.Text {
@@ -190,7 +190,7 @@ func (p *parser) isTypeStartTok(t gxsyntax.Token) bool {
 }
 
 // typeEndAt 返回从 p.toks[start] 开始的一个完整类型原子的结束下标（不含），
-// 复刻 gxsyntax.typeEnd 的复合类型边界识别。
+// 复刻 syntax.typeEnd 的复合类型边界识别。
 func (p *parser) typeEndAt(start int) int {
 	i := start
 	for i < len(p.toks) && isTrivia(p.toks[i]) {
@@ -279,7 +279,7 @@ func (p *parser) typeEndAt(start int) int {
 	// （如 `xs []int`），不能吞进同一类型原子。
 	end := i + 1
 	for end < len(p.toks) {
-		if end+1 < len(p.toks) && p.toks[end].Text == "." && p.toks[end+1].Kind == gxsyntax.Ident {
+		if end+1 < len(p.toks) && p.toks[end].Text == "." && p.toks[end+1].Kind == syntax.Ident {
 			end += 2
 			continue
 		}
@@ -461,7 +461,7 @@ func (p *parser) parseTypeAtom() *Node {
 	}
 	// 后缀必须【紧跟】标识符（无 trivia），否则是「参数名 类型」分隔。
 	for !p.atEnd() {
-		if p.cur().Text == "." && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Kind == gxsyntax.Ident {
+		if p.cur().Text == "." && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Kind == syntax.Ident {
 			c := ensureContainer()
 			dot := Leaf(NPunct, p.cur(), p.pos)
 			dot.Parent = c

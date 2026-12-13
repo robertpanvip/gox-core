@@ -3,7 +3,7 @@
 //
 // 本包只负责「项目视图 + 来源解析 + 转译调度」，实际的符号还原与大小写处理
 // 交给 pkg/compiler（保持纯转译职责）。compiler 不 import 本包，避免环依赖：
-// 本包调用 gxsyntax.CompileWithProject 并把 import 来源表喂给它。
+// 本包调用 syntax.CompileWithProject 并把 import 来源表喂给它。
 package module
 
 import (
@@ -13,8 +13,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // Prefer 定义本地 GX 包与 Go 包同名时的歧义裁决。
@@ -33,7 +33,7 @@ type GXModule struct {
 	Files      []string // .gx 文件绝对路径（按文件名排序）
 
 	// Exports 汇总该包所有 pub 声明的「小写原名 → 导出名」。
-	// 来自各文件 gxsyntax.ScanExports 的并集，严格保真被导入方声明。
+	// 来自各文件 syntax.ScanExports 的并集，严格保真被导入方声明。
 	Exports map[string]string
 
 	// imports 是该包所有文件的 import 路径并集（含 Go 包与 GX 包），用于建依赖图。
@@ -45,7 +45,7 @@ type Project struct {
 	Root          string               // 项目根目录（绝对路径）
 	ModulePath    string               // Go module 路径，如 example.com/proj
 	Prefer        Prefer               // 歧义裁决
-	RuntimeModule string               // gox 运行时 module（算 runtime/scene 等 import 路径），默认 gxsyntax.DefaultModule
+	RuntimeModule string               // gox 运行时 module（算 runtime/scene 等 import 路径），默认 syntax.DefaultModule
 	packages      map[string]*GXModule // importPath → 包
 	order         []*GXModule          // 拓扑序（被依赖方在前），Build 时填充
 }
@@ -57,8 +57,8 @@ type CompiledFile struct {
 	Package    string // 所属 GX 包 importPath
 	GoSource   string
 	SourceMap  *sourcemap.SourceMap
-	Analysis   *gxsyntax.Analysis // GX 语义层产物（含大小写诊断），供 check.CheckAll 消费
-	InvalidGo  bool               // 编译器闸门判定产物非法 Go：GoSource 已清空，落盘前必须报错
+	Analysis   *syntax.Analysis // GX 语义层产物（含大小写诊断），供 check.CheckAll 消费
+	InvalidGo  bool             // 编译器闸门判定产物非法 Go：GoSource 已清空，落盘前必须报错
 }
 
 // LoadProject 从根目录扫描所有 .gx，按 package 分组建立项目视图。
@@ -92,7 +92,7 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 	}
 	p := &Project{
 		Root: abs, ModulePath: strings.TrimSuffix(modulePath, "/"),
-		Prefer: prefer, RuntimeModule: gxsyntax.DefaultModule,
+		Prefer: prefer, RuntimeModule: syntax.DefaultModule,
 		packages: map[string]*GXModule{},
 	}
 
@@ -117,7 +117,7 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 		if err != nil {
 			return err
 		}
-		pkgName := gxsyntax.ScanPackageName(string(src))
+		pkgName := syntax.ScanPackageName(string(src))
 		if pkgName == "" {
 			if lenient {
 				// 无 package 声明的 GX 片段（示例素材/文档片段），跳过不参与编译。
@@ -145,12 +145,12 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 		}
 		g.Files = append(g.Files, path)
 		// 汇总导出表与 import 列表。
-		for k, v := range gxsyntax.ScanExports(string(src)) {
+		for k, v := range syntax.ScanExports(string(src)) {
 			if _, exists := g.Exports[k]; !exists {
 				g.Exports[k] = v
 			}
 		}
-		g.imports = append(g.imports, gxsyntax.ScanImports(string(src))...)
+		g.imports = append(g.imports, syntax.ScanImports(string(src))...)
 		return nil
 	})
 	if err != nil {
@@ -168,15 +168,15 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 // Resolve 解析一条 import 路径，返回其来源信息。
 // 第二个返回值为 true 表示命中本地 GX 包（调用方应据此走 ImportGX 分支）。
 // 仅当 PreferGo 或路径不在本地包索引时，才按 Go 来源处理。
-func (p *Project) Resolve(importPath string) (gxsyntax.ImportInfo, bool) {
+func (p *Project) Resolve(importPath string) (syntax.ImportInfo, bool) {
 	if p.Prefer != PreferGo {
 		if g, ok := p.packages[importPath]; ok {
-			return gxsyntax.ImportInfo{
-				Path: importPath, Origin: gxsyntax.ImportGX, Exports: g.Exports,
+			return syntax.ImportInfo{
+				Path: importPath, Origin: syntax.ImportGX, Exports: g.Exports,
 			}, true
 		}
 	}
-	return gxsyntax.ImportInfo{Path: importPath, Origin: gxsyntax.ImportGo}, false
+	return syntax.ImportInfo{Path: importPath, Origin: syntax.ImportGo}, false
 }
 
 // packagesForImport 返回给定 import 路径指向的 GX 包（仅本地 GX 来源）。
@@ -188,10 +188,10 @@ func (p *Project) packagesForImport(importPath string) (*GXModule, bool) {
 	return g, ok
 }
 
-// importMapFor 为一个文件的所有 import 构造来源表，喂给 gxsyntax.CompileWithProject。
-func (p *Project) importMapFor(src string) map[string]gxsyntax.ImportInfo {
-	out := map[string]gxsyntax.ImportInfo{}
-	for _, path := range gxsyntax.ScanImports(src) {
+// importMapFor 为一个文件的所有 import 构造来源表，喂给 syntax.CompileWithProject。
+func (p *Project) importMapFor(src string) map[string]syntax.ImportInfo {
+	out := map[string]syntax.ImportInfo{}
+	for _, path := range syntax.ScanImports(src) {
 		info, _ := p.Resolve(path)
 		out[path] = info
 	}
@@ -314,7 +314,7 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 				pkgSources[pf] = string(b)
 			}
 		}
-		contracts := gxsyntax.ScanPackageContracts(pkgSources)
+		contracts := syntax.ScanPackageContracts(pkgSources)
 		for _, f := range g.Files {
 			src, err := os.ReadFile(f)
 			if err != nil {
@@ -323,7 +323,7 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 			imports := p.importMapFor(string(src))
 			// 运行时 import 路径用 gox 的 module，而非项目 module——
 			// runtime/scene、runtime/signal 等永远在 gox 自己的 module 下。
-			res, err := gxsyntax.CompileWithProjectContracts(f, string(src), p.RuntimeModule, imports, contracts)
+			res, err := syntax.CompileWithProjectContracts(f, string(src), p.RuntimeModule, imports, contracts)
 			if err != nil {
 				return nil, fmt.Errorf("转译 %s: %w", f, err)
 			}

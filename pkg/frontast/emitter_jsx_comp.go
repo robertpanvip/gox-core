@@ -1,6 +1,6 @@
 // emitter_jsx_comp.go —— JSX 复合组件 → OpComp + 组件调用 getter 降级。
 //
-// 两条路径（对齐 gxsyntax.compCallTokens）：
+// 两条路径（对齐 syntax.compCallTokens）：
 //   - 强类型契约（component→props struct）：<Card n={42}/> → Card(CardProps{n:42})
 //     其中 sig 字段按档位生成：透传(E 本身是 sig) / Computed(派生) / New(独立值)；
 //   - 老式 scene.Props：Card(scene.Props{"n":func() any{return 42}})
@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // jsxCompCall 为一个复合组件节点生成完整组件调用表达式。
@@ -24,7 +24,7 @@ func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 		short = short[i+1:]
 	}
 
-	// 组件调用名保留完整限定名（含命名空间前缀），对齐 gxsyntax.componentNameTokens：
+	// 组件调用名保留完整限定名（含命名空间前缀），对齐 syntax.componentNameTokens：
 	// `widgets.ThemeProvider` 调用时写全名，只按最后一段 short 查契约表。
 	// 每段走 pub 改名（未声明的段保持原样）；命名空间前缀通常是 import 别名，原样保留。
 	parts := strings.Split(name, ".")
@@ -102,7 +102,7 @@ func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNo
 	}
 
 	// 计算 genD 位分配：有默认值的普通字段（非 sig）按声明序分配 bit（对齐
-	// gxsyntax.applyLayout）。≥6 个才走 genD 包装，定义由 struct 所在文件产出。
+	// syntax.applyLayout）。≥6 个才走 genD 包装，定义由 struct 所在文件产出。
 	type applySlot struct{ name, def string }
 	var slots []applySlot
 	for _, f := range cc.Order {
@@ -132,12 +132,12 @@ func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNo
 	}
 	if len(node.ElemChildren()) > 0 {
 		b.WriteString("children:")
-		// 强类型路径 children 直接是 scene.Render 表达式（对齐 gxsyntax.compCallTyped
+		// 强类型路径 children 直接是 scene.Render 表达式（对齐 syntax.compCallTyped
 		// 的 wrap #frag + genSceneExpr），不包 func() any getter。
 		b.WriteString(e.jsxCondBranchScene(node.ElemChildren(), ctxNode))
 		b.WriteString(",")
 	}
-	// 补全缺失字段（按声明顺序，对齐 gxsyntax.transformObjectLitsWithContracts）：
+	// 补全缺失字段（按声明顺序，对齐 syntax.transformObjectLitsWithContracts）：
 	//   - sig 字段有默认值 → Signal.New(expr)（透传 getter 已由显式属性处理）；
 	//   - 普通字段有默认值 → genD 模式交给 mask（不内联），否则内联 expr。
 	for _, f := range cc.Order {
@@ -275,14 +275,14 @@ func (e *Emitter) transparentSigChain(s string) bool {
 	if strings.ContainsAny(s, "+-*/%,!<>=&|?: ") {
 		return false
 	}
-	toks := gxsyntax.New(s).AllTokens()
+	toks := syntax.New(s).AllTokens()
 	var ids []string
 	sawCall, sawDot := false, false
 	for _, t := range toks {
-		if t.Kind == gxsyntax.EOF || t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
+		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
 			continue
 		}
-		if t.Kind == gxsyntax.Ident {
+		if t.Kind == syntax.Ident {
 			ids = append(ids, t.Text)
 			continue
 		}
@@ -299,9 +299,9 @@ func (e *Emitter) transparentSigChain(s string) bool {
 
 // exprHasSigRead 判断表达式源码里是否含 sig 读（sig 变量读、item 读、或 sig 字段链）。
 func (e *Emitter) exprHasSigRead(expr string, ctxNode *Node) bool {
-	toks := gxsyntax.New(expr).AllTokens()
+	toks := syntax.New(expr).AllTokens()
 	for i, t := range toks {
-		if t.Kind != gxsyntax.Ident {
+		if t.Kind != syntax.Ident {
 			continue
 		}
 		if e.forItemParam != "" && t.Text == e.forItemParam {

@@ -18,7 +18,7 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // GenPlan 是旁路生成的改写计划。键均为输入树中的节点指针（稳定身份）。
@@ -93,11 +93,11 @@ func Generate(root *Node, plan *GenPlan) string {
 // 这是「生成的树/文本映射回源码」的核心：plan 的键是输入树的节点指针，节点自带
 // Tok.Pos 与 From/To，因此每个输出片段都能反查到唯一源码区间，不依赖下标漂移。
 type SourceSpan struct {
-	OutStart, OutEnd int          // 输出文本 [OutStart,OutEnd) 字节区间
-	SrcStart         gxsyntax.Pos // 对应源码起点（含 Offset/Line/Col）
-	SrcEnd           gxsyntax.Pos // 对应源码终点（按来源叶原文长度推算）
-	Origin           *Node        // 来源叶节点（只读指针）；插入片段为 nil
-	Generated        bool         // true=由 plan 插入/替换产生，非源码原文
+	OutStart, OutEnd int        // 输出文本 [OutStart,OutEnd) 字节区间
+	SrcStart         syntax.Pos // 对应源码起点（含 Offset/Line/Col）
+	SrcEnd           syntax.Pos // 对应源码终点（按来源叶原文长度推算）
+	Origin           *Node      // 来源叶节点（只读指针）；插入片段为 nil
+	Generated        bool       // true=由 plan 插入/替换产生，非源码原文
 }
 
 // GenResult 是带 sourcemap 的生成产物。Text 为生成的 Go 文本，Spans 按输出顺序
@@ -179,13 +179,13 @@ func (r GenResult) SourceToOutput(srcOff int) (int, bool) {
 }
 
 // OutputToSource 把输出偏移映射到源码位置（IDE hover / 诊断回填用）。
-func (r GenResult) OutputToSource(outOff int) (gxsyntax.Pos, bool) {
+func (r GenResult) OutputToSource(outOff int) (syntax.Pos, bool) {
 	for _, sp := range r.Spans {
 		if outOff >= sp.OutStart && outOff < sp.OutEnd {
 			return sp.SrcStart, true
 		}
 	}
-	return gxsyntax.NoPos, false
+	return syntax.NoPos, false
 }
 
 // GenerateIdentity 是旁路生成的恒等原型：空计划下 Generate(Parse(src)) == src。

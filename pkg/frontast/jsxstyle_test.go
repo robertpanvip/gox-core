@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
-// JSX style/ref 档字节对拍（对齐 gxsyntax.styleObjToTokens + walkScene 的 ref 分支）：
+// JSX style/ref 档字节对拍（对齐 syntax.styleObjToTokens + walkScene 的 ref 分支）：
 //   - style={{...}} 对象字面量 → OpDynAttr{Key:"style",Slot:N} + scene.Style{...} getter
 //     （普通 key camel→Pascal 字段、数字转字符串、伪状态 &scene.Style{} 取址）；
 //   - 未知属性（字段表无此项）→ 匿名 struct 兜底（transformObjectLitExpr 复刻）；
@@ -40,7 +40,7 @@ func TestJSXStyleRefRoundTrip(t *testing.T) {
 }
 
 // TestJSXStyleTrailingComma 回归：style={{ a: 1, }} 的尾逗号空段曾导致
-// parseJsxStyleObj 整体返回 nil（对齐 gxsyntax.styleObjToTokens 的空段跳过），
+// parseJsxStyleObj 整体返回 nil（对齐 syntax.styleObjToTokens 的空段跳过），
 // StyleObj 旁挂失败后 emitter 退回原文吐出 `return { a: 1, }`（非法 Go）。
 // 真实触发于 gox-sample app.gx 的 sampleRow/projectRow 等 style 对象。
 func TestJSXStyleTrailingComma(t *testing.T) {
@@ -74,7 +74,7 @@ func TestJSXStyleTrailingComma(t *testing.T) {
 		if !strings.Contains(got, "Style") || strings.Contains(got, "return {") {
 			t.Errorf("case %d 尾逗号 style 降级异常:\n%s", i, got)
 		}
-		if _, err := gxsyntax.Compile("check.go", got); err != nil {
+		if _, err := syntax.Compile("check.go", got); err != nil {
 			t.Errorf("case %d 产物非法: %v\n%s", i, err, got)
 		}
 	}

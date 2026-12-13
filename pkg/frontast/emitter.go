@@ -19,7 +19,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // EmitCtx 是生成期的语义上下文（只读输入树，不写回树）。
@@ -32,14 +32,14 @@ type EmitCtx struct {
 	// imports 是生成期需要注入到 package 之后的 import 行（文件级、去重）。
 	imports    []string
 	importSeen map[string]bool
-	// importPkgs 是源码已 import 的包名集合，避免注入重复 import（对齐 gxsyntax.ReconcileImports）。
+	// importPkgs 是源码已 import 的包名集合，避免注入重复 import（对齐 syntax.ReconcileImports）。
 	importPkgs map[string]bool
 
 	// nameCase 是 pub 可见性降级的书写名→产物名映射（pre-pass 收集，全局联动）。
 	nameCase map[string]string
 
 	// collectionsActive 标记源码是否含链式小写集合方法调用（.map(/.filter(...）。
-	// gxsyntax.transformCollections 以此门控全部集合变换，无链调用时 []T 原样保留。
+	// syntax.transformCollections 以此门控全部集合变换，无链调用时 []T 原样保留。
 	collectionsActive bool
 	// listVars 是声明类型为切片（提升为 list.List）的变量名集合——这些接收者无需再包 list.Of。
 	listVars map[string]bool
@@ -61,7 +61,7 @@ type EmitCtx struct {
 	privateFields map[string]bool
 
 	// signalAlias 是源码已 import 的 runtime/signal 包别名（可能带别名或默认 signal）。
-	// 对齐 gxsyntax.ReconcileImports：源码已导入该路径则复用其别名、不重复注入 import；
+	// 对齐 syntax.ReconcileImports：源码已导入该路径则复用其别名、不重复注入 import；
 	// 否则用占位名 Signal 并注入 signalImportLine。空串表示源码未导入。
 	signalAlias string
 
@@ -76,7 +76,7 @@ type EmitCtx struct {
 	// pendingGenDFuncs: 需注入到文件末尾的 applyDefaults 函数源码（稳定排序后注入）。
 	pendingGenDFuncs []string
 	// ptrArgs: 期望 *T 而实参写作裸 T{...} 的复合字面量节点，emit 期补 '&'
-	// （对齐 gxsyntax.adaptPtrCompositeArgs）。
+	// （对齐 syntax.adaptPtrCompositeArgs）。
 	ptrArgs map[*Node]bool
 	// rootImports: import path 后缀 → 源码别名（ReconcileImports 复用别名）。
 	rootImports map[string]string
@@ -85,7 +85,7 @@ type EmitCtx struct {
 	//   - mergeContractSnapshot 把跨文件组件契约并入 comps（<Popover/> 命中 PopoverProps）；
 	//   - mergeFieldDefaultsSnapshot 把跨文件 struct 字段默认值并入 structLayouts。
 	// nil 时完全等价 NewEmitCtx（单文件模式零回归）。
-	contractSnap *gxsyntax.ContractSnapshot
+	contractSnap *syntax.ContractSnapshot
 
 	// localCompParams 是本文件声明的组件函数 → 首参类型文本。用于 JSX 组件调用时
 	// 校验跨文件契约是否与本文件签名一致（不一致则回退 scene.Props，对齐 compiler）。
@@ -103,8 +103,8 @@ func NewEmitCtx(root *Node) *EmitCtx {
 // NewEmitCtxWithSnapshot 在 NewEmitCtx 基础上注入同包兄弟文件契约快照：跨文件组件
 // 契约并入 comps、跨文件 struct 字段默认值并入 structLayouts。nil 快照完全等价于
 // NewEmitCtx（单文件模式零回归）。这是跨文件组件调用（<Popover/>）命中 struct props
-// 契约与默认值补全的入口（对齐 gxsyntax.CompileWithContracts）。
-func NewEmitCtxWithSnapshot(root *Node, snap *gxsyntax.ContractSnapshot) *EmitCtx {
+// 契约与默认值补全的入口（对齐 syntax.CompileWithContracts）。
+func NewEmitCtxWithSnapshot(root *Node, snap *syntax.ContractSnapshot) *EmitCtx {
 	r := Resolve(root)
 	c := &EmitCtx{
 		resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{},
@@ -129,7 +129,7 @@ func NewEmitCtxWithSnapshot(root *Node, snap *gxsyntax.ContractSnapshot) *EmitCt
 }
 
 // collectLocalCompParams 收集本文件 func Name(p T) 的首参类型文本（T 为书写名）。
-// 与 gxsyntax.collectCompContracts 不同，这里不要求 T 是本文件具名 struct——
+// 与 syntax.collectCompContracts 不同，这里不要求 T 是本文件具名 struct——
 // scene.Props 等selector 类型也收集，用于拦截跨文件契约误覆盖本文件组件定义。
 func collectLocalCompParams(root *Node) map[string]string {
 	out := map[string]string{}
@@ -169,7 +169,7 @@ func collectRootImports(root *Node) map[string]string {
 	return out
 }
 
-// signalPath 是 runtime/signal 包的稳定后缀（gxsyntax.isSignalImportPath 同口径）。
+// signalPath 是 runtime/signal 包的稳定后缀（syntax.isSignalImportPath 同口径）。
 const signalPathSuffix = "/runtime/signal"
 
 // collectSignalAlias 扫描源码 NImport，返回 runtime/signal 包的实际别名：
@@ -226,7 +226,7 @@ func (c *EmitCtx) needSignalImport() {
 }
 
 // buildNameCase 是 pub 可见性降级的 pre-pass：收集"书写名→产物名"映射，对齐
-// gxsyntax.buildCaseMap + pub 提升。规则：
+// syntax.buildCaseMap + pub 提升。规则：
 //   - pub 声明（Decl.IsPub）且小写开头 → upperFirst（提升导出）；
 //   - 无 pub 且大写开头、且会出现在产物的声明 kind → p_ + 名（私有化）；
 //   - import 别名、参数/局部、label 等不纳入（Kind/作用域判据）。
@@ -283,7 +283,7 @@ func isTopLevelDecl(n *Node) bool {
 	return true
 }
 
-// isUpperStartName 判断名字首字母是否大写（rune 级，对齐 gxsyntax.isUpperStart）。
+// isUpperStartName 判断名字首字母是否大写（rune 级，对齐 syntax.isUpperStart）。
 func isUpperStartName(s string) bool {
 	if s == "" {
 		return false
@@ -334,7 +334,7 @@ type Emitter struct {
 	ctx   *EmitCtx
 
 	// forItemParam 是当前 <For> render body 的 item 参数名（信号化语义）。
-	// 非空时 jsxExprText 对该标识符的读补 ()（对齐 gxsyntax.forItemParam），
+	// 非空时 jsxExprText 对该标识符的读补 ()（对齐 syntax.forItemParam），
 	// 进入/退出 render body 前后保存恢复以支持嵌套 For。
 	forItemParam string
 
@@ -394,7 +394,7 @@ func (e *Emitter) emit(root *Node, spans *[]SourceSpan) GenResult {
 	e.emitNode(root, &b)
 	body := b.String()
 	e.spans = nil
-	// applyDefaults 函数（genD…）追加到文件末尾，对齐 gxsyntax.injectApplyDefaultFuncs。
+	// applyDefaults 函数（genD…）追加到文件末尾，对齐 syntax.injectApplyDefaultFuncs。
 	if len(e.ctx.pendingGenDFuncs) > 0 {
 		sort.Strings(e.ctx.pendingGenDFuncs)
 		if !strings.HasSuffix(body, "\n") {
@@ -444,7 +444,7 @@ func shiftSpans(spans *[]SourceSpan, at, delta int) {
 	}
 }
 
-// sortedImports 按 gxsyntax.ReconcileImports 的依赖顺序（list/scene/Signal/strconv/fmt）
+// sortedImports 按 syntax.ReconcileImports 的依赖顺序（list/scene/Signal/strconv/fmt）
 // 稳定排序注入的 import 行；未知 import 排在最后，保持相对顺序。
 func sortedImports(imports []string) []string {
 	rank := func(line string) int {
@@ -574,7 +574,7 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NCompositeLit && isAnonObjectLit(n) && n.HasInferredType && known(n.InferredType):
 		// 匿名对象字面量：建树阶段已把期望类型旁挂到节点，这里只读结果输出类型前缀。
 		// 期望类型是外部包限定名（如 app.WindowConfig）时，顶层字段名按 external 口径
-		// 大写（title→Title），对齐 gxsyntax.transformCompositeFields；本包类型原样。
+		// 大写（title→Title），对齐 syntax.transformCompositeFields；本包类型原样。
 		typText := e.coerceTypeName(n.InferredType.String())
 		b.WriteString(typText)
 		externalType := strings.Contains(typText, ".")
@@ -599,10 +599,10 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		// 具名 struct 字面量：缺失字段补全 + sig 字段包装 + genD（对齐 compiler 默认值整套）。
 		return
 	case n.Kind == NCompositeLit && e.emitExternalCompositeLit(n, b):
-		// 外部包类型复合字面量的字段名还原（对齐 gxsyntax.transformCompositeFields）。
+		// 外部包类型复合字面量的字段名还原（对齐 syntax.transformCompositeFields）。
 		return
 	case n.Kind == NCall && e.emitCallWithDefaults(n, b):
-		// 调用点补缺失的尾部默认参数（对齐 gxsyntax.expandDefaultsByTree）。
+		// 调用点补缺失的尾部默认参数（对齐 syntax.expandDefaultsByTree）。
 		return
 	case n.Kind == NCall && e.ctx.collectionsActive && e.emitChainCall(n, b):
 		return
@@ -622,7 +622,7 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		e.emitSigSelector(n, b)
 		return
 	case n.Kind == NSelector:
-		// 普通 selector：右侧字段按外部符号大小写口径还原（对齐 gxsyntax.transformExternal）。
+		// 普通 selector：右侧字段按外部符号大小写口径还原（对齐 syntax.transformExternal）。
 		e.emitExternalSelector(n, b)
 		return
 	}
@@ -745,7 +745,7 @@ func (e *Emitter) emitLetDecl(n *Node, b *strings.Builder) {
 
 // ---------- sig 声明：sig n = e → var n = Signal.New(e) 等三分支 ----------
 
-// emitSigDecl 降级 sig 声明（对齐 gxsyntax.signalExprEnd 三分支），右侧表达式走 emitNode
+// emitSigDecl 降级 sig 声明（对齐 syntax.signalExprEnd 三分支），右侧表达式走 emitNode
 // （裸 sig 读自动加 ()、大写名自动 pub 改名）。
 func (e *Emitter) emitSigDecl(n *Node, b *strings.Builder) {
 	v, ok := n.View.(*VarView)
@@ -836,7 +836,7 @@ func (e *Emitter) emitSigFieldDecl(n *Node, b *strings.Builder) {
 // ---------- lambda：x => expr → func(x T) R { return expr } ----------
 
 // emitFuncInferredReturn 处理省略返回类型的函数声明：把 FuncView.InferredReturn
-// 推断出的类型文本插到参数表之后、函数体之前（对齐 gxsyntax.transformFuncReturnInfer
+// 推断出的类型文本插到参数表之后、函数体之前（对齐 syntax.transformFuncReturnInfer
 // 在 ')' 后插入返回类型的效果）。没有推断结果或本就有显式结果时返回 false 交给默认递归。
 func (e *Emitter) emitFuncInferredReturn(n *Node, b *strings.Builder) bool {
 	if n.Kind != NFunc || !n.FuncNeedsReturnInfer {
@@ -968,7 +968,7 @@ func (e *Emitter) emitTypeText(t string) string {
 
 // ---------- destructure：{ a, b } := rhs → a := rhs.a; b := rhs.b ----------
 
-// emitDestructure 降级对象解构（对齐 gxsyntax.expandDestructures）：
+// emitDestructure 降级对象解构（对齐 syntax.expandDestructures）：
 //
 //	{ A, B } := p        → A := p.A\nB := p.B\n
 //	var { A, B } = p     → var A = p.A\nvar B = p.B\n
@@ -1094,7 +1094,7 @@ func (e *Emitter) emitUnionGuardBlock(n *Node, b *strings.Builder) {
 // ---------- question 错误传播：f()? → comma-ok + 提前 return ----------
 
 // emitQuestion 降级带 `?` 后缀的语句（NAssign 短声明 / NExprStmt 语句形式），对齐
-// gxsyntax.transformQuestion：
+// syntax.transformQuestion：
 //
 //	n := g()?  → n , __gx_err_N := g()\nif __gx_err_N != nil {\n return __gx_err_N\n}\n
 //	g()?       → __gx_err_N := g()\nif __gx_err_N != nil {\n return __gx_err_N\n}\n
@@ -1194,7 +1194,7 @@ func isSigLValue(n *Node, ctx *EmitCtx) bool {
 }
 
 // isSigAssignNode 判断 NAssign 是否为 sig 左值的写：简单 `=` 或复合赋值 `+=` 等
-// （对齐 gxsyntax.IsWriteOp 的复合赋值口径；++ / -- 单独由 NExprStmt 处理）。
+// （对齐 syntax.IsWriteOp 的复合赋值口径；++ / -- 单独由 NExprStmt 处理）。
 func isSigAssignNode(n *Node, ctx *EmitCtx) bool {
 	v, ok := n.View.(*AssignView)
 	if !ok || v.Op == nil || len(v.LHS) != 1 || len(v.RHS) != 1 {
@@ -1210,7 +1210,7 @@ func isSigAssignNode(n *Node, ctx *EmitCtx) bool {
 // emitSigAssign 输出 sig 写：
 //
 //	n = e     → n(e)
-//	n += e    → n(n() + e)     （对齐 gxsyntax.signal.go 复合写展开）
+//	n += e    → n(n() + e)     （对齐 syntax.signal.go 复合写展开）
 //	p.f += e  → p.f(p.f() + e)
 func (e *Emitter) emitSigAssign(n *Node, b *strings.Builder) {
 	v := n.View.(*AssignView)

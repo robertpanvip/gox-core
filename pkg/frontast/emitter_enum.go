@@ -1,4 +1,4 @@
-// emitter_enum.go —— GX enum 枚举降级（对齐 gxsyntax.transformEnum/genEnumCode）。
+// emitter_enum.go —— GX enum 枚举降级（对齐 syntax.transformEnum/genEnumCode）。
 //
 // enum Color { red, green } → type p_Color int + const 组（iota）+ String() + parseColor()。
 // enum 名/成员/类型引用在 pre-pass 建注册表，声明生成与引用改写共享，避免按名字猜。
@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // enumInfo 是单个 enum 的降级计划（pre-pass 计算，emit 与引用改写共享）。
@@ -61,7 +61,7 @@ func (c *EmitCtx) collectEnums(root *Node) {
 	}
 }
 
-// makeEnumInfo 按 gxsyntax.genEnum 规则计算单个 enum 的降级计划。
+// makeEnumInfo 按 syntax.genEnum 规则计算单个 enum 的降级计划。
 func makeEnumInfo(n *Node) enumInfo {
 	name := n.Name
 	if name == "" {
@@ -90,7 +90,7 @@ func makeEnumInfo(n *Node) enumInfo {
 	}
 }
 
-// lowerFirstStr 首字母小写（rune 级，对齐 gxsyntax.lowerFirst）。
+// lowerFirstStr 首字母小写（rune 级，对齐 syntax.lowerFirst）。
 func lowerFirstStr(s string) string {
 	if s == "" {
 		return s
@@ -254,7 +254,7 @@ func (e *Emitter) rewriteEnumExpr(expr string, info enumInfo) string {
 		} else if tn, ok := e.ctx.enumTypes[t]; ok {
 			t = tn
 		} else if isUpperStartName(t) && !enumExprKeyword(t) {
-			// gxsyntax.pubonly 对 enum 值表达式里大写开头的裸标识符（如 RW=Read|Write
+			// syntax.pubonly 对 enum 值表达式里大写开头的裸标识符（如 RW=Read|Write
 			// 中的 Read/Write——它们不在 Bindings，pubonly 按名字兜底）一律加 p_ 前缀，
 			// 不论 enum 是否 pub（pub enum Mask 的 AB=A|B 同样得到 p_A|p_B）。
 			t = "p_" + t
@@ -292,12 +292,12 @@ func duplicateEnumValue(info enumInfo, i int) bool {
 	return false
 }
 
-// compilerLexSignificant 用 gxsyntax.Lexer tokenize 并返回显著 token 文本（去 trivia/EOF）。
+// compilerLexSignificant 用 syntax.Lexer tokenize 并返回显著 token 文本（去 trivia/EOF）。
 func compilerLexSignificant(text string) []string {
-	toks := gxsyntax.New(text).AllTokens()
+	toks := syntax.New(text).AllTokens()
 	var out []string
 	for _, t := range toks {
-		if t.Kind == gxsyntax.EOF || t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
+		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
 			continue
 		}
 		if t.Text == "" {

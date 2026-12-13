@@ -14,7 +14,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/gxquery"
 	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // navIdentByte 薄转发到共享标识符规则（阶段 4：消除第四套重复实现）。
@@ -68,14 +68,14 @@ func (s *Server) navImporter() *typecheck.Importer {
 
 // queryCompileCache 是编译产物共享缓存：查询入口（completion/navigation/
 // signature）与 didChange 快路径诊断（compileAndCheckFast）都走这里。
-// gxsyntax.Compile 对相同 GX 源码是纯函数、Result 对下游只读，可安全跨路径
+// syntax.Compile 对相同 GX 源码是纯函数、Result 对下游只读，可安全跨路径
 // 共享——编辑器在 didChange 后紧接着的 hover/补全编译的是同一份源码，命中即
 // 省一次整篇转译。容量固定防止编辑过程中无限增长；深路径 go build 检查仍走
 // 独立路径（compileAndCheckCtx），不经过此缓存。
 type compileCache struct {
 	mu   sync.Mutex
-	srcs []string                    // LRU 顺序，末尾最新
-	res  map[string]*gxsyntax.Result // 只缓存成功产物
+	srcs []string                  // LRU 顺序，末尾最新
+	res  map[string]*syntax.Result // 只缓存成功产物
 }
 
 // compileCacheCap 从 4 提到 16：容量 4 时，一次编辑后的「快路径诊断 + hover +
@@ -83,10 +83,10 @@ type compileCache struct {
 // 编辑会话的多个稳定版本，且每个 Result 主要是 GoSource 文本，内存开销可控。
 const compileCacheCap = 16
 
-var queryCompileCache = &compileCache{res: map[string]*gxsyntax.Result{}}
+var queryCompileCache = &compileCache{res: map[string]*syntax.Result{}}
 
 // compile 命中缓存直接返回，否则编译并缓存成功产物（编译在锁外并行）。
-func (c *compileCache) compile(src string) (*gxsyntax.Result, error) {
+func (c *compileCache) compile(src string) (*syntax.Result, error) {
 	c.mu.Lock()
 	if r := c.res[src]; r != nil {
 		for i, s := range c.srcs {
@@ -100,7 +100,7 @@ func (c *compileCache) compile(src string) (*gxsyntax.Result, error) {
 		return r, nil
 	}
 	c.mu.Unlock()
-	res, err := gxsyntax.Compile("input.gx", src)
+	res, err := syntax.Compile("input.gx", src)
 	if err == nil && res != nil {
 		c.mu.Lock()
 		if len(c.srcs) >= compileCacheCap {
@@ -116,7 +116,7 @@ func (c *compileCache) compile(src string) (*gxsyntax.Result, error) {
 
 // navCompile 把 .gx 光标坐标（0 基行；character 指向光标之后）映射到生成 Go 中
 // "光标前一字符"的字节偏移，并回传编译产物（SourceMap 供回投）。失败即 false。
-func navCompile(gxSrc string, line, character int) (int, *gxsyntax.Result, bool) {
+func navCompile(gxSrc string, line, character int) (int, *syntax.Result, bool) {
 	if character <= 0 {
 		return 0, nil, false
 	}

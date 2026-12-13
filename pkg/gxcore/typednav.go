@@ -1,14 +1,14 @@
 package gxcore
 
 // typednav.go —— TypeDefinition / Implementation 导航，收敛到 gxcore 统一核心
-// （docs/24 §10.15）。复用 §10.14 的轻量类型图 + gxsyntax.Bindings 的类型推断，
+// （docs/24 §10.15）。复用 §10.14 的轻量类型图 + syntax.Bindings 的类型推断，
 // 不重造 go/types。命中返回精确 FileDef，未命中返回 nil/空让 LSP 回退旧类型图
 // （std 包、GOROOT 真实路径仍由桌面 typecheck 处理），零行为回归。
 
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // identWithQualifier 取标识符及其可选的 `alias.` 前缀：光标在 `f.Thing` 的
@@ -52,7 +52,7 @@ func (w *Workspace) typeDeclForIdent(g *wsGroup, name string, ss int) *typeDeclI
 // TypeDefinition 返回光标处符号的「类型」声明位置（对标 LSP textDocument/typeDefinition）。
 //   - 光标在类型引用上（`Thing` / `f.Thing`）：直接返回该类型声明；
 //   - 光标在变量/参数/返回值上（`var t f.Thing`、`t := makeThing()`）：
-//     取 gxsyntax.Bindings 推断的类型文本 → 类型声明。
+//     取 syntax.Bindings 推断的类型文本 → 类型声明。
 //
 // 未解析（std/universe/匿名类型）返回 nil，供调用方回退 typecheck 的 GOROOT 路径。
 func (w *Workspace) TypeDefinition(uri string, line, byteCol int) *FileDef {
@@ -74,7 +74,7 @@ func (w *Workspace) TypeDefinition(uri string, line, byteCol int) *FileDef {
 	}
 	// 再按「变量/参数的类型」解析：Bindings.Type 已覆盖 var 标注、短变量
 	// 声明的函数返回值推断（§10.14）。
-	bd := g.q.Sema.bindings.ResolveAt(name, gxsyntax.Pos{Offset: ss})
+	bd := g.q.Sema.bindings.ResolveAt(name, syntax.Pos{Offset: ss})
 	if bd == nil || bd.Type == "" {
 		return nil
 	}
@@ -215,13 +215,13 @@ func (w *Workspace) canonicalSig(sig, pkgID string) string {
 // `f.Alias` 限定形态）。结构符、空格与内置类型原样保留；限定名识别时跳过
 // 中间空白。seen 为跨递归的别名访问集合。
 func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string]bool) string {
-	toks := gxsyntax.New(text).AllTokens()
+	toks := syntax.New(text).AllTokens()
 	// 去掉 EOF；其余 token（含空格）原样参与重建。
-	if len(toks) > 0 && toks[len(toks)-1].Kind == gxsyntax.EOF {
+	if len(toks) > 0 && toks[len(toks)-1].Kind == syntax.EOF {
 		toks = toks[:len(toks)-1]
 	}
 	skipSpace := func(i int) int {
-		for i < len(toks) && toks[i].Kind == gxsyntax.Space {
+		for i < len(toks) && toks[i].Kind == syntax.Space {
 			i++
 		}
 		return i
@@ -229,7 +229,7 @@ func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string
 	var b strings.Builder
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		if t.Kind != gxsyntax.Ident || t.Text == "map" || t.Text == "chan" || isBuiltinType(t.Text) {
+		if t.Kind != syntax.Ident || t.Text == "map" || t.Text == "chan" || isBuiltinType(t.Text) {
 			b.WriteString(t.Text)
 			continue
 		}
@@ -237,7 +237,7 @@ func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string
 		j := skipSpace(i + 1)
 		if j < len(toks) && toks[j].Text == "." {
 			k := skipSpace(j + 1)
-			if k < len(toks) && toks[k].Kind == gxsyntax.Ident {
+			if k < len(toks) && toks[k].Kind == syntax.Ident {
 				qual, nm := t.Text, toks[k].Text
 				b.WriteString(w.expandNamedType(qual, nm, ctx, seen))
 				i = k // 跳过限定符/点/名字，中间空白一并吸收
@@ -256,7 +256,7 @@ func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string
 func (w *Workspace) expandNamedType(qual, name string, ctx *wsGroup, seen map[string]bool) string {
 	targetGroup := ctx
 	if qual != "" {
-		if bd := ctx.q.Sema.bindings.ResolveAt(qual, gxsyntax.Pos{Offset: 0}); bd != nil && bd.ImportPath != "" {
+		if bd := ctx.q.Sema.bindings.ResolveAt(qual, syntax.Pos{Offset: 0}); bd != nil && bd.ImportPath != "" {
 			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
 				targetGroup = tg
 			} else {

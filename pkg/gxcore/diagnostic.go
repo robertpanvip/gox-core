@@ -6,7 +6,7 @@ package gxcore
 //   - gox-lsp（VSCode 前端）：把本门面结果包装成 LSP publishDiagnostics；
 //   - PSI/JNI（IDEA 前端）：把本门面结果编码成 UTF-16 区间供 annotator 报红。
 //
-// 底层复用 gxsyntax.Compile + internal/check（GX 语义检查）+ internal/typecheck
+// 底层复用 syntax.Compile + internal/check（GX 语义检查）+ internal/typecheck
 // （类型层，embedstd 就绪时），不在这里重新实现任何诊断规则。坐标统一为
 // GX 源码 0 基行 + 0 基 UTF-8 字节列（与 Query.Loc / FileLoc 一致），
 // 不含 LSP/PSI 协议类型。
@@ -17,7 +17,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/check"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
-	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // Diagnostic 是一条协议无关的 GX 诊断。
@@ -40,9 +40,9 @@ func Diagnostics(src string) []Diagnostic {
 	}
 
 	// 语法/转译层：编译期错误自带「行:列:」前缀（1 基）。
-	res, err := gxsyntax.Compile("input.gx", src)
+	res, err := syntax.Compile("input.gx", src)
 	if err != nil {
-		line, col, ok := gxsyntax.ParseErrorPos(err)
+		line, col, ok := syntax.ParseErrorPos(err)
 		if !ok {
 			line, col = 1, 1
 		}
