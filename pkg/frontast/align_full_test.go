@@ -104,6 +104,10 @@ func TestAlignDiagnostics(t *testing.T) {
 	}{
 		{"explicit-sig-call", "package main\nsig count = 0\nfunc f(){ _ = count() }\n", "no-explicit-sig-call"},
 		{"raw-api", "package main\nimport \"github.com/robertpanvip/gox-core/runtime/signal\"\nfunc f(){ _ = Signal.New(1) }\n", "no-raw-signal-api"},
+		// 小写成员是 GX 官方语法糖，不得误报（widgets/examples 里大量使用，
+		// 误报会导致生产切换后组件库全部构建失败）。
+		{"computed-sugar", "package main\nsig n = 0\nfunc f(){ _ = Signal.computed(() => n) }\n", ""},
+		{"effect-sugar", "package main\nsig n = 0\nfunc f(){ Signal.effect(() => { _ = n }) }\n", ""},
 		{"cross-thread", "package main\nsig count = 0\nfunc f(){ go func(){ count = 1 }() }\n", "signal-cross-thread"},
 		{"unterminated-string", "package main\nfunc f(){ s := \"abc }\n", "unterminated-string"},
 		{"unterminated-comment", "package main\n/* unclosed comment\nfunc f(){}\n", "unterminated-comment"},
@@ -156,3 +160,27 @@ func TestInvalidGoGate(t *testing.T) {
 
 // 保留对 compiler.Compile 的引用（对拍基准），确保包可用。
 var _ = compiler.Compile
+
+// ---------------------------------------------------------------------------
+// 9. 泛型实例化类型 T[A] 的 emit（widgets/theme.gx 等组件库真实缺口）
+// ---------------------------------------------------------------------------
+
+func TestAlignGenericInstantiation(t *testing.T) {
+	cases := []string{
+		"package p\ntype Context[T any] struct{ v T }\nfunc f() *Context[int] { return nil }\n",
+		"package p\nfunc f() Context[int] { var x Context[int]; return x }\n",
+		"package p\nvar x *Context[Theme]\n",
+		"package p\nfunc f(a Context[int]) {}\n",
+		"package p\nfunc f() Pair[int, string] { var x Pair[int, string]; return x }\n",
+	}
+	for i, src := range cases {
+		got := GenerateGoFromTree(Parse(src))
+		if !strings.Contains(got, "[") || strings.Contains(got, ".]") {
+			t.Errorf("case %d 泛型实例化 emit 错误:\n%s", i, got)
+		}
+		// 产物必须是合法 Go（对齐 InvalidGo 闸门口径）。
+		if _, err := compiler.Compile("check.go", got); err != nil {
+			t.Errorf("case %d emit 产物非法: %v\n%s", i, err, got)
+		}
+	}
+}

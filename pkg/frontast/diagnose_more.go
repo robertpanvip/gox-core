@@ -12,6 +12,8 @@ package frontast
 import (
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
@@ -107,12 +109,23 @@ func collectRawSignalAPI(root *Node, r *Resolver, out *[]Diag) {
 		if member == "" {
 			return true
 		}
+		// 对齐 compiler.checkNoRawSignalAPI：只拦首字母大写的底层构造器/函数
+		// （Signal.New/Computed/Effect/...）。小写成员（computed/effect/createRoot
+		// 等）是 GX 官方语法糖，必须放行——否则合法的 `Signal.computed(() => ...)`
+		// 会被误报（报错信息自相矛盾：一边拦一边建议用同一个 API）。
+		r1, _ := utf8.DecodeRuneInString(member)
+		if !unicode.IsUpper(r1) {
+			return true
+		}
+		// 类型名位置放行：Signal.Signal[T]/Signal.Owner 是类型而非构造器。
+		// 调用形态（selector 作为 NCall 的 callee）才需拦截；非调用一律放行。
+		if signalTypeWhitelist[member] && !(n.Parent != nil && n.Parent.Kind == NCall) {
+			return true
+		}
 		// 是否是调用形态：selector 作为 NCall 的 callee。
 		if n.Parent == nil || n.Parent.Kind != NCall {
 			return true
 		}
-		// 白名单类型名后跟 '(' 仍拦，非调用放行（我们是调用，故全部拦）。
-		_ = signalTypeWhitelist[member]
 		prefix := base.Name
 		*out = append(*out, Diag{
 			Code: "no-raw-signal-api",

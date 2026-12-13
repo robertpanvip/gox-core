@@ -104,6 +104,15 @@ func (e *Emitter) externalFieldName(field *Node, base *Node) string {
 // emitExternalSelector 输出普通 NSelector：左侧基递归 emit，右侧字段按 external 口径还原。
 // enum 成员 / 集合链 / sig 读三类 selector 已在 emitNode 更早分支短路，不会走到这里。
 func (e *Emitter) emitExternalSelector(n *Node, b *strings.Builder) {
+	// 泛型实例化类型 T[A] / pkg.T[A,B] 在 parser 里也用 NSelector 承载（见
+	// parser_type.go 的 ensureContainer），但它不是 a.b 选择器。若按 external
+	// selector 处理，'[' 会被当成字段名 emit 成 '.'、类型实参丢失，产出 *T.]
+	// 这类非法 Go（widgets/theme.gx 的 *Context[Theme] 即此）。识别这种形态：
+	// 子树扁平文本含 '['，则原样透传所有叶子，只对 base 标识符做 external 还原。
+	if selectorHasGenericArgs(n) {
+		e.emitGenericInstSelector(n, b)
+		return
+	}
 	v, ok := n.View.(*SelectorView)
 	if !ok || v.Base == nil || v.Field == nil {
 		for _, c := range n.Children {
@@ -242,4 +251,45 @@ func fieldFollowedByColon(parent, field *Node) bool {
 		return false
 	}
 	return false
+}
+
+// selectorHasGenericArgs 判断 NSelector 是否为泛型实例化类型 T[A] / pkg.T[A]。
+// 判据：'[' 必须是 selector 的【直接平铺叶】（parser_type.go 的 ensureContainer
+// 把泛型实参作为叶子直接 Add 进 selector）。索引 xs[0].f() 的 '[' 位于 NIndex
+// 子节点内部、不是 selector 直接叶，故不会被误判——避免回归链式索引调用。
+func selectorHasGenericArgs(n *Node) bool {
+	for _, c := range n.Children {
+		if c.Kind == NPunct && c.Tok.Text == "[" {
+			return true
+		}
+	}
+	return false
+}
+
+// emitGenericInstSelector 原样透传泛型实例化类型的所有子节点。
+// base 标识符（第一个 NIdent）按 external 口径还原大小写（如小写书写的外部
+// 包类型），其余叶子（'.' / '[' / 类型实参 / ']'）原样 emit，保证 T[A] 结构完整。
+func (e *Emitter) emitGenericInstSelector(n *Node, b *strings.Builder) {
+	baseDone := false
+	var emit func(*Node)
+	emit = func(x *Node) {
+		if x == nil {
+			return
+		}
+		if len(x.Children) == 0 {
+			if x.Kind == NIdent && !baseDone {
+				baseDone = true
+				b.WriteString(e.externalFieldName(x, nil))
+			} else {
+				e.emitNode(x, b)
+			}
+			return
+		}
+		for _, c := range x.Children {
+			emit(c)
+		}
+	}
+	for _, c := range n.Children {
+		emit(c)
+	}
 }
