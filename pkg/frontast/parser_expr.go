@@ -234,7 +234,14 @@ func (p *parser) parsePrimary() *Node {
 	return base
 }
 
-// parseFuncLit 解析函数字面量 `func(params) results { body }`（薄包装，叶子顺序不变）。
+// parseFuncLit 解析函数签名 `func(params) results`，并按有无 body 分派：
+//   - 签名后紧跟 '{'（函数体）→ 函数字面量 NFuncLit，消费 body；
+//   - 否则（如 make([]func() *T, n) 的元素类型）→ 函数类型 NFuncType，不消费 body。
+//
+// 关键：结果类型必须【精确解析一个类型】，不能逐叶吞到下一个 '{'。否则
+// `make([]func() *T, n)` 里的函数类型会越过 ',' 把后续语句的 '{' 当成自己的
+// body，导致块不闭合、吞掉整个文件（如 widgets/nav.gx 的 Segmented 被吞）。
+// 叶子顺序不变，round-trip 无损。
 func (p *parser) parseFuncLit() *Node {
 	n := &Node{Kind: NFuncLit}
 	p.eatText(n, "func", NKeyword)
@@ -243,17 +250,18 @@ func (p *parser) parseFuncLit() *Node {
 		n.Add(p.parseParenGroup()) // 参数用 parseParenGroup 保留类型结构（union guard 依赖）
 	}
 	p.eatTrivia(n)
-	// 结果列表：参数 ')' 之后到 '{' 之前的类型 token，逐叶透传（结果可为 (T,error)）。
-	for !p.atEnd() && p.cur().Text != "{" && p.cur().Kind != compiler.EOF {
-		if p.cur().Text == "(" {
-			n.Add(p.parseResultList())
-		} else {
-			n.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
-			p.pos++
-		}
+	// 结果：只解析签名的一个结果（括号列表或单个类型），到类型边界即停。
+	if !p.atEnd() && p.cur().Text == "(" {
+		n.Add(p.parseResultList())
+	} else if !p.atEnd() && p.isTypeStart(p.cur()) {
+		n.Add(p.parseTypeAtom())
 	}
+	p.eatTrivia(n)
+	// 只有签名后紧跟 '{' 才是函数字面量；否则是类型签名（NFuncType）。
 	if !p.atEnd() && p.cur().Text == "{" {
 		n.Add(p.parseBlock())
+	} else {
+		n.Kind = NFuncType
 	}
 	return n
 }

@@ -691,4 +691,7 @@ bash build.sh        # 门禁 → 严格 TS → wasm → 单文件 playground.ht
 ### 控制流块内 `return <JSX/>`（第 94 发修复）
 独立 JSX 表达式本身早已支持（`return <div/>` 在函数体顶层正常降级为 `scene.Render`）。但嵌在 `if`/`for`/`switch` 块内时曾原样残留：根因是 `tryParseNamedCompositeLit` 在 if 条件解析期间把 `if true {` 的 `{`（then-block 起始）误判成具名复合字面量 `true{...}` 的开头，吞掉整个 body，使 body 内的 JSX token 作为普通叶子输出、绕过 `emitJsx`。纯 Go 语句下 token 原样输出看不出差异，直到 body 内出现 JSX 才暴露（真实触发于 `if i >= len(xs) { return <div/> }`）。修法：parser 加 `noNamedComposite` 标志，if 条件解析期间禁用具名复合字面量判定并用前值复位保证嵌套安全；条件里括号包裹的合法复合字面量 `(T{...})` 不受影响。回归覆盖 if/else/else-if/嵌套 if/for/switch 内 return JSX + 条件复合字面量，全部对拍 compiler 且产物合法。gox-core AST 编译 44→49/50。
 
-> 已知遗留：`widgets/nav.gx` 的顶层 `pub` 上下文解析（独立的 parser 缺口，非 JSX/return 相关），是 50 个 GX 中最后一个 AST 未覆盖项。
+### 函数签名作为类型不再吞掉后续声明（第 95 发修复）
+`widgets/nav.gx` 曾报两条语法诊断（`expected declaration, found pub` / `illegal character '?'`），表象是 `pub func Segmented` 的 `pub` 与 `width?={...}` 原样残留。真实根因与 pub/JSX 无关：`parseFuncLit` 在解析 `func(params) results` 时把结果**逐叶吞到下一个 `{`**，于是 `builders := make([]func() *scene.Instance, len(panels))` 里的**函数类型** `func() *scene.Instance` 越过 `,`，把 `len(panels))` 及后续 `for ... {` 当成自己的函数体吞掉，导致 Tabs 函数体不闭合、吞掉整个文件后半部分，Segmented 因此没能建成 `NFunc` 节点、其 token 作为散叶子原样输出。修法：`parseFuncLit` 精确解析签名的一个结果（括号结果列表或单个类型，到类型边界即停），再按签名后是否紧跟 `{` 分派——有 body 建 `NFuncLit`，无 body 建 `NFuncType`（不消费 body）。union guard 参数仍由 `parseParenGroup` 保留，round-trip 无损。回归覆盖 `make([]func() T, n)` 的指针/标识符结果、后接块语句三类，断言后续顶层声明不被吞、产物与 compiler 对拍且为合法 Go。gox-core AST 编译 49→**50/50**。
+
+> 遗留：`widgets/nav.gx` 已修复，50 个 GX 全部通过 AST 编译。gox-sample 两个 app.gx 仍卡在 JSX 块内 `if active { ... }` 控制语句块（属「JSX 内控制块改 if 指令」另一类问题，与本次修复无关）。
