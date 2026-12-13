@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/module"
 )
 
@@ -259,7 +259,7 @@ func collectGXFiles(root, out string) ([]string, error) {
 			if rerr != nil {
 				return rerr
 			}
-			if compiler.ScanPackageName(string(src)) == "" {
+			if gxsyntax.ScanPackageName(string(src)) == "" {
 				return nil
 			}
 			outFiles = append(outFiles, path)

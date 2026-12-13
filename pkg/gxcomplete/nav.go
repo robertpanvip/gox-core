@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
 
@@ -47,7 +47,7 @@ func (s *Session) navProbe(gxSrc string, line, col int) (off int, goSrc string, 
 	if col > len(runes) || !isIdentRune(runes[col-1]) {
 		return 0, "", nil, false
 	}
-	res, err := compiler.Compile("input.gx", gxSrc)
+	res, err := gxsyntax.Compile("input.gx", gxSrc)
 	if err != nil || res == nil || res.GoSource == "" || res.InvalidGo || res.SourceMap == nil {
 		return 0, "", nil, false
 	}

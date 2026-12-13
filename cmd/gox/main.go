@@ -13,8 +13,8 @@ import (
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/check"
 	"github.com/robertpanvip/gox-core/internal/lsp"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/module"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
@@ -127,7 +127,7 @@ func readFile(path string) (string, error) {
 // 逐文件 build（如组件库 Makefile 的 gxbuild）据此让跨文件 <Popover/> 调用命中
 // struct props 契约，生成 Popover(PopoverProps{...}) 而非退化的 scene.Props map。
 // 读取失败的文件被忽略（诊断交给各自 build），保证扫描本身不阻断转译。
-func scanSiblingContracts(file string) *compiler.PackageContracts {
+func scanSiblingContracts(file string) *gxsyntax.PackageContracts {
 	dir := filepath.Dir(file)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -153,7 +153,7 @@ func scanSiblingContracts(file string) *compiler.PackageContracts {
 	if len(sources) == 0 {
 		return nil
 	}
-	return compiler.ScanPackageContracts(sources)
+	return gxsyntax.ScanPackageContracts(sources)
 }
 
 // buildFlags 解析 build 子命令参数。
@@ -394,11 +394,11 @@ func cmdBuild(args []string) error {
 		return err
 	}
 	contracts := scanSiblingContracts(f.file)
-	var res *compiler.Result
+	var res *gxsyntax.Result
 	if contracts == nil || contracts.IsEmpty() {
-		res, err = compiler.CompileWithModule(f.file, src, f.module)
+		res, err = gxsyntax.CompileWithModule(f.file, src, f.module)
 	} else {
-		res, err = compiler.CompileWithContracts(f.file, src, f.module, contracts)
+		res, err = gxsyntax.CompileWithContracts(f.file, src, f.module, contracts)
 	}
 	if err != nil {
 		return err
@@ -463,7 +463,7 @@ func invalidateArtifact(out string) {
 
 // reportGateFailure 打印编译器闸门失败的完整诊断与分层提示（GOX-1/7/8）。
 // parse/语法诊断经 check.CheckAll 回投 GX 坐标；gxDiags 是 Analysis 层诊断。
-func reportGateFailure(file string, res *compiler.Result, gxDiags []gxFileDiagnostic) {
+func reportGateFailure(file string, res *gxsyntax.Result, gxDiags []gxFileDiagnostic) {
 	// 用与 cmdCheck 相同的检查器拿到 parse 诊断（经 sourcemap 回投 GX 坐标）。
 	// GoSource 在 InvalidGo 时保留（见 pipeline.go），CheckAll 能正常解析出语法错误。
 	var parseDiags []check.Diagnostic
@@ -709,7 +709,7 @@ func cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := compiler.Compile(file, src)
+	res, err := gxsyntax.Compile(file, src)
 	if err != nil {
 		return err
 	}
@@ -832,7 +832,7 @@ func cmdFmt(args []string) error {
 		if err != nil {
 			return err
 		}
-		out := compiler.Format(src)
+		out := gxsyntax.Format(src)
 		same := src == out
 		switch {
 		case write:
@@ -869,7 +869,7 @@ func cmdStage(stage string, args []string) error {
 	if err != nil {
 		return err
 	}
-	out, err := compiler.CompileStage(src, stage)
+	out, err := gxsyntax.CompileStage(src, stage)
 	if err != nil {
 		return err
 	}
@@ -895,7 +895,7 @@ func cmdSourcemap(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := compiler.Compile(fileArgs[0], src)
+	res, err := gxsyntax.Compile(fileArgs[0], src)
 	if err != nil {
 		return err
 	}
@@ -989,7 +989,7 @@ func cmdLspMap(args []string) error {
 		if err != nil {
 			return err
 		}
-		res, err := compiler.Compile(args[0], src)
+		res, err := gxsyntax.Compile(args[0], src)
 		if err != nil {
 			return err
 		}

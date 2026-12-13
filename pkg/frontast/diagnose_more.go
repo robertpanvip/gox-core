@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // collectMoreDiags 追加 compiler 侧其余诊断（在 Diagnose 主 walk 后调用）。
@@ -33,7 +33,7 @@ func collectMoreDiags(root *Node, r *Resolver, out *[]Diag) {
 }
 
 // ---------------------------------------------------------------------------
-// #2 scanUnterminated：未闭合注释 / 字符串（对齐 compiler.lexer.go）
+// #2 scanUnterminated：未闭合注释 / 字符串（对齐 gxsyntax.lexer.go）
 // ---------------------------------------------------------------------------
 
 func collectUnterminated(root *Node, out *[]Diag) {
@@ -43,7 +43,7 @@ func collectUnterminated(root *Node, out *[]Diag) {
 		}
 		t := n.Tok
 		switch t.Kind {
-		case compiler.Comment:
+		case gxsyntax.Comment:
 			if strings.HasPrefix(t.Text, "/*") && !strings.HasSuffix(strings.TrimSpace(t.Text), "*/") {
 				*out = append(*out, Diag{
 					Code:    "unterminated-comment",
@@ -51,7 +51,7 @@ func collectUnterminated(root *Node, out *[]Diag) {
 					Pos:     t.Pos,
 				})
 			}
-		case compiler.String:
+		case gxsyntax.String:
 			s := t.Text
 			if strings.HasPrefix(s, "`") {
 				if !strings.HasSuffix(s, "`") {
@@ -110,7 +110,7 @@ func collectRawSignalAPI(root *Node, r *Resolver, out *[]Diag) {
 		if member == "" {
 			return true
 		}
-		// 对齐 compiler.checkNoRawSignalAPI：只拦首字母大写的底层构造器/函数
+		// 对齐 gxsyntax.checkNoRawSignalAPI：只拦首字母大写的底层构造器/函数
 		// （Signal.New/Computed/Effect/...）。小写成员（computed/effect/createRoot
 		// 等）是 GX 官方语法糖，必须放行——否则合法的 `Signal.computed(() => ...)`
 		// 会被误报（报错信息自相矛盾：一边拦一边建议用同一个 API）。
@@ -338,16 +338,16 @@ func collectStrandedIs(root *Node, out *[]Diag) {
 	if src == "" {
 		return
 	}
-	toks := compiler.New(src).AllTokens()
+	toks := gxsyntax.New(src).AllTokens()
 	// 收集显著 token（跳过 trivia）。
 	type st struct {
 		text string
-		pos  compiler.Pos
+		pos  gxsyntax.Pos
 	}
 	var sig []st
 	for _, tk := range toks {
 		switch tk.Kind {
-		case compiler.Space, compiler.Newline, compiler.Comment, compiler.EOF:
+		case gxsyntax.Space, gxsyntax.Newline, gxsyntax.Comment, gxsyntax.EOF:
 			continue
 		}
 		sig = append(sig, st{tk.Text, tk.Pos})

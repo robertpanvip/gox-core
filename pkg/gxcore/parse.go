@@ -1,12 +1,12 @@
 package gxcore
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // builder 持有建树过程的游标与可变状态。
 type builder struct {
-	toks  []compiler.Token // 去空白/注释后的有效 token（保留原始 Pos）
+	toks  []gxsyntax.Token // 去空白/注释后的有效 token（保留原始 Pos）
 	src   string
 	utf16 []int // 字节偏移 → UTF-16 code unit 前缀表，add 时 O(1) 查询
 	nodes []Node
@@ -15,10 +15,10 @@ type builder struct {
 // significant 过滤横向空白与 EOF，但保留 Newline——它是 GX 的隐式语句结束符
 // （Go 的 automatic semicolon insertion），parseDeclarations/simpleDecl/statement
 // 都依赖它作为边界。注释也保留，由 parser 显式产出 NComment 节点。
-func significant(toks []compiler.Token) []compiler.Token {
-	out := make([]compiler.Token, 0, len(toks))
+func significant(toks []gxsyntax.Token) []gxsyntax.Token {
+	out := make([]gxsyntax.Token, 0, len(toks))
 	for _, t := range toks {
-		if t.Kind == compiler.Space || t.Kind == compiler.EOF {
+		if t.Kind == gxsyntax.Space || t.Kind == gxsyntax.EOF {
 			continue
 		}
 		out = append(out, t)
@@ -32,7 +32,7 @@ func significant(toks []compiler.Token) []compiler.Token {
 // 不调用 compiler 的语义分析——那是 semantics.go 的职责。错误输入不返回 error，
 // 而是产出 NErrorElement 节点并尽量继续，保证编辑中间态不崩（对齐 GoParserTest 的容错用例）。
 func Parse(src string) *AST {
-	toks := significant(compiler.New(src).AllTokens())
+	toks := significant(gxsyntax.New(src).AllTokens())
 	b := &builder{
 		toks:  toks,
 		src:   src,
@@ -98,12 +98,12 @@ func closeNodeRanges(nodes []Node) {
 
 // isKeyword 判断 token 是否为标识符关键字。
 func (b *builder) is(i int, text string) bool {
-	return i < len(b.toks) && b.toks[i].Kind == compiler.Ident && b.toks[i].Text == text
+	return i < len(b.toks) && b.toks[i].Kind == gxsyntax.Ident && b.toks[i].Text == text
 }
 
 // isOp 判断 token 是否为运算符/标点。
 func (b *builder) isOp(i int, text string) bool {
-	return i < len(b.toks) && b.toks[i].Kind == compiler.Operator && b.toks[i].Text == text
+	return i < len(b.toks) && b.toks[i].Kind == gxsyntax.Operator && b.toks[i].Text == text
 }
 
 // add 追加一个子节点并挂到父节点下。
@@ -132,9 +132,9 @@ func (b *builder) parseDeclarations(parent int, lo, hi int) {
 	for i := lo; i < hi; {
 		t := b.toks[i]
 		switch {
-		case t.Kind == compiler.Newline:
+		case t.Kind == gxsyntax.Newline:
 			i++ // 隐式语句分隔符，跳过
-		case t.Kind == compiler.Comment:
+		case t.Kind == gxsyntax.Comment:
 			b.add(parent, NComment, "", t.Pos.Offset, t.Pos.Offset+len(t.Text), false, false)
 			i++
 		case b.is(i, "package"):
@@ -178,7 +178,7 @@ func (b *builder) parseDeclarations(parent int, lo, hi int) {
 			i = b.parseIf(parent, i, hi)
 		case b.is(i, "for"):
 			i = b.parseFor(parent, i, hi)
-		case t.Kind == compiler.JSX: // 顶层直接出现的 JSX（return <div/> 的表达式部分另处理）
+		case t.Kind == gxsyntax.JSX: // 顶层直接出现的 JSX（return <div/> 的表达式部分另处理）
 			i = b.parseJSXToken(parent, i)
 		default:
 			// 语句级表达式：识别 := / = / 调用 / is / ? 等。
@@ -191,7 +191,7 @@ func (b *builder) parsePackage(parent, i, hi int) int {
 	start := b.toks[i].Pos.Offset
 	j := i + 1
 	name := ""
-	if j < hi && b.toks[j].Kind == compiler.Ident {
+	if j < hi && b.toks[j].Kind == gxsyntax.Ident {
 		name = b.toks[j].Text
 		j++
 	}
@@ -208,7 +208,7 @@ func (b *builder) parseImport(parent, i, hi int) int {
 		list := b.add(parent, NImportList, "", start, b.endOf(j), false, false)
 		k := i + 2
 		for k < j {
-			if b.toks[k].Kind == compiler.String {
+			if b.toks[k].Kind == gxsyntax.String {
 				b.add(list, NImportSpec, unquote(b.toks[k].Text), b.toks[k].Pos.Offset,
 					b.toks[k].Pos.Offset+len(b.toks[k].Text), false, false)
 			}
@@ -218,10 +218,10 @@ func (b *builder) parseImport(parent, i, hi int) int {
 	}
 	j := i + 1
 	// alias 可为标识符（含 _），也可为点导入的 `.`（Operator）。
-	if j < hi && (b.toks[j].Kind == compiler.Ident || b.isOp(j, ".")) {
+	if j < hi && (b.toks[j].Kind == gxsyntax.Ident || b.isOp(j, ".")) {
 		j++
 	}
-	if j < hi && b.toks[j].Kind == compiler.String {
+	if j < hi && b.toks[j].Kind == gxsyntax.String {
 		b.add(parent, NImportSpec, unquote(b.toks[j].Text), start,
 			b.toks[j].Pos.Offset+len(b.toks[j].Text), false, false)
 		j++
@@ -247,13 +247,13 @@ func (b *builder) parseFunc(parent, i, hi int, pub bool) int {
 	}
 	name := ""
 	nameOff, nameEnd := -1, -1
-	if j < hi && b.toks[j].Kind == compiler.Ident {
+	if j < hi && b.toks[j].Kind == gxsyntax.Ident {
 		name = b.toks[j].Text
 		nameOff, nameEnd = b.toks[j].Pos.Offset, b.toks[j].Pos.Offset+len(name)
 		j++
 	}
 	fn := b.add(parent, kind, name, start, b.endOf(b.matchBraceFrom(j, hi)), true, true)
-	// 函数名标识符锚点：Start=标识符偏移，与 compiler.Binding.DeclPos 对齐（语义绑定用）。
+	// 函数名标识符锚点：Start=标识符偏移，与 gxsyntax.Binding.DeclPos 对齐（语义绑定用）。
 	if nameOff >= 0 {
 		b.add(fn, NIdentExpr, name, nameOff, nameEnd, true, false)
 	}
@@ -275,7 +275,7 @@ func (b *builder) parseFunc(parent, i, hi int, pub bool) int {
 		brace := b.matchBraceFrom(j, hi)
 		if brace > j {
 			for k := j; k < brace; k++ {
-				if b.toks[k].Kind == compiler.Ident || b.isOp(k, "*") || b.isOp(k, "[") || b.isOp(k, "|") {
+				if b.toks[k].Kind == gxsyntax.Ident || b.isOp(k, "*") || b.isOp(k, "[") || b.isOp(k, "|") {
 					b.add(sig, NResultList, "", b.toks[resStart].Pos.Offset, b.endOf(brace-1), false, false)
 					break
 				}
@@ -297,7 +297,7 @@ func (b *builder) parseType(parent, i, hi int) int {
 	start := b.toks[i].Pos.Offset
 	j := i + 1
 	name := ""
-	if j < hi && b.toks[j].Kind == compiler.Ident {
+	if j < hi && b.toks[j].Kind == gxsyntax.Ident {
 		name = b.toks[j].Text
 		j++
 	}
@@ -329,7 +329,7 @@ func (b *builder) parseType(parent, i, hi int) int {
 			pubMember := false
 			pubOff := -1
 			for k < endBrace {
-				if b.toks[k].Kind == compiler.Newline {
+				if b.toks[k].Kind == gxsyntax.Newline {
 					k++
 					continue
 				}
@@ -349,7 +349,7 @@ func (b *builder) parseType(parent, i, hi int) int {
 					k++
 					continue
 				}
-				if b.toks[k].Kind == compiler.Ident {
+				if b.toks[k].Kind == gxsyntax.Ident {
 					fnameTok := k
 					fname := b.toks[k].Text
 					// interface 内的方法（后跟 '('）用 NMethodDecl，其余用 NFieldDecl。
@@ -358,7 +358,7 @@ func (b *builder) parseType(parent, i, hi int) int {
 						fkind = NMethodDecl
 					}
 					fend := k + 1
-					for fend < endBrace && !b.isOp(fend, ";") && b.toks[fend].Kind != compiler.Newline {
+					for fend < endBrace && !b.isOp(fend, ";") && b.toks[fend].Kind != gxsyntax.Newline {
 						fend++
 					}
 					member := b.add(typ, fkind, fname, b.toks[fnameTok].Pos.Offset,
@@ -378,7 +378,7 @@ func (b *builder) parseType(parent, i, hi int) int {
 	}
 	// 简单类型别名 type X = Y
 	end := j
-	for end < hi && !b.isOp(end, ";") && b.toks[end].Kind != compiler.Newline {
+	for end < hi && !b.isOp(end, ";") && b.toks[end].Kind != gxsyntax.Newline {
 		end++
 	}
 	td := b.add(parent, NTypeDecl, name, start, b.endOf(end-1), true, true)
@@ -398,7 +398,7 @@ func (b *builder) parseEnum(parent, i, hi int) int {
 	}
 	j++ // enum
 	name := ""
-	if j < hi && b.toks[j].Kind == compiler.Ident {
+	if j < hi && b.toks[j].Kind == gxsyntax.Ident {
 		name = b.toks[j].Text
 		j++
 	}
@@ -411,7 +411,7 @@ func (b *builder) parseEnum(parent, i, hi int) int {
 		endBrace := b.matchBrace(brace, hi)
 		k := brace + 1
 		for k < endBrace {
-			if b.toks[k].Kind == compiler.Ident {
+			if b.toks[k].Kind == gxsyntax.Ident {
 				b.add(decl, NEnumMember, b.toks[k].Text, b.toks[k].Pos.Offset,
 					b.toks[k].Pos.Offset+len(b.toks[k].Text), true, true)
 			}
@@ -426,12 +426,12 @@ func (b *builder) parseSimpleDecl(parent, i, hi int, kind NodeKind, kw string) i
 	start := b.toks[i].Pos.Offset
 	j := i + 1
 	name := ""
-	if j < hi && b.toks[j].Kind == compiler.Ident {
+	if j < hi && b.toks[j].Kind == gxsyntax.Ident {
 		name = b.toks[j].Text
 		j++
 	}
 	end := j
-	for end < hi && !b.isOp(end, ";") && b.toks[end].Kind != compiler.Newline {
+	for end < hi && !b.isOp(end, ";") && b.toks[end].Kind != gxsyntax.Newline {
 		end++
 	}
 	n := b.add(parent, kind, name, start, b.endOf(end-1), name != "", name != "")
@@ -442,7 +442,7 @@ func (b *builder) parseSimpleDecl(parent, i, hi int, kind NodeKind, kw string) i
 	// 类型标注：名字之后、`=` 之前是类型位置（如 `var _ *T` 的 `*T`）。为其中的
 	// 类型标识符建引用节点，使光标落在类型名或前缀 `*` 上能解析到类型声明
 	// （对标 gopls definition/nearby.txt）。此前类型标注完全未建节点，`*` 会命中
-	// 覆盖整行的声明名。compiler.Bind 已为 type 声明建 BkType 绑定且 ResolveAt
+	// 覆盖整行的声明名。gxsyntax.Bind 已为 type 声明建 BkType 绑定且 ResolveAt
 	// 能在类型位置解析，故这里只补 AST 节点，不触碰编译器语义。
 	eq := b.findOp(j, end, "=")
 	typeHi := end
@@ -477,7 +477,7 @@ func (b *builder) parseSimpleDecl(parent, i, hi int, kind NodeKind, kw string) i
 func (b *builder) parseTypeAnnotationRefs(parent, lo, hi int) {
 	for k := lo; k < hi; k++ {
 		tk := b.toks[k]
-		if tk.Kind != compiler.Ident || tk.Text == "_" || isKeyword(tk.Text) {
+		if tk.Kind != gxsyntax.Ident || tk.Text == "_" || isKeyword(tk.Text) {
 			continue
 		}
 		// map / chan 是类型构造关键字（未收录进 isKeyword），跳过。
@@ -499,12 +499,12 @@ func (b *builder) parseTypeAnnotationRefs(parent, lo, hi int) {
 func (b *builder) parseParams(parent, lo, hi int) {
 	segStart := lo
 	for k := lo; k <= hi; k++ {
-		if k < hi && !b.isOp(k, ",") && b.toks[k].Kind != compiler.Newline {
+		if k < hi && !b.isOp(k, ",") && b.toks[k].Kind != gxsyntax.Newline {
 			continue
 		}
 		if k > segStart {
 			for m := segStart; m < k && m < hi; m++ {
-				if b.toks[m].Kind == compiler.Ident {
+				if b.toks[m].Kind == gxsyntax.Ident {
 					name := b.toks[m].Text
 					pn := b.add(parent, NParameter, name, b.toks[segStart].Pos.Offset,
 						b.endOf(k-1), true, true)
@@ -579,7 +579,7 @@ func (b *builder) matchForBrace(i, hi int) int {
 		if b.isOp(k, "{") {
 			return k
 		}
-		if b.toks[k].Kind == compiler.Newline {
+		if b.toks[k].Kind == gxsyntax.Newline {
 			return k
 		}
 	}
@@ -591,13 +591,13 @@ func (b *builder) parseStatement(parent, i, hi int) int {
 	start := t.Pos.Offset
 	// 找到语句边界（; 或换行）。
 	end := i + 1
-	for end < hi && !b.isOp(end, ";") && b.toks[end].Kind != compiler.Newline {
+	for end < hi && !b.isOp(end, ";") && b.toks[end].Kind != gxsyntax.Newline {
 		end++
 	}
 	// 控制流跳转语句：break/continue 建命名锚点，供控制流高亮关联到最近包围的
 	// for（对标 gopls highlight.txt）。它们是关键字（isKeyword=true），不会被
 	// parseExprRange 当变量引用，故此处显式建 Named 锚点。
-	if t.Kind == compiler.Ident && (t.Text == "break" || t.Text == "continue") {
+	if t.Kind == gxsyntax.Ident && (t.Text == "break" || t.Text == "continue") {
 		b.add(parent, NIdentExpr, t.Text, start, b.endOf(i), true, false)
 		return end + 1
 	}
@@ -625,12 +625,12 @@ func (b *builder) parseExprRange(parent, lo, hi int) {
 		tk := b.toks[k]
 		// 每个标识符都建 NIdentExpr 锚点（语义绑定用 ResolveAt(name, offset)）。
 		// 关键字（return/if/is 等）与类型名不建，避免误绑。
-		if tk.Kind == compiler.Ident && !isKeyword(tk.Text) && !isTypeName(tk.Text) {
+		if tk.Kind == gxsyntax.Ident && !isKeyword(tk.Text) && !isTypeName(tk.Text) {
 			b.add(expr, NIdentExpr, tk.Text, tk.Pos.Offset,
 				tk.Pos.Offset+len(tk.Text), true, false)
 		}
 		switch {
-		case tk.Kind == compiler.Ident && k+1 < hi && b.isOp(k+1, "("):
+		case tk.Kind == gxsyntax.Ident && k+1 < hi && b.isOp(k+1, "("):
 			b.add(expr, NCallExpr, tk.Text, tk.Pos.Offset, b.endOf(b.matchParen(k+1, hi, "(", ")")), true, false)
 		case b.is(k, "is"):
 			b.add(expr, NTypeGuard, "", tk.Pos.Offset, tk.Pos.Offset+2, false, false)
@@ -640,9 +640,9 @@ func (b *builder) parseExprRange(parent, lo, hi int) {
 			b.add(expr, NErrorProp, "", tk.Pos.Offset, tk.Pos.Offset+1, false, false)
 		case b.isOp(k, "|"):
 			b.add(expr, NUnionType, "", tk.Pos.Offset, tk.Pos.Offset+1, false, false)
-		case tk.Kind == compiler.Template:
+		case tk.Kind == gxsyntax.Template:
 			b.parseTemplate(expr, k)
-		case tk.Kind == compiler.JSX:
+		case tk.Kind == gxsyntax.JSX:
 			b.parseJSXTokenAt(expr, k)
 		}
 	}
@@ -773,7 +773,7 @@ func (b *builder) matchBraceFrom(i, hi int) int {
 			return k
 		}
 		// 遇到语句边界仍未找到 {，视为无体声明。
-		if b.isOp(k, ";") || b.toks[k].Kind == compiler.Newline {
+		if b.isOp(k, ";") || b.toks[k].Kind == gxsyntax.Newline {
 			return k
 		}
 	}

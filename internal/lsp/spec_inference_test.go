@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 type inferenceCase struct {
@@ -77,7 +77,7 @@ var inferenceCases = []inferenceCase{
 
 	{"§6 模板字符串拼接 + fmt.Sprint", specSrc(
 		`package main`,
-		`func main() { name := "gox"; s := ` + "`" + `hi ${name}!` + "`" + `; println(s) }`,
+		`func main() { name := "gox"; s := `+"`"+`hi ${name}!`+"`"+`; println(s) }`,
 	), []string{"fmt.Sprint(name)", "\"hi \""}, []string{"${name}"}},
 
 	{"§7 默认参数在调用点补全", specSrc(
@@ -214,7 +214,7 @@ func TestSpecInference(t *testing.T) {
 	for _, tc := range inferenceCases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := compiler.Compile("spec.gx", tc.src)
+			res, err := gxsyntax.Compile("spec.gx", tc.src)
 			if err != nil {
 				t.Fatalf("转译失败: %v", err)
 			}

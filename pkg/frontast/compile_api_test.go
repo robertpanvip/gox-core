@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 func readFileForTest(t *testing.T, path string) string {
@@ -18,7 +18,7 @@ func readFileForTest(t *testing.T, path string) string {
 	return string(b)
 }
 
-// TestCompileApiContract 验证生产级入口 Compile* 返回与 compiler.Result 对等的契约：
+// TestCompileApiContract 验证生产级入口 Compile* 返回与 gxsyntax.Result 对等的契约：
 // GoSource 走 AST、SourceMap 非空且能往返、Analysis 复用成功、InvalidGo 正常。
 func TestCompileApiContract(t *testing.T) {
 	files, _ := filepath.Glob("../../examples/*.gx")
@@ -87,17 +87,17 @@ func TestCompileApiGoSourceMatchesAST(t *testing.T) {
 func nows(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // TestCompileApiCrossFileDefaults 验证跨文件组件调用命中兄弟文件 struct props 契约并
-// 补全默认值（对齐 compiler.TestCrossFileStructPropsContract / mergeFieldDefaults）：
+// 补全默认值（对齐 gxsyntax.TestCrossFileStructPropsContract / mergeFieldDefaults）：
 // sig 字段默认值包 Signal.New、≥6 普通默认字段走 genD mask、函数定义由 struct 所在文件产出。
 func TestCompileApiCrossFileDefaults(t *testing.T) {
 	srcA := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\ntype PopoverProps struct { sig label string; width string = \"240\"; sig open bool = false; a string = \"A\"; b string = \"B\"; c string = \"C\"; d string = \"D\"; e string = \"E\" }\npub func Popover(props PopoverProps) *scene.Instance { return <div width={props.width}>{props.label}</div> }\n"
 	srcB := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\npub func Page() *scene.Instance { sig t = \"hi\"; return <div><Popover label={t}/></div> }\n"
-	pc := compiler.ScanPackageContracts(map[string]string{"a.gx": srcA})
-	cr, err := compiler.CompileWithContracts("b.gx", srcB, compiler.DefaultModule, pc)
+	pc := gxsyntax.ScanPackageContracts(map[string]string{"a.gx": srcA})
+	cr, err := gxsyntax.CompileWithContracts("b.gx", srcB, gxsyntax.DefaultModule, pc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := CompileWithContracts("b.gx", srcB, compiler.DefaultModule, pc)
+	fr, err := CompileWithContracts("b.gx", srcB, gxsyntax.DefaultModule, pc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,28 +113,28 @@ func TestCompileApiCrossFileDefaults(t *testing.T) {
 	}
 }
 
-// TestFrontendSwitch 验证可插拔前端钩子：安装后 compiler.Compile* 全部委托给
+// TestFrontendSwitch 验证可插拔前端钩子：安装后 gxsyntax.Compile* 全部委托给
 // frontast（产物 = frontast AST 产物），卸载后恢复 compiler 原管线。
 func TestFrontendSwitch(t *testing.T) {
 	src := "package p\nsig n = 0\nfunc F() int { return n }\n"
 	// 卸载态：compiler 原产物。
-	compiler.SetFrontend(nil)
-	if compiler.FrontendInstalled() {
+	gxsyntax.SetFrontend(nil)
+	if gxsyntax.FrontendInstalled() {
 		t.Fatal("frontend should be off")
 	}
-	oldRes, err := compiler.Compile("in.gx", src)
+	oldRes, err := gxsyntax.Compile("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldGo := oldRes.GoSource
 
-	// 安装态：compiler.Compile 委托给 frontast。
+	// 安装态：gxsyntax.Compile 委托给 frontast。
 	InstallAsCompilerFrontend()
-	if !compiler.FrontendInstalled() {
+	if !gxsyntax.FrontendInstalled() {
 		t.Fatal("frontend not installed")
 	}
-	defer compiler.SetFrontend(nil)
-	newRes, err := compiler.Compile("in.gx", src)
+	defer gxsyntax.SetFrontend(nil)
+	newRes, err := gxsyntax.Compile("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestFrontendSwitch(t *testing.T) {
 }
 
 // TestFrontendSwitchAllExamples 端到端：安装 frontast 前端后，对全部真实 examples
-// 走 compiler.Compile*（即 CLI/module/LSP 的真实入口），验证产物=AST 产物、语法合法、
+// 走 gxsyntax.Compile*（即 CLI/module/LSP 的真实入口），验证产物=AST 产物、语法合法、
 // SourceMap/Analysis 完整。这是「切换成 AST 方式」的端到端对拍门禁。
 func TestFrontendSwitchAllExamples(t *testing.T) {
 	files, _ := filepath.Glob("../../examples/*.gx")
@@ -161,10 +161,10 @@ func TestFrontendSwitchAllExamples(t *testing.T) {
 		files, _ = filepath.Glob("../examples/*.gx")
 	}
 	InstallAsCompilerFrontend()
-	defer compiler.SetFrontend(nil)
+	defer gxsyntax.SetFrontend(nil)
 	for _, f := range files {
 		src := readFileForTest(t, f)
-		res, err := compiler.Compile(f, src)
+		res, err := gxsyntax.Compile(f, src)
 		if err != nil {
 			t.Errorf("%s: switched Compile error: %v", filepath.Base(f), err)
 			continue
@@ -186,8 +186,8 @@ func TestFrontendSwitchAllExamples(t *testing.T) {
 // res.Analysis.Diagnostics() 可读，且不重复上报。
 func TestFrontendSwitchDiagMerge(t *testing.T) {
 	src := "package p\nfunc F() any { return <Button/> }\n"
-	compiler.SetFrontend(nil)
-	off, err := compiler.Compile("in.gx", src)
+	gxsyntax.SetFrontend(nil)
+	off, err := gxsyntax.Compile("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,8 +197,8 @@ func TestFrontendSwitchDiagMerge(t *testing.T) {
 		}
 	}
 	InstallAsCompilerFrontend()
-	defer compiler.SetFrontend(nil)
-	on, err := compiler.Compile("in.gx", src)
+	defer gxsyntax.SetFrontend(nil)
+	on, err := gxsyntax.Compile("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestInstallDefaultFrontend(t *testing.T) {
 		} else {
 			os.Unsetenv("GOX_FRONTEND")
 		}
-		compiler.SetFrontend(nil)
+		gxsyntax.SetFrontend(nil)
 	}()
 
 	cases := []struct {
@@ -244,9 +244,9 @@ func TestInstallDefaultFrontend(t *testing.T) {
 		} else {
 			os.Setenv("GOX_FRONTEND", c.mode)
 		}
-		compiler.SetFrontend(nil)
+		gxsyntax.SetFrontend(nil)
 		InstallDefaultFrontend()
-		if got := compiler.FrontendInstalled(); got != c.wantOn {
+		if got := gxsyntax.FrontendInstalled(); got != c.wantOn {
 			t.Errorf("GOX_FRONTEND=%q (unset=%v): installed=%v, want %v", c.mode, c.unset, got, c.wantOn)
 		}
 	}

@@ -1,4 +1,4 @@
-// emitter_template.go —— GX 模板字符串插值降级（对齐 compiler.transformTemplates）。
+// emitter_template.go —— GX 模板字符串插值降级（对齐 gxsyntax.transformTemplates）。
 //
 // 含 ${expr} 的模板降级为字符串拼接：
 //
@@ -7,7 +7,7 @@
 //	`${1}`          → strconv.Itoa(1)   （整数字面量特化，避免 fmt.Sprint 装箱）
 //	`plain text`    → 原样保留（无插值时不降级，compiler 门控一致）
 //
-// 静态段用 strconv.Quote 转成带引号 Go 字符串；插值段用 compiler.Lexer tokenize
+// 静态段用 strconv.Quote 转成带引号 Go 字符串；插值段用 gxsyntax.Lexer tokenize
 // 后逐 token 输出（保序无损），整数字面量走 strconv.Itoa、其余 fmt.Sprint。
 package frontast
 
@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // fmtImportLine / strconvImportLine 是模板插值所需注入的 import。
@@ -63,18 +63,18 @@ func (e *Emitter) emitTemplate(n *Node, b *strings.Builder) {
 }
 
 // templateExprText 把插值表达式 tokenize，逐 token 输出：标识符按主树绑定做 sig 读补 ()
-// 与 pub 改名（对齐 compiler.rewriteSignalReadsInTemplateExpr），其余原样（保序无损）。
+// 与 pub 改名（对齐 gxsyntax.rewriteSignalReadsInTemplateExpr），其余原样（保序无损）。
 func (e *Emitter) templateExprText(text string, ctxNode *Node) string {
-	toks := compiler.New(text).AllTokens()
+	toks := gxsyntax.New(text).AllTokens()
 	var sb strings.Builder
 	// 记录最近两个显著 token 文本，用于识别 `pkg.Member` 形态（external 大小写还原）。
 	var prev1, prev2 string
 	for _, t := range toks {
-		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+		if t.Kind == gxsyntax.EOF || t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
 			continue
 		}
-		if t.Kind == compiler.Ident {
-			// `importAlias.member`：成员按 external 口径还原大写（对齐 compiler.transformExternal）。
+		if t.Kind == gxsyntax.Ident {
+			// `importAlias.member`：成员按 external 口径还原大写（对齐 gxsyntax.transformExternal）。
 			if prev1 == "." && e.ctx.isImportAlias(prev2) && isLowerStartFront(t.Text) {
 				sb.WriteString(upperFirstSimple(t.Text))
 				prev2, prev1 = prev1, t.Text
@@ -110,16 +110,16 @@ func (c *EmitCtx) isImportAlias(name string) bool {
 	return false
 }
 
-// templateExprIsInt 判断插值表达式是否可静态判为 int（对齐 compiler.exprIsInt）：
+// templateExprIsInt 判断插值表达式是否可静态判为 int（对齐 gxsyntax.exprIsInt）：
 // 单个整数字面量，或单个标识符且其绑定类型是 int。
 func (e *Emitter) templateExprIsInt(text string, ctxNode *Node, generated string) bool {
 	if text == "" {
 		return false
 	}
-	toks := compiler.New(text).AllTokens()
-	sig := []compiler.Token{}
+	toks := gxsyntax.New(text).AllTokens()
+	sig := []gxsyntax.Token{}
 	for _, t := range toks {
-		if t.Kind == compiler.EOF || t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+		if t.Kind == gxsyntax.EOF || t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
 			continue
 		}
 		sig = append(sig, t)
@@ -128,10 +128,10 @@ func (e *Emitter) templateExprIsInt(text string, ctxNode *Node, generated string
 		return false // 多 token 表达式保守不特化
 	}
 	t := sig[0]
-	if t.Kind == compiler.Number {
+	if t.Kind == gxsyntax.Number {
 		return !strings.ContainsAny(t.Text, ".eEpP")
 	}
-	if t.Kind == compiler.Ident {
+	if t.Kind == gxsyntax.Ident {
 		if t.Text == "true" || t.Text == "false" || t.Text == "nil" {
 			return false
 		}

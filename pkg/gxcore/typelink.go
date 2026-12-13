@@ -3,16 +3,16 @@ package gxcore
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // typelink.go —— 基于已有类型信息的轻量类型图（docs/24 §10.14）。
 //
 // 目标：补齐「跨函数返回值」与「方法调用跨包 receiver」两个编辑器场景：
-//   - `t := makeThing()` 的 t 类型由 compiler.Bindings 的 FuncResult 推断；
+//   - `t := makeThing()` 的 t 类型由 gxsyntax.Bindings 的 FuncResult 推断；
 //   - `var t f.Thing; t.DoWork()` 的 DoWork 需跨包解析到 f 包的 pub 方法声明。
 //
-// 原则：不重造类型检查器。变量/函数返回类型直接取 compiler.Bindings.Type /
+// 原则：不重造类型检查器。变量/函数返回类型直接取 gxsyntax.Bindings.Type /
 // FuncResult（这些已在短变量声明、var 标注、函数调用中推断好了）；本文件只补
 // 「类型名 → 方法声明」的映射与调用点反向边，且只认显式 pub 的跨包方法。
 
@@ -156,7 +156,7 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		if owner == "" || idx.types[owner] == nil {
 			continue
 		}
-		toks := compiler.New(g.src[n.Start:n.End]).AllTokens()
+		toks := gxsyntax.New(g.src[n.Start:n.End]).AllTokens()
 		if len(toks) < 2 {
 			continue
 		}
@@ -165,7 +165,7 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		// 按字段名文本定位锚点，取其后的 token 作为类型文本，跳过修饰符/空白/换行。
 		nameAt := -1
 		for ti, t := range toks {
-			if t.Kind == compiler.Ident && t.Text == n.Name {
+			if t.Kind == gxsyntax.Ident && t.Text == n.Name {
 				nameAt = ti
 				break
 			}
@@ -175,14 +175,14 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		}
 		var b strings.Builder
 		for _, t := range toks[nameAt+1:] {
-			if t.Kind == compiler.Newline {
+			if t.Kind == gxsyntax.Newline {
 				break
 			}
-			if t.Kind == compiler.Space {
+			if t.Kind == gxsyntax.Space {
 				b.WriteString(" ")
 				continue
 			}
-			if t.Kind == compiler.Ident && (t.Text == "pub" || t.Text == "sig") {
+			if t.Kind == gxsyntax.Ident && (t.Text == "pub" || t.Text == "sig") {
 				continue
 			}
 			b.WriteString(t.Text)
@@ -203,11 +203,11 @@ func methodSignature(src string, start, end int, name string) string {
 	if start < 0 || end > len(src) || start >= end {
 		return ""
 	}
-	all := compiler.New(src[start:end]).AllTokens()
+	all := gxsyntax.New(src[start:end]).AllTokens()
 	// 去掉空白/换行/注释，保留有意义 token。
-	ts := make([]compiler.Token, 0, len(all))
+	ts := make([]gxsyntax.Token, 0, len(all))
 	for _, t := range all {
-		if t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+		if t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
 			continue
 		}
 		ts = append(ts, t)
@@ -215,7 +215,7 @@ func methodSignature(src string, start, end int, name string) string {
 	// 定位方法名 token 后的 '('（跳过 receiver 括号）。
 	pi := -1
 	for i, t := range ts {
-		if t.Kind == compiler.Ident && t.Text == name && i+1 < len(ts) && ts[i+1].Text == "(" {
+		if t.Kind == gxsyntax.Ident && t.Text == name && i+1 < len(ts) && ts[i+1].Text == "(" {
 			pi = i + 1
 			break
 		}
@@ -243,7 +243,7 @@ func methodSignature(src string, start, end int, name string) string {
 		return ""
 	}
 	// 按顶层逗号切分参数段，每段保留 token 以处理共享类型 `x, y int`。
-	segs := [][]compiler.Token{}
+	segs := [][]gxsyntax.Token{}
 	segStart, segDepth := pi+1, 0
 	for i := pi + 1; i < close; i++ {
 		switch ts[i].Text {
@@ -263,7 +263,7 @@ func methodSignature(src string, start, end int, name string) string {
 	}
 	params := paramTypesFromSegs(segs)
 	// 返回类型：')' 之后到 '{' 之前的类型 token。
-	resultToks := []compiler.Token{}
+	resultToks := []gxsyntax.Token{}
 	for i := close + 1; i < len(ts); i++ {
 		if ts[i].Text == "{" {
 			break
@@ -277,11 +277,11 @@ func methodSignature(src string, start, end int, name string) string {
 // typeTokensText 把一串类型 token 规范化为可读文本：标识符之间补空格（避免
 // `chanint` 粘连），`*` `[]` `map[K]V` `Box[int]` `.` 等紧凑拼接，通道方向
 // `<-chan` / `chan<-` 保留箭头且元素类型前有空格。§10.21。
-func typeTokensText(ts []compiler.Token) string {
+func typeTokensText(ts []gxsyntax.Token) string {
 	var b strings.Builder
 	prev := ""
 	for i, t := range ts {
-		if t.Text == "" || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+		if t.Text == "" || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
 			continue
 		}
 		// 类型 token 间空格规则：标识符（含 chan/map/内置类型名）跟在另一
@@ -319,7 +319,7 @@ func isIdentTokenText(s string) bool {
 // paramTypesFromSegs 把逗号分隔的参数段转为类型列表，处理共享类型 `x, y int`
 // （x 与 y 共享类型 int）。从右往左传播：纯参数名段（单个标识符、无类型）继承
 // 右侧最近段的显式类型。
-func paramTypesFromSegs(segs [][]compiler.Token) []string {
+func paramTypesFromSegs(segs [][]gxsyntax.Token) []string {
 	out := make([]string, len(segs))
 	carry := ""
 	for i := len(segs) - 1; i >= 0; i-- {
@@ -348,8 +348,8 @@ func paramTypesFromSegs(segs [][]compiler.Token) []string {
 // 真正的无名参数（如 `func f(int, string)`）每段都是单 Ident，此时 carry 来自
 // 右侧段的表面类型（string），会导致 int 误继承。为规避：仅当段是单 Ident
 // 且不是 Go 内置/常见类型名时判为纯参数名。
-func isPlainParamName(seg []compiler.Token) bool {
-	if len(seg) != 1 || seg[0].Kind != compiler.Ident {
+func isPlainParamName(seg []gxsyntax.Token) bool {
+	if len(seg) != 1 || seg[0].Kind != gxsyntax.Ident {
 		return false
 	}
 	name := seg[0].Text
@@ -366,13 +366,13 @@ func isPlainParamName(seg []compiler.Token) bool {
 // paramTypeText 从单个参数段的 token 序列提取类型文本：去掉参数名。
 // 形如 `x int` → `int`，`x []int` → `[]int`；无名参数 `int` 或 `[]int`
 // 只有一个类型表达式时原样保留。
-func paramTypeText(seg []compiler.Token) string {
+func paramTypeText(seg []gxsyntax.Token) string {
 	if len(seg) == 0 {
 		return ""
 	}
 	start := 0
 	// 首 token 是标识符且后面还有类型 token → 视为参数名，跳过。
-	if seg[0].Kind == compiler.Ident && len(seg) > 1 {
+	if seg[0].Kind == gxsyntax.Ident && len(seg) > 1 {
 		// 唯一例外：`pkg.Type` 的首 token 后跟 '.'，是类型限定名，不能跳过。
 		if seg[1].Text != "." {
 			start = 1
@@ -397,12 +397,12 @@ func aliasTargetOf(src string, start, end int) string {
 	if start < 0 || end > len(src) || start >= end {
 		return ""
 	}
-	toks := compiler.New(src[start:end]).AllTokens()
+	toks := gxsyntax.New(src[start:end]).AllTokens()
 	for i, t := range toks {
 		if t.Text == "=" && i+1 < len(toks) {
 			var b strings.Builder
 			for _, nt := range toks[i+1:] {
-				if nt.Kind == compiler.Newline {
+				if nt.Kind == gxsyntax.Newline {
 					break
 				}
 				b.WriteString(nt.Text)
@@ -502,11 +502,11 @@ func receiverTypeName(src string, nodes []Node, kids []int) string {
 		// 跳过 '(' 与 receiver 变量名，取其后到 ')' 前的类型表达式，
 		// 交给 coreTypeText 归一到构造子名（Box[T]→Box）。不能用「最后一个
 		// Ident」——那会取到泛型参数 T（§10.21）。
-		toks := compiler.New(src[r.Start:r.End]).AllTokens()
+		toks := gxsyntax.New(src[r.Start:r.End]).AllTokens()
 		// 去掉空白/换行，只留有意义 token。
-		meaningful := make([]compiler.Token, 0, len(toks))
+		meaningful := make([]gxsyntax.Token, 0, len(toks))
 		for _, t := range toks {
-			if t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment {
+			if t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment {
 				continue
 			}
 			meaningful = append(meaningful, t)
@@ -515,7 +515,7 @@ func receiverTypeName(src string, nodes []Node, kids []int) string {
 		// 类型表达式从变量名的下一个 token 起到 ')' 前。
 		varName := -1
 		for i, t := range meaningful {
-			if t.Kind == compiler.Ident && t.Text != "_" {
+			if t.Kind == gxsyntax.Ident && t.Text != "_" {
 				varName = i
 				break
 			}
@@ -633,7 +633,7 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 		alias := strings.TrimSpace(t[:i])
 		name := strings.TrimSpace(t[i+1:])
 		pkg := ""
-		if bd := g.q.Sema.bindings.ResolveAt(alias, compiler.Pos{Offset: off}); bd != nil && bd.ImportPath != "" {
+		if bd := g.q.Sema.bindings.ResolveAt(alias, gxsyntax.Pos{Offset: off}); bd != nil && bd.ImportPath != "" {
 			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
 				pkg = tg.identity
 			}
@@ -788,7 +788,7 @@ func (w *Workspace) receiverTypeKeyAt(g *wsGroup, dotPos int, seen map[typeKey]b
 		return w.resolveTypeRefDepth(w.groupsOr(recvKey.pkg, g), fieldType, nameOff, seen)
 	}
 	// 形态1：简单变量/参数。
-	bd := g.q.Sema.bindings.ResolveAt(name, compiler.Pos{Offset: nameOff})
+	bd := g.q.Sema.bindings.ResolveAt(name, gxsyntax.Pos{Offset: nameOff})
 	if bd == nil || bd.Type == "" {
 		return nil
 	}
@@ -810,7 +810,7 @@ type methodTarget struct {
 }
 
 // resolveMethodCall 把光标处 `recv.Method(` 解析到方法声明。
-// 接收者类型来自 compiler.Bindings.Type（已覆盖跨函数返回值推断），
+// 接收者类型来自 gxsyntax.Bindings.Type（已覆盖跨函数返回值推断），
 // 方法声明来自 typeIndex（已覆盖接口方法与跨包 pub 方法）。
 func (w *Workspace) resolveMethodCall(g *wsGroup, off int) *methodTarget {
 	if g == nil || off < 0 || off >= len(g.src) {

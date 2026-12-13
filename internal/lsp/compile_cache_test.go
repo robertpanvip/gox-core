@@ -6,13 +6,13 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 func TestQueryCompileCacheReusesResult(t *testing.T) {
 	src := "package main\nfunc f() int { return 1 }\n"
 	// 用独立缓存实例，避免污染全局。
-	c := &compileCache{res: map[string]*compiler.Result{}}
+	c := &compileCache{res: map[string]*gxsyntax.Result{}}
 	r1, err := c.compile(src)
 	if err != nil || r1 == nil {
 		t.Fatalf("首次编译失败: %v", err)
@@ -27,7 +27,7 @@ func TestQueryCompileCacheReusesResult(t *testing.T) {
 }
 
 func TestQueryCompileCacheDifferentiatesSource(t *testing.T) {
-	c := &compileCache{res: map[string]*compiler.Result{}}
+	c := &compileCache{res: map[string]*gxsyntax.Result{}}
 	r1, _ := c.compile("package main\nfunc f() int { return 1 }\n")
 	r2, _ := c.compile("package main\nfunc f() int { return 2 }\n")
 	if r1 == nil || r2 == nil || r1 == r2 {
@@ -42,7 +42,7 @@ func TestFastDiagAndQueryShareCompileResult(t *testing.T) {
 	src := "package main\nfunc f() int { return 1 }\n"
 	// 用独立缓存实例，避免污染全局。
 	orig := queryCompileCache
-	queryCompileCache = &compileCache{res: map[string]*compiler.Result{}}
+	queryCompileCache = &compileCache{res: map[string]*gxsyntax.Result{}}
 	defer func() { queryCompileCache = orig }()
 
 	_, fastRes, err := compileAndCheckFast(src)
@@ -62,7 +62,7 @@ func TestFastDiagAndQueryShareCompileResult(t *testing.T) {
 }
 
 func TestQueryCompileCacheEvicts(t *testing.T) {
-	c := &compileCache{res: map[string]*compiler.Result{}}
+	c := &compileCache{res: map[string]*gxsyntax.Result{}}
 	for i := 0; i < compileCacheCap+2; i++ {
 		// 用十进制数字：源码互不相同且都合法（避免 '0'+15 生成 '?' 被当成错误传播运算符）。
 		src := "package main\nfunc f() int { return " + strconv.Itoa(i) + " }\n"

@@ -1,8 +1,8 @@
 // jsx_tree.go —— JSX 原文 → 结构化旁挂树（只读，不改主 AST）。
 //
-// compiler 把整个 JSX 块词法成一个 compiler.JSX token；本文件在 frontast 侧把该
+// compiler 把整个 JSX 块词法成一个 gxsyntax.JSX token；本文件在 frontast 侧把该
 // token 的原文解析成 JsxNode 结构（元素/属性/子节点），旁挂到 NJsx.JsxInfo。
-// 解析口径对齐 compiler.jsx.go 的 jsxParser（名称字符/引号/花括号/子节点），
+// 解析口径对齐 gxsyntax.jsx.go 的 jsxParser（名称字符/引号/花括号/子节点），
 // 但只保留 emit scene opcode 所需的语义，不承载诊断/格式化。
 //
 // 严格只读：JsxInfo 是旁挂视图，不进 Children、不改 Tok，故 Print(Parse(src))==src。
@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/runtime/scene"
 )
 
@@ -40,7 +40,7 @@ type JsxAttr struct {
 
 	// StyleObj 是 style={{...}} 建树时解析出的结构化字段序列（旁挂，不进打印）。
 	// 非 style 对象属性为 nil。字段映射/值转换的真相不在这里——emit 复用
-	// compiler.LowerStyleObj，本字段只承担"节点已结构化识别"与门控。
+	// gxsyntax.LowerStyleObj，本字段只承担"节点已结构化识别"与门控。
 	StyleObj *JsxStyleObj
 }
 
@@ -56,7 +56,7 @@ type JsxStyleField struct {
 }
 
 // parseJsxStyleObj 把 style={{...}} 的对象源码解析成结构化字段序列（旁挂，只读）。
-// 解析口径对齐 compiler.styleObjToTokens：用 compiler.Lexer token 化，顶层逗号分段、
+// 解析口径对齐 gxsyntax.styleObjToTokens：用 gxsyntax.Lexer token 化，顶层逗号分段、
 // 每段找顶层冒号切 key/value；只保留 Key/Value 原文，字段映射交给 emit 复用 compiler。
 // 非对象字面量（表达式/未知形态）返回 nil，调用方按普通动态属性处理。
 func parseJsxStyleObj(raw string) *JsxStyleObj {
@@ -65,14 +65,14 @@ func parseJsxStyleObj(raw string) *JsxStyleObj {
 		return nil
 	}
 	inner := t[1 : len(t)-1]
-	toks := compiler.New(inner).AllTokens()
-	if len(toks) > 0 && toks[len(toks)-1].Kind == compiler.EOF {
+	toks := gxsyntax.New(inner).AllTokens()
+	if len(toks) > 0 && toks[len(toks)-1].Kind == gxsyntax.EOF {
 		toks = toks[:len(toks)-1]
 	}
 	segs := jsxSplitTopLevel(toks, 0, len(toks))
 	obj := &JsxStyleObj{}
 	for _, seg := range segs {
-		// 跳过尾逗号产生的空段（对齐 compiler.styleObjToTokens 的 firstSig < 0）。
+		// 跳过尾逗号产生的空段（对齐 gxsyntax.styleObjToTokens 的 firstSig < 0）。
 		// 否则 style={{ a: 1, }} 会因末尾空段 colon<0 整体解析失败、旁挂不到
 		// StyleObj，emitter 退回原文吐出 `return { ... }`（非法 Go）。
 		if jsxNextSig(toks, seg[0], seg[1]) < 0 {
@@ -103,7 +103,7 @@ func parseJsxStyleObj(raw string) *JsxStyleObj {
 			return nil
 		}
 		key := toks[keyIdx].Text
-		if toks[keyIdx].Kind == compiler.String {
+		if toks[keyIdx].Kind == gxsyntax.String {
 			if u, err := strconv.Unquote(key); err == nil {
 				key = u
 			}
@@ -125,8 +125,8 @@ func parseJsxStyleObj(raw string) *JsxStyleObj {
 	return obj
 }
 
-// jsxSplitTopLevel 对齐 compiler.splitTopLevelSegs：按顶层逗号切段。
-func jsxSplitTopLevel(toks []compiler.Token, start, limit int) [][2]int {
+// jsxSplitTopLevel 对齐 gxsyntax.splitTopLevelSegs：按顶层逗号切段。
+func jsxSplitTopLevel(toks []gxsyntax.Token, start, limit int) [][2]int {
 	var segs [][2]int
 	depth := 0
 	segStart := start
@@ -146,7 +146,7 @@ func jsxSplitTopLevel(toks []compiler.Token, start, limit int) [][2]int {
 				any = false
 			}
 		default:
-			if toks[k].Kind != compiler.Space && toks[k].Kind != compiler.Newline && toks[k].Kind != compiler.Comment {
+			if toks[k].Kind != gxsyntax.Space && toks[k].Kind != gxsyntax.Newline && toks[k].Kind != gxsyntax.Comment {
 				any = true
 			}
 		}
@@ -158,9 +158,9 @@ func jsxSplitTopLevel(toks []compiler.Token, start, limit int) [][2]int {
 }
 
 // jsxNextSig 返回 [start,limit) 内第一个有效（非空白/注释）token 下标。
-func jsxNextSig(toks []compiler.Token, start, limit int) int {
+func jsxNextSig(toks []gxsyntax.Token, start, limit int) int {
 	for k := start; k < limit && k < len(toks); k++ {
-		if toks[k].Kind != compiler.Space && toks[k].Kind != compiler.Newline && toks[k].Kind != compiler.Comment {
+		if toks[k].Kind != gxsyntax.Space && toks[k].Kind != gxsyntax.Newline && toks[k].Kind != gxsyntax.Comment {
 			return k
 		}
 	}
@@ -215,7 +215,7 @@ type JsxNode struct {
 	Issues []DiagSeed
 }
 
-// jsxParser 是 frontast 侧精简的 JSX 原文解析器（对齐 compiler.jsxParser 口径）。
+// jsxParser 是 frontast 侧精简的 JSX 原文解析器（对齐 gxsyntax.jsxParser 口径）。
 type jsxParser struct {
 	src string
 	i   int
@@ -261,7 +261,7 @@ func (p *jsxParser) ws() {
 	}
 }
 
-// atLineComment 对齐 compiler.atJSXLineComment：仅当 '/' 前一个字符是行首或横向空白
+// atLineComment 对齐 gxsyntax.atJSXLineComment：仅当 '/' 前一个字符是行首或横向空白
 // 时才算行注释，避免把文本中的 URL（http://x）或紧跟标签的 `//` 误当注释吞掉。
 func (p *jsxParser) atLineComment() bool {
 	if p.cur() != '/' || p.next() != '/' {
@@ -294,7 +294,7 @@ func (p *jsxParser) skipBlockComment() {
 	}
 }
 
-// readName 读 JSX 名称（对齐 compiler.jsxParser.readName）。
+// readName 读 JSX 名称（对齐 gxsyntax.jsxParser.readName）。
 func (p *jsxParser) readName() string {
 	start := p.i
 	for !p.eof() && jsxIsNameChar(p.cur()) {
@@ -375,7 +375,7 @@ func jsxIsComponentName(name string) bool {
 	return strings.Contains(name, ".")
 }
 
-// parseElement 解析一个 JSX 元素（对齐 compiler.jsxParser.parseElement）。
+// parseElement 解析一个 JSX 元素（对齐 gxsyntax.jsxParser.parseElement）。
 // newAttr 构造属性并在建树期旁挂精确类型：从元素契约读 ValueType；style 对象
 // 字面量额外解析成 JsxStyleObj。全部只读旁挂，不进打印。
 func (p *jsxParser) newAttr(n *JsxNode, name, value string, kind JsxAttrKind, optional bool) JsxAttr {
@@ -388,7 +388,7 @@ func (p *jsxParser) newAttr(n *JsxNode, name, value string, kind JsxAttrKind, op
 			a.StyleObj = obj
 		}
 	}
-	// 建树期就地捕获属性形态诊断（对齐 compiler.walkScene 的 A5/A2/A3/B10/BUG-3）。
+	// 建树期就地捕获属性形态诊断（对齐 gxsyntax.walkScene 的 A5/A2/A3/B10/BUG-3）。
 	n.Issues = append(n.Issues, attrIssues(name, value, kind)...)
 	return a
 }
@@ -425,7 +425,7 @@ func (p *jsxParser) parseElement() JsxNodeI {
 		if p.cur() == '>' {
 			p.advance()
 			p.parseChildren(n)
-			// 建树期聚合 if/else-if/else 属性指令（对齐 compiler.parseElement
+			// 建树期聚合 if/else-if/else 属性指令（对齐 gxsyntax.parseElement
 			// 在 parseChildren 后调 foldAttrConds）。必须在 parseChildren 之后：
 			// parseChildren 遇闭合标签即 return，无法在其内部末尾可靠聚合。
 			n.Children = foldJsxConds(n.Children)
@@ -460,7 +460,7 @@ func (p *jsxParser) parseElement() JsxNodeI {
 	return newElemNode(n)
 }
 
-// parseChildren 解析元素子节点（对齐 compiler.jsxParser.parseChildren 的基础形态）。
+// parseChildren 解析元素子节点（对齐 gxsyntax.jsxParser.parseChildren 的基础形态）。
 func (p *jsxParser) parseChildren(n *JsxNode) {
 	for !p.eof() {
 		if p.atLineComment() {
@@ -511,7 +511,7 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 		}
 		if p.cur() == '{' {
 			expr := p.readBraced()
-			// 对齐 compiler.isBlockCommentExpr：以 /* 开头的 { /* ... */ } 整块丢弃。
+			// 对齐 gxsyntax.isBlockCommentExpr：以 /* 开头的 { /* ... */ } 整块丢弃。
 			// 仅含 // 行注释的 {...} 保留为 childExpr（compiler 照常生成 getter）。
 			if jsxIsBlockCommentExpr(expr) {
 				// 建树期就地捕获块注释诊断（compiler walkSceneChildren 同口径）。
@@ -537,14 +537,14 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 			n.Children = append(n.Children, JsxChild{Kind: JsxChildText, Text: txt})
 		}
 	}
-	// 建树期聚合 if/else-if/else 属性指令（对齐 compiler.foldAttrConds）：
+	// 建树期聚合 if/else-if/else 属性指令（对齐 gxsyntax.foldAttrConds）：
 	// 连续的指令兄弟转成一个 JsxChildCond 旁挂，指令属性从各分支元素剔除。
 	// 严格只读旁挂，不进主 AST、不影响 Print 无损。
 	n.Children = foldJsxConds(n.Children)
 }
 
 // jsxCondDirective 返回元素上的条件指令名（if/else-if/else）；无则返回空串。
-// 对齐 compiler.condDirectiveKind：一个元素多个指令只取第一个。
+// 对齐 gxsyntax.condDirectiveKind：一个元素多个指令只取第一个。
 func jsxCondDirective(node JsxNodeI) string {
 	if node == nil {
 		return ""
@@ -559,7 +559,7 @@ func jsxCondDirective(node JsxNodeI) string {
 }
 
 // jsxCondBranchFromElem 把一个带指令属性的元素转成条件分支，并剔除指令属性。
-// 对齐 compiler.attrDirBranch：if/else-if 取表达式，else 的 test 为空（兜底）。
+// 对齐 gxsyntax.attrDirBranch：if/else-if 取表达式，else 的 test 为空（兜底）。
 // 注意 JsxAttr 是值类型切片，剔除指令需重建 Attrs 切片；通过 ElemBase() 修改。
 func jsxCondBranchFromElem(node JsxNodeI) JsxCondBranch {
 	test := ""
@@ -583,7 +583,7 @@ func jsxCondBranchFromElem(node JsxNodeI) JsxCondBranch {
 }
 
 // foldJsxConds 扫描一层 children，把带条件指令的连续兄弟元素聚合成一个 JsxChildCond。
-// 对齐 compiler.foldAttrConds：链中间的纯空白被丢弃；遇非条件兄弟则链结束。
+// 对齐 gxsyntax.foldAttrConds：链中间的纯空白被丢弃；遇非条件兄弟则链结束。
 func foldJsxConds(children []JsxChild) []JsxChild {
 	var out []JsxChild
 	for i := 0; i < len(children); {
@@ -618,7 +618,7 @@ func foldJsxConds(children []JsxChild) []JsxChild {
 	return out
 }
 
-// normalizeJsxText 对齐 compiler.normalizeText：多行文本 trim，纯空白多行丢弃，单行保留。
+// normalizeJsxText 对齐 gxsyntax.normalizeText：多行文本 trim，纯空白多行丢弃，单行保留。
 func normalizeJsxText(s string) string {
 	multiline := strings.ContainsAny(s, "\n\r")
 	if multiline && strings.TrimSpace(s) == "" {
@@ -630,7 +630,7 @@ func normalizeJsxText(s string) string {
 	return s
 }
 
-// jsxIsBlockCommentExpr 对齐 compiler.isBlockCommentExpr：{...} 内以 /* 开头
+// jsxIsBlockCommentExpr 对齐 gxsyntax.isBlockCommentExpr：{...} 内以 /* 开头
 // （JSX 不支持 React 风格块注释）时整块丢弃；仅含 // 行注释则保留为普通 childExpr。
 func jsxIsBlockCommentExpr(expr string) bool {
 	return strings.HasPrefix(strings.TrimSpace(expr), "/*")

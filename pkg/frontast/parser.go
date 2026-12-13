@@ -1,14 +1,14 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
-// parser 把 compiler.Lexer 产出的 token 流解析成语法树。
+// parser 把 gxsyntax.Lexer 产出的 token 流解析成语法树。
 // 关键：所有 token（含 Space/Newline/Comment trivia）都会作为叶节点挂进树，
 // 保证 printer 能无损还原源码格式——这是字节对拍的基础。
 type parser struct {
-	toks []compiler.Token
+	toks []gxsyntax.Token
 	pos  int
 
 	// noNamedComposite 在 if 条件表达式解析期间置位：if 条件末尾的 '{' 必是
@@ -21,7 +21,7 @@ type parser struct {
 // Parse 从 GX 源码构建语法树。复用 compiler 的 Lexer，保证词法层一致。
 // 建树后立刻做一次强类型视图投影 + 名字解析（AST 只读，二者一次投影永不失效）。
 func Parse(src string) *Node {
-	toks := compiler.New(src).AllTokens()
+	toks := gxsyntax.New(src).AllTokens()
 	p := &parser{toks: toks}
 	root := p.parseFile()
 	// 注入文件视图（保存原始源码，供位置/类型查询切片），再投影整棵树。
@@ -36,7 +36,7 @@ func Parse(src string) *Node {
 func (p *parser) parseFile() *Node {
 	f := &Node{Kind: NFile}
 	// EOF 不挂进树（printer 不输出），但保留其位置信息用于区间闭合。
-	for p.pos < len(p.toks) && p.toks[p.pos].Kind == compiler.EOF {
+	for p.pos < len(p.toks) && p.toks[p.pos].Kind == gxsyntax.EOF {
 		p.pos++
 	}
 	for p.pos < len(p.toks) {
@@ -65,11 +65,11 @@ func (p *parser) parseTopLevel() *Node {
 	}
 
 	switch {
-	case t.Kind == compiler.Ident && t.Text == "package":
+	case t.Kind == gxsyntax.Ident && t.Text == "package":
 		return p.parsePackage()
-	case t.Kind == compiler.Ident && t.Text == "import":
+	case t.Kind == gxsyntax.Ident && t.Text == "import":
 		return p.parseImport()
-	case t.Kind == compiler.Ident && t.Text == "pub":
+	case t.Kind == gxsyntax.Ident && t.Text == "pub":
 		// pub 前缀：记录 pub 与其后 trivia，解析紧随的声明并标记 IsPub。
 		pubTok := p.cur()
 		p.pos++
@@ -81,7 +81,7 @@ func (p *parser) parseTopLevel() *Node {
 			p.pos++
 		}
 		var decl *Node
-		if !p.atEnd() && p.cur().Kind == compiler.Ident {
+		if !p.atEnd() && p.cur().Kind == gxsyntax.Ident {
 			switch p.cur().Text {
 			case "func":
 				decl = p.parseFunc()
@@ -116,33 +116,33 @@ func (p *parser) parseTopLevel() *Node {
 		all = append(all, decl.Children...)
 		decl.Children = all
 		return decl
-	case t.Kind == compiler.Ident && (t.Text == "var" || t.Text == "sig" || t.Text == "let"):
+	case t.Kind == gxsyntax.Ident && (t.Text == "var" || t.Text == "sig" || t.Text == "let"):
 		return p.parseVar()
-	case t.Kind == compiler.Ident && t.Text == "func":
+	case t.Kind == gxsyntax.Ident && t.Text == "func":
 		return p.parseFunc()
-	case t.Kind == compiler.Ident && t.Text == "type":
+	case t.Kind == gxsyntax.Ident && t.Text == "type":
 		return p.parseTypeDecl()
-	case t.Kind == compiler.Ident && t.Text == "enum":
+	case t.Kind == gxsyntax.Ident && t.Text == "enum":
 		return p.parseEnum()
-	case t.Kind == compiler.Ident && t.Text == "const":
+	case t.Kind == gxsyntax.Ident && t.Text == "const":
 		return p.parseConst()
 	}
 
 	// 未知顶层 token：单列成 punct/keyword 叶，保守透传（切片不覆盖的语法）。
 	p.pos++
 	k := NPunct
-	if t.Kind == compiler.Ident {
+	if t.Kind == gxsyntax.Ident {
 		k = NKeyword
 	}
 	return Leaf(k, t, idx)
 }
 
-func isTrivia(t compiler.Token) bool {
-	return t.Kind == compiler.Space || t.Kind == compiler.Newline || t.Kind == compiler.Comment
+func isTrivia(t gxsyntax.Token) bool {
+	return t.Kind == gxsyntax.Space || t.Kind == gxsyntax.Newline || t.Kind == gxsyntax.Comment
 }
 
-func (p *parser) cur() compiler.Token { return p.toks[p.pos] }
-func (p *parser) atEnd() bool         { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == compiler.EOF }
+func (p *parser) cur() gxsyntax.Token { return p.toks[p.pos] }
+func (p *parser) atEnd() bool         { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == gxsyntax.EOF }
 
 // peekReceiverParen 判断当前 p.cur()=='(' 是否是方法 receiver 括号。
 // 判据：跳过括号内 trivia 找到 ')'，其后（跳过 trivia）应是一个 Ident（方法名），
@@ -150,7 +150,7 @@ func (p *parser) atEnd() bool         { return p.pos >= len(p.toks) || p.toks[p.
 func (p *parser) peekReceiverParen() bool {
 	depth := 0
 	j := p.pos
-	for ; j < len(p.toks) && p.toks[j].Kind != compiler.EOF; j++ {
+	for ; j < len(p.toks) && p.toks[j].Kind != gxsyntax.EOF; j++ {
 		t := p.toks[j]
 		if t.Text == "(" {
 			depth++
@@ -168,7 +168,7 @@ func (p *parser) peekReceiverParen() bool {
 	for j < len(p.toks) && isTrivia(p.toks[j]) {
 		j++
 	}
-	if j >= len(p.toks) || p.toks[j].Kind != compiler.Ident {
+	if j >= len(p.toks) || p.toks[j].Kind != gxsyntax.Ident {
 		return false
 	}
 	j++ // 越过方法名
@@ -180,7 +180,7 @@ func (p *parser) peekReceiverParen() bool {
 
 // isIdentText 判断当前 token 是否为指定文本的标识符。
 func (p *parser) isIdentText(s string) bool {
-	return !p.atEnd() && p.cur().Kind == compiler.Ident && p.cur().Text == s
+	return !p.atEnd() && p.cur().Kind == gxsyntax.Ident && p.cur().Text == s
 }
 
 // eatTrivia 消费并挂接 trivia 到节点。
@@ -197,7 +197,7 @@ func (p *parser) eatTrivia(n *Node) {
 // 当前声明的类型或 `= expr`（如 `sig n\nfunc f(){}` 曾把 func 吞进 NVar，致树建错、
 // Print 仍无损却让 emitRule 无法正确降级）。换行由上层作为独立 trivia 挂接，无损。
 func (p *parser) eatTriviaInline(n *Node) {
-	for !p.atEnd() && isTrivia(p.cur()) && p.cur().Kind != compiler.Newline {
+	for !p.atEnd() && isTrivia(p.cur()) && p.cur().Kind != gxsyntax.Newline {
 		idx := p.pos
 		n.Add(Leaf(NTrivia, p.cur(), idx))
 		p.pos++
@@ -222,7 +222,7 @@ func (p *parser) parsePackage() *Node {
 	n := &Node{Kind: NPackage}
 	p.eatText(n, "package", NKeyword)
 	p.eatTrivia(n)
-	if !p.atEnd() && p.cur().Kind == compiler.Ident {
+	if !p.atEnd() && p.cur().Kind == gxsyntax.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
 		id.Name = p.cur().Text
@@ -256,7 +256,7 @@ func (p *parser) parseImport() *Node {
 			// 一条 import：[alias] "path"
 			before := p.pos
 			entry := &Node{Kind: NImport}
-			if p.cur().Kind == compiler.Ident {
+			if p.cur().Kind == gxsyntax.Ident {
 				idx := p.pos
 				id := Leaf(NIdent, p.cur(), idx)
 				id.Name = p.cur().Text
@@ -267,7 +267,7 @@ func (p *parser) parseImport() *Node {
 					p.pos++
 				}
 			}
-			if !p.atEnd() && p.cur().Kind == compiler.String {
+			if !p.atEnd() && p.cur().Kind == gxsyntax.String {
 				entry.Add(Leaf(NLit, p.cur(), p.pos))
 				p.pos++
 			}
@@ -286,7 +286,7 @@ func (p *parser) parseImport() *Node {
 		return n
 	}
 	// 可选别名
-	if !p.atEnd() && p.cur().Kind == compiler.Ident {
+	if !p.atEnd() && p.cur().Kind == gxsyntax.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
 		id.Name = p.cur().Text
@@ -294,7 +294,7 @@ func (p *parser) parseImport() *Node {
 		p.pos++
 		p.eatTrivia(n)
 	}
-	if !p.atEnd() && p.cur().Kind == compiler.String {
+	if !p.atEnd() && p.cur().Kind == gxsyntax.String {
 		idx := p.pos
 		n.Add(Leaf(NLit, p.cur(), idx))
 		p.pos++

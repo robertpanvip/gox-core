@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // TestDiagnoseUnimportedComp 验证未声明/未导入组件报 jsx-comp-undeclared，
@@ -115,7 +115,7 @@ func TestDiagnosePos(t *testing.T) {
 }
 
 // TestDiagnoseForNotList 验证 <For each> 传非列表类型时报 for-not-list，
-// 消息与 compiler 逐字对齐（对齐 compiler.reportForNotList）。三情形：map 字面量
+// 消息与 compiler 逐字对齐（对齐 gxsyntax.reportForNotList）。三情形：map 字面量
 // 变量、string 变量、函数返回 map；两处不误报：普通切片、func() []T 切片 getter。
 func TestDiagnoseForNotList(t *testing.T) {
 	cases := []struct {
@@ -187,7 +187,7 @@ func main() {
 }
 
 // TestDiagnoseForNotListCompilerParity 确认 frontast 的 for-not-list 消息与
-// compiler.CompileScene 产出的诊断逐字一致。
+// gxsyntax.CompileScene 产出的诊断逐字一致。
 func TestDiagnoseForNotListCompilerParity(t *testing.T) {
 	src := `package main
 import scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -196,7 +196,7 @@ func main() {
 	_ = <For each={s}>{u => <span>{u}</span>}</For>
 }
 `
-	res, err := compiler.CompileScene("in.gx", src)
+	res, err := gxsyntax.CompileScene("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}

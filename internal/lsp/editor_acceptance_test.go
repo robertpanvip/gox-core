@@ -16,7 +16,7 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // TestEditorAcceptance_Completion 点号补全的三种真实编辑中间态。
@@ -73,7 +73,7 @@ func TestEditorAcceptance_LowercaseExternalSymbols(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := compiler.Compile(tc.name+".gx", tc.src)
+			res, err := gxsyntax.Compile(tc.name+".gx", tc.src)
 			if err != nil {
 				t.Fatalf("转译失败: %v", err)
 			}

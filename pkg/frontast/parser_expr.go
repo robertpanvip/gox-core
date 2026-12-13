@@ -4,7 +4,7 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"strings"
 )
 
@@ -22,7 +22,7 @@ func (p *parser) parseExpr(minPrec int) *Node {
 		}
 		op := p.cur()
 		// 箭头 lambda：left 是参数区（单 Ident 或 NParen），'=> ' 之后是 body。
-		if op.Text == "=>" && op.Kind == compiler.Operator {
+		if op.Text == "=>" && op.Kind == gxsyntax.Operator {
 			lam := p.parseLambdaTail(left, saved)
 			if lam != nil {
 				return lam
@@ -75,7 +75,7 @@ func (p *parser) parseUnary() *Node {
 	// 内部叶子沿用原 token：运算符 NPunct + 操作数，顺序/From 不变。
 	if !p.atEnd() {
 		t := p.cur()
-		if t.Kind == compiler.Operator && isUnaryOp(t.Text) {
+		if t.Kind == gxsyntax.Operator && isUnaryOp(t.Text) {
 			idx := p.pos
 			n := &Node{Kind: NUnary, Name: t.Text} // Name 存运算符，便于视图/lower 读取
 			n.Add(Leaf(NPunct, t, idx))
@@ -106,13 +106,13 @@ func (p *parser) parsePrimary() *Node {
 	var base *Node
 
 	switch t.Kind {
-	case compiler.JSX:
+	case gxsyntax.JSX:
 		// JSX 整块单 token → NJsx 薄包装（叶子文本/From 不变，round-trip 无损）。
 		base = Leaf(NJsx, t, idx)
 		// 旁挂结构化视图（不进 Children，不影响无损打印），供 emit 生成 scene opcode。
 		base.JsxInfo = parseJsxTree(t.Text)
 		p.pos++
-	case compiler.Ident:
+	case gxsyntax.Ident:
 		// 函数字面量 `func(...) {...}`：只有 func 后紧跟 '(' 才是字面量；
 		// `func(v int|string){}`（union guard）也走此路径，parseFuncLit 内部用
 		// parseParenGroup 保留参数类型结构，不破坏 union 节点。
@@ -147,10 +147,10 @@ func (p *parser) parsePrimary() *Node {
 				p.pos++
 			}
 		}
-	case compiler.Number, compiler.String, compiler.Rune, compiler.Template:
+	case gxsyntax.Number, gxsyntax.String, gxsyntax.Rune, gxsyntax.Template:
 		base = Leaf(NLit, t, idx)
 		p.pos++
-	case compiler.Operator:
+	case gxsyntax.Operator:
 		if t.Text == "(" {
 			base = p.parseParenGroup()
 		} else if t.Text == "[" {
@@ -183,7 +183,7 @@ func (p *parser) parsePrimary() *Node {
 	// 后缀：调用 () / 选择器 . / 类型断言 .(T) / 索引 [i] / 切片 [lo:hi]
 	for !p.atEnd() {
 		t2 := p.cur()
-		if t2.Kind == compiler.Space || t2.Kind == compiler.Newline || t2.Kind == compiler.Comment {
+		if t2.Kind == gxsyntax.Space || t2.Kind == gxsyntax.Newline || t2.Kind == gxsyntax.Comment {
 			break
 		}
 		if t2.Text == "(" {
@@ -211,7 +211,7 @@ func (p *parser) parsePrimary() *Node {
 			n := &Node{Kind: NSelector}
 			n.Add(base)
 			n.Add(dot)
-			if !p.atEnd() && p.cur().Kind == compiler.Ident {
+			if !p.atEnd() && p.cur().Kind == gxsyntax.Ident {
 				ni := p.pos
 				id := Leaf(NIdent, p.cur(), ni)
 				id.Name = p.cur().Text
@@ -333,11 +333,11 @@ func (p *parser) parseIndexOrSlice(base *Node) *Node {
 
 // isTypeStartTok 判断 token 是否可作为类型起始。
 // 除标识符外，还支持 []T/[N]T、map[K]V、chan T、*T、func/struct/interface 等复合类型起始 token。
-func isTypeStartTok(t compiler.Token) bool {
-	if t.Kind == compiler.Ident {
+func isTypeStartTok(t gxsyntax.Token) bool {
+	if t.Kind == gxsyntax.Ident {
 		return t.Text != "is" && t.Text != "else"
 	}
-	if t.Kind == compiler.Operator {
+	if t.Kind == gxsyntax.Operator {
 		switch t.Text {
 		case "[", "*":
 			return true
@@ -347,7 +347,7 @@ func isTypeStartTok(t compiler.Token) bool {
 }
 
 // rawText 拼接 token 区间 [from,to) 的原始文本（含 trivia），用于保留 lead/tail 排版。
-func rawText(toks []compiler.Token, from, to int) string {
+func rawText(toks []gxsyntax.Token, from, to int) string {
 	var b strings.Builder
 	for k := from; k < to && k < len(toks); k++ {
 		b.WriteString(toks[k].Text)
@@ -356,21 +356,21 @@ func rawText(toks []compiler.Token, from, to int) string {
 }
 
 // classifyLeaf 按 token 类别返回叶子节点类型（printer 只看 Text，类别便于结构断言）。
-func classifyLeaf(t compiler.Token) NodeKind {
+func classifyLeaf(t gxsyntax.Token) NodeKind {
 	if isTrivia(t) {
 		return NTrivia
 	}
 	switch t.Kind {
-	case compiler.Ident:
+	case gxsyntax.Ident:
 		return NIdent
-	case compiler.Number, compiler.String, compiler.Rune, compiler.Template:
+	case gxsyntax.Number, gxsyntax.String, gxsyntax.Rune, gxsyntax.Template:
 		return NLit
 	}
 	return NPunct
 }
 
 // tryParseGuardCond 尝试把 if 的条件解析为 is 类型守卫节点。
-// 支持形态（与 compiler.typeguard 对齐）：
+// 支持形态（与 gxsyntax.typeguard 对齐）：
 //   - if x is T { }              普通
 //   - if (x is T) { }            括号
 //   - if !(x is T) { }           取反

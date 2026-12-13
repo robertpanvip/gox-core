@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 func writeFile(t *testing.T, path, content string) {
@@ -68,20 +68,20 @@ func TestResolveOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, ok := p.Resolve("example.com/proj/util")
-	if !ok || info.Origin != compiler.ImportGX {
+	if !ok || info.Origin != gxsyntax.ImportGX {
 		t.Errorf("本地 GX 包应解析为 ImportGX: %+v ok=%v", info, ok)
 	}
 	if info.Exports["add"] != "Add" {
 		t.Errorf("GX 导出表 add = %q", info.Exports["add"])
 	}
 	info2, ok2 := p.Resolve("fmt")
-	if ok2 || info2.Origin != compiler.ImportGo {
+	if ok2 || info2.Origin != gxsyntax.ImportGo {
 		t.Errorf("外部包应解析为 ImportGo: %+v ok=%v", info2, ok2)
 	}
 	// PreferGo：即便命中本地包也按 Go 来源。
 	pg, _ := LoadProject(root, "example.com/proj", PreferGo)
 	info3, ok3 := pg.Resolve("example.com/proj/util")
-	if ok3 || info3.Origin != compiler.ImportGo {
+	if ok3 || info3.Origin != gxsyntax.ImportGo {
 		t.Errorf("PreferGo 下应按 Go 来源: %+v ok=%v", info3, ok3)
 	}
 }

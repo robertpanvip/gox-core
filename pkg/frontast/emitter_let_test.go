@@ -6,15 +6,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // compileGo 调用生产编译器转译，作为降级对拍基准。
 func compileGo(t *testing.T, src string) string {
 	t.Helper()
-	r, err := compiler.Compile("in.gx", src)
+	r, err := gxsyntax.Compile("in.gx", src)
 	if err != nil {
-		t.Fatalf("compiler.Compile 失败: %v", err)
+		t.Fatalf("gxsyntax.Compile 失败: %v", err)
 	}
 	return r.GoSource
 }
@@ -29,11 +29,11 @@ func normWS(s string) string {
 // 标识符/关键字/标点/字面量，避免 strings.Fields 对 `n(1 )` vs `n(1)` 误判。
 func normGo(t *testing.T, src string) string {
 	t.Helper()
-	toks := compiler.New(src).AllTokens()
+	toks := gxsyntax.New(src).AllTokens()
 	var b strings.Builder
 	for _, tok := range toks {
 		switch tok.Kind {
-		case compiler.Space, compiler.Newline, compiler.Comment, compiler.EOF:
+		case gxsyntax.Space, gxsyntax.Newline, gxsyntax.Comment, gxsyntax.EOF:
 			continue
 		}
 		b.WriteString(tok.Text)

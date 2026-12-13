@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 func (s *Server) semanticTokens(body []byte) (any, *RPCError) {
@@ -41,7 +41,7 @@ func (s *Server) inlayHints(body []byte) (any, *RPCError) {
 	if !ok {
 		return []InlayHint{}, nil
 	}
-	res, err := compiler.Compile("input.gx", d.Text)
+	res, err := gxsyntax.Compile("input.gx", d.Text)
 	if err != nil || res == nil || res.GoSource == "" || res.InvalidGo || res.SourceMap == nil {
 		return []InlayHint{}, nil
 	}

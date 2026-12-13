@@ -2,7 +2,7 @@ package gxcore
 
 // typeauthority.go —— 类型权威层的 gxcore 门面（docs/24 §10.23）。
 //
-// GX = Go 语法 + 语法糖，降级产物是等价的标准 Go 源码（compiler.Compile）。
+// GX = Go 语法 + 语法糖，降级产物是等价的标准 Go 源码（gxsyntax.Compile）。
 // 既然 Go 类型系统本就是 GX 的类型系统，implements / 别名等价 / 泛型实例化的
 // 「类型身份」判定统一由 internal/typecheck 的 go/types 底座承担——全仓唯一一套
 // go/types 实现（Lookup 虚拟 FS + 递归 importer + 跨会话缓存，wasm 可用）。
@@ -19,7 +19,7 @@ import (
 	"sync"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // typeAuthority 是 Workspace 的门面，懒缓存降级后的 Go 源码，并发安全。
@@ -34,13 +34,13 @@ import (
 //     全新 Importer，旧类型图随旧快照一起释放，天然满足"变更即失效、跨工作区
 //     不共享"的缓存协议。
 type typeAuthority struct {
-	w       *Workspace
-	mu      sync.Mutex
+	w         *Workspace
+	mu        sync.Mutex
 	goCache   map[string][]typecheck.File // identity → 降级后的 Go 源文件（含失败否定的空切片）
 	goPartial map[string]bool             // identity → 该包有文档降级失败被跳过（部分包）
 
-	impMu    sync.Mutex             // 串行化 importer 访问（Importer 并发不安全）
-	importer *typecheck.Importer    // 持久类型图，跨查询复用；nil 表示尚未创建
+	impMu    sync.Mutex          // 串行化 importer 访问（Importer 并发不安全）
+	importer *typecheck.Importer // 持久类型图，跨查询复用；nil 表示尚未创建
 }
 
 func newTypeAuthority(w *Workspace) *typeAuthority {
@@ -93,7 +93,7 @@ func (a *typeAuthority) gxLookup() typecheck.Lookup {
 		files = make([]typecheck.File, 0, len(g.docs))
 		partial := false
 		for _, d := range g.docs {
-			res, err := compiler.Compile(d.URI, d.Src)
+			res, err := gxsyntax.Compile(d.URI, d.Src)
 			if err != nil || res == nil || res.InvalidGo {
 				partial = true // 任一文档降级失败 → 部分包，方法集不可信
 				continue

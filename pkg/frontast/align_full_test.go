@@ -1,6 +1,6 @@
 // align_full_test.go —— 第88发：compiler 全缺口迁移的真实对拍守护。
 //
-// 覆盖本轮补齐的全部环节，均以 compiler.Compile 产物为基准（忽略空白 token）：
+// 覆盖本轮补齐的全部环节，均以 gxsyntax.Compile 产物为基准（忽略空白 token）：
 //  1. 函数参数默认值：声明剥离 + 调用点补缺（stripDefaults / expandDefaultsByTree）。
 //  2. struct 字段默认值：声明剥离 + 具名字面量补全 + genD mask/applyDefaults。
 //  3. sig 字段构造三档包装（普通字面量 P{name:...}）。
@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // ---------------------------------------------------------------------------
@@ -158,8 +158,8 @@ func TestInvalidGoGate(t *testing.T) {
 	}
 }
 
-// 保留对 compiler.Compile 的引用（对拍基准），确保包可用。
-var _ = compiler.Compile
+// 保留对 gxsyntax.Compile 的引用（对拍基准），确保包可用。
+var _ = gxsyntax.Compile
 
 // ---------------------------------------------------------------------------
 // 9. 泛型实例化类型 T[A] 的 emit（widgets/theme.gx 等组件库真实缺口）
@@ -179,7 +179,7 @@ func TestAlignGenericInstantiation(t *testing.T) {
 			t.Errorf("case %d 泛型实例化 emit 错误:\n%s", i, got)
 		}
 		// 产物必须是合法 Go（对齐 InvalidGo 闸门口径）。
-		if _, err := compiler.Compile("check.go", got); err != nil {
+		if _, err := gxsyntax.Compile("check.go", got); err != nil {
 			t.Errorf("case %d emit 产物非法: %v\n%s", i, err, got)
 		}
 	}

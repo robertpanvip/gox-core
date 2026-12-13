@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // ---------- 规则 2：union-call-arg ----------
@@ -213,7 +213,7 @@ func f() {
     }
 }
 `
-	res, err := compiler.Compile("input.gx", src)
+	res, err := gxsyntax.Compile("input.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func f() {
     _ = x
 }
 `
-	res, err := compiler.Compile("input.gx", src)
+	res, err := gxsyntax.Compile("input.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}

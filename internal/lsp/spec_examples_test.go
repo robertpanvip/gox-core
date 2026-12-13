@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 type specExample struct {
@@ -309,9 +309,9 @@ var specExamples = []specExample{
 		`import "fmt"`,
 		`func main() {`,
 		`	name := "gox"`,
-		`	s := ` + "`" + `hi ${name}, ${fmt.Sprint(42)}` + "`" + `,`,
+		`	s := `+"`"+`hi ${name}, ${fmt.Sprint(42)}`+"`"+`,`,
 		`	println(s)`,
-		`	println(` + "`" + `raw string` + "`" + `)`,
+		`	println(`+"`"+`raw string`+"`"+`)`,
 		`}`,
 	)},
 
@@ -510,7 +510,7 @@ func TestSpecExamplesTranspile(t *testing.T) {
 	for _, ex := range specExamples {
 		ex := ex
 		t.Run(ex.name, func(t *testing.T) {
-			res, err := compiler.Compile("spec.gx", ex.src)
+			res, err := gxsyntax.Compile("spec.gx", ex.src)
 			if err != nil {
 				t.Fatalf("转译失败: %v", err)
 			}
@@ -522,7 +522,9 @@ func TestSpecExamplesTranspile(t *testing.T) {
 					}
 				}
 				var goSrc string
-				if res != nil { goSrc = res.GoSource }
+				if res != nil {
+					goSrc = res.GoSource
+				}
 				t.Fatalf("产物被抑制: invalid=%v res=%v 诊断=%v\n--- Go ---\n%s", res != nil && res.InvalidGo, res != nil, diags, goSrc)
 			}
 			if err := res.Validate(); err != nil {

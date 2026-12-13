@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 func TestConvertBodyPositionsToBytes(t *testing.T) {
@@ -157,7 +157,7 @@ func TestConvertDiagnosticsToUtf16(t *testing.T) {
 
 // byteColToUtf16ForTest 复用 compiler 的转换，保持测试与生产同一套逻辑。
 func byteColToUtf16ForTest(line string, col int) int {
-	return compiler.ByteColToUtf16Col(line, col)
+	return gxsyntax.ByteColToUtf16Col(line, col)
 }
 
 func TestPullDiagnosticCharacterIsUtf16(t *testing.T) {

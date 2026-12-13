@@ -13,7 +13,7 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // TypeKind 是规范化类型类别。
@@ -238,14 +238,14 @@ func inferTypeFromValue(v *Node) TypeInfo {
 	if v.Kind == NLit {
 		tok := v.Tok
 		switch tok.Kind {
-		case compiler.Number:
+		case gxsyntax.Number:
 			if strings.Contains(tok.Text, ".") {
 				return TypeInfo{Kind: TNamed, Name: "float64", Text: "float64", Inferred: true}
 			}
 			return TypeInfo{Kind: TNamed, Name: "int", Text: "int", Inferred: true}
-		case compiler.String:
+		case gxsyntax.String:
 			return TypeInfo{Kind: TNamed, Name: "string", Text: "string", Inferred: true}
-		case compiler.Rune:
+		case gxsyntax.Rune:
 			return TypeInfo{Kind: TNamed, Name: "rune", Text: "rune", Inferred: true}
 		}
 	}

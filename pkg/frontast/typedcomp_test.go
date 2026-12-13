@@ -3,15 +3,15 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // 字节对拍用例：强类型组件契约（func Card(props CardProps)）下，<Card .../>
 // 生成 Card(CardProps{...}) 而非老式 scene.Props getter-map。
 //
-// 同文件场景：compiler.CompileScene 从本文件 token 自收集契约；frontast 用
+// 同文件场景：gxsyntax.CompileScene 从本文件 token 自收集契约；frontast 用
 // ScanPackageContracts(自身源码).Snapshot() 注入，模拟同一行为。
-// 跨文件场景：compiler.CompileWithContracts 用兄弟文件预扫描契约；frontast 用
+// 跨文件场景：gxsyntax.CompileWithContracts 用兄弟文件预扫描契约；frontast 用
 // 同一快照注入。两条路径均要求逐字节一致。
 var typedCompCases = []struct {
 	name     string
@@ -118,7 +118,7 @@ type CardProps struct {
 }
 func Card(props CardProps) *scene.Instance { return nil }
 `
-	snap := compiler.ScanPackageContracts(map[string]string{"card.gx": src}).Snapshot()
+	snap := gxsyntax.ScanPackageContracts(map[string]string{"card.gx": src}).Snapshot()
 	if snap == nil {
 		t.Fatal("Snapshot 不应为 nil")
 	}

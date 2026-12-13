@@ -7,7 +7,7 @@ package gxcore
 // Rename 跨文件工作，本文件把「同包」的多份文档拼接成一份虚拟源码，
 // 在其上建单个 Query，再把查询结果（全局行号）映射回各自的 (uri, 局部行号)。
 //
-// 为什么拼接可行：compiler.Bind 的词法作用域引擎把拼接后所有 binding 放进同一个
+// 为什么拼接可行：gxsyntax.Bind 的词法作用域引擎把拼接后所有 binding 放进同一个
 // 包作用域（多份 `package main` clause 不影响），ResolveAt 因此能解析到别的文件里
 // 声明的包级符号；同名局部变量仍按各自函数/块作用域隔离（遮蔽正确）。这复用
 // Query/Analyze 的全部精确边逻辑，不新造一套跨文件符号表，也不做按名全局扫描。
@@ -20,7 +20,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // FileLoc 是一个带文件归属的位置（0 基 line + 0 基 UTF-8 字节列）。
@@ -80,15 +80,15 @@ type pubDecl struct {
 
 // wsGroup 是一个 package 内所有文档组成的联合查询单元。
 type wsGroup struct {
-	pkg         string // 该组的 package 声明名
-	identity    string // 该组身份（完整 import 路径或 package 名）= Workspace map key
+	pkg         string     // 该组的 package 声明名
+	identity    string     // 该组身份（完整 import 路径或 package 名）= Workspace map key
 	w           *Workspace // 反向指针，供 import 路径精确解析
 	q           *Query
-	src         string // 拼接源码（供 UTF-16 偏移换算）
-	docs        []WSDoc    // 原始单文档（按拼接顺序），供 go/types 权威层按单文档降级
+	src         string  // 拼接源码（供 UTF-16 偏移换算）
+	docs        []WSDoc // 原始单文档（按拼接顺序），供 go/types 权威层按单文档降级
 	files       []wsFile
 	fileIndex   map[string]int
-	globalStart []int // 全局行号 → 该行首字节偏移（= q.lineStart）
+	globalStart []int               // 全局行号 → 该行首字节偏移（= q.lineStart）
 	pubDecls    map[string]*pubDecl // 导出原名 → 声明锚点（跨包 selector 解析）
 	dotImports  []string            // . 导入路径列表（裸名跨包解析）
 }
@@ -192,10 +192,10 @@ func (g *wsGroup) renameTarget(uri string, line, byteCol int) *FileRenameTarget 
 
 // Workspace 是按 package 分组的多文档跨文件查询门面。非并发安全。
 type Workspace struct {
-	groups       map[string]*wsGroup    // identity → group
-	byURI        map[string]string      // uri → identity
+	groups       map[string]*wsGroup     // identity → group
+	byURI        map[string]string       // uri → identity
 	types        map[string]*wsTypeIndex // identity → 类型/方法索引
-	byImportPath map[string]*wsGroup    // 完整 import 路径 → group（同名包精确解析）
+	byImportPath map[string]*wsGroup     // 完整 import 路径 → group（同名包精确解析）
 
 	// authority 是 go/types 类型权威层（懒加载、并发安全、可选）。
 	// 仅 implements 等需要真实类型身份的场景消费；不可用/失败时安全回退轻量图。
@@ -527,7 +527,7 @@ func (w *Workspace) Hover(uri string, line, byteCol int) *HoverResult {
 // ---- 跨包 selector 解析（docs/24 §10.11，P6）--------------------------------
 //
 // 光标落在 selector 右侧（`imp.Sym`）时，本包作用域无该符号的声明：左侧别名
-// 在 compiler.Bindings 中是 BkImport 绑定，带 ImportPath。经 importPath 末段
+// 在 gxsyntax.Bindings 中是 BkImport 绑定，带 ImportPath。经 importPath 末段
 // 找到被导入 package 的 group，在其 pubDecls 表定位导出声明。这样跨包跳转/
 // 查引用/重命名都复用同一套 import → 包 → pub 声明映射，不按名全局扫描。
 //
@@ -539,10 +539,10 @@ func (w *Workspace) Hover(uri string, line, byteCol int) *HoverResult {
 
 // crossTarget 是一次跨包 selector 解析的结果。
 type crossTarget struct {
-	group       *wsGroup // 声明所在的包 group
-	decl        *pubDecl // 目标 pub 声明
-	selStart    int      // 光标侧 selector 名字在"消费方"拼接源码中的字节偏移
-	selEnd      int
+	group    *wsGroup // 声明所在的包 group
+	decl     *pubDecl // 目标 pub 声明
+	selStart int      // 光标侧 selector 名字在"消费方"拼接源码中的字节偏移
+	selEnd   int
 }
 
 // selectorAt 从拼接源码字节偏移 off 处取 selector 名字与左侧别名。
@@ -609,7 +609,7 @@ func pkgFromImportPath(path string) string {
 
 // ---- 点导入（import . "path"）裸名解析 -------------------------------------
 //
-// compiler.Bindings 有意不为 `.` / `_` 导入建绑定（scope.go collectImportSpecs），
+// gxsyntax.Bindings 有意不为 `.` / `_` 导入建绑定（scope.go collectImportSpecs），
 // 所以裸名 `doFoo()` 在 gxcore.Query 中无本地边。这里按源码 import 声明建立
 // `. 导入路径 → 被导入包 group → pubDecls` 的映射：只认 pub 声明，多个点导入
 // 暴露同名符号视为歧义不跳转；局部绑定（含短变量/参数/同包声明）优先，避免遮蔽。
@@ -618,35 +618,35 @@ func pkgFromImportPath(path string) string {
 // dotImportPaths 从源码 token 流中提取所有 `. "path"` 导入路径。
 // 支持单条与 import ( ... ) 分组两种形态；_` 导入不做裸名解析。
 func dotImportPaths(src string) []string {
-	toks := compiler.New(src).AllTokens()
+	toks := gxsyntax.New(src).AllTokens()
 	nextSig := func(i int) int {
-		for i < len(toks) && (toks[i].Kind == compiler.Space || toks[i].Kind == compiler.Newline || toks[i].Kind == compiler.Comment) {
+		for i < len(toks) && (toks[i].Kind == gxsyntax.Space || toks[i].Kind == gxsyntax.Newline || toks[i].Kind == gxsyntax.Comment) {
 			i++
 		}
 		return i
 	}
 	out := []string{}
-	addPath := func(t compiler.Token) {
+	addPath := func(t gxsyntax.Token) {
 		p, err := strconv.Unquote(t.Text)
 		if err == nil && p != "" {
 			out = append(out, p)
 		}
 	}
 	for i := range toks {
-		if toks[i].Kind != compiler.Ident || toks[i].Text != "import" {
+		if toks[i].Kind != gxsyntax.Ident || toks[i].Text != "import" {
 			continue
 		}
 		j := nextSig(i + 1)
-		if j < len(toks) && toks[j].Kind == compiler.Operator && toks[j].Text == "(" {
+		if j < len(toks) && toks[j].Kind == gxsyntax.Operator && toks[j].Text == "(" {
 			j++
 			for j < len(toks) {
 				j = nextSig(j)
-				if j >= len(toks) || (toks[j].Kind == compiler.Operator && toks[j].Text == ")") {
+				if j >= len(toks) || (toks[j].Kind == gxsyntax.Operator && toks[j].Text == ")") {
 					break
 				}
-				if toks[j].Kind == compiler.Operator && toks[j].Text == "." {
+				if toks[j].Kind == gxsyntax.Operator && toks[j].Text == "." {
 					k := nextSig(j + 1)
-					if k < len(toks) && toks[k].Kind == compiler.String {
+					if k < len(toks) && toks[k].Kind == gxsyntax.String {
 						addPath(toks[k])
 						j = k + 1
 						continue
@@ -656,9 +656,9 @@ func dotImportPaths(src string) []string {
 			}
 			continue
 		}
-		if j < len(toks) && toks[j].Kind == compiler.Operator && toks[j].Text == "." {
+		if j < len(toks) && toks[j].Kind == gxsyntax.Operator && toks[j].Text == "." {
 			k := nextSig(j + 1)
-			if k < len(toks) && toks[k].Kind == compiler.String {
+			if k < len(toks) && toks[k].Kind == gxsyntax.String {
 				addPath(toks[k])
 			}
 		}
@@ -707,7 +707,7 @@ func (w *Workspace) dotResolveAt(uri string, line, byteCol int) *crossTarget {
 		return nil
 	}
 	// 局部绑定优先：能解析到本地声明/参数/变量时不跨包（遮蔽语义）。
-	if bd := g.q.Sema.bindings.ResolveAt(name, compiler.Pos{Offset: ss}); bd != nil && bd.Kind != compiler.BkImport {
+	if bd := g.q.Sema.bindings.ResolveAt(name, gxsyntax.Pos{Offset: ss}); bd != nil && bd.Kind != gxsyntax.BkImport {
 		return nil
 	}
 	var found *pubDecl
@@ -796,7 +796,7 @@ func (g *wsGroup) dotImportRefsTo(target *pubDecl) []FileRange {
 		if g.identity == target.identity && ss == target.anchor {
 			continue // 声明自身不是引用
 		}
-		if bd := g.q.Sema.bindings.ResolveAt(name, compiler.Pos{Offset: ss}); bd != nil && bd.Kind != compiler.BkImport {
+		if bd := g.q.Sema.bindings.ResolveAt(name, gxsyntax.Pos{Offset: ss}); bd != nil && bd.Kind != gxsyntax.BkImport {
 			continue // 局部遮蔽
 		}
 		out = append(out, FileRange{Start: g.fileLoc(ss), End: g.fileLoc(se)})
@@ -818,7 +818,7 @@ func (w *Workspace) crossResolve(g *wsGroup, off int) *crossTarget {
 	if aliasOff < 0 {
 		return nil
 	}
-	bd := g.q.Sema.bindings.ResolveAt(alias, compiler.Pos{Offset: aliasOff})
+	bd := g.q.Sema.bindings.ResolveAt(alias, gxsyntax.Pos{Offset: aliasOff})
 	if bd == nil || bd.ImportPath == "" {
 		return nil
 	}
@@ -879,7 +879,7 @@ func (w *Workspace) crossRenameTarget(uri string, line, byteCol int) *FileRename
 }
 
 // selectorRefsTo 在一个 group 内找所有指向目标 pub 声明的 selector 引用。
-// 复用 compiler.Bindings 的 BkImport 解析，不按名字裸扫。
+// 复用 gxsyntax.Bindings 的 BkImport 解析，不按名字裸扫。
 func (g *wsGroup) selectorRefsTo(target *pubDecl) []FileRange {
 	out := []FileRange{}
 	src := g.src
@@ -895,7 +895,7 @@ func (g *wsGroup) selectorRefsTo(target *pubDecl) []FileRange {
 		if aliasOff < 0 {
 			continue
 		}
-		bd := g.q.Sema.bindings.ResolveAt(alias, compiler.Pos{Offset: aliasOff})
+		bd := g.q.Sema.bindings.ResolveAt(alias, gxsyntax.Pos{Offset: aliasOff})
 		if bd == nil || bd.ImportPath == "" || !g.importTargets(bd.ImportPath, target) {
 			continue
 		}

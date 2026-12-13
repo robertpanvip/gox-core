@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/module"
 )
 
@@ -103,7 +103,7 @@ func runSingle(f *runFlags, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	res, err := compiler.CompileWithModule(f.file, src, f.modulePath)
+	res, err := gxsyntax.CompileWithModule(f.file, src, f.modulePath)
 	if err != nil {
 		return err
 	}

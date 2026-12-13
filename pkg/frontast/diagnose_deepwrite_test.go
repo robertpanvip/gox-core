@@ -3,7 +3,7 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // TestDiagnoseSignalDeepWrite 验证 AST 侧 signal-deep-write 诊断与 compiler
@@ -28,7 +28,7 @@ func TestDiagnoseSignalDeepWrite(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			// compiler 权威消息
 			var cm string
-			res, err := compiler.CompileWithoutFrontend(c.name, c.src, compiler.DefaultModule, nil, nil)
+			res, err := gxsyntax.CompileWithoutFrontend(c.name, c.src, gxsyntax.DefaultModule, nil, nil)
 			if err == nil && res != nil && res.Analysis != nil {
 				for _, d := range res.Analysis.Diagnostics() {
 					if d.Code == "signal-deep-write" {

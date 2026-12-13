@@ -12,7 +12,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // reqPositionEnvelope 请求里与位置相关的通用外壳。覆盖 TextDocumentPositionParams、
@@ -70,7 +70,7 @@ func convertBodyPositionsToBytes(body []byte, linesForURI func(uri string) []str
 		if li < 0 || li >= len(lines) {
 			return
 		}
-		newCh := float64(compiler.Utf16ColToByteCol(lines[li], int(ch)))
+		newCh := float64(gxsyntax.Utf16ColToByteCol(lines[li], int(ch)))
 		if newCh != ch {
 			p["character"] = newCh
 			changed = true
@@ -125,7 +125,7 @@ func walkCharsUtf16(node any, defaultLines []string, linesForURI func(uri string
 				}
 				li := int(line)
 				if li >= 0 && li < len(lines) {
-					n["character"] = compiler.ByteColToUtf16Col(lines[li], int(ch))
+					n["character"] = gxsyntax.ByteColToUtf16Col(lines[li], int(ch))
 				}
 			}
 		}

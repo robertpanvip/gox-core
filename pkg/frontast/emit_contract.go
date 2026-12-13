@@ -1,6 +1,6 @@
 // emit_contract.go —— 从只读 AST 收集组件契约（component→props struct→字段/sig）。
 //
-// 对齐 compiler.ScanPackageContracts + buildSignalFieldTable + collectCompContracts，
+// 对齐 gxsyntax.ScanPackageContracts + buildSignalFieldTable + collectCompContracts，
 // 但完全基于 frontast 已有视图（FuncView / TypeInfo / Resolver.fieldTable），
 // 不依赖 compiler token 扫描，符合「只读 AST 旁路生成」方向。
 //
@@ -15,7 +15,7 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // CompContract 是一个组件的契约：props struct 类型名 + 该 struct 的字段表。
@@ -39,7 +39,7 @@ type CompField struct {
 // collectCompContracts 从 AST 收集本文件的组件契约。
 //
 // 组件判据：func <Name>(<param> <StructType>) —— 单参数、参数类型是本文件声明的
-// 具名 struct（对齐 compiler.collectCompContracts）。结构体字段与 sig 标记取自
+// 具名 struct（对齐 gxsyntax.collectCompContracts）。结构体字段与 sig 标记取自
 // Resolver.fieldTable（收集 struct 时已按 Binding.Sig 标注）。
 func collectCompContracts(root *Node, r *Resolver) map[string]*CompContract {
 	out := map[string]*CompContract{}
@@ -113,8 +113,8 @@ func structTypeName(t TypeInfo) string {
 }
 
 // mergeContractSnapshot 把外部注入的契约快照并入本文件表（本文件优先，对齐
-// compiler.mergeContracts / mergeSignalFields 的「本文件已有项优先」语义）。
-func mergeContractSnapshot(dst map[string]*CompContract, snap *compiler.ContractSnapshot) {
+// gxsyntax.mergeContracts / mergeSignalFields 的「本文件已有项优先」语义）。
+func mergeContractSnapshot(dst map[string]*CompContract, snap *gxsyntax.ContractSnapshot) {
 	if snap == nil {
 		return
 	}

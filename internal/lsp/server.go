@@ -17,8 +17,8 @@ import (
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 )
 
 // Server 是 GX 语言服务器。
@@ -358,7 +358,7 @@ func (s *Server) publishDiagnostics(uri string, w *bufio.Writer) {
 	s.publishDiagnosticsSnapshot(uri, d.Text, diags, err, w)
 }
 
-// publishFastDiagnostics 只跑 compiler.Compile + GX 语义层检查，不启动 go build。
+// publishFastDiagnostics 只跑 gxsyntax.Compile + GX 语义层检查，不启动 go build。
 // 这部分在编辑器每次 didChange 时同步执行，保证波浪线不被几秒的构建拖住。
 func (s *Server) publishFastDiagnostics(uri string, w *bufio.Writer) {
 	d := s.docs[uri]
@@ -380,8 +380,8 @@ func (s *Server) publishDiagnosticsSnapshot(uri, text string, diags []Diagnostic
 	if len(diags) > 0 {
 		lines := strings.Split(text, "\n")
 		for i := range diags {
-			diags[i].Range.Start.Character = compiler.ByteColToUtf16Col(lineAt(lines, diags[i].Range.Start.Line), diags[i].Range.Start.Character)
-			diags[i].Range.End.Character = compiler.ByteColToUtf16Col(lineAt(lines, diags[i].Range.End.Line), diags[i].Range.End.Character)
+			diags[i].Range.Start.Character = gxsyntax.ByteColToUtf16Col(lineAt(lines, diags[i].Range.Start.Line), diags[i].Range.Start.Character)
+			diags[i].Range.End.Character = gxsyntax.ByteColToUtf16Col(lineAt(lines, diags[i].Range.End.Line), diags[i].Range.End.Character)
 		}
 	}
 	_ = s.writeMessage(w, NotificationMessage{
@@ -974,7 +974,7 @@ func (s *Server) rename(body []byte) (any, *RPCError) {
 
 // findIdentifierEdits 扫描所有行的标识符，按 replacements 精确替换，编辑范围按实际拼写宽度。
 // formatting 处理 textDocument/formatting：返回覆盖全文的 TextEdit。
-// 与 gox fmt 共用 compiler.Format，确保 CLI 与 LSP 行为一致。
+// 与 gox fmt 共用 gxsyntax.Format，确保 CLI 与 LSP 行为一致。
 func (s *Server) formatting(body []byte) (any, *RPCError) {
 	var p DocumentFormattingParams
 	if err := json.Unmarshal(body, &p); err != nil {
@@ -984,7 +984,7 @@ func (s *Server) formatting(body []byte) (any, *RPCError) {
 	if d == nil {
 		return []TextEdit{}, nil
 	}
-	out := compiler.Format(d.Text)
+	out := gxsyntax.Format(d.Text)
 	if out == d.Text {
 		return []TextEdit{}, nil
 	}

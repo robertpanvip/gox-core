@@ -15,7 +15,7 @@ import (
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/check"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/gxsyntax"
 	"github.com/robertpanvip/gox-core/pkg/module"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
@@ -134,7 +134,7 @@ func (s *Server) projectCheck(ctx context.Context, proj *gxProjectCfg, entryPath
 		return nil
 	}
 	// 运行时 import 路径（runtime/scene 等）永远在 gox 自己的 module 下。
-	mp.RuntimeModule = compiler.DefaultModule
+	mp.RuntimeModule = gxsyntax.DefaultModule
 	compiled, err := mp.Build(entryPath)
 	if err != nil {
 		// 入口片段没有 package 声明等场景：交给单文件路径。
@@ -148,9 +148,9 @@ func (s *Server) projectCheck(ctx context.Context, proj *gxProjectCfg, entryPath
 	smByGo := map[string]*sourcemap.SourceMap{}
 	goToSrc := map[string]string{}
 	type gxFileDiag struct {
-		relSrc            string
-		line, col         int
-		code, message     string
+		relSrc        string
+		line, col     int
+		code, message string
 	}
 	var gxFileDiags []gxFileDiag
 	for _, cf := range compiled {
