@@ -120,6 +120,24 @@ func ScanPackageName(src string) string {
 	return ""
 }
 
+// ImportSpec 是一条 import 的解析结果（带别名，供跨包契约按 alias 限定身份）。
+type ImportSpec struct {
+	Alias string // 源码显式别名；未指定时为空
+	Path  string // import 路径（未加引号）
+	Pkg   string // 引用包名：显式别名，否则取路径末段（与 Go 引用语义一致）
+}
+
+// ScanImportSpecs 返回源码中所有 import 的别名/路径/包名（跳过 _/. import）。
+// ScanImports 是它的只取路径简化版。
+func ScanImportSpecs(src string) []ImportSpec {
+	specs := collectScanImportSpecs(New(src).AllTokens())
+	out := make([]ImportSpec, 0, len(specs))
+	for _, sp := range specs {
+		out = append(out, ImportSpec{Alias: sp.alias, Path: sp.path, Pkg: sp.pkg})
+	}
+	return out
+}
+
 // ScanImports 返回源码中所有 import 路径（未加引号、跳过 _/. import）。
 func ScanImports(src string) []string {
 	specs := collectScanImportSpecs(New(src).AllTokens())

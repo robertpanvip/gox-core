@@ -165,38 +165,9 @@ func localPkgDir(impPath string, replaces map[string]string) string {
 	return dir
 }
 
-// mergeContractSnapshots 把 src 的各契约表并入 dst（同 key 已有项优先）。
-//
-// key 语义（P0-B）：Comps 的 key 是完整组件身份 `alias.组件名`（如 widgetsA.Card），
-// 不同依赖包的同名组件 key 不同，合并不再互相覆盖；Structs/SigFields/AllFields/
-// Defaults 的 key 是限定类型名（alias.类型名），同理。扫描/合并顺序不影响结果。
+// mergeContractSnapshots 兼容包装（P1-A 起实现上移到 compiler）：
+// 把 src 的各契约表并入 dst（同 key 已有项优先；Comps key 为完整组件身份
+// alias.组件名，不同包同名组件不互相覆盖）。
 func mergeContractSnapshots(dst, src *syntaxapi.ContractSnapshot) {
-	if src == nil {
-		return
-	}
-	for k, v := range src.Comps {
-		if _, ok := dst.Comps[k]; !ok {
-			dst.Comps[k] = v
-		}
-	}
-	for k, v := range src.Structs {
-		if _, ok := dst.Structs[k]; !ok {
-			dst.Structs[k] = v
-		}
-	}
-	for k, v := range src.SigFields {
-		if _, ok := dst.SigFields[k]; !ok {
-			dst.SigFields[k] = v
-		}
-	}
-	for k, v := range src.AllFields {
-		if _, ok := dst.AllFields[k]; !ok {
-			dst.AllFields[k] = v
-		}
-	}
-	for k, v := range src.Defaults {
-		if _, ok := dst.Defaults[k]; !ok {
-			dst.Defaults[k] = v
-		}
-	}
+	compiler.MergeContractSnapshots(dst, src)
 }

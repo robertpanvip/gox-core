@@ -305,6 +305,22 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 依赖包契约快照缓存（P1-A）：一次 Build 内每个本地 GX 依赖包只扫描一次。
+	depSnaps := map[string]*syntaxapi.ContractSnapshot{}
+	depContract := func(dep *GXModule) *syntaxapi.ContractSnapshot {
+		if s, ok := depSnaps[dep.ImportPath]; ok {
+			return s
+		}
+		srcs := map[string]string{}
+		for _, pf := range dep.Files {
+			if b, e := os.ReadFile(pf); e == nil {
+				srcs[pf] = string(b)
+			}
+		}
+		s := compiler.ScanPackageContracts(srcs)
+		depSnaps[dep.ImportPath] = s
+		return s
+	}
 	var out []*CompiledFile
 	for _, g := range order {
 		// 预扫描同包所有 .gx 的组件契约：同包跨文件组件调用（如 select.gx 调
@@ -320,6 +336,21 @@ func (p *Project) Build(entry string) ([]*CompiledFile, error) {
 			src, err := os.ReadFile(f)
 			if err != nil {
 				return nil, err
+			}
+			// 跨包组件契约（P1-A）：把本文件 import 的本地 GX 依赖包契约，按该文件
+			// 实际 import alias 限定身份（alias.组件名）后并入。与同包兄弟契约共用
+			// compiler.MergeContractSnapshots 的「已有项优先」合并；扫描结果按包缓存。
+			// 依赖拓扑序保证依赖包先于本包编译，但契约合并不依赖扫描顺序（key 完整身份）。
+			for _, sp := range syntaxapi.ScanImportSpecs(string(src)) {
+				dep, ok := p.packagesForImport(sp.Path)
+				if !ok || dep == g {
+					continue
+				}
+				ds := depContract(dep)
+				if ds == nil || ds.IsEmpty() {
+					continue
+				}
+				compiler.MergeContractSnapshots(contracts, compiler.QualifyImportedSnapshot(ds, sp.Pkg))
 			}
 			imports := p.importMapFor(string(src))
 			// 运行时 import 路径用 gox 的 module，而非项目 module——
