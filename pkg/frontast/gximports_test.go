@@ -3,7 +3,6 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -74,7 +73,7 @@ func gxImportsFor(depSrc string) map[string]syntaxapi.ImportInfo {
 		"example.com/proj/util": {
 			Path:    "example.com/proj/util",
 			Origin:  syntaxapi.ImportGX,
-			Exports: syntax.ScanExports(depSrc),
+			Exports: syntaxapi.ScanExports(depSrc),
 		},
 	}
 }

@@ -1,5 +1,7 @@
 package syntax
 
+import "github.com/robertpanvip/gox-core/pkg/syntaxapi"
+
 // pub 可见性转换：gx 统一小写书写，pub 标记的首字母在转译时大写。
 //
 // 作用域：紧随 pub 的标识符；对 func 会跳过接收者找方法名；
@@ -322,24 +324,7 @@ func restoreRefs(in []Token, names map[string]string, b *Bindings) []Token {
 // 除顶层符号外，还收集 struct 的 pub 字段导出，用限定名「Type.field → Field」
 // 表示（Type 同时存原名与导出名两种 key，兼容书写方用小写/大写类型名引用）。
 // 这样 lib.box{value:9} 的字段能严格按被导入方 pub 声明还原，不做猜测。
-func ScanExports(src string) map[string]string {
-	toks := New(src).AllTokens()
-	// 统一跨文件符号分析：裸名导出以 Binder 的一次扫描（scanPubMarks +
-	// scanEnumPubExports）为权威来源，与主管线 restoreRefs 用同一套规则，
-	// 不再另起 transformEnum/transformPub 的旁路扫描。
-	// 两套实现曾对 `pub sig field` 结论不一致：旁路把 sig 关键字误当字段名
-	// （产出 sig→Sig 且漏掉 field），Binder 则正确登记 field→Field。
-	b := Bind(toks)
-	out := make(map[string]string, len(b.exportNames))
-	for k, v := range b.exportNames {
-		out[k] = v
-	}
-	// 限定名 key（box.field / Box.field）由字段扫描补齐，供书写方 selector 查表。
-	for k, v := range scanFieldExports(toks) {
-		out[k] = v
-	}
-	return out
-}
+func ScanExports(src string) map[string]string { return syntaxapi.ScanExports(src) }
 
 // scanFieldExports 扫描所有 `type X struct { pub field ... }`，为 pub 字段生成
 // 限定名导出映射。字段导出名与 transformPub 一致（upperFirst）。

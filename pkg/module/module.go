@@ -147,7 +147,7 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 		}
 		g.Files = append(g.Files, path)
 		// 汇总导出表与 import 列表。
-		for k, v := range syntax.ScanExports(string(src)) {
+		for k, v := range syntaxapi.ScanExports(string(src)) {
 			if _, exists := g.Exports[k]; !exists {
 				g.Exports[k] = v
 			}
