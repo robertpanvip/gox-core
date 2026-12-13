@@ -60,6 +60,11 @@ type Query struct {
 }
 
 // NewQuery 对源码建 compiler 语法树并返回查询门面。空源码也返回非 nil（查询全 miss）。
+//
+// AST 生命周期（P1-B）：一次 NewQuery 只 tokenize/parse/resolve 一次——
+// ParseContext 建出唯一 AST + 唯一 Resolver，AnalyzeTree 直接在其上构建语义表，
+// gxcore 与 compiler 共享同一棵树与同一批 Binding 实例（不再三次 Parse、不再
+// 用 facade 替换修补 binding 一致性）。
 func NewQuery(src string) *Query {
 	q := &Query{src: src}
 	q.lineStart = []int{0}
@@ -68,13 +73,9 @@ func NewQuery(src string) *Query {
 			q.lineStart = append(q.lineStart, i+1)
 		}
 	}
-	q.root = compiler.Parse(src)
-	q.Sema = Analyze(src)
-	// 算法层的语义查询源指向与 q.root 同一棵树的 facade，避免二次 Parse 带来的
-	// binding 实例不一致；Node.Bind 在 Parse 时已解析好，遮蔽/字段/方法均可靠。
-	if q.Sema != nil {
-		q.Sema.bindings = newFrontBindings(q.root)
-	}
+	fe := compiler.ParseContext(src)
+	q.root = fe.Root
+	q.Sema = AnalyzeTree(fe)
 	return q
 }
 

@@ -26,9 +26,17 @@ type FrontendContext struct {
 	Source string
 }
 
+// parseCountForTest 是测试专用计数钩子：parseOnly 每次建树 +1，供「一次
+// NewQuery 恰好一次 Parse」等回归测试断言（见 gxcore 与本包的前端测试）。
+var parseCountForTest int
+
+// ParseCountForTest 返回累计建树次数（仅测试消费，配合差值断言）。
+func ParseCountForTest() int { return parseCountForTest }
+
 // parseOnly 做不解析的建树：tokenize + parse + annotate，不做名字解析。
 // 供 ParseContext 复用；Resolve 由调用方按需触发一次。
 func parseOnly(src string) *Node {
+	parseCountForTest++
 	toks := syntaxapi.New(src).AllTokens()
 	p := &parser{toks: toks}
 	root := p.parseFile()

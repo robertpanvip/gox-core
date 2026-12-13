@@ -61,9 +61,23 @@ type Semantics struct {
 
 // Analyze 在源码之上构建语义表：语义权威来自 compiler 的 Node.Bind
 // （Parse 时已按词法作用域解析，遮蔽/字段/方法/enum 均由 compiler 语义地基保证）。
+//
+// 兼容包装：等价于 AnalyzeTree(compiler.ParseContext(src))。已有前端上下文的调用方
+// 应改用 AnalyzeTree 以共享同一棵树（一次 NewQuery 只 parse 一次）。
 func Analyze(src string) *Semantics {
-	// 语义查询源走 compiler facade；符号表 NodeID 取标识符叶字节偏移 +1。
-	bindings := newFrontBindingsWithSrc(src)
+	return AnalyzeTree(compiler.ParseContext(src))
+}
+
+// AnalyzeTree 在给定的前端上下文（唯一 AST + 唯一 Resolver，见 compiler.
+// FrontendContext）上构建语义表，不再重新解析源码。与 compiler 生态共享同一棵树
+// 与同一批 Binding 实例，是「一棵 AST、一套语义事实」在 gxcore 侧的消费入口。
+func AnalyzeTree(fe *compiler.FrontendContext) *Semantics {
+	if fe == nil || fe.Root == nil {
+		return nil
+	}
+	src := fe.Source
+	// 语义查询源走 compiler facade（复用已有树，零解析）。
+	bindings := newFrontBindings(fe.Root)
 
 	s := &Semantics{
 		src:       src,
@@ -151,7 +165,7 @@ func Analyze(src string) *Semantics {
 	sort.SliceStable(s.Symbols, func(i, j int) bool {
 		return s.Symbols[i].StartUTF16 < s.Symbols[j].StartUTF16
 	})
-	s.buildControlFlowLinks()
+	s.buildControlFlowLinks(fe.Root)
 	return s
 }
 
@@ -193,50 +207,114 @@ func frontDeclLeaf(b *compiler.Binding) *compiler.Node {
 }
 
 // buildControlFlowLinks 物化控制流符号关联：把每个 for/break/continue 锚点归到
-// 最近的 NFor，同组内互相链接（对标 gopls highlight.txt 的 highlightall 语义）。
-func (s *Semantics) buildControlFlowLinks() {
+// 其所属循环，同组内互相链接（对标 gopls highlight.txt 的 highlightall 语义）。
+//
+// 归属算法（P1-C，基于 AST 嵌套关系，不再按源码顺序猜）：
+//   - break/continue 归到「其祖先链上的最近 NFor」：loopNode(F) 是 for 关键字叶
+//     F 向上的第一个 NFor；B 归属 F 当且仅当 loopNode(F) 是 B 的祖先。候选中取
+//     源码位置最靠后者（最内层）。
+//   - 函数边界：B 与 loopNode(F) 之间的祖先链上出现函数字面量（NLambda / NFunc）
+//     时切断——lambda 里的 break/continue 不归属外层循环。
+//   - compiler 对个别形态的嵌套 for 可能只建一个 NFor（内层 for 关键字作为子树叶
+//     存在）；此时两个 for 关键字的 loopNode 相同，按「偏移最大且 ≤ B」取内层。
+//     for 叶无 NFor 祖先的退化形态回退为「最近前置 for」（保持旧行为）。
+func (s *Semantics) buildControlFlowLinks(root *compiler.Node) {
 	s.ControlFlowLinks = map[NodeID][]NodeID{}
 	s.controlFlowSpans = map[NodeID]Range{}
-	if s.src == "" {
+	if s.src == "" || root == nil {
 		return
 	}
-	root := compiler.Parse(s.src)
-	// compiler 对嵌套 for 可能只建一个 NFor 节点（内层 for 关键字作为子树叶存在），
-	// 故不依赖 NFor 父链，而是收集所有 for/break/continue 关键字叶，按源码顺序用
-	// "最近的前置 for" 归属每个 break/continue——这与词法嵌套一致。
-	type cfSym struct {
+	// 收集关键字叶（带节点指针，供祖先链判定）。
+	type cfLeaf struct {
 		off, end int
 		kind     string // for / break / continue
+		node     *compiler.Node
 	}
-	var syms []cfSym
+	var forLeaves, branchLeaves []cfLeaf
 	frontWalk(root, func(n *compiler.Node) bool {
 		if n == nil {
 			return true
 		}
 		if n.Kind == compiler.NKeyword || n.Kind == compiler.NIdent {
 			t := n.Text()
-			if t == "for" || t == "break" || t == "continue" {
-				syms = append(syms, cfSym{off: n.Tok.Pos.Offset, end: n.Tok.Pos.Offset + len(t), kind: t})
+			switch t {
+			case "for":
+				forLeaves = append(forLeaves, cfLeaf{off: n.Tok.Pos.Offset, end: n.Tok.Pos.Offset + len(t), kind: t, node: n})
+			case "break", "continue":
+				branchLeaves = append(branchLeaves, cfLeaf{off: n.Tok.Pos.Offset, end: n.Tok.Pos.Offset + len(t), kind: t, node: n})
 			}
 		}
 		return true
 	})
-	sort.SliceStable(syms, func(i, j int) bool { return syms[i].off < syms[j].off })
-	byFor := map[int][]NodeID{} // for 关键字偏移 → 该循环的控制流符号 NodeID
-	lastFor := -1
-	for _, cf := range syms {
-		if cf.kind == "for" {
-			lastFor = cf.off
-			if _, ok := byFor[lastFor]; !ok {
-				byFor[lastFor] = []NodeID{}
+	sort.SliceStable(forLeaves, func(i, j int) bool { return forLeaves[i].off < forLeaves[j].off })
+
+	// loopNodeOf 返回 for 关键字叶所属循环的结构节点：向上的第一个 NFor；
+	// 无 NFor 祖先的退化形态回退到文件根（视为全局范围，保持旧最近前置行为）。
+	loopNodeOf := func(f cfLeaf) *compiler.Node {
+		for a := f.node.Parent; a != nil; a = a.Parent {
+			if a.Kind == compiler.NFor {
+				return a
 			}
 		}
-		if lastFor < 0 {
-			continue
+		return root
+	}
+	// funcBoundaryBetween 报告 B 与 loop 之间的祖先链上是否存在函数字面量
+	// （lambda / 嵌套 func）——存在即切断归属。
+	funcBoundaryBetween := func(b, loop *compiler.Node) bool {
+		for a := b.Parent; a != nil && a != loop; a = a.Parent {
+			if a.Kind == compiler.NLambda || a.Kind == compiler.NFunc {
+				return true
+			}
 		}
-		id := nodeIDAt(cf.off)
-		byFor[lastFor] = append(byFor[lastFor], id)
-		s.controlFlowSpans[id] = Range{Start: qLineCol(s.src, cf.off), End: qLineCol(s.src, cf.end)}
+		return false
+	}
+	isAncestor := func(anc, n *compiler.Node) bool {
+		for a := n; a != nil; a = a.Parent {
+			if a == anc {
+				return true
+			}
+		}
+		return false
+	}
+
+	type owner struct {
+		leaf cfLeaf
+		loop *compiler.Node
+	}
+	byFor := map[int][]NodeID{} // for 关键字偏移 → 该循环的控制流符号 NodeID
+	regSpan := func(off, end int) NodeID {
+		id := nodeIDAt(off)
+		s.controlFlowSpans[id] = Range{Start: qLineCol(s.src, off), End: qLineCol(s.src, end)}
+		return id
+	}
+	// for 关键字自身先入组。
+	for _, f := range forLeaves {
+		byFor[f.off] = append(byFor[f.off], regSpan(f.off, f.end))
+	}
+	// break/continue 归属：候选 = loopNode 为 B 祖先且无函数边界切断的 for，
+	// 取偏移最大（最内层）者。
+	for _, b := range branchLeaves {
+		var best *cfLeaf
+		for i := range forLeaves {
+			f := &forLeaves[i]
+			if f.off >= b.off {
+				continue // 循环必须在 break 之前出现
+			}
+			loop := loopNodeOf(*f)
+			if !isAncestor(loop, b.node) {
+				continue // B 不在该循环子树内（如已退出内层循环）
+			}
+			if funcBoundaryBetween(b.node, loop) {
+				continue // 函数字面量切断
+			}
+			if best == nil || f.off > best.off {
+				best = f
+			}
+		}
+		if best == nil {
+			continue // 孤立 break/continue：不归属任何循环，不高亮
+		}
+		byFor[best.off] = append(byFor[best.off], regSpan(b.off, b.end))
 	}
 	for _, ids := range byFor {
 		sort.SliceStable(ids, func(i, j int) bool { return ids[i] < ids[j] })

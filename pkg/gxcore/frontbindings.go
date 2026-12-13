@@ -142,8 +142,10 @@ func lastPathSeg(path string) string {
 }
 
 // newFrontBindingsWithSrc 从源码建 facade（供独立 Analyze 使用）。
+// 经 ParseContext 建树：树与 Resolver 由 compiler 侧缓存共享，同源码重复分析
+// 不再重复 Parse（对齐 P1-B 的单次解析约束）。
 func newFrontBindingsWithSrc(src string) *frontBindings {
-	return newFrontBindings(compiler.Parse(src))
+	return newFrontBindings(compiler.ParseContext(src).Root)
 }
 
 // frontLeafAt 返回覆盖 off 的最内层标识符叶。与 Query.leafAtOffset 同规则。
