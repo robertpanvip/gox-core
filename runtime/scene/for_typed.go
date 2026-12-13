@@ -58,7 +58,7 @@ func (e *typedForEngine[T, K]) resolve() *Instance {
 		f.mu.Unlock()
 		return nil
 	}
-	debugResolveCount++
+	debugResolveCount.Add(1)
 	items := e.each() // 在锁内求值，读到的 signal 登记为依赖（与旧 Resolve 一致）
 	f.mu.Unlock()
 

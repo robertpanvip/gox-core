@@ -33,8 +33,6 @@ type node[T any] struct {
 	vals []T        // 叶子节点：元素值（长度 width）；内部为 nil
 }
 
-func (n *node[T]) leaf() bool { return n != nil && len(n.kids) == 0 }
-
 // Of 从切片构造一个 PVector。O(N) 次均摊 Append。
 func Of[T any](vals []T) PVector[T] {
 	v := PVector[T]{}

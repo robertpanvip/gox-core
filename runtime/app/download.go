@@ -34,6 +34,10 @@ func (a *App) downloadDispatch(id scene.NodeID, name string, data map[string]any
 		return
 	}
 	fire := func() {
+		// 与 Close/teardownTree 的拆树互斥：headless 同步降级路径下本闭包在下载
+		// 后台 goroutine 执行，读 a.inst 与拆树写 a.inst=nil 曾并发（全库 -race 实测）。
+		a.instLifeMu.RLock()
+		defer a.instLifeMu.RUnlock()
 		if a.closed.Load() || a.inst == nil {
 			return
 		}

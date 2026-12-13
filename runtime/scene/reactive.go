@@ -1,6 +1,10 @@
 package scene
 
-import "github.com/robertpanvip/gox-core/runtime/signal"
+import (
+	"sync/atomic"
+
+	"github.com/robertpanvip/gox-core/runtime/signal"
+)
 
 // 本文件是 scene 与具体响应式库之间的适配层（T1.4）。
 //
@@ -76,14 +80,24 @@ var DefaultReactiveAdapter = ReactiveAdapter{
 func castAny(v any) any { return v }
 
 // activeAdapter 是当前 scene 使用的适配器；默认指向 signal 实现。
-var activeAdapter = DefaultReactiveAdapter
+// 用 atomic.Pointer：SetReactiveAdapter 允许运行中替换，而 Reactive() 在 scene
+// 建树/更新路径被并发读取——普通 struct 的读写会被 -race 判为 data race
+// （评审 P2-3）。替换一个完整适配器是低频操作，原子指针零热路径成本。
+var activeAdapter atomic.Pointer[ReactiveAdapter]
 
-// SetReactiveAdapter 替换 scene 的响应式适配器（传 nil 恢复默认）。
-// 非线程安全，应在建树前调用。返回旧适配器便于恢复。
+func init() {
+	d := DefaultReactiveAdapter
+	activeAdapter.Store(&d)
+}
+
+// SetReactiveAdapter 替换 scene 的响应式适配器（传 nil 或不完整则恢复默认）。
+// 线程安全；返回旧适配器便于恢复。通常在建树前调用，但运行中替换亦安全——
+// 取到旧指针的并发建树会继续用旧适配器直到结束（离散切换，无半替换状态）。
 func SetReactiveAdapter(a ReactiveAdapter) (old ReactiveAdapter) {
-	old = activeAdapter
+	old = *activeAdapter.Load()
 	if a.Effect == nil || a.Root == nil || a.NewSignal == nil {
-		activeAdapter = DefaultReactiveAdapter
+		d := DefaultReactiveAdapter
+		activeAdapter.Store(&d)
 		return old
 	}
 	// 新增的可选原语缺省回落到默认实现，兼容旧的自定义适配器。
@@ -93,9 +107,9 @@ func SetReactiveAdapter(a ReactiveAdapter) (old ReactiveAdapter) {
 	if a.RunWithOwner == nil {
 		a.RunWithOwner = DefaultReactiveAdapter.RunWithOwner
 	}
-	activeAdapter = a
+	activeAdapter.Store(&a)
 	return old
 }
 
 // Reactive 返回当前适配器（供 scene 内部统一取用）。
-func Reactive() ReactiveAdapter { return activeAdapter }
+func Reactive() ReactiveAdapter { return *activeAdapter.Load() }

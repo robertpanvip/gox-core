@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
+	"sync/atomic"
 )
 
 // OnDuplicateKey 可选诊断钩子：keyed 列表出现重复 key 时调用（每次 Resolve 至多
@@ -282,10 +283,12 @@ func ForGetterOf[T any](each func() []T, key func(T) any, render func(T) *Instan
 // Resolve 在响应式 Effect 上下文中被调用：求值 each（登记依赖），做 keyed diff，
 // 返回嫁接用的根子树（把所有元素节点挂在 #frag 容器下）。
 // debugResolveCount 是 For.Resolve 的全局调用计数（E2E 诊断用）。
-var debugResolveCount int64
+// 用 atomic：Resolve 可能在多个 For 实例上并发发生，普通 ++ 会被 -race 判为
+// data race（评审 P2-2）。
+var debugResolveCount atomic.Int64
 
 // DebugForResolveCount 返回自进程启动以来 For.Resolve 的调用总次数。
-func DebugForResolveCount() int64 { return debugResolveCount }
+func DebugForResolveCount() int64 { return debugResolveCount.Load() }
 
 func (f *For) Resolve() *Instance {
 	if f == nil {
@@ -299,7 +302,7 @@ func (f *For) Resolve() *Instance {
 		f.mu.Unlock()
 		return nil
 	}
-	debugResolveCount++
+	debugResolveCount.Add(1)
 	items := f.each()
 	f.mu.Unlock()
 

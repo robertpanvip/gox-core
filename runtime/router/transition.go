@@ -36,10 +36,10 @@ const (
 type Easing string
 
 const (
-	EaseLinear    Easing = "linear"
-	EaseIn        Easing = "ease-in"
-	EaseOut       Easing = "ease-out"
-	EaseInOut     Easing = "ease-in-out"
+	EaseLinear Easing = "linear"
+	EaseIn     Easing = "ease-in"
+	EaseOut    Easing = "ease-out"
+	EaseInOut  Easing = "ease-in-out"
 )
 
 // Scope 决定转场透明度写到哪一层，是两条互补落地路径的选择开关：
@@ -191,12 +191,30 @@ type transitionDriver struct {
 	router  *Router
 	opacity signal.Signal[float64]
 	sched   FrameScheduler
-	mu      sync.Mutex
-	gen     uint64 // 代次：并发导航时只有最新一次生效
+	// post 把后台回调投递到 UI 线程（默认 signal.Safe）。可注入以便宿主使用
+	// 专属 Runtime，也便于测试隔离全局状态。返回 false 表示投递失败/未初始化。
+	post func(fn func()) bool
+	mu   sync.Mutex
+	gen  uint64 // 代次：并发导航时只有最新一次生效
 }
 
 func newTransitionDriver(r *Router) *transitionDriver {
-	return &transitionDriver{router: r, opacity: r.opacitySig}
+	return &transitionDriver{router: r, opacity: r.opacitySig, post: defaultUIPoster}
+}
+
+// defaultUIPoster 把 signal.Safe 的 error 语义适配为投递器 bool 语义。
+func defaultUIPoster(fn func()) bool { return signal.Safe(fn) == nil }
+
+// SetUIPoster 注入后台回调到 UI 线程的投递器（nil 恢复默认 signal.Safe）。
+// 生产 App 已通过 SetUIExecutor 桥接全局 poster，通常无需调用；宿主若使用
+// 专属 signal.Runtime，可传 rt.Dispatch 的适配函数。
+func (r *Router) SetUIPoster(post func(fn func()) bool) {
+	if r.transition != nil {
+		if post == nil {
+			post = defaultUIPoster
+		}
+		r.transition.post = post
+	}
 }
 
 // setOpacity 是透明度写入的统一出口。ScopeGroup 时只写 signal（包装节点消费，
@@ -249,9 +267,19 @@ func (d *transitionDriver) play(t Transition) {
 	}
 
 	if d.sched != nil {
+		// 帧调度器由宿主在 UI 帧线程调用 AfterFrame 回调，终点写回已在 UI 线程。
 		d.sched.AfterFrame(func(int64) { advance() })
 	} else {
 		// 无帧调度器：延迟一帧长度后切到终点，让浏览器至少渲染过 opacity=0。
+		//
+		// 线程契约（评审 P1-1）：time.AfterFunc 在后台 goroutine 触发，而 opacity
+		// 是响应式 Signal、ScopeSubtree 还会写 router 子树 map——两者都只能在 UI
+		// Runtime 单线程写。旧实现在这里裸调 advance()，与宿主 UI 线程的 Step()
+		// 并发写同一 Signal/map，go test -race 实测 23 处 data race（甚至可能
+		// fatal error: concurrent map writes）。统一经 signal.Safe 投递回 UI 线程：
+		//   - 生产 App：SetUIExecutor 已桥接全局 UI poster，终点写回在 UI 线程执行；
+		//   - headless / 未注入 Runtime：Safe 返回 ErrUIRuntimeNotInitialized 且不
+		//     执行闭包——此时转场本无视图可动画，由宿主显式 Step() 推进，无竞态。
 		delay := t.Duration
 		if delay <= 0 {
 			delay = 16 * time.Millisecond
@@ -259,7 +287,7 @@ func (d *transitionDriver) play(t Transition) {
 		if delay > 32*time.Millisecond {
 			delay = 16 * time.Millisecond // 只需跨过一帧，插值交给后端
 		}
-		time.AfterFunc(delay, advance)
+		time.AfterFunc(delay, func() { _ = d.post(advance) })
 	}
 }
 

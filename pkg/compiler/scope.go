@@ -18,6 +18,8 @@
 // 与 View 一样是只读旁挂：resolve 在 Parse 后跑一次，不参与打印，round-trip 无损。
 package compiler
 
+import "sync/atomic"
+
 // BindKind 是名字绑定类别。
 type BindKind int
 
@@ -146,7 +148,9 @@ type Resolver struct {
 
 // resolveCountForTest 是测试专用计数钩子：resolveTree 每次全量解析 +1，
 // 供「一次编译恰好一次 Resolve」等回归测试断言（见 frontend_context_test.go）。
-var resolveCountForTest int
+// 用 atomic 原因：该计数写在生产热路径，LSP 诊断 worker 与主循环可并发编译；
+// 普通 int 的 ++ 会被 -race 判定为 data race（评审 P1-2）。
+var resolveCountForTest atomic.Int64
 
 // Resolve 对整棵树做一次名字解析，把结果挂到每个标识符叶的 Node.Bind。
 // 幂等：已有 Bind 的声明名叶不会被覆盖。
@@ -166,7 +170,7 @@ func Resolve(root *Node) *Resolver {
 
 // resolveTree 执行全量解析并把结果挂到 root 的前端上下文上（供后续共享）。
 func resolveTree(root *Node) *Resolver {
-	resolveCountForTest++
+	resolveCountForTest.Add(1)
 	r := &Resolver{
 		nodeScope:      map[*Node]*Scope{},
 		fieldTable:     map[string]map[string]*Binding{},

@@ -131,6 +131,7 @@ type App struct {
 	errHook       func(error)          // 可选：Draw 错误回调
 	commit        *commitGate          // 串行化 Scene Mutation 与 Backend Draw（Host 评审 P0）
 	stateMu       sync.Mutex           // 保护 errHook / lastDrawErr / frameVersion / needsFullSync 的并发读写
+	instLifeMu    sync.RWMutex         // 串行化「用树」(downloadDispatch fire) 与「拆树」(teardownTree)——headless 下 fire 在后台 goroutine 同步执行，与 Close 并发
 	closed        atomic.Bool          // 并发安全的关闭标记（Run/Close/Draw 契约）
 	closeOnce     sync.Once            // 保证 Close 幂等且只释放一次资源
 	closeErr      error                // 保存首次 Close 的结果，供并发/重复调用一致返回（评审 P2）
@@ -539,12 +540,16 @@ func (a *App) teardownTree() {
 		})...)
 		a.owner = nil
 	}
+	// 与 downloadDispatch 的 fire 互斥：fire 在 headless 下于后台 goroutine 同步
+	// 执行并遍历场景树，拆树必须等它结束，否则读写 a.inst 与树节点并发（评审 race）。
+	a.instLifeMu.Lock()
 	if a.inst != nil {
 		caught = append(caught, runFuncSafely(func() {
 			a.inst.Dispose() // 结构插槽 controller / 元素 Owner
 		})...)
 		a.inst = nil
 	}
+	a.instLifeMu.Unlock()
 	repanicDisposeErrors(caught)
 }
 

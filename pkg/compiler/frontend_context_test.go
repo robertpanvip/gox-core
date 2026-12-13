@@ -34,14 +34,14 @@ func main() {
 
 // resetResolveCount 归零计数钩子并返回读取闭包。
 func resetResolveCount() func() int {
-	before := resolveCountForTest
-	return func() int { return resolveCountForTest - before }
+	before := resolveCountForTest.Load()
+	return func() int { return int(resolveCountForTest.Load() - before) }
 }
 
 // resetParseCount 归零建树计数钩子并返回读取闭包。
 func resetParseCount() func() int {
-	before := parseCountForTest
-	return func() int { return parseCountForTest - before }
+	before := parseCountForTest.Load()
+	return func() int { return int(parseCountForTest.Load() - before) }
 }
 
 // TestCompileSingleResolve 断言一次 CompileWithProjectContracts 恰好触发 1 次全量

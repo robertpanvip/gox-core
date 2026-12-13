@@ -340,6 +340,37 @@ func TestScopeSubtreeBroadcast(t *testing.T) {
 	}
 }
 
+// TestTransitionFallbackPostsToUI 固化 P1-1 修复：无帧调度器时，AfterFunc 的
+// 终点写回必须经 signal.Safe 投递到 UI Runtime，不得在后台 goroutine 裸写
+// Signal/map（旧实现与宿主 Step() 并发写，go test -race 实测 23 处 data race）。
+// 这里注入一个捕获型 poster 模拟 UI Runtime，断言终点写回经投递后可执行。
+func TestTransitionFallbackPostsToUI(t *testing.T) {
+	posted := make(chan func(), 4)
+
+	r := New(WithTransition(Fade(20 * time.Millisecond)))
+	// 注入专属投递器捕获终点写回，隔离全局 poster 状态（其他测试的 AfterFunc
+	// 走各自 Router 的默认 signal.Safe，不会进到这里）。
+	r.SetUIPoster(func(fn func()) bool { posted <- fn; return true })
+	r.Register("/", mkView("home"))
+	r.Register("/a", mkView("a"))
+
+	r.Navigate("/a") // 无 sched → play 挂一个 time.AfterFunc(16ms)
+	if got := r.opacitySig(); got != 0 {
+		t.Fatalf("导航后 opacity 起点应为 0, 得到 %v", got)
+	}
+
+	// AfterFunc 到期后应把 advance 闭包投递给 UI Runtime，而非在后台裸写。
+	select {
+	case fn := <-posted:
+		fn() // 模拟 UI Runtime 线程执行
+	case <-time.After(2 * time.Second):
+		t.Fatal("AfterFunc 终点写回未经 UI 投递器投递（后台裸写？）")
+	}
+	if got := r.opacitySig(); got != 1 {
+		t.Fatalf("投递执行后 opacity 终点应为 1, 得到 %v", got)
+	}
+}
+
 // manualScheduler 是可测试的帧调度器。
 type manualScheduler struct {
 	cbs []func(int64)

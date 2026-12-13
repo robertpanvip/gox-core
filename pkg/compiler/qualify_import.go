@@ -80,6 +80,15 @@ func QualifyImportedSnapshot(snap *syntaxapi.ContractSnapshot, alias string) *sy
 			typeQ[typeName] = qualify(typeName)
 		}
 	}
+	// 防御（评审 P2-1）：AllFields 的 key 也必须有 typeQ 映射。当前 scan_contracts
+	// 对每个 struct 同时初始化 SigFields，使 SigFields 的 key 集合覆盖 AllFields；
+	// 但这是隐式不变量——若将来外部注入只含 AllFields 的快照，下面的重定 key 会
+	// 得到空串。显式补映射，消除对隐式不变量的依赖（零成本、幂等）。
+	for typeName := range snap.AllFields {
+		if _, ok := typeQ[typeName]; !ok {
+			typeQ[typeName] = qualify(typeName)
+		}
+	}
 	for typeName, st := range snap.Structs {
 		q := typeQ[typeName]
 		cs := &syntaxapi.ContractStruct{Name: q, Fields: upperFields(st.Fields)}
