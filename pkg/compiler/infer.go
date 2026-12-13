@@ -846,9 +846,14 @@ func (e *inferEngine) funcValueType(n *Node) TypeInfo {
 	switch n.Kind {
 	case NLambda:
 		for i, lp := range n.LambdaParams {
-			// 参数类型：优先推断结果（LambdaParamTypes），回退源码显式类型，最终 any。
-			t := ""
-			if i < len(n.LambdaParamTypes) {
+			// 参数类型：优先推断结果的结构化形态（免 String()→TypeOfText 往返），
+			// 回退推断字符串 / 源码显式类型，最终 any。
+			var ti TypeInfo
+			if i < len(n.LambdaParamTypeInfos) && known(n.LambdaParamTypeInfos[i]) {
+				ti = n.LambdaParamTypeInfos[i]
+			}
+			t := strings.TrimSpace(ti.String())
+			if t == "" && i < len(n.LambdaParamTypes) {
 				t = strings.TrimSpace(n.LambdaParamTypes[i])
 			}
 			if t == "" {
@@ -862,10 +867,16 @@ func (e *inferEngine) funcValueType(n *Node) TypeInfo {
 				name = fmt.Sprintf("p%d", i)
 			}
 			params = append(params, name+" "+t)
-			elems = append(elems, TypeOfText(t))
+			if known(ti) {
+				elems = append(elems, ti)
+			} else {
+				elems = append(elems, TypeOfText(t))
+			}
 		}
 		var ret TypeInfo
-		if n.LambdaResult != "" {
+		if known(n.LambdaResultType) {
+			ret = n.LambdaResultType
+		} else if n.LambdaResult != "" {
 			ret = TypeOfText(n.LambdaResult)
 		} else if v, ok := n.View.(*LambdaView); ok {
 			ret = e.exprType(v.Body)

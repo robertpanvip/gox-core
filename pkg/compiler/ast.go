@@ -310,6 +310,11 @@ type Node struct {
 	// LambdaParams[i].TypeText 始终保留源码原始显式类型（空=未标注），推断结果单独放这里，
 	// 以区分「源码事实」与「推断结论」（见 infer_lambda.go）。
 	LambdaParamTypes []string
+	// LambdaParamTypeInfos / LambdaResultType 是推断结果的结构化形态（旁挂只读，不进打印），
+	// 与上面的字符串字段按位对应。下游（funcValueType）优先读它们，免去 String()→TypeOfText
+	// 往返；零值（Unknown）表示尚未推断，消费方回退到字符串路径，兼容手工构造的树。
+	LambdaParamTypeInfos []TypeInfo
+	LambdaResultType     TypeInfo
 	// LambdaBodyExpr 是 body 的结构化表达式子树（旁挂，不进 Children，故不影响无损打印）。
 	// 由 parseLambdaTail/parseParenLambda 从 body token 区间复用 parseExpr 建出，供
 	// 类型推断与 emit 精确取用；block body 时为 nil。

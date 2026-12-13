@@ -40,6 +40,7 @@ func inferLambdaSemantics(n *Node, e *inferEngine) {
 	//    使后续 exprType(bodyExpr) 能沿 BParam 绑定取到参数类型。
 	types := make([]TypeInfo, len(n.LambdaParams))
 	n.LambdaParamTypes = make([]string, len(n.LambdaParams))
+	n.LambdaParamTypeInfos = make([]TypeInfo, len(n.LambdaParams))
 	for i, lp := range n.LambdaParams {
 		var t TypeInfo
 		if strings.TrimSpace(lp.TypeText) != "" {
@@ -53,23 +54,29 @@ func inferLambdaSemantics(n *Node, e *inferEngine) {
 		types[i] = t
 		// 原始 TypeText 保持不变；推断结果单独记录（区分源码事实与推断结论）。
 		n.LambdaParamTypes[i] = t.String()
+		// 同一推断结论的结构化形态旁挂，供下游免去 String()→TypeOfText 往返。
+		n.LambdaParamTypeInfos[i] = t
 	}
 	bindLambdaParamRefs(n.LambdaBodyExpr, n.LambdaParams, types)
 
-	// 2) 返回类型。
+	// 2) 返回类型。字符串字段与结构化字段同一次回填，避免下游再 TypeOfText 解析。
+	setLambdaResult := func(t TypeInfo) {
+		n.LambdaResult = t.String()
+		n.LambdaResultType = t
+	}
 	if n.LambdaBlock {
-		n.LambdaResult = "void"
+		setLambdaResult(namedType("void"))
 		return
 	}
 	if lambdaBodyVoid(n, e) {
-		n.LambdaResult = "void"
+		setLambdaResult(namedType("void"))
 		return
 	}
 	be := n.LambdaBodyExpr
 	// 复合字面量 body（x => T{...} / []T{...}）：compiler.inferExprType 不识别，
 	// 一律降级 any。此处对齐（否则 exprType 会推出精确类型，与 compiler 产物不符）。
 	if be != nil && be.Kind == NCompositeLit {
-		n.LambdaResult = "any"
+		setLambdaResult(namedType("any"))
 		return
 	}
 	result := e.exprType(be)
@@ -84,7 +91,7 @@ func inferLambdaSemantics(n *Node, e *inferEngine) {
 	if result.Signal && len(result.Elem) > 0 {
 		result = result.Elem[0]
 	}
-	n.LambdaResult = result.String()
+	setLambdaResult(result)
 }
 
 // bindLambdaParamRefs 给旁挂 bodyExpr 中与参数同名的标识符叶挂 BParam 绑定。
