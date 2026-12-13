@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 const analysisGoldenFile = "testdata/analysis_contract.golden"
@@ -77,7 +78,12 @@ func TestAnalysisContractSnapshot(t *testing.T) {
 // 语义序列化为稳定文本。只依赖导出 API + syntax.New lexer，因此重写内部实现后
 // 仍能用同一段测试代码重建快照。
 func snapshotAnalysis(src string) string {
-	a := syntax.AnalyzeSemantics(src)
+	return snapshotOf(syntax.AnalyzeSemantics(src), src)
+}
+
+// snapshotOf 把任意 Analyzer 实现的对外查询语义序列化为稳定文本。阶段 B 用它
+// 对拍旧 token 语义层（syntax.Analysis）与新 AST 语义层（AstAnalysis）。
+func snapshotOf(a syntaxapi.Analyzer, src string) string {
 	toks := syntax.New(src).AllTokens()
 
 	var b strings.Builder
@@ -212,8 +218,8 @@ func snapshotAnalysis(src string) string {
 // --- 小型有序集合，保证快照确定性 ---
 type strSet map[string]bool
 
-func set() strSet                  { return strSet{} }
-func (s strSet) add(v string)      { s[v] = true }
+func set() strSet             { return strSet{} }
+func (s strSet) add(v string) { s[v] = true }
 func (s strSet) sorted() []string {
 	out := make([]string, 0, len(s))
 	for k := range s {

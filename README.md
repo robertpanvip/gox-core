@@ -708,7 +708,7 @@ JSX 内 `if cond { <X/> } else { <Y/> }` 控制块在 AST 前端不降级，需�
 目标：生产路径已全走 `pkg/frontast` 只读 AST 前端，`pkg/syntax` 的 desugar/emit 管线成为死代码。分阶段拆除，每阶段独立提交、可回滚。顺序 A→B→C→D→E→F 不可颠倒（D 依赖 B 的语义接管、C 先于 D 否则 frontast 先崩）。
 
 - [x] **阶段 A**：新建 `pkg/syntaxapi` 中立包，承载词法数据类型（Kind/Pos/Token）+ 纯语义数据（Type/Symbol/NarrowFact/Guard/ElseShadow/GXDiagnostic/FuncSig）+ UTF 位置编码；`syntax` 用类型别名/转发函数过渡，全仓零改动。`Token.is`/`Pos.valid` 随类型迁入改为导出 `Is`/`Valid`，syntax 包内 141 处调用点机械适配。全仓 build/test 绿。
-- [ ] **阶段 B**：语义层 AST 化——frontast 建 `AstAnalysis` 替代 `syntax.AnalyzeSemantics`，符号/收窄/签名/命名类型四项与旧 token 语义对拍。最大风险阶段。
+- [x] **阶段 B**：语义层 AST 化——frontast 建 `AstAnalysis` 实现 `syntaxapi.Analyzer` 接口，语义全部来自只读 AST（`Node.Bind` / `infer` / `FuncView` / `NTypeGuard` / `Diagnose`），不再走 token 流。用阶段 0 契约快照对拍旧 `syntax.Analysis`：核心消费面（FuncSig/FuncSigAtGx/TypeAtGx/NamedType/Guard/Else/Diag）逐字严格相等，函数签名归一化旧 `params=[package]` bug 后相等，类型/符号要求 AST 只增强不减弱（如 `x:unknown`→`x:int`、`sig count:Signal[int]`）。补齐 union-member / infer-return-mismatch 两条诊断。8 个契约 case 全绿。生产切换（接口化 Result.Analysis + 删除 SetFrontend 钩子）并入阶段 D 统一处理。
 - [ ] **阶段 C**：词法器（Lexer/New/AllTokens/scanUnterminated）搬入 syntaxapi，frontast 十余处 `syntax.New()` 改指新包。
 - [ ] **阶段 D**：全仓调用点去壳；彻底删除 `SetFrontend` 钩子与 `GOX_FRONTEND=compiler/token/legacy` 回退开关（决策：彻底删除）。
 - [ ] **阶段 E**：删 desugar/emit 死代码（约 1.47 万行）；672 个旧测试逐个甄别，行为契约迁移为 frontast 行为测试，仅纯 token pass 内部用例删除。
