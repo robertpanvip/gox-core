@@ -10,6 +10,7 @@ import (
 	"log"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -607,6 +608,9 @@ func (s *Server) gxWorkspace() *gxcore.Workspace {
 	for uri, d := range s.docs {
 		docs = append(docs, gxcore.WSDoc{URI: uri, Src: d.Text, ImportPath: importPathOf(uri)})
 	}
+	// map 迭代序随机：同包多文档在 Workspace 里按给定顺序拼接成联合源码，
+	// 不排序则同名声明的解析结果会随进程漂移。按 URI 排序保证确定性。
+	sort.Slice(docs, func(i, j int) bool { return docs[i].URI < docs[j].URI })
 	s.wsCache = gxcore.NewWorkspace(docs)
 	s.wsCached = s.wsStamp
 	return s.wsCache

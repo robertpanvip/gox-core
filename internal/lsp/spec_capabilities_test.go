@@ -117,10 +117,13 @@ func TestSpecEditorCapabilities(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			uri := fmt.Sprintf("file:///acceptance/spec%d.gx", i)
+			// 各用例是互不相关的示例片段：独立 package 隔离成单文档工作区，
+			// 避免同包同名声明（如 3 份 Greet）在工作区拼接后互相污染。
+			text := strings.Replace(tc.src, "package main", fmt.Sprintf("package cap%d", i), 1)
 			want := strings.ReplaceAll(tc.want, "specN", fmt.Sprintf("spec%d", i))
 			if err := p.notify("textDocument/didOpen", map[string]any{
 				"textDocument": map[string]any{
-					"uri": uri, "languageId": "gox", "version": 1, "text": tc.src,
+					"uri": uri, "languageId": "gox", "version": 1, "text": text,
 				},
 			}); err != nil {
 				t.Fatal(err)
