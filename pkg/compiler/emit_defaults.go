@@ -216,16 +216,16 @@ func (c *EmitCtx) collectDefaults(root *Node) {
 	})
 }
 
-// markParamDefaultDrop 标记参数括号里 `= expr` 的叶子为 emit 期跳过，并返回
-// 完整默认表达式文本。pv.Default 指向默认表达式首节点；'=' 在其前的兄弟节点里定位。
-// 默认值表达式在 parser 里可能是散叶（如 `1 + 2` 建成 '1','+','2'），必须按段
-// 边界（下一个顶层 ',' 或 ')'）把后续节点一并 drop，并拼回完整文本。
+// markParamDefaultDrop 标记参数括号里 `= expr` 为 emit 期跳过，并返回完整默认
+// 表达式文本。建树阶段（parseParenGroup）已把 `= expr` 建成完整子树，pv.Default
+// 直接指向它，无需再按段边界扫描散叶：定位紧邻的 '=' 标记 drop，整棵子树标记
+// drop，文本从子树递归取（TypeText 跳过 trivia，与对拍口径一致）。
 func (c *EmitCtx) markParamDefaultDrop(paren *Node, pv ParamView) string {
 	if pv.Default == nil {
 		return ""
 	}
+	// '=' 是 Default 之前最近的显著兄弟节点（跳过 trivia）。
 	children := paren.Children
-	// 找到默认表达式首节点在 children 中的位置。
 	di := -1
 	for i, ch := range children {
 		if ch == pv.Default {
@@ -233,58 +233,20 @@ func (c *EmitCtx) markParamDefaultDrop(paren *Node, pv ParamView) string {
 			break
 		}
 	}
-	if di < 0 {
-		return nodeExprText(pv.Default)
-	}
-	// 往前找最近的 '='（跳过 trivia）。
-	eq := -1
-	for i := di - 1; i >= 0; i-- {
-		ch := children[i]
-		if ch.Kind == NTrivia {
-			continue
-		}
-		if ch.Kind == NPunct && ch.Text() == "=" {
-			eq = i
-		}
-		break
-	}
-	if eq < 0 {
-		return nodeExprText(pv.Default)
-	}
-	c.defaultDrop[children[eq]] = true
-	var text strings.Builder
-	depth := 0
-endSeg:
-	for i := eq + 1; i < len(children); i++ {
-		ch := children[i]
-		t := ch.Text()
-		switch t {
-		case "(", "[", "{":
-			depth++
-		case ")":
-			if depth == 0 {
-				break endSeg // 参数表收尾括号，段结束
+	if di > 0 {
+		for i := di - 1; i >= 0; i-- {
+			ch := children[i]
+			if ch.Kind == NTrivia {
+				continue
 			}
-			depth--
-		case "]":
-			if depth > 0 {
-				depth--
+			if ch.Kind == NPunct && ch.Text() == "=" {
+				c.defaultDrop[ch] = true
 			}
-		case "}":
-			if depth > 0 {
-				depth--
-			}
-		case ",":
-			if depth == 0 {
-				break endSeg // 下一段开始
-			}
-		}
-		markTreeDrop(c.defaultDrop, ch)
-		if ch.Kind != NTrivia {
-			text.WriteString(t)
+			break
 		}
 	}
-	return strings.TrimSpace(text.String())
+	markTreeDrop(c.defaultDrop, pv.Default)
+	return TypeText(pv.Default)
 }
 
 // markTreeDrop 递归标记子树所有节点为 drop（供 emitNode 顶部命中）。
@@ -295,30 +257,6 @@ func markTreeDrop(set map[*Node]bool, n *Node) {
 	set[n] = true
 	for _, ch := range n.Children {
 		markTreeDrop(set, ch)
-	}
-}
-
-// nodeExprText 返回表达式子树的源码文本（去首尾 trivia，但保留内部 token）。
-func nodeExprText(n *Node) string {
-	if n == nil {
-		return ""
-	}
-	var b strings.Builder
-	collectExprText(n, &b, true)
-	return strings.TrimSpace(b.String())
-}
-
-// collectExprText 递归拼接节点文本（叶子取 Tok.Text）。
-func collectExprText(n *Node, b *strings.Builder, top bool) {
-	if n == nil {
-		return
-	}
-	if len(n.Children) == 0 {
-		b.WriteString(n.Tok.Text)
-		return
-	}
-	for _, ch := range n.Children {
-		collectExprText(ch, b, false)
 	}
 }
 

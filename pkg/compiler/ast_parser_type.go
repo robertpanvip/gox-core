@@ -70,6 +70,20 @@ func (p *parser) parseParenGroup() *Node {
 			p.pos++
 			continue
 		}
+		// 参数默认值 `name Type = expr`：把 `=` 后的表达式建成完整子树，
+		// 使 ParamView.Default 天然指向整棵表达式。原先逐叶散落时 emit 只能靠
+		// 跨逗号/括号的深度扫描拼回文本（markParamDefaultDrop），纯属建树欠债。
+		// 与 parseVar 的 `= expr` 处理对齐；parseExpr 在顶层 ',' / ')' 处自然停，
+		// trivia 留回主循环挂接，Print(Parse(src)) 恒等仍成立。
+		if depth == 1 && t.Text == "=" {
+			p.eatText(n, "=", NPunct)
+			p.eatTrivia(n)
+			if !p.atEnd() && !isTrivia(p.cur()) && p.cur().Kind != syntaxapi.EOF &&
+				p.cur().Text != "," && p.cur().Text != ")" {
+				n.Add(p.parseExpr(0))
+			}
+			continue
+		}
 		// 括号内箭头 lambda：`(x => x+1)` / `(x, y int) => ...` 作为调用实参。
 		// 前瞻：从当前位置到匹配的 ')' 之间若有顶层 '=>'，把整段解析成 NLambda。
 		if depth == 1 && p.parenHasTopArrow(idx) {
