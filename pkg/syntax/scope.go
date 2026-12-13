@@ -142,33 +142,11 @@ func collectImportSpecs(toks []Token) []importSpec {
 
 // ScanPackageName 返回源码的 package 声明名；找不到返回空串。
 // 供 pkg/module 按 package 分组 .gx 文件复用。
-func ScanPackageName(src string) string {
-	toks := New(src).AllTokens()
-	for i := 0; i < len(toks); i++ {
-		if !toks[i].Is("package") {
-			continue
-		}
-		j := i + 1
-		for j < len(toks) && (toks[j].Kind == Space || toks[j].Kind == Newline || toks[j].Kind == Comment) {
-			j++
-		}
-		if j < len(toks) && toks[j].Kind == Ident {
-			return toks[j].Text
-		}
-	}
-	return ""
-}
+func ScanPackageName(src string) string { return syntaxapi.ScanPackageName(src) }
 
 // ScanImports 返回源码中所有 import 路径（未加引号、已解析别名/去引号）。
 // 供 pkg/module 建立依赖图复用——import 语法的健壮解析只在本包维护一份。
-func ScanImports(src string) []string {
-	specs := collectImportSpecs(New(src).AllTokens())
-	out := make([]string, 0, len(specs))
-	for _, sp := range specs {
-		out = append(out, sp.path)
-	}
-	return out
-}
+func ScanImports(src string) []string { return syntaxapi.ScanImports(src) }
 
 // stringsTrim 是 strings.Trim 的小副本，避免为此再引入 strings 包（本文件只用这一处）。
 func stringsTrim(s, cutset string) string {

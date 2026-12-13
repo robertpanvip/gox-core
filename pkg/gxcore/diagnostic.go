@@ -18,7 +18,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
 	"github.com/robertpanvip/gox-core/pkg/frontast"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Diagnostic 是一条协议无关的 GX 诊断。
@@ -43,7 +43,7 @@ func Diagnostics(src string) []Diagnostic {
 	// 语法/转译层：编译期错误自带「行:列:」前缀（1 基）。
 	res, err := frontast.Compile("input.gx", src)
 	if err != nil {
-		line, col, ok := syntax.ParseErrorPos(err)
+		line, col, ok := syntaxapi.ParseErrorPos(err)
 		if !ok {
 			line, col = 1, 1
 		}

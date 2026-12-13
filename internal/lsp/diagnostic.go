@@ -11,7 +11,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/check"
 	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // normalizeGoMessage 把 go build / go/parser 的英文诊断归一化为 GX 术语。
@@ -282,7 +282,7 @@ func mergeDiagnostics(goLSP, gxLSP []Diagnostic) []Diagnostic {
 }
 
 func compileErrorDiagnostics(err error) []Diagnostic {
-	line, col, ok := syntax.ParseErrorPos(err)
+	line, col, ok := syntaxapi.ParseErrorPos(err)
 	l, c := 0, 0
 	if ok {
 		l, c = line-1, col-1

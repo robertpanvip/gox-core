@@ -119,7 +119,7 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 		if err != nil {
 			return err
 		}
-		pkgName := syntax.ScanPackageName(string(src))
+		pkgName := syntaxapi.ScanPackageName(string(src))
 		if pkgName == "" {
 			if lenient {
 				// 无 package 声明的 GX 片段（示例素材/文档片段），跳过不参与编译。
@@ -152,7 +152,7 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 				g.Exports[k] = v
 			}
 		}
-		g.imports = append(g.imports, syntax.ScanImports(string(src))...)
+		g.imports = append(g.imports, syntaxapi.ScanImports(string(src))...)
 		return nil
 	})
 	if err != nil {
@@ -193,7 +193,7 @@ func (p *Project) packagesForImport(importPath string) (*GXModule, bool) {
 // importMapFor 为一个文件的所有 import 构造来源表，喂给 syntax.CompileWithProject。
 func (p *Project) importMapFor(src string) map[string]syntaxapi.ImportInfo {
 	out := map[string]syntaxapi.ImportInfo{}
-	for _, path := range syntax.ScanImports(src) {
+	for _, path := range syntaxapi.ScanImports(src) {
 		info, _ := p.Resolve(path)
 		out[path] = info
 	}

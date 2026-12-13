@@ -21,7 +21,6 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -85,7 +84,7 @@ func (s *Session) diagnostics() {
 	if err != nil {
 		// 编译期错误自带「行:列:」前缀（1 基），解析后填 Range，
 		// 避免诊断统一落在 0,0；解析失败回退 (0,0) 保持旧行为。
-		line, col, ok := syntax.ParseErrorPos(err)
+		line, col, ok := syntaxapi.ParseErrorPos(err)
 		l, c := 0, 0
 		if ok {
 			l, c = line-1, col-1 // GX 1 基 → LSP 0 基
