@@ -102,7 +102,7 @@ func NewEmitCtx(root *Node) *EmitCtx {
 // NewEmitCtx（单文件模式零回归）。这是跨文件组件调用（<Popover/>）命中 struct props
 // 契约与默认值补全的入口（对齐 syntax.CompileWithContracts）。
 func NewEmitCtxWithSnapshot(root *Node, snap *syntaxapi.ContractSnapshot) *EmitCtx {
-	r := Resolve(root)
+	r := resolverFor(root) // 复用 ParseContext 挂载的共享 Resolver（frontend_context.go）
 	c := &EmitCtx{
 		resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{},
 		enumTypes: map[string]string{}, enumMembers: map[string]string{}, enumConsts: map[string]string{},

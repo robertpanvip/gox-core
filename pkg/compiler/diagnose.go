@@ -43,12 +43,28 @@ type DiagSeed struct {
 
 // Diagnose 对 root 做单文件保守诊断，返回诊断列表（只读，不修改树）。
 // 当前覆盖：未声明 / 未导入的 JSX 组件；<For each> 非列表类型（for-not-list）。
+//
+// Resolver 复用：优先取根节点已挂载的共享 Resolver（frontend_context.go），
+// 仅当树未经解析时才补做一次全量 Resolve，避免编译链路重复语义解析。
 func Diagnose(root *Node) []Diag {
 	if root == nil {
 		return nil
 	}
+	return diagnoseTree(root, resolverFor(root))
+}
+
+// DiagnoseWithContext 在给定的前端上下文上做诊断：与 Emitter / AstAnalysis 共享
+// 同一棵树与同一个 Resolver。等价于 Diagnose(ctx.Root)，但明确表达共享意图。
+func DiagnoseWithContext(ctx *FrontendContext) []Diag {
+	if ctx == nil || ctx.Root == nil {
+		return nil
+	}
+	return diagnoseTree(ctx.Root, ctx.Resolver)
+}
+
+// diagnoseTree 是 Diagnose 的实现主体，接受外部注入的 Resolver。
+func diagnoseTree(root *Node, r *Resolver) []Diag {
 	declared, hasImport := collectFileSymbols(root)
-	r := Resolve(root)
 	var out []Diag
 	walk(root, func(n *Node) bool {
 		if n.Kind == NJsx && n.JsxInfo != nil {

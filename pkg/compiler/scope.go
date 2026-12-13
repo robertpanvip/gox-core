@@ -144,9 +144,29 @@ type Resolver struct {
 	pkg     *Package // 本文件所属包（Link 后填入）
 }
 
+// resolveCountForTest 是测试专用计数钩子：resolveTree 每次全量解析 +1，
+// 供「一次编译恰好一次 Resolve」等回归测试断言（见 frontend_context_test.go）。
+var resolveCountForTest int
+
 // Resolve 对整棵树做一次名字解析，把结果挂到每个标识符叶的 Node.Bind。
 // 幂等：已有 Bind 的声明名叶不会被覆盖。
+//
+// 共享缓存：若 root 已挂前端上下文（经 ParseContext / resolveTree 处理过），
+// 直接返回已缓存的 Resolver，不再重复全量解析——Emitter / Diagnose 等消费者
+// 因此共享同一实例（见 frontend_context.go）。
 func Resolve(root *Node) *Resolver {
+	if root == nil {
+		return nil
+	}
+	if ctx := CtxOf(root); ctx != nil && ctx.Resolver != nil {
+		return ctx.Resolver
+	}
+	return resolveTree(root)
+}
+
+// resolveTree 执行全量解析并把结果挂到 root 的前端上下文上（供后续共享）。
+func resolveTree(root *Node) *Resolver {
+	resolveCountForTest++
 	r := &Resolver{
 		nodeScope:      map[*Node]*Scope{},
 		fieldTable:     map[string]map[string]*Binding{},
@@ -166,6 +186,10 @@ func Resolve(root *Node) *Resolver {
 	// 名字解析完成后立刻做递归类型推断：省略返回类型的函数、var x = fn() 的
 	// 非字面量初值都在这里定下来，并旁挂回树（见 infer.go）。
 	InferTypes(root, r)
+	if root.Parent == nil {
+		// 仅在真正的文件根上挂载：CtxOf 经 Parent 反查，子树根不挂以免劫持共享上下文。
+		root.feCtx = &FrontendContext{Root: root, Resolver: r}
+	}
 	return r
 }
 
@@ -185,8 +209,9 @@ func (r *Resolver) LookupFrom(n *Node, name string) *Binding {
 	return nil
 }
 
-// ResolveOf 返回节点所属树的解析器。Parse 时已解析，这里重建一个轻量 resolver
-// 复用 Node.Bind——供上层「遍历到节点就查类型/sig」使用，不再依赖名字猜测。
+// ResolveOf 返回节点所属树的解析器。Parse 时已解析，这里直接复用挂载在根节点上
+// 的共享 Resolver（frontend_context.go）——供上层「遍历到节点就查类型/sig」使用，
+// 不再依赖名字猜测。仅当树未经解析时才补做一次全量 Resolve。
 func ResolveOf(n *Node) *Resolver {
 	if n == nil {
 		return nil
@@ -195,7 +220,10 @@ func ResolveOf(n *Node) *Resolver {
 	for root.Parent != nil {
 		root = root.Parent
 	}
-	return Resolve(root)
+	if ctx := root.feCtx; ctx != nil && ctx.Resolver != nil {
+		return ctx.Resolver
+	}
+	return resolveTree(root)
 }
 
 // TypeOfRef 返回标识符引用按作用域解析后的声明类型。遮蔽时返回遮蔽声明的类型，

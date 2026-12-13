@@ -20,16 +20,11 @@ type parser struct {
 
 // Parse 从 GX 源码构建语法树。复用 syntax 的 Lexer，保证词法层一致。
 // 建树后立刻做一次强类型视图投影 + 名字解析（AST 只读，二者一次投影永不失效）。
+//
+// 兼容包装：等价于 ParseContext(src).Root。需要与 AstAnalysis / Emitter / Diagnose
+// 共享同一 Resolver 的消费者应改用 ParseContext（见 frontend_context.go）。
 func Parse(src string) *Node {
-	toks := syntaxapi.New(src).AllTokens()
-	p := &parser{toks: toks}
-	root := p.parseFile()
-	// 注入文件视图（保存原始源码，供位置/类型查询切片），再投影整棵树。
-	root.View = &FileView{Source: src}
-	annotate(root)
-	// 语义地基：按词法作用域解析每个标识符的绑定（遮蔽/sig/类型的事实来源）。
-	Resolve(root)
-	return root
+	return ParseContext(src).Root
 }
 
 // parseFile 解析 package、import 和顶层声明。

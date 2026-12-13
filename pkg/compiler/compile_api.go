@@ -44,9 +44,11 @@ func CompileWithContracts(file, src, module string, contracts *syntaxapi.Contrac
 // syntax.CompileWithProjectContracts。GoSource/SourceMap 走 compiler AST；
 // Analysis 走 compiler 权威语义层。
 func CompileWithProjectContracts(file, src, module string, imports map[string]syntaxapi.ImportInfo, contracts *syntaxapi.ContractSnapshot) (*CompileResult, error) {
-	// 1) AST 建树：GoSource / SourceMap / 语义查询共用同一棵只读树。
+	// 1) 前端上下文：tokenize/parse/annotate/resolve 各一次（frontend_context.go），
+	//    下面的 AstAnalysis / Emitter / Diagnose 全部共享同一棵树与同一个 Resolver。
 	//    携带跨文件契约时注入快照：跨文件组件调用命中 struct props 契约 + 默认值补全。
-	root := Parse(src)
+	fe := ParseContext(src)
+	root := fe.Root
 
 	// 2) 语义层：阶段 D 起生产路径改由 AST 语义层 AstAnalysis 接管（阶段 B 契约
 	//    对拍已锁定其与旧 syntax.Analysis 的核心查询面严格相等）。全部语义来自

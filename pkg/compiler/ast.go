@@ -360,6 +360,11 @@ type Node struct {
 	// 与 View 一样是只读旁挂，不参与打印；见 scope.go。
 	Bind *Binding
 
+	// feCtx 是本树的前端上下文旁挂（仅根节点持有）：ParseContext 建树解析一次后
+	// 把 FrontendContext（含唯一 Resolver）挂到 NFile 根上，AstAnalysis / Emitter /
+	// Diagnose 等消费者经 CtxOf 取同一实例，避免各自重复 Resolve。见 frontend_context.go。
+	feCtx *FrontendContext
+
 	// InferredType / HasInferredType 是建树阶段递归类型推断的回填结果。
 	// HasInferredType 区分「零值」与「已推断」；与 View/Bind 一样是旁挂只读信息，
 	// 不参与打印、不改 Children/Tok，故 Print(Parse(src))==src 仍成立。
