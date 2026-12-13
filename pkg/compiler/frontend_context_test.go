@@ -38,17 +38,28 @@ func resetResolveCount() func() int {
 	return func() int { return resolveCountForTest - before }
 }
 
+// resetParseCount 归零建树计数钩子并返回读取闭包。
+func resetParseCount() func() int {
+	before := parseCountForTest
+	return func() int { return parseCountForTest - before }
+}
+
 // TestCompileSingleResolve 断言一次 CompileWithProjectContracts 恰好触发 1 次全量
-// Resolve（整改前为 4 次：Parse / Diagnose-in-Analysis / NewEmitCtx / Diags）。
+// Resolve（整改前为 4 次：Parse / Diagnose-in-Analysis / NewEmitCtx / Diags），
+// 且恰好 1 次建树（Parse）。
 func TestCompileSingleResolve(t *testing.T) {
 	snap := ScanPackageContracts(map[string]string{"card.gx": sampleSrcForFE})
 	read := resetResolveCount()
+	readParse := resetParseCount()
 	res, err := CompileWithProjectContracts("a.gx", sampleSrcForFE, syntaxapi.DefaultModule, nil, snap)
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
 	if n := read(); n != 1 {
 		t.Fatalf("CompileWithProjectContracts triggered %d full Resolves, want 1", n)
+	}
+	if n := readParse(); n != 1 {
+		t.Fatalf("CompileWithProjectContracts triggered %d parses, want 1", n)
 	}
 	if res.GoSource == "" || strings.TrimSpace(res.GoSource) == "" {
 		t.Fatal("empty GoSource")
