@@ -129,6 +129,14 @@ type FuncSigRaw struct {
 }
 
 // ContractSnapshot 是同包兄弟文件预扫描出的组件契约快照（只读）。
+//
+// Comps 的 key 语义（P0-B 起约定）：完整组件身份——
+//   - 同包兄弟文件注入的快照：裸组件名（Card），本地同包组件按短名命中；
+//   - 经 QualifyImportedSnapshot 转换的跨包依赖快照：`alias.组件名`（widgetsA.Card），
+//     调用点按书写的限定名精确命中，不同包同名组件互不覆盖。
+//
+// Structs / SigFields / AllFields / Defaults 的 key 同理：同包为裸类型名，
+// 跨包为 `alias.类型名`（widgetsA.CardProps）。
 type ContractSnapshot struct {
 	Comps     map[string]string
 	Structs   map[string]*ContractStruct

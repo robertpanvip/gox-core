@@ -2,12 +2,13 @@ package compiler
 
 // qualify_import.go —— 把「依赖包 .gx 扫描出的组件契约」转换成「调用方视角」的契约快照。
 //
-// 背景：scanSiblingContracts 扫的是同包兄弟 .gx，字段名/类型名就是 Go 侧名字
+// 背景与 key 约定：scanSiblingContracts 扫的是同包兄弟 .gx，字段名/类型名就是 Go 侧名字
 // （同包 props 字段多为私有小写，生成 CardProps{title:...} 合法）。但跨包引用
 // 组件库（widgets.Card）时，props 结构的字段在 Go 侧是 pub 导出的（Title），
 // 且类型名必须带包限定（widgets.CardProps）。本文件做这层视角转换：
-//   - Comps 的 value（props 类型名）加 `alias.` 前缀；key 保留导出名（Card），
-//     供 JSX 书写名 card 经大小写还原后命中；
+//   - Comps 的 key 用完整组件身份 `alias.组件名`（如 widgetsA.Card）——跨包同名
+//     组件互不覆盖；value（props 类型名）加 `alias.` 前缀；调用点书写名 card 经
+//     大小写还原后按限定名命中（emit_jsx_comp.go）；
 //   - Structs / SigFields / AllFields / Defaults 的 key 同步换成限定类型名；
 //   - 所有字段名 upperFirst（跨包 props 字段必须导出）。
 //
@@ -58,7 +59,10 @@ func QualifyImportedSnapshot(snap *syntaxapi.ContractSnapshot, alias string) *sy
 	for name, propsType := range snap.Comps {
 		q := qualify(propsType)
 		typeQ[propsType] = q
-		out.Comps[name] = q
+		// key 用完整组件身份 `alias.组件名`（如 widgetsA.Card），而非裸导出名：
+		// 两个依赖包同时导出同名 Card / Button 时互不覆盖，jsxCompCall 按调用点
+		// 书写的限定名精确命中（见 emit_jsx_comp.go 的候选名查找顺序）。
+		out.Comps[alias+"."+name] = q
 	}
 	// 没有 Comps 引用到的 struct 也照常转换（保留信息完整性）。
 	for typeName := range snap.Structs {

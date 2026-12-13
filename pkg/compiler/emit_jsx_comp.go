@@ -44,13 +44,25 @@ func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 	}
 	callName := strings.Join(parts, ".")
 
-	// 强类型契约查询：书写名 short 优先，未命中时用还原后的导出名 qualShort
-	// （跨包注入的契约 key 是导出名 `Card`，JSX 书写名是 `card`）。
-	cc := compContract(e.ctx.comps, short)
+	// 强类型契约查询候选名（按优先级）：
+	//   1) 完整限定名 callName（widgetsA.Card）——QualifyImportedSnapshot 注入的
+	//      跨包契约 key；两个包导出同名 Card 时靠它精确区分，不串契约；
+	//   2) 还原后的导出短名 qualShort（Card）——兼容兄弟文件契约/旧快照的裸导出名 key；
+	//   3) 书写短名 short（card / Card）——本地同包组件。
+	cc := (*CompContract)(nil)
 	lookupName := short
+	if strings.Contains(name, ".") {
+		if cc = compContract(e.ctx.comps, callName); cc != nil {
+			lookupName = callName
+		}
+	}
 	if cc == nil && qualShort != short {
 		cc = compContract(e.ctx.comps, qualShort)
 		lookupName = qualShort
+	}
+	if cc == nil {
+		cc = compContract(e.ctx.comps, short)
+		lookupName = short
 	}
 	// 强类型契约路径。若本文件已声明同名组件且首参类型与契约 propsType 不一致，
 	// 说明该契约来自兄弟文件的同名组件（如本文件 Card(scene.Props) 而兄弟
