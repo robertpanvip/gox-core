@@ -10,10 +10,10 @@ import (
 // typelink.go —— 基于已有类型信息的轻量类型图（docs/24 §10.14）。
 //
 // 目标：补齐「跨函数返回值」与「方法调用跨包 receiver」两个编辑器场景：
-//   - `t := makeThing()` 的 t 类型由 syntax.Bindings 的 FuncResult 推断；
+//   - `t := makeThing()` 的 t 类型由 compiler 语义绑定（frontbindings.FuncResult）推断；
 //   - `var t f.Thing; t.DoWork()` 的 DoWork 需跨包解析到 f 包的 pub 方法声明。
 //
-// 原则：不重造类型检查器。变量/函数返回类型直接取 syntax.Bindings.Type /
+// 原则：不重造类型检查器。变量/函数返回类型直接取 compiler 语义绑定 Type /
 // FuncResult（这些已在短变量声明、var 标注、函数调用中推断好了）；本文件只补
 // 「类型名 → 方法声明」的映射与调用点反向边，且只认显式 pub 的跨包方法。
 
@@ -119,6 +119,10 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 				if !ok {
 					return true
 				}
+				// 缺口说明：NMethod（接口方法）建树为散叶透传，无结构化参数列表，
+				// 签名只能从源码片段 token 提取；与具名方法的结构化签名格式严格
+				// 同口径（implements 跨路径比对依赖格式一致）。待 NMethod 结构化
+				// 后统一。
 				fs, fe := frontByteRange(n)
 				mi := &methodInfo{
 					key:     methodKey{recv: td.key, name: name},
@@ -149,12 +153,19 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			if !ok {
 				return true
 			}
-			fs, fe := frontByteRange(n)
+			// P2-B：具名方法签名直接由结构化 FuncView（ParamsList/Results）投影，
+			// 不再 Tokenize 整个方法声明（格式与 token 版逐字节同口径）。
+			sig := structuredMethodSignature(v)
+			if sig == "" {
+				// 缺口兜底：结构化信息不全（手工构造的树等）回退 token 提取。
+				fs, fe := frontByteRange(n)
+				sig = methodSignature(g.src, fs, fe, name)
+			}
 			mi := &methodInfo{
 				key:     methodKey{recv: typeKey{pkg: g.identity, name: recvName}, name: name},
 				recv:    typeKey{pkg: g.identity, name: recvName},
 				name:    name,
-				sig:     methodSignature(g.src, fs, fe, name),
+				sig:     sig,
 				anchor:  as,
 				end:     ae,
 				fileLoc: g.fileLoc(as),
@@ -180,6 +191,17 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		if owner == "" || idx.types[owner] == nil {
 			return true
 		}
+		// P2-B：优先直接打印结构化 FieldView.Type 类型子树（保留源码 trivia，
+		// 与旧 token 拼接逐字节同口径且天然跳过结构标签与 pub/sig 修饰），
+		// 不再重新 Tokenize 字段源码。
+		if v.Type != nil {
+			if typ := strings.TrimSpace(compiler.Print(v.Type)); typ != "" {
+				idx.types[owner].fields[v.Name.Name] = typ
+				return true
+			}
+		}
+		// 缺口兜底：类型子树缺失/不可打印时回退 token 提取；该缺口待建树期
+		// 补结构化后单独评估移除。
 		start, end := frontByteRange(n)
 		if start < 0 || end > len(g.src) {
 			return true
@@ -219,6 +241,55 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		return true
 	})
 	return idx
+}
+
+// structuredMethodSignature 从结构化 FuncView 投影规范化签名 "(int,string)->bool"，
+// 与 token 版 methodSignature 输出逐字节同口径（implements 跨路径比对依赖一致）。
+// 结构化信息不全（参数/结果子树缺节点）时返回空串，由调用方回退 token 提取。
+func structuredMethodSignature(v *compiler.FuncView) string {
+	if v == nil {
+		return ""
+	}
+	params := make([]string, 0, len(v.ParamsList))
+	for _, pv := range v.ParamsList {
+		if pv.Type == nil {
+			return ""
+		}
+		t := compiler.TypeOf(pv.Type).String()
+		if t == "" {
+			return ""
+		}
+		if pv.IsVariadic {
+			t = "..." + t
+		}
+		params = append(params, t)
+	}
+	if v.Params == nil && len(v.ParamsList) == 0 {
+		return "" // 参数括号缺失（非方法形态），交回 token 路径
+	}
+	return "(" + strings.Join(params, ",") + ")->" + structuredResultText(v.Results)
+}
+
+// structuredResultText 从 NResultList 投影结果类型文本：单结果为纯类型文本，
+// 多结果为 "(a,b)"（与 token 版 ') 到 '{' 的提取口径一致）；无结果为空串。
+func structuredResultText(results *compiler.Node) string {
+	if results == nil {
+		return ""
+	}
+	var parts []string
+	for _, c := range results.Children {
+		// 逗号/括号/trivia 散叶投影为空串，天然被跳过；类型片段/联合类型投影出文本。
+		if t := compiler.TypeOf(c).String(); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	if len(parts) == 0 {
+		return compiler.TypeOf(results).String()
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return "(" + strings.Join(parts, ",") + ")"
 }
 
 // methodSignature 从方法声明源码提取规范化签名，形如 "(int,string)->bool"。
@@ -442,6 +513,11 @@ func frontEnclosingTypeName(n *compiler.Node) string {
 
 // frontReceiverTypeName 从 receiver 括号节点的字节范围文本提取接收者类型名，
 // 复用与 receiverTypeName 相同的 token 规则（剥变量名、剥泛型、coreTypeText 归一）。
+//
+// 缺口说明（P2-B）：receiver 括号由 parseParenGroup 建为散叶透传（NParen），无
+// 结构化类型子树可投影（FieldView.Type / FuncView.ParamsList 那样的命名别名不
+// 存在），因此这里保留 token 提取；待建树期为 receiver 括号补结构化子树后，
+// 可改为 TypeOf(recvTypeNode).String() 并删除本函数的 token 逻辑（单独评估）。
 func frontReceiverTypeName(src string, recv *compiler.Node) string {
 	start, end := frontByteRange(recv)
 	if start < 0 || end > len(src) || start >= end {
@@ -780,7 +856,7 @@ type methodTarget struct {
 }
 
 // resolveMethodCall 把光标处 `recv.Method(` 解析到方法声明。
-// 接收者类型来自 syntax.Bindings.Type（已覆盖跨函数返回值推断），
+// 接收者类型来自 compiler 语义绑定 Type（已覆盖跨函数返回值推断），
 // 方法声明来自 typeIndex（已覆盖接口方法与跨包 pub 方法）。
 func (w *Workspace) resolveMethodCall(g *wsGroup, off int) *methodTarget {
 	if g == nil || off < 0 || off >= len(g.src) {
