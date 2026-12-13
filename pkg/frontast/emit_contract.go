@@ -24,6 +24,10 @@ type CompContract struct {
 	PropsType string
 	// Fields 书写字段名 → 字段信息。
 	Fields map[string]CompField
+	// Order 字段声明顺序（供 JSX 组件调用补全缺失字段时按声明序输出）。
+	Order []string
+	// Defaults 有默认值的字段 → 默认表达式文本（sig 字段也在此，补全时包 Signal.New）。
+	Defaults map[string]string
 }
 
 // CompField 是 props struct 的一个字段。
@@ -118,14 +122,32 @@ func mergeContractSnapshot(dst map[string]*CompContract, snap *compiler.Contract
 		if _, exists := dst[name]; exists {
 			continue
 		}
-		cc := &CompContract{PropsType: propsType, Fields: map[string]CompField{}}
+		cc := &CompContract{PropsType: propsType, Fields: map[string]CompField{}, Defaults: map[string]string{}}
 		if st := snap.Structs[propsType]; st != nil {
+			cc.Order = append(cc.Order, st.Order...)
 			for f, t := range st.Fields {
 				cc.Fields[f] = CompField{Type: fieldTypeText(t), Sig: false}
 			}
 		}
 		for f, t := range snap.SigFields[propsType] {
 			cc.Fields[f] = CompField{Type: fieldTypeText(t), Sig: true}
+		}
+		// 跨文件字段默认值（含 sig 字段的 Signal.New 补全与 genD mask）。
+		for f, d := range snap.Defaults[propsType] {
+			cc.Defaults[f] = d.Expr
+			cf := cc.Fields[f]
+			cf.Sig = cf.Sig || d.IsSig
+			cc.Fields[f] = cf
+			found := false
+			for _, nm := range cc.Order {
+				if nm == f {
+					found = true
+					break
+				}
+			}
+			if !found {
+				cc.Order = append(cc.Order, f)
+			}
 		}
 		dst[name] = cc
 	}

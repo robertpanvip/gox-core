@@ -67,8 +67,13 @@ func CompileWithProjectContracts(file, src, module string, imports map[string]co
 	}
 
 	// 2) AST 生成：GoSource + 主 Emit 路径采集的 sourcemap。
+	//    携带跨文件契约时注入快照：跨文件组件调用命中 struct props 契约 + 默认值补全。
 	root := Parse(src)
-	gen := NewEmitter(NewEmitCtx(root)).EmitWithMap(root)
+	ctx := NewEmitCtx(root)
+	if contracts != nil {
+		ctx = NewEmitCtxWithSnapshot(root, contracts.Snapshot())
+	}
+	gen := NewEmitter(ctx).EmitWithMap(root)
 	res := &CompileResult{
 		File:      file,
 		GoSource:  gen.Text,

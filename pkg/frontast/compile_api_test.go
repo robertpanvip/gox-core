@@ -3,7 +3,10 @@ package frontast
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 func readFileForTest(t *testing.T, path string) string {
@@ -77,5 +80,35 @@ func TestCompileApiGoSourceMatchesAST(t *testing.T) {
 	want := GenerateGoFromTree(Parse(src))
 	if res.GoSource != want {
 		t.Fatalf("GoSource mismatch:\n got %q\nwant %q", res.GoSource, want)
+	}
+}
+
+// nows 忽略所有空白（含换行），用于跨文件默认值对拍（getter 模板空白差异可忽略）。
+func nows(s string) string { return strings.Join(strings.Fields(s), "") }
+
+// TestCompileApiCrossFileDefaults 验证跨文件组件调用命中兄弟文件 struct props 契约并
+// 补全默认值（对齐 compiler.TestCrossFileStructPropsContract / mergeFieldDefaults）：
+// sig 字段默认值包 Signal.New、≥6 普通默认字段走 genD mask、函数定义由 struct 所在文件产出。
+func TestCompileApiCrossFileDefaults(t *testing.T) {
+	srcA := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\ntype PopoverProps struct { sig label string; width string = \"240\"; sig open bool = false; a string = \"A\"; b string = \"B\"; c string = \"C\"; d string = \"D\"; e string = \"E\" }\npub func Popover(props PopoverProps) *scene.Instance { return <div width={props.width}>{props.label}</div> }\n"
+	srcB := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\npub func Page() *scene.Instance { sig t = \"hi\"; return <div><Popover label={t}/></div> }\n"
+	pc := compiler.ScanPackageContracts(map[string]string{"a.gx": srcA})
+	cr, err := compiler.CompileWithContracts("b.gx", srcB, compiler.DefaultModule, pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr, err := CompileWithContracts("b.gx", srcB, compiler.DefaultModule, pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, want := nows(fr.GoSource), nows(cr.GoSource)
+	if got != want {
+		t.Fatalf("cross-file defaults mismatch:\n got %s\nwant %s", got, want)
+	}
+	// 关键锚点：命中 struct props + genD 包装 + sig 默认值 Signal.New。
+	for _, anchor := range []string{"genDPopoverProps(PopoverProps{", "label:t", "open:Signal.New(false)", ",0)"} {
+		if !strings.Contains(got, anchor) {
+			t.Errorf("missing anchor %q in %s", anchor, got)
+		}
 	}
 }

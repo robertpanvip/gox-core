@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
 )
 
 // EmitCtx 是生成期的语义上下文（只读输入树，不写回树）。
@@ -78,6 +80,12 @@ type EmitCtx struct {
 	ptrArgs map[*Node]bool
 	// rootImports: import path 后缀 → 源码别名（ReconcileImports 复用别名）。
 	rootImports map[string]string
+
+	// contractSnap 是同包兄弟文件契约快照（可选注入）。注入后：
+	//   - mergeContractSnapshot 把跨文件组件契约并入 comps（<Popover/> 命中 PopoverProps）；
+	//   - mergeFieldDefaultsSnapshot 把跨文件 struct 字段默认值并入 structLayouts。
+	// nil 时完全等价 NewEmitCtx（单文件模式零回归）。
+	contractSnap *compiler.ContractSnapshot
 }
 
 // signalImportLine 是 sig 声明降级所需注入的 Signal 包 import（与 compiler 默认 module 一致）。
@@ -85,20 +93,33 @@ const signalImportLine = `import Signal "github.com/robertpanvip/gox-core/runtim
 
 // NewEmitCtx 复用 Parse 时投影好的绑定（若树未解析则补做一次，保证独立可用）。
 func NewEmitCtx(root *Node) *EmitCtx {
+	return NewEmitCtxWithSnapshot(root, nil)
+}
+
+// NewEmitCtxWithSnapshot 在 NewEmitCtx 基础上注入同包兄弟文件契约快照：跨文件组件
+// 契约并入 comps、跨文件 struct 字段默认值并入 structLayouts。nil 快照完全等价于
+// NewEmitCtx（单文件模式零回归）。这是跨文件组件调用（<Popover/>）命中 struct props
+// 契约与默认值补全的入口（对齐 compiler.CompileWithContracts）。
+func NewEmitCtxWithSnapshot(root *Node, snap *compiler.ContractSnapshot) *EmitCtx {
 	r := Resolve(root)
 	c := &EmitCtx{
 		resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{},
 		enumTypes: map[string]string{}, enumMembers: map[string]string{}, enumConsts: map[string]string{},
-		importPkgs: collectImportPaths(root),
+		importPkgs:   collectImportPaths(root),
+		contractSnap: snap,
 	}
 	c.nameCase = buildNameCase(root, r)
 	c.collectionsActive, c.listVars = detectCollections(root)
 	c.collectEnums(root)
 	c.comps = collectCompContracts(root, r)
+	// 跨文件组件契约：把兄弟文件的 comp/props struct/sig 字段并入（本文件优先）。
+	mergeContractSnapshot(c.comps, snap)
 	c.privateFields = collectExternalPrivateFields(root, c.nameCase)
 	c.signalAlias = collectSignalAlias(root)
 	c.rootImports = collectRootImports(root)
 	c.collectDefaults(root)
+	// 跨文件字段默认值：把兄弟文件的 struct 字段默认值并入（本文件优先）。
+	c.mergeFieldDefaultsSnapshot()
 	return c
 }
 

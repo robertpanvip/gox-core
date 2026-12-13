@@ -69,6 +69,83 @@ type applySlot struct {
 const minApplyDefaultFields = 6
 const maxApplyDefaultBits = 64
 
+// mergeFieldDefaultsSnapshot 把同包兄弟文件的 struct 字段默认值并入本文件的
+// structLayouts（对齐 compiler.mergeFieldDefaults）：本文件已定义的字段优先，
+// 只补缺失字段；兄弟文件独有的 struct 新建 layout。applyDefaults 函数（genD）的
+// 定义由「定义该 struct 的文件」产出，本文件只在调用点引用 genD 名，故这里不往
+// pendingGenDFuncs 追加函数（与 compiler 跨文件口径一致）。
+func (c *EmitCtx) mergeFieldDefaultsSnapshot() {
+	snap := c.contractSnap
+	if snap == nil || len(snap.Defaults) == 0 {
+		return
+	}
+	for typ, fields := range snap.Defaults {
+		if len(fields) == 0 {
+			continue
+		}
+		lay := c.structLayouts[typ]
+		if lay == nil {
+			// 兄弟文件独有 struct：新建 layout，字段顺序/类型取自契约结构。
+			lay = &structDefaultLayout{
+				Name:        typ,
+				Fields:      map[string]*fieldDefaultInfo{},
+				SigFields:   map[string]bool{},
+				EmittedType: c.emittedTypeName(typ),
+			}
+			if st := snap.Structs[typ]; st != nil {
+				lay.Order = append(lay.Order, st.Order...)
+				for f, t := range st.Fields {
+					lay.Fields[f] = &fieldDefaultInfo{TypeText: t}
+				}
+			}
+			c.structLayouts[typ] = lay
+		}
+		for f, d := range fields {
+			fi := lay.Fields[f]
+			if fi == nil {
+				fi = &fieldDefaultInfo{}
+				lay.Fields[f] = fi
+				found := false
+				for _, nm := range lay.Order {
+					if nm == f {
+						found = true
+						break
+					}
+				}
+				if !found {
+					lay.Order = append(lay.Order, f)
+				}
+			}
+			if !fi.HasDefault {
+				fi.HasDefault = true
+				fi.DefText = d.Expr
+			}
+			if d.IsSig {
+				fi.IsSig = true
+				lay.SigFields[f] = true
+			}
+		}
+		// 为兄弟文件独有 struct 重建 apply 位分配（≥6 普通默认字段走 genD 调用）。
+		if lay.Apply == nil {
+			apply := &applyLayout{}
+			for _, name := range lay.Order {
+				fi := lay.Fields[name]
+				if fi == nil || !fi.HasDefault || fi.IsSig {
+					continue
+				}
+				if len(apply.Slots) >= maxApplyDefaultBits {
+					apply.Overflow = true
+					break
+				}
+				apply.Slots = append(apply.Slots, applySlot{Name: name, Bit: len(apply.Slots), Def: fi.DefText})
+			}
+			if len(apply.Slots) >= minApplyDefaultFields && !apply.Overflow {
+				lay.Apply = apply
+			}
+		}
+	}
+}
+
 // collectDefaults 是默认值机制的预收集入口：扫描函数参数默认值 + struct 字段默认值，
 // 标注声明处的 defaultDrop，构建 funcDefaults / structLayouts / pendingGenDFuncs。
 func (c *EmitCtx) collectDefaults(root *Node) {

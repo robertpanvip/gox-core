@@ -79,9 +79,32 @@ func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNo
 	if mapped, ok := e.ctx.nameCase[typeName]; ok {
 		typeName = mapped
 	}
+	// 收集显式字段（kebab/snake → 书写名），供缺失字段补全与 genD mask 用。
+	seen := map[string]bool{}
+	for _, a := range node.ElemAttrs() {
+		seen[matchCompField(cc, a.Name)] = true
+	}
+
+	// 计算 genD 位分配：有默认值的普通字段（非 sig）按声明序分配 bit（对齐
+	// compiler.applyLayout）。≥6 个才走 genD 包装，定义由 struct 所在文件产出。
+	type applySlot struct{ name, def string }
+	var slots []applySlot
+	for _, f := range cc.Order {
+		def, has := cc.Defaults[f]
+		if !has || cc.Fields[f].Sig {
+			continue
+		}
+		slots = append(slots, applySlot{name: f, def: def})
+	}
+	useGenD := len(slots) >= 6
+
 	var b strings.Builder
 	b.WriteString(callName)
 	b.WriteString("(")
+	if useGenD {
+		b.WriteString(e.ctx.emittedFuncName("genD" + typeName))
+		b.WriteString("(")
+	}
 	b.WriteString(typeName)
 	b.WriteString("{")
 	for _, a := range node.ElemAttrs() {
@@ -98,7 +121,48 @@ func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNo
 		b.WriteString(e.jsxCondBranchScene(node.ElemChildren(), ctxNode))
 		b.WriteString(",")
 	}
-	b.WriteString("})")
+	// 补全缺失字段（按声明顺序，对齐 compiler.transformObjectLitsWithContracts）：
+	//   - sig 字段有默认值 → Signal.New(expr)（透传 getter 已由显式属性处理）；
+	//   - 普通字段有默认值 → genD 模式交给 mask（不内联），否则内联 expr。
+	for _, f := range cc.Order {
+		if seen[f] {
+			continue
+		}
+		def, has := cc.Defaults[f]
+		if !has {
+			continue
+		}
+		// 普通默认字段在 genD 模式下完全不进字面量（值由 genD 按 mask 填），
+		// 对齐 compiler「普通默认字段不内联到字面量」。
+		if !cc.Fields[f].Sig && useGenD {
+			continue
+		}
+		b.WriteString(f)
+		b.WriteString(":")
+		if cc.Fields[f].Sig {
+			e.ctx.needSignalImport()
+			b.WriteString(e.ctx.signalPrefix())
+			b.WriteString(".New(")
+			b.WriteString(def)
+			b.WriteString(")")
+		} else {
+			b.WriteString(def)
+		}
+		b.WriteString(",")
+	}
+	b.WriteString("}")
+	if useGenD {
+		mask := uint64(0)
+		for i, s := range slots {
+			if seen[s.name] {
+				mask |= uint64(1) << uint(i)
+			}
+		}
+		b.WriteString(",")
+		b.WriteString(strconv.FormatUint(mask, 10))
+		b.WriteString(")")
+	}
+	b.WriteString(")")
 	return b.String()
 }
 
