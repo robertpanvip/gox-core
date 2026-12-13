@@ -669,6 +669,8 @@ gox lsp                                           # 启动 LSP
 
 > **编译前端**：CLI（`gox`）、独立 LSP（`gox-lsp`）、C-ABI（`libgox.so`）默认走 `pkg/frontast` 的**只读 AST 前端**（GoSource/SourceMap 由 AST 生成，Analysis 复用 syntax 语义层）。CI/灰度回滚设 `GOX_FRONTEND=compiler`（或 `token` / `legacy`）即切回 `pkg/syntax` 的旧 token 流管线。生产代码已零依赖旧 `pkg/compiler`（该包已移除，全部能力归入 `pkg/syntax`）。
 
+> **gxcore 语义引擎**：IDE/LSP 侧 `pkg/gxcore` 的语义查询已彻底重写为直接基于 frontast 树——删除自建 `ast.go`/`parse.go`、解析器结构测试与 benchmark，以 frontast 标识符叶的 `Node.Bind` 为唯一语义权威，经 `frontBindings` facade 与 `frontscan` 扫描 helper 服务声明/索引/符号表/控制流。NodeID = 标识符叶字节偏移 +1（0 留给 Null）。对外 API（`NewQuery`/`Definition`/`Hover`/`HoverByID`/`References`/`RenameTargetAt`、`Workspace` 同名方法、`Completion`/`SignatureAt`/`TypeDefinition`/`Implementations`）与 LSP 调用方保持不变；`Analyze` 退化为仅接收 `src`，位置行为测试与 goxlsp 对拍测试全绿。
+
 ## Web Playground（单文件 / 内置 LSP）
 
 `examples/playground` 是一个"用 GX 写 GX"的自举 playground：桌面（Rust/wgpu + winit）与网页（web+wasm）共用同一份 GX 场景树。

@@ -1,6 +1,7 @@
 package goxlsp
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
@@ -8,6 +9,10 @@ import (
 
 // 对拍：gxcore 精确语义的 Resolve 目标声明位置，应与 goxlsp.DefinitionAt
 // （P3 起本地符号也走 gxcore）一致。两消费者同源的回归守卫（docs/24 §2.3 P1）。
+//
+// gxcore 自建 AST 已删除，语义权威为 frontast 叶：NodeID = 标识符叶字节偏移 +1
+// （0 留给 Null）。引用位置取源码中该名字最后一次出现（声明在前、调用在后），
+// 经公开的 Analyze/Resolve 得到声明偏移，独立于 Query.Definition，保持对拍强度。
 func TestParityWithGxcoreDefinition(t *testing.T) {
 	cases := []struct {
 		name string
@@ -37,35 +42,19 @@ func B() { A() }
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := gxcore.Parse(tc.src)
-			s := gxcore.Analyze(a)
-
-			var ref *gxcore.Node
-			for i := range a.Nodes {
-				n := &a.Nodes[i]
-				if n.Name == tc.ref && n.Kind == gxcore.NIdentExpr && (ref == nil || n.Start > ref.Start) {
-					ref = n
-				}
+			refOff := strings.LastIndex(tc.src, tc.ref)
+			if refOff < 0 {
+				t.Fatalf("no %s ref in src", tc.ref)
 			}
-			if ref == nil {
-				t.Fatalf("no %s ref node", tc.ref)
-			}
-			defID := s.Resolve(ref.ID)
+			s := gxcore.Analyze(tc.src)
+			defID := s.Resolve(gxcore.NodeID(refOff + 1))
 			if defID == gxcore.NullNodeID {
 				t.Fatalf("gxcore did not resolve %s", tc.ref)
 			}
-			def := a.NodeByID(defID)
-			defOff := def.Start
-			for _, ci := range def.Children {
-				c := &a.Nodes[ci]
-				if c.Kind == gxcore.NIdentExpr && c.Name == tc.ref {
-					defOff = c.Start
-					break
-				}
-			}
+			defOff := int(defID) - 1 // NodeID = 字节偏移 +1
 
 			q := gxcore.NewQuery(tc.src)
-			d := q.Definition(offsetLine0(tc.src, ref.Start), offsetCol0(tc.src, ref.Start)+1)
+			d := q.Definition(offsetLine0(tc.src, refOff), offsetCol0(tc.src, refOff)+1)
 			if d == nil {
 				t.Fatal("gxcore.Query.Definition returned nil")
 			}
@@ -76,7 +65,7 @@ func B() { A() }
 
 			sess := New()
 			sess.SetSource(tc.src)
-			loc := sess.DefinitionAt(offsetLine0(tc.src, ref.Start), offsetCol0(tc.src, ref.Start)+1)
+			loc := sess.DefinitionAt(offsetLine0(tc.src, refOff), offsetCol0(tc.src, refOff)+1)
 			if loc == nil {
 				t.Fatal("DefinitionAt returned nil")
 			}

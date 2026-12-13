@@ -159,21 +159,6 @@ func TestDotImportAmbiguous(t *testing.T) {
 	}
 }
 
-func TestParseDotImportSpec(t *testing.T) {
-	// 守门：单点 import . "path" 必须在 AST 中留下 IMPORT_SPEC。
-	a := Parse("package app\n\nimport . \"mod.com/foo\"\n")
-	found := false
-	for i := range a.Nodes {
-		n := &a.Nodes[i]
-		if n.Kind == NImportSpec && n.Name == "mod.com/foo" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("import . \"mod.com/foo\" 未解析为 IMPORT_SPEC")
-	}
-}
-
 func TestDotImportRename(t *testing.T) {
 	w := NewWorkspace([]WSDoc{
 		{URI: "file:///foo.gx", Src: diProducer},

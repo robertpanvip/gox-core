@@ -476,16 +476,6 @@ func frontReceiverTypeName(src string, recv *frontast.Node) string {
 	return coreTypeText(typ.String())
 }
 
-// enclosingTypeDecl 沿父链找最近的 NTypeDecl 名字。
-func enclosingTypeDecl(nodes []Node, parent int) string {
-	for p := parent; p >= 0 && p < len(nodes); p = nodes[p].Parent {
-		if nodes[p].Kind == NTypeDecl && nodes[p].Name != "" {
-			return nodes[p].Name
-		}
-	}
-	return ""
-}
-
 // aliasTargetOf 从 `type A = B` 声明文本取别名目标类型文本 B；无 '=' 返回空串
 // （`type A int` 是定义新类型，不是别名）。
 func aliasTargetOf(src string, start, end int) string {
@@ -508,126 +498,11 @@ func aliasTargetOf(src string, start, end int) string {
 	return ""
 }
 
-// typeKindAt 判定类型声明的底层类别。层级是 NTypeDecl → NTypeSpec →
-// (NInterfaceType | NStructType)，需下探一层；早期只看直接子节点会把所有
-// interface/struct 误判为 alias（§10.15 修）。
-func typeKindAt(nodes []Node, children [][]int, i int) string {
-	kind := "alias"
-	for _, c := range children[i] {
-		switch nodes[c].Kind {
-		case NInterfaceType:
-			return "interface"
-		case NStructType:
-			return "struct"
-		case NTypeSpec:
-			for _, g := range children[c] {
-				switch nodes[g].Kind {
-				case NInterfaceType:
-					return "interface"
-				case NStructType:
-					return "struct"
-				}
-			}
-		}
-	}
-	return kind
-}
-
 func (idx *wsTypeIndex) addMethod(mi *methodInfo) {
 	if idx.methods[mi.recv.name] == nil {
 		idx.methods[mi.recv.name] = map[string]*methodInfo{}
 	}
 	idx.methods[mi.recv.name][mi.name] = mi
-}
-
-func nameAnchor(nodes []Node, kids []int, name string) (int, int, bool) {
-	for _, c := range kids {
-		if c < 0 || c >= len(nodes) {
-			continue
-		}
-		n := &nodes[c]
-		if n.Kind == NIdentExpr && n.Name == name {
-			return n.Start, n.End, true
-		}
-	}
-	return 0, 0, false
-}
-
-func hasPubChild(nodes []Node, kids []int) bool {
-	for _, c := range kids {
-		if c >= 0 && c < len(nodes) && nodes[c].Kind == NPubModifier {
-			return true
-		}
-	}
-	return false
-}
-
-// enclosingInterface 沿父链找 NInterfaceType；遇到函数声明则停止（避免在函数体里
-// 把嵌套方法误判为接口方法）。
-func enclosingInterface(nodes []Node, parent int, idx *wsTypeIndex) *typeDeclInfo {
-	for p := parent; p >= 0 && p < len(nodes); p = nodes[p].Parent {
-		switch nodes[p].Kind {
-		case NFunctionDecl:
-			return nil
-		case NInterfaceType:
-			for q := p; q >= 0 && q < len(nodes); q = nodes[q].Parent {
-				if nodes[q].Kind == NTypeDecl && nodes[q].Name != "" {
-					if td := idx.types[nodes[q].Name]; td != nil {
-						return td
-					}
-				}
-			}
-			return nil
-		}
-	}
-	return nil
-}
-
-// receiverTypeName 从 NReceiver 的子节点区间取接收者类型名：`(t *Thing)` → Thing。
-func receiverTypeName(src string, nodes []Node, kids []int) string {
-	for _, c := range kids {
-		if c < 0 || c >= len(nodes) || nodes[c].Kind != NReceiver {
-			continue
-		}
-		r := nodes[c]
-		if r.Start < 0 || r.End > len(src) {
-			continue
-		}
-		// receiver 节点文本形如 `(b Box)` / `(b *Box)` / `(b Box[T])`。
-		// 跳过 '(' 与 receiver 变量名，取其后到 ')' 前的类型表达式，
-		// 交给 coreTypeText 归一到构造子名（Box[T]→Box）。不能用「最后一个
-		// Ident」——那会取到泛型参数 T（§10.21）。
-		toks := syntax.New(src[r.Start:r.End]).AllTokens()
-		// 去掉空白/换行，只留有意义 token。
-		meaningful := make([]syntax.Token, 0, len(toks))
-		for _, t := range toks {
-			if t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
-				continue
-			}
-			meaningful = append(meaningful, t)
-		}
-		// 形态：`(` ident(var) type-expr `)`。变量名是 '(' 后的首个 Ident，
-		// 类型表达式从变量名的下一个 token 起到 ')' 前。
-		varName := -1
-		for i, t := range meaningful {
-			if t.Kind == syntax.Ident && t.Text != "_" {
-				varName = i
-				break
-			}
-		}
-		if varName < 0 || varName+1 >= len(meaningful) {
-			return ""
-		}
-		var typ strings.Builder
-		for _, t := range meaningful[varName+1:] {
-			if t.Text == ")" || t.Text == "{" {
-				break
-			}
-			typ.WriteString(t.Text)
-		}
-		return coreTypeText(typ.String())
-	}
-	return ""
 }
 
 // coreTypeText 把复杂类型文本归一为可查类型表的构造子名，使 resolveTypeRefDepth

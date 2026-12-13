@@ -120,8 +120,7 @@ func TestFieldAccessRefEdges(t *testing.T) {
 	}
 	for _, rid := range refs {
 		if q.Sema.Resolve(rid) != d.DefID {
-			n := q.AST.NodeByID(rid)
-			t.Fatalf("ref %v does not resolve back to Name field", n)
+			t.Fatalf("ref %v (offset %d) does not resolve back to Name field", rid, offsetOfNodeID(rid))
 		}
 	}
 }

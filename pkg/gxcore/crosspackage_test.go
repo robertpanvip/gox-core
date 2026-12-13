@@ -155,32 +155,6 @@ func TestCrossPackageMultipleConsumers(t *testing.T) {
 	}
 }
 
-// TestPubTypeDeclParsed 守门：pub type X 必须建成带 NPubModifier 的 TYPE_DECL
-// （曾有 parser bug：pub type 被当成表达式，导致跨包类型导出失效）。
-func TestPubTypeDeclParsed(t *testing.T) {
-	a := Parse("package foo\n\npub type Thing int\n")
-	found := false
-	for i := range a.Nodes {
-		n := &a.Nodes[i]
-		if n.Kind != NTypeDecl || n.Name != "Thing" || !n.IsDeclaration {
-			continue
-		}
-		found = true
-		hasPub := false
-		for j := range a.Nodes {
-			if a.Nodes[j].Parent == i && a.Nodes[j].Kind == NPubModifier {
-				hasPub = true
-			}
-		}
-		if !hasPub {
-			t.Fatal("pub type Thing 的 TYPE_DECL 缺少 NPubModifier 子节点")
-		}
-	}
-	if !found {
-		t.Fatal("pub type Thing 未被解析为 TYPE_DECL 声明")
-	}
-}
-
 // TestCrossPackageReferencesFromDecl 从被导入包的 pub 声明发起查引用，应拿到
 // 导入方 group 的 selector 引用（gopls: references on declaration）。
 func TestCrossPackageReferencesFromDecl(t *testing.T) {
