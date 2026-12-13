@@ -22,6 +22,7 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Session 持有单份源码的 LSP 状态。非并发安全，始终在 UI 线程（wasm 主线程）访问。
@@ -365,7 +366,7 @@ func (s *Session) DocumentSymbols() []DocumentSymbol {
 }
 
 // Format 返回 gox fmt 格式化后的源码；无变化返回原串。
-func (s *Session) Format() string { return syntax.Format(s.src) }
+func (s *Session) Format() string { return syntaxapi.Format(s.src) }
 
 // ---- JSON 门面：syscall/js 侧只需要传字符串，避免逐字段转换 ----
 

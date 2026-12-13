@@ -16,14 +16,14 @@ package gxcore
 import (
 	"go/format"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Format 格式化 GX 源码，返回排版后的源码；语义不变（幂等）。
 // 底层复用 syntax.Format：JSX 重排 + Go 片段缩进/空白规范化。
 // 输入为空或无可排版内容时原样返回。
 func Format(src string) string {
-	return syntax.Format(src)
+	return syntaxapi.Format(src)
 }
 
 // FormatGo 用标准 gofmt 格式化纯 Go 源码，返回排版后的源码。
@@ -40,7 +40,7 @@ func FormatGo(src string) string {
 	}
 	out, err := format.Source([]byte(src))
 	if err != nil {
-		return syntax.Format(src)
+		return syntaxapi.Format(src)
 	}
 	return string(out)
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -985,7 +984,7 @@ func (s *Server) formatting(body []byte) (any, *RPCError) {
 	if d == nil {
 		return []TextEdit{}, nil
 	}
-	out := syntax.Format(d.Text)
+	out := syntaxapi.Format(d.Text)
 	if out == d.Text {
 		return []TextEdit{}, nil
 	}

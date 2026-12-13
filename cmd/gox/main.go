@@ -17,6 +17,7 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/module"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 func main() {
@@ -829,7 +830,7 @@ func cmdFmt(args []string) error {
 		if err != nil {
 			return err
 		}
-		out := syntax.Format(src)
+		out := syntaxapi.Format(src)
 		same := src == out
 		switch {
 		case write:
