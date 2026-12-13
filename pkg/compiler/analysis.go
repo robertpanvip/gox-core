@@ -419,6 +419,25 @@ func (a *Analysis) Diagnostics() []GXDiagnostic {
 	return append([]GXDiagnostic(nil), a.diags...)
 }
 
+// MergeDiags 把外部诊断合并进 Analysis（供可插拔前端注入自身独有诊断）。
+// 按 Code 去重：Analysis 中已存在同 Code 的诊断时跳过，避免与语义层重复上报。
+func (a *Analysis) MergeDiags(diags []GXDiagnostic) {
+	if a == nil || len(diags) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(a.diags)+len(diags))
+	for _, d := range a.diags {
+		seen[d.Code] = true
+	}
+	for _, d := range diags {
+		if seen[d.Code] {
+			continue
+		}
+		seen[d.Code] = true
+		a.diags = append(a.diags, d)
+	}
+}
+
 // Symbols 返回收集到的符号副本（供测试 / LSP 消费）。
 func (a *Analysis) Symbols() []Symbol {
 	return append([]Symbol(nil), a.symbols...)

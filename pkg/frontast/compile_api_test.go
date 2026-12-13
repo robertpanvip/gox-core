@@ -180,3 +180,35 @@ func TestFrontendSwitchAllExamples(t *testing.T) {
 		}
 	}
 }
+
+// TestFrontendSwitchDiagMerge 验证切换后 frontast 独有诊断合入 Analysis：
+// 关闭前端时 compiler 对未导入组件不报；开启后 jsx-comp-undeclared 从
+// res.Analysis.Diagnostics() 可读，且不重复上报。
+func TestFrontendSwitchDiagMerge(t *testing.T) {
+	src := "package p\nfunc F() any { return <Button/> }\n"
+	compiler.SetFrontend(nil)
+	off, err := compiler.Compile("in.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range off.Analysis.Diagnostics() {
+		if d.Code == "jsx-comp-undeclared" {
+			t.Fatal("compiler baseline should not report jsx-comp-undeclared")
+		}
+	}
+	InstallAsCompilerFrontend()
+	defer compiler.SetFrontend(nil)
+	on, err := compiler.Compile("in.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, d := range on.Analysis.Diagnostics() {
+		if d.Code == "jsx-comp-undeclared" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expect exactly 1 jsx-comp-undeclared after switch, got %d", count)
+	}
+}

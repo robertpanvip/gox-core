@@ -129,6 +129,16 @@ func InstallAsCompilerFrontend() {
 		if err != nil {
 			return nil, err
 		}
+		// frontast 独有诊断（jsx-comp-undeclared / no-raw-signal-api /
+		// no-explicit-sig-call / stranded-is …）合入 Analysis，避免切换后丢失。
+		// MergeDiags 按 Code 去重，与 compiler 语义层已有的重合码不重复上报。
+		if len(res.Diags) > 0 {
+			ext := make([]compiler.GXDiagnostic, 0, len(res.Diags))
+			for _, d := range res.Diags {
+				ext = append(ext, compiler.GXDiagnostic{Pos: d.Pos, Code: d.Code, Message: d.Message})
+			}
+			res.Analysis.MergeDiags(ext)
+		}
 		return &compiler.Result{
 			File:      res.File,
 			GoSource:  res.GoSource,
