@@ -87,3 +87,25 @@ func TestDiagnoseTreeReadOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestDiagnoseTreeViaFrontend 验证建树期诊断透过可插拔前端钩子抵达生产路径：
+// 切换后 res.Analysis.Diagnostics() 能读到这些码（CLI/LSP 的真实消费口）。
+func TestDiagnoseTreeViaFrontend(t *testing.T) {
+	src := "package p\nfunc F() any { return <div bind:value={1}>for x in y {}</div> }\n"
+	want := []string{"attr-unknown", "jsx-control-statement"}
+	InstallAsCompilerFrontend()
+	defer compiler.SetFrontend(nil)
+	res, err := compiler.Compile("in.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, d := range res.Analysis.Diagnostics() {
+		got[d.Code] = true
+	}
+	for _, code := range want {
+		if !got[code] {
+			t.Errorf("code %q not reachable via frontend switch (got %v)", code, keysOf(got))
+		}
+	}
+}
