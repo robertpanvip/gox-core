@@ -1,6 +1,7 @@
 package frontast
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -31,6 +32,49 @@ func TestImportReconcileRoundTrip(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := Print(Parse(c.src)); got != c.src {
 				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
+			}
+		})
+	}
+}
+
+// TestDotImportTree 锁定点导入 `import . "path"` 必须建成单一 NImport 节点：
+// 含 NIdent(".") 别名叶与 NLit 路径叶。此前 `.` 是 Operator，被兜底成独立
+// punct 叶、路径另起 NImport，导致 facade 无法从单节点取到别名+路径。
+func TestDotImportTree(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"single", "package app\nimport . \"mod.com/foo\"\n"},
+		{"grouped", "package app\nimport (\n  . \"mod.com/foo\"\n  myfoo \"mod.com/bar\"\n)\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Print(Parse(c.src)); got != c.src {
+				t.Fatalf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
+			}
+			root := Parse(c.src)
+			var dotEntries int
+			walk(root, func(n *Node) bool {
+				if n.Kind != NImport {
+					return true
+				}
+				var hasDot, hasPath bool
+				for _, ch := range n.Children {
+					if ch.Kind == NIdent && ch.Name == "." {
+						hasDot = true
+					}
+					if ch.Kind == NLit && strings.HasPrefix(ch.Text(), "\"") {
+						hasPath = true
+					}
+				}
+				if hasDot && hasPath {
+					dotEntries++
+				}
+				return true
+			})
+			if dotEntries != 1 {
+				t.Fatalf("点导入应建成 1 个含别名+路径的 NImport，得到 %d", dotEntries)
 			}
 		})
 	}

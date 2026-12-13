@@ -10,7 +10,12 @@ package gxcore
 //   - frontDeclRole：frontast NodeKind → SymbolRole
 // 字节偏移与 gxcore AST 同源（都取 Tok.Pos.Offset），保证索引锚点不变。
 
-import "github.com/robertpanvip/gox-core/pkg/frontast"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/frontast"
+)
 
 // frontWalk 深度优先遍历 frontast 树。fn 返回 false 停止该子树。
 func frontWalk(n *frontast.Node, fn func(*frontast.Node) bool) {
@@ -126,6 +131,42 @@ func frontNameRange(n *frontast.Node) (int, int, bool) {
 	}
 	start := leaf.Tok.Pos.Offset
 	return start, start + len(leaf.Text()), true
+}
+
+// frontDotImportPaths 从 frontast 树提取所有点导入 `import . "path"` 的路径。
+// parseImport 修复后，单条与分组形态都建成单一 NImport（含 NIdent(".") 别名 +
+// NLit 路径），因此可从树直接读取，无需再回退到源码 token 流扫描。
+// `_` 导入别名不是 "."，天然被排除；具名/默认导入同样不匹配。
+func frontDotImportPaths(root *frontast.Node) []string {
+	out := []string{}
+	if root == nil {
+		return out
+	}
+	frontWalk(root, func(n *frontast.Node) bool {
+		if n.Kind != frontast.NImport {
+			return true
+		}
+		hasDot := false
+		path := ""
+		for _, c := range n.Children {
+			if c.Kind == frontast.NIdent && c.Name == "." {
+				hasDot = true
+			}
+			if c.Kind == frontast.NLit {
+				t := strings.Trim(c.Text(), "\"`")
+				if p, err := strconv.Unquote("\"" + t + "\""); err == nil {
+					path = p
+				} else {
+					path = t
+				}
+			}
+		}
+		if hasDot && path != "" {
+			out = append(out, path)
+		}
+		return true
+	})
+	return out
 }
 
 // frontDeclRole 按 frontast NodeKind 映射对外 SymbolRole。

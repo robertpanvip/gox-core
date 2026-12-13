@@ -17,7 +17,6 @@ package gxcore
 
 import (
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/frontast"
@@ -287,7 +286,7 @@ func buildGroup(pkg string, docs []WSDoc) *wsGroup {
 	var joined []byte
 	line := 0
 	for _, d := range docs {
-		g.dotImports = append(g.dotImports, dotImportPaths(d.Src)...)
+		g.dotImports = append(g.dotImports, frontDotImportPaths(frontast.Parse(d.Src))...)
 		fl := wsFile{uri: d.URI, srcLines: []int{0}}
 		for i := 0; i < len(d.Src); i++ {
 			if d.Src[i] == '\n' {
@@ -589,57 +588,6 @@ func pkgFromImportPath(path string) string {
 // `. 导入路径 → 被导入包 group → pubDecls` 的映射：只认 pub 声明，多个点导入
 // 暴露同名符号视为歧义不跳转；局部绑定（含短变量/参数/同包声明）优先，避免遮蔽。
 // 这不是按名字全局扫描——候选表来自被导入包的导出声明，且必须存在显式点导入。
-
-// dotImportPaths 从源码 token 流中提取所有 `. "path"` 导入路径。
-// 支持单条与 import ( ... ) 分组两种形态；_` 导入不做裸名解析。
-func dotImportPaths(src string) []string {
-	toks := syntax.New(src).AllTokens()
-	nextSig := func(i int) int {
-		for i < len(toks) && (toks[i].Kind == syntax.Space || toks[i].Kind == syntax.Newline || toks[i].Kind == syntax.Comment) {
-			i++
-		}
-		return i
-	}
-	out := []string{}
-	addPath := func(t syntax.Token) {
-		p, err := strconv.Unquote(t.Text)
-		if err == nil && p != "" {
-			out = append(out, p)
-		}
-	}
-	for i := range toks {
-		if toks[i].Kind != syntax.Ident || toks[i].Text != "import" {
-			continue
-		}
-		j := nextSig(i + 1)
-		if j < len(toks) && toks[j].Kind == syntax.Operator && toks[j].Text == "(" {
-			j++
-			for j < len(toks) {
-				j = nextSig(j)
-				if j >= len(toks) || (toks[j].Kind == syntax.Operator && toks[j].Text == ")") {
-					break
-				}
-				if toks[j].Kind == syntax.Operator && toks[j].Text == "." {
-					k := nextSig(j + 1)
-					if k < len(toks) && toks[k].Kind == syntax.String {
-						addPath(toks[k])
-						j = k + 1
-						continue
-					}
-				}
-				j++
-			}
-			continue
-		}
-		if j < len(toks) && toks[j].Kind == syntax.Operator && toks[j].Text == "." {
-			k := nextSig(j + 1)
-			if k < len(toks) && toks[k].Kind == syntax.String {
-				addPath(toks[k])
-			}
-		}
-	}
-	return out
-}
 
 // bareIdentAt 取 off 所在标识符的原文与精确字节区间。
 func bareIdentAt(src string, off int) (name string, start, end int, ok bool) {

@@ -232,7 +232,15 @@ func (p *parser) parsePackage() *Node {
 	return n
 }
 
-// parseImport 解析 `import "path"` 或 `import alias "path"`。
+// isImportAlias 判断 token 是否可作为 import 别名：具名标识符（含 `_`）或
+// 点导入的 `.`。`.` 在词法层是 Operator、不是 Ident，若不在此识别，点导入
+// `. "path"` 的别名会被兜底成独立 punct 叶、路径另起一个 NImport，导致树
+// 破碎（facade/emitter 无法从单一 NImport 同时取到别名与路径）。
+func isImportAlias(t syntax.Token) bool {
+	return t.Kind == syntax.Ident || t.Text == "."
+}
+
+// parseImport 解析 `import "path"`、`import alias "path"` 或 `import . "path"`。
 func (p *parser) parseImport() *Node {
 	n := &Node{Kind: NImport}
 	p.eatText(n, "import", NKeyword)
@@ -256,7 +264,7 @@ func (p *parser) parseImport() *Node {
 			// 一条 import：[alias] "path"
 			before := p.pos
 			entry := &Node{Kind: NImport}
-			if p.cur().Kind == syntax.Ident {
+			if !p.atEnd() && isImportAlias(p.cur()) {
 				idx := p.pos
 				id := Leaf(NIdent, p.cur(), idx)
 				id.Name = p.cur().Text
@@ -285,8 +293,8 @@ func (p *parser) parseImport() *Node {
 		}
 		return n
 	}
-	// 可选别名
-	if !p.atEnd() && p.cur().Kind == syntax.Ident {
+	// 可选别名（含点导入的 `.`）
+	if !p.atEnd() && isImportAlias(p.cur()) {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
 		id.Name = p.cur().Text

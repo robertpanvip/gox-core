@@ -671,6 +671,8 @@ gox lsp                                           # 启动 LSP
 
 > **gxcore 语义引擎**：IDE/LSP 侧 `pkg/gxcore` 的语义查询已彻底重写为直接基于 frontast 树——删除自建 `ast.go`/`parse.go`、解析器结构测试与 benchmark，以 frontast 标识符叶的 `Node.Bind` 为唯一语义权威，经 `frontBindings` facade 与 `frontscan` 扫描 helper 服务声明/索引/符号表/控制流。NodeID = 标识符叶字节偏移 +1（0 留给 Null）。对外 API（`NewQuery`/`Definition`/`Hover`/`HoverByID`/`References`/`RenameTargetAt`、`Workspace` 同名方法、`Completion`/`SignatureAt`/`TypeDefinition`/`Implementations`）与 LSP 调用方保持不变；`Analyze` 退化为仅接收 `src`，位置行为测试与 goxlsp 对拍测试全绿。
 
+> **点导入语义**：frontast `parseImport` 已把点导入 `import . "path"`（单条与分组）正确建成**单一 NImport**（含 `NIdent(".")` 别名叶 + `NLit` 路径叶），此前 `.` 作为 Operator 被兜底成散叶、路径另起节点致树破碎。gxcore 的点导入路径提取随之从源码 token 流扫描改为 `frontscan.frontDotImportPaths` 直接读 frontast 树——至此 gxcore 不再从 token 流扫声明结构，全部语义来自 AST。round-trip 字节无损，12 个点导入行为测试与 frontast 对拍全绿。
+
 ## Web Playground（单文件 / 内置 LSP）
 
 `examples/playground` 是一个"用 GX 写 GX"的自举 playground：桌面（Rust/wgpu + winit）与网页（web+wasm）共用同一份 GX 场景树。
