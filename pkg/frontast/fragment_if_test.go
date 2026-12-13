@@ -18,28 +18,28 @@ import (
 //     在条件 #frag 下，与原生 JSX 控制块同构。
 func TestFragmentIfDirective(t *testing.T) {
 	cases := []struct {
-		name     string
-		src      string
+		name       string
+		src        string
 		wantBranch int // 期望 BranchGetter 分支数（0 表示无条件）
 	}{
 		{
-			name: "if-else",
-			src:  "package p\nfunc f() any { return <div>< if={c}>{a()}</>< else>{b()}</></div> }\n",
+			name:       "if-else",
+			src:        "package p\nfunc f() any { return <div>< if={c}>{a()}</>< else>{b()}</></div> }\n",
 			wantBranch: 2,
 		},
 		{
-			name: "if-elseif-else",
-			src:  "package p\nfunc f() any { return <div>< if={c1}>{a()}</>< else-if={c2}>{b()}</>< else>{d()}</></div> }\n",
+			name:       "if-elseif-else",
+			src:        "package p\nfunc f() any { return <div>< if={c1}>{a()}</>< else-if={c2}>{b()}</>< else>{d()}</></div> }\n",
 			wantBranch: 3,
 		},
 		{
-			name: "if-only",
-			src:  "package p\nfunc f() any { return <div>< if={c}>{a()}</></div> }\n",
+			name:       "if-only",
+			src:        "package p\nfunc f() any { return <div>< if={c}>{a()}</></div> }\n",
 			wantBranch: 1,
 		},
 		{
-			name: "nested-fragment",
-			src:  "package p\nfunc f() any { return <div>< if={c}><><span>{a()}</span></></>< else>{b()}</></div> }\n",
+			name:       "nested-fragment",
+			src:        "package p\nfunc f() any { return <div>< if={c}><><span>{a()}</span></></>< else>{b()}</></div> }\n",
 			wantBranch: 2,
 		},
 	}

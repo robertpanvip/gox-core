@@ -15,7 +15,10 @@
 // 环上的那一次查询返回 Unknown，其余可判定的 return 仍能把类型定下来。
 package frontast
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // ---------------------------------------------------------------------------
 // 基础工具
@@ -336,15 +339,14 @@ func mergeReturnTypes(groups [][]TypeInfo) TypeInfo {
 	if len(base) == 1 {
 		return base[0]
 	}
-	var b strings.Builder
+	// 多返回值以 Elem 承载、Text 用 "," 拼接（内部表示维持 `int,string`，
+	// 与既有类型断言/单元测试一致）；emit 侧再按 Go 规范格式化成 `(int, string)`。
 	elems := append([]TypeInfo(nil), base...)
-	for i, t := range elems {
-		if i > 0 {
-			b.WriteString(",")
-		}
-		b.WriteString(t.String())
+	parts := make([]string, 0, len(elems))
+	for _, t := range elems {
+		parts = append(parts, t.String())
 	}
-	return TypeInfo{Kind: TUnknown, Elem: elems, Text: b.String()}
+	return TypeInfo{Kind: TUnknown, Elem: elems, Text: strings.Join(parts, ",")}
 }
 
 // ---------------------------------------------------------------------------
@@ -834,36 +836,87 @@ func (e *inferEngine) typeAssertType(n *Node) TypeInfo {
 }
 
 // funcValueType 推断 lambda / func 字面量的函数类型：Elem 依次是参数类型，最后是结果类型。
+// Text 是完整的 Go 函数类型 `func(p T, ...) R`，参数名+类型都要出现（对齐
+// syntax.inferLambdaExprType）：既供 emitFuncInferredReturn 做返回推断，
+// 也供 callReturn 等下游消费。
 func (e *inferEngine) funcValueType(n *Node) TypeInfo {
+	// params 保存 "name type" 片段；elems 保持原语义（参数类型…+末尾结果类型）。
+	var params []string
 	elems := []TypeInfo{}
 	switch n.Kind {
 	case NLambda:
-		for _, lp := range n.LambdaParams {
-			if lp.TypeText != "" {
-				elems = append(elems, TypeOfText(lp.TypeText))
-			} else {
-				elems = append(elems, unknownType())
+		for i, lp := range n.LambdaParams {
+			// 参数类型：优先推断结果（LambdaParamTypes），回退源码显式类型，最终 any。
+			t := ""
+			if i < len(n.LambdaParamTypes) {
+				t = strings.TrimSpace(n.LambdaParamTypes[i])
 			}
+			if t == "" {
+				t = strings.TrimSpace(lp.TypeText)
+			}
+			if t == "" {
+				t = "any"
+			}
+			name := lp.Name
+			if name == "" {
+				name = fmt.Sprintf("p%d", i)
+			}
+			params = append(params, name+" "+t)
+			elems = append(elems, TypeOfText(t))
 		}
+		var ret TypeInfo
 		if n.LambdaResult != "" {
-			elems = append(elems, TypeOfText(n.LambdaResult))
+			ret = TypeOfText(n.LambdaResult)
 		} else if v, ok := n.View.(*LambdaView); ok {
-			elems = append(elems, e.exprType(v.Body))
+			ret = e.exprType(v.Body)
+		}
+		if known(ret) {
+			elems = append(elems, ret)
 		}
 	case NFuncLit:
+		// 参数来自首个括号子节点（parseFuncLit 用 parseParenGroup 建），按顶层逗号切段。
+		for _, c := range n.Children {
+			if c.Kind != NParen {
+				continue
+			}
+			for _, pv := range projectParams(c) {
+				name := ""
+				if pv.Name != nil {
+					name = pv.Name.Name
+				}
+				t := ""
+				if pv.Type != nil {
+					t = TypeOf(pv.Type).String()
+				}
+				if t == "" {
+					t = "any"
+				}
+				if name == "" {
+					name = fmt.Sprintf("p%d", len(params))
+				}
+				params = append(params, name+" "+t)
+				elems = append(elems, TypeOfText(t))
+			}
+			break // 只取第一个参数括号，别把结果列表括号也算进来
+		}
+		// 结果类型：优先 NResultList，否则从函数体 return 推断。
+		var ret TypeInfo
 		for _, c := range n.Children {
 			if c.Kind == NResultList {
-				elems = append(elems, TypeOf(c))
+				ret = TypeOf(c)
+				break
 			}
 		}
-		if len(elems) == 0 {
-			// 无显式结果 → 从函数体 return 推断（复用同一套逻辑）。
-			tmp := &Node{View: &FuncView{Body: firstBlockChild(n)}}
-			elems = append(elems, e.inferBodyReturn(tmp))
+		if !known(ret) {
+			ret = e.inferBodyReturn(&Node{View: &FuncView{Body: firstBlockChild(n)}})
+		}
+		if known(ret) {
+			elems = append(elems, ret)
 		}
 	}
 	var b strings.Builder
 	b.WriteString("func(")
+	b.WriteString(strings.Join(params, ", "))
 	b.WriteString(")")
 	if len(elems) > 0 {
 		b.WriteString(" ")

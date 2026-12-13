@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 )
 
 type specExample struct {
@@ -510,7 +510,7 @@ func TestSpecExamplesTranspile(t *testing.T) {
 	for _, ex := range specExamples {
 		ex := ex
 		t.Run(ex.name, func(t *testing.T) {
-			res, err := syntax.Compile("spec.gx", ex.src)
+			res, err := frontast.Compile("spec.gx", ex.src)
 			if err != nil {
 				t.Fatalf("转译失败: %v", err)
 			}

@@ -364,6 +364,10 @@ type Emitter struct {
 	// nil 时零开销、行为与旧 Emit 完全一致；EmitWithMap 会置为非 nil 并在每个
 	// 叶子输出点登记「输出区间 → 源码 Pos」映射。
 	spans *[]SourceSpan
+
+	// skipNodes 记录被前驱节点合并发射的后继节点（sig 的 ++/-- 被合并进前驱的
+	// NExprStmt 时标记），父级递归遍历到它时直接跳过，避免重复输出裸 `++`。
+	skipNodes map[*Node]bool
 }
 
 // NewEmitter 创建 emitter。
@@ -520,6 +524,10 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	if n == nil {
 		return
 	}
+	// 被前驱合并发射的后继节点（sig ++/--）直接跳过。
+	if e.skipNodes[n] {
+		return
+	}
 	// 声明处默认值剥离（可命中复合节点，不止叶子）。
 	if e.ctx.defaultDrop[n] {
 		return
@@ -634,6 +642,10 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	case n.Kind == NAssign && isSigAssignNode(n, e.ctx):
 		e.emitSigAssign(n, b)
 		return
+	case n.Kind == NExprStmt && e.emitSigIncDec(n, b):
+		// sig 后自增/自减：`count++` 被 parser 拆成相邻两个 NExprStmt
+		// （ident count + punct ++），这里合并发射 `count(count() + 1)` 并跳过后继。
+		return
 	case n.Kind == NSelector && isSigSelectorRead(n, e.ctx):
 		e.emitSigSelector(n, b)
 		return
@@ -644,8 +656,55 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	}
 	// 默认：递归 Children（叶子横切在 leafEmitted 生效）。
 	for _, c := range n.Children {
+		// 调用参数括号跨行时，Go 要求末参后有尾逗号。frontast 保留源码换行
+		// trivia，若末参（如 lambda/func 字面量）后无逗号则在 ')' 前补一个。
+		if n.Kind == NCall && c.Kind == NParen {
+			e.emitCallParen(c, b)
+			continue
+		}
 		e.emitNode(c, b)
 	}
+}
+
+// emitCallParen 发射调用参数括号；当参数区含换行且末个有效参数后没有逗号时，
+// 在 ')' 之前补尾逗号（避免 `f(\n  func(){}\n)` 这种 Go 语法错误）。
+func (e *Emitter) emitCallParen(paren *Node, b *strings.Builder) {
+	ch := paren.Children
+	closeIdx := -1
+	for i, c := range ch {
+		if c.Kind == NPunct && c.Text() == ")" {
+			closeIdx = i
+			break
+		}
+	}
+	if closeIdx < 0 {
+		for _, c := range ch {
+			e.emitNode(c, b)
+		}
+		return
+	}
+	// 参数区 [1, closeIdx) 是否跨行、是否已有尾逗号。
+	multiline := false
+	lastSig := -1
+	for i := 1; i < closeIdx; i++ {
+		c := ch[i]
+		if c.Kind == NTrivia {
+			if strings.Contains(c.Tok.Text, "\n") {
+				multiline = true
+			}
+			continue
+		}
+		lastSig = i
+	}
+	hasTrailingComma := lastSig >= 0 && ch[lastSig].Kind == NPunct && ch[lastSig].Text() == ","
+	for i := 0; i < closeIdx; i++ {
+		e.emitNode(ch[i], b)
+		// 逗号紧跟末个有效参数之后（换行 trivia 之前），Go 多行参数表才合法。
+		if multiline && i == lastSig && !hasTrailingComma {
+			b.WriteString(",")
+		}
+	}
+	e.emitNode(ch[closeIdx], b)
 }
 
 // leafEmitted 返回单个叶子的最终文本，两条横切在此【组合】（先改名、再定 sig 读）：
@@ -862,7 +921,17 @@ func (e *Emitter) emitFuncInferredReturn(n *Node, b *strings.Builder) bool {
 	if !ok || v == nil || v.Results != nil || !known(v.InferredReturn) {
 		return false
 	}
-	ret := e.coerceTypeName(v.InferredReturn.String())
+	ret := v.InferredReturn.String()
+	// 多返回值：内部 Text 是 "int,string"（Elem 承载各项），emit 成 Go 需加括号
+	// 并以 ", " 分隔（对齐 syntax.joinResultParts），否则 `func pair() int,string` 非法。
+	if v.InferredReturn.Kind == TUnknown && len(v.InferredReturn.Elem) > 1 && !strings.HasPrefix(ret, "(") {
+		parts := make([]string, 0, len(v.InferredReturn.Elem))
+		for _, t := range v.InferredReturn.Elem {
+			parts = append(parts, t.String())
+		}
+		ret = "(" + strings.Join(parts, ", ") + ")"
+	}
+	ret = e.coerceTypeName(ret)
 	if ret == "" {
 		return false
 	}
@@ -989,6 +1058,85 @@ func (e *Emitter) emitTypeText(t string) string {
 //	{ A, B } := p        → A := p.A\nB := p.B\n
 //	var { A, B } = p     → var A = p.A\nvar B = p.B\n
 //
+// anonStructPrefixFromLeaves 从解构右值的散叶 `{ name: v, ... }` 反推匿名
+// struct 前缀 `struct{ name T; ... }`。右值未合成 NCompositeLit，故在此单独处理。
+// 只识别「首有效叶是 '{'、形如 ident ':' value 的字段序列」；否则返回空串。
+func anonStructPrefixFromLeaves(nodes []*Node) string {
+	var sig []*Node
+	for _, c := range nodes {
+		if c.Kind != NTrivia {
+			sig = append(sig, c)
+		}
+	}
+	if len(sig) < 3 || !(sig[0].Kind == NPunct && sig[0].Text() == "{") {
+		return ""
+	}
+	// sig[0]='{'；末节点应为 '}'。
+	if !(sig[len(sig)-1].Kind == NPunct && sig[len(sig)-1].Text() == "}") {
+		return ""
+	}
+	var parts []string
+	for i := 1; i < len(sig)-1; {
+		// 字段形如 ident ':' value（value 可含多叶，取到下一个顶层 ',' 为止）。
+		if sig[i].Kind != NIdent || i+1 >= len(sig)-1 ||
+			!(sig[i+1].Kind == NPunct && sig[i+1].Text() == ":") {
+			return ""
+		}
+		name := sig[i].Name
+		j := i + 2
+		depth := 0
+		valEnd := j
+		for ; valEnd < len(sig)-1; valEnd++ {
+			c := sig[valEnd]
+			if c.Kind == NPunct {
+				switch c.Text() {
+				case "(", "[", "{":
+					depth++
+				case ")", "]", "}":
+					if depth > 0 {
+						depth--
+					}
+				case ",":
+					if depth == 0 {
+						goto fieldEnd
+					}
+				}
+			}
+		}
+	fieldEnd:
+		t := "any"
+		if valEnd > j {
+			// 取值的首个有效叶判基础类型（与 inferTypeFromValue 同口径）。
+			v := sig[j]
+			switch {
+			case v.Kind == NLit:
+				switch v.Tok.Kind {
+				case syntaxapi.Number:
+					if strings.Contains(v.Tok.Text, ".") {
+						t = "float64"
+					} else {
+						t = "int"
+					}
+				case syntaxapi.String, syntaxapi.Template:
+					t = "string"
+				case syntaxapi.Rune:
+					t = "rune"
+				}
+			case v.Kind == NIdent:
+				if v.Text() == "true" || v.Text() == "false" {
+					t = "bool"
+				}
+			}
+		}
+		parts = append(parts, name+" "+t)
+		i = valEnd + 1 // 跳过 ','
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "struct{ " + strings.Join(parts, "; ") + " }"
+}
+
 // 复杂右值（非单个标识符）先存临时 __gx_ds_<rhsFrom>_<n>，各字段从临时变量取（只求值一次）。
 func (e *Emitter) emitDestructure(n *Node, b *strings.Builder) {
 	if len(n.DsNames) == 0 {
@@ -1013,9 +1161,12 @@ func (e *Emitter) emitDestructure(n *Node, b *strings.Builder) {
 	}
 	var rhsNodes []*Node
 	for _, c := range n.Children[assignIdx+1:] {
-		if c.Kind == NTrivia || (c.Kind == NPunct && (c.Text() == ";" || c.Text() == "}")) {
+		if c.Kind == NTrivia || (c.Kind == NPunct && c.Text() == ";") {
 			continue
 		}
+		// 注意：`}` 不能一律跳过。解构右值若是裸对象字面量 `= { name: "x" }`，
+		// 其闭合 `}` 是散叶（未合成 NCompositeLit），跳过会导致产物缺 `}` 而非法。
+		// 语句块的 `}` 是 NDestructure 的兄弟、不在此 Children 里，故这里保留所有 `}`。
 		rhsNodes = append(rhsNodes, c)
 	}
 	// 判断简单右值：单个 NIdent（无副作用，直接复用）。
@@ -1030,6 +1181,11 @@ func (e *Emitter) emitDestructure(n *Node, b *strings.Builder) {
 		tmp := "__gx_ds_" + itoa(n.DsRhsFrom) + "_" + itoa(len(n.DsNames))
 		b.WriteString(tmp)
 		b.WriteString(" := ")
+		// 裸对象字面量右值 `= { name: "x" }` 是散叶（未合成 NCompositeLit），
+		// 需按字段值反推匿名 struct 前缀，否则 `{...}` 不是合法 Go（对齐 syntax）。
+		if prefix := anonStructPrefixFromLeaves(rhsNodes); prefix != "" {
+			b.WriteString(prefix)
+		}
 		base()
 		b.WriteString("\n")
 		base = func() {
@@ -1167,8 +1323,86 @@ func (e *Emitter) emitQuestion(n *Node, b *strings.Builder) {
 		}
 	}
 	b.WriteString("\nif __gx_err_" + itoa(n.QMarkFrom) + " != nil {\n")
-	b.WriteString("    return __gx_err_" + itoa(n.QMarkFrom) + "\n")
+	// 错误返回需补齐函数签名里除末尾 error 外的每个返回位的零值，
+	// 否则 `func handle(...) (string, error)` 里 `return __gx_err_N` 少一个值。
+	// 对齐 syntax.transformQuestion + questionZero。
+	var decls, retArgs []string
+	results := questionReturnTypes(n)
+	for i := 0; i < len(results)-1; i++ { // 最后一位是 error，不补零值
+		z := questionZeroText(results[i])
+		if z == "" {
+			// 复杂/未知类型：var __gx_z_N T 拿零值（对齐 syntax.questionZero 兜底）。
+			zn := "__gx_z_" + itoa(n.QMarkFrom) + "_" + itoa(i)
+			decls = append(decls, "    var "+zn+" "+results[i]+"\n")
+			z = zn
+		}
+		retArgs = append(retArgs, z)
+	}
+	for _, d := range decls {
+		b.WriteString(d)
+	}
+	b.WriteString("    return ")
+	if len(retArgs) > 0 {
+		b.WriteString(strings.Join(retArgs, ", ") + ", ")
+	}
+	b.WriteString("__gx_err_" + itoa(n.QMarkFrom) + "\n")
 	b.WriteString("}\n")
+}
+
+// questionReturnTypes 返回 ? 所在函数的结果类型文本列表（含末尾 error）。
+// 优先显式结果列表（FuncView.Results），否则用推断出的 InferredReturn。
+func questionReturnTypes(n *Node) []string {
+	fn := enclosingNamedFunc(n)
+	if fn == nil {
+		return nil
+	}
+	v, ok := fn.View.(*FuncView)
+	if !ok || v == nil {
+		return nil
+	}
+	var results []string
+	if v.Results != nil {
+		t := typeOfResultList(v.Results)
+		if len(t.Elem) > 0 {
+			for _, e := range t.Elem {
+				results = append(results, e.String())
+			}
+		} else if t.Text != "" {
+			results = append(results, t.Text)
+		}
+	}
+	if len(results) == 0 && known(v.InferredReturn) {
+		ir := v.InferredReturn
+		if len(ir.Elem) > 0 && ir.Text != "" && strings.HasPrefix(ir.Text, "(") {
+			for _, e := range ir.Elem {
+				results = append(results, e.String())
+			}
+		} else {
+			results = append(results, ir.String())
+		}
+	}
+	return results
+}
+
+// questionZeroText 生成一个类型在 return 里用的零值文本（对齐 syntax.questionZero）。
+// 基础类型用字面量；nilable 用 nil；复杂/未知返回空串（由调用方 var 兜底）。
+func questionZeroText(typ string) string {
+	switch typ {
+	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
+		"uintptr", "byte", "rune", "float32", "float64", "complex64", "complex128":
+		return "0"
+	case "string":
+		return `""`
+	case "bool":
+		return "false"
+	}
+	t := strings.TrimSpace(typ)
+	if strings.HasPrefix(t, "*") || strings.HasPrefix(t, "[]") || strings.HasPrefix(t, "map[") ||
+		strings.HasPrefix(t, "chan ") || strings.HasPrefix(t, "func(") ||
+		t == "any" || t == "interface{}" || t == "error" {
+		return "nil"
+	}
+	return ""
 }
 
 // itoa 是 strconv.Itoa 的轻量替代（避免为单一用途引入 fmt/strconv 依赖）。
@@ -1246,6 +1480,100 @@ func (e *Emitter) emitSigAssign(n *Node, b *strings.Builder) {
 	b.WriteString(" ")
 	e.emitNode(v.RHS[0], b)
 	b.WriteString(")")
+}
+
+// emitSigIncDec 处理 sig 的后缀 ++/--（对齐 syntax.signal.go 的 ExSignalIncDec）。
+// parser 把 `count++` 拆成父块下相邻的两个 NExprStmt：前者仅含 sig 标识符，
+// 后者仅含 ++/-- 标点。这里合并发射 `count(count() + 1)` 并标记后继跳过。
+func (e *Emitter) emitSigIncDec(n *Node, b *strings.Builder) bool {
+	// 当前 NExprStmt 的唯一有效子节点须是 sig 左值（标识符或 selector 尾字段）。
+	var target *Node
+	for _, c := range n.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		if target != nil {
+			return false // 多个有效子节点 → 不是裸 `count`
+		}
+		target = c
+	}
+	if target == nil || !isSigLValue(target, e.ctx) {
+		return false
+	}
+	// 在父的兄弟里找紧随的 ++/-- NExprStmt（跳过 trivia / 空语句）。
+	inc, incIdx := e.findFollowingIncDec(n)
+	if inc == nil {
+		return false
+	}
+	op := incDecOp(inc)
+	if op == "" {
+		return false
+	}
+	if e.skipNodes == nil {
+		e.skipNodes = make(map[*Node]bool)
+	}
+	e.skipNodes[inc] = true
+	_ = incIdx
+
+	// 发射 target(target() ± 1)。
+	e.emitSigCallTarget(target, b)
+	b.WriteString("(")
+	e.emitSigCallTarget(target, b)
+	b.WriteString("() ")
+	if op == "++" {
+		b.WriteString("+")
+	} else {
+		b.WriteString("-")
+	}
+	b.WriteString(" 1)")
+	return true
+}
+
+// findFollowingIncDec 在 n 的父块里，从 n 之后找第一个 ++/-- 的 NExprStmt。
+// 中间允许 trivia 与空语句（parser 会在语句间插入 `;` 的 NEmptyStmt）。
+func (e *Emitter) findFollowingIncDec(n *Node) (*Node, int) {
+	if n.Parent == nil {
+		return nil, -1
+	}
+	sibs := n.Parent.Children
+	idx := -1
+	for i, c := range sibs {
+		if c == n {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, -1
+	}
+	for i := idx + 1; i < len(sibs); i++ {
+		c := sibs[i]
+		if c.Kind == NTrivia || (c.Kind == NEmptyStmt) {
+			continue
+		}
+		if c.Kind == NExprStmt && incDecOp(c) != "" {
+			return c, i
+		}
+		return nil, -1 // 遇到的下一个有效语句不是 ++/--
+	}
+	return nil, -1
+}
+
+// incDecOp 返回 NExprStmt 携带的 ++/-- 运算符（其唯一有效子节点是标点），否则空串。
+func incDecOp(n *Node) string {
+	if n == nil || n.Kind != NExprStmt {
+		return ""
+	}
+	for _, c := range n.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		if c.Kind == NPunct && (c.Text() == "++" || c.Text() == "--") {
+			return c.Text()
+		}
+		return ""
+	}
+	return ""
 }
 
 // isSigSelectorRead 判断 NSelector 的尾字段是 sig 字段（读调用化）。

@@ -295,12 +295,24 @@ func (a *AstAnalysis) TypeAtShadowed(name string, idx int) syntaxapi.Type {
 	return a.narrowAt(name, idx, base, true)
 }
 
-// declaredTypeAt 返回 idx 之前最近的 name 声明类型。
+// declaredTypeAt 返回 idx 之前最近的 name 声明类型：只取作用域覆盖 idx 的符号，
+// 并在其中选声明下标最大的（块作用域遮蔽，对齐 syntax.declaredTypeAt）。
 func (a *AstAnalysis) declaredTypeAt(name string, idx int) syntaxapi.Type {
-	if t := a.declaredTypeOf(name); t.String() != "unknown" {
-		return t
+	list := a.symByName[name]
+	var best *syntaxapi.Symbol
+	for i := range list {
+		s := &list[i]
+		if idx < s.ScopeFrom || idx >= s.ScopeTo {
+			continue
+		}
+		if best == nil || s.DeclIdx > best.DeclIdx {
+			best = s
+		}
 	}
-	return syntaxapi.Type{Name: "unknown"}
+	if best == nil {
+		return syntaxapi.Type{Name: "unknown"}
+	}
+	return best.Type
 }
 
 // declaredTypeOf 返回 name 的声明类型（首个符号）。

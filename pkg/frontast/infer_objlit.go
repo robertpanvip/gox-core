@@ -66,9 +66,15 @@ func (e *inferEngine) objectLitExpectType(n *Node) TypeInfo {
 			return expectableType(TypeOf(v.Type))
 		}
 	case NAssign:
-		// p = {...}：左值类型（Bind 指向的声明类型）。
+		// p = {...} / p := {...}：先取左值类型（Bind 指向的声明类型）。
 		if v, ok := p.View.(*AssignView); ok && len(v.LHS) > 0 {
-			return expectableType(e.exprType(v.LHS[0]))
+			if t := expectableType(e.exprType(v.LHS[0])); known(t) {
+				return t
+			}
+			// 短声明 `p := {...}`（或左值不可判定）：左值尚无声明类型，
+			// 回退到从字段值反推匿名 struct（对齐 syntax.buildAnonymousStructType
+			// 在「无期望类型」档生成 struct{ name T; ... } 的行为）。
+			return e.inferAnonStructType(n)
 		}
 	case NCompositeLit:
 		// 嵌套对象字面量 f({in:{a:1}})：内层 {...} 的父是外层匿名对象字面量。
@@ -87,6 +93,51 @@ func (e *inferEngine) objectLitExpectType(n *Node) TypeInfo {
 		return expectableType(b.Type)
 	}
 	return unknownType()
+}
+
+// inferAnonStructType 从匿名对象字面量 `{ name: v1, age: v2 }` 的字段值反推
+// 匿名 Go struct 类型文本 `struct{ name T1; age T2 }`（对齐 syntax.buildAnonymousStructType）。
+// 字段值子节点在建树阶段已旁挂推断类型，这里只读 e.exprType；判不出的字段降级 any。
+func (e *inferEngine) inferAnonStructType(n *Node) TypeInfo {
+	if n == nil || n.Kind != NCompositeLit {
+		return unknownType()
+	}
+	var parts []string
+	// 字段形如 ident("name") punct(":") trivia value；按 Children 顺序扫，
+	// 遇到 NIdent 后跟 ':' 即字段名，取冒号后的首个非 trivia 节点为值。
+	ch := n.Children
+	for i := 0; i < len(ch); i++ {
+		if ch[i].Kind != NIdent || ch[i].Name == "" {
+			continue
+		}
+		// 下一个非 trivia 必须是 ':'。
+		j := i + 1
+		for j < len(ch) && ch[j].Kind == NTrivia {
+			j++
+		}
+		if j >= len(ch) || ch[j].Kind != NPunct || ch[j].Text() != ":" {
+			continue
+		}
+		// 冒号后的首个非 trivia 是值节点。
+		k := j + 1
+		for k < len(ch) && ch[k].Kind == NTrivia {
+			k++
+		}
+		if k >= len(ch) {
+			continue
+		}
+		t := e.exprType(ch[k])
+		ts := "any"
+		if known(t) {
+			ts = t.String()
+		}
+		parts = append(parts, ch[i].Name+" "+ts)
+	}
+	if len(parts) == 0 {
+		return unknownType()
+	}
+	text := "struct{ " + strings.Join(parts, "; ") + " }"
+	return TypeInfo{Kind: TStruct, Text: text}
 }
 
 // anonLitFieldName 在对象字面量 parent 的 Children 里找值节点 val 对应的字段名。

@@ -3,8 +3,6 @@ package frontast
 import (
 	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // JSX style/ref 档字节对拍（对齐 syntax.styleObjToTokens + walkScene 的 ref 分支）：
@@ -74,7 +72,7 @@ func TestJSXStyleTrailingComma(t *testing.T) {
 		if !strings.Contains(got, "Style") || strings.Contains(got, "return {") {
 			t.Errorf("case %d 尾逗号 style 降级异常:\n%s", i, got)
 		}
-		if _, err := syntax.Compile("check.go", got); err != nil {
+		if _, err := Compile("check.go", got); err != nil {
 			t.Errorf("case %d 产物非法: %v\n%s", i, err, got)
 		}
 	}

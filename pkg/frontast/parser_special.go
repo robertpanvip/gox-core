@@ -232,10 +232,23 @@ func (p *parser) tryParseDestructure() *Node {
 	}
 	rhsFrom := sig[i]
 
-	// 语句结束位置：rhsFrom 之后到换行/`;`/`}`/EOF（不含 trivia 尾部）。
-	// 与开头 sig 扫描的边界一致：分号必须终止解构，否则会把后续语句吞进节点。
+	// 语句结束位置：rhsFrom 之后到换行/`;`/EOF。
+	// 注意 `}` 不能一律当边界：右值若是裸对象字面量 `= { name: "x" }`，
+	// 其闭合 `}` 属于右值本身（按括号深度配对），提前截断会丢掉它导致产物非法。
+	// 只有深度归零后遇到的闭合符（外层语句块结束）才是边界。
 	end := k
-	for end < len(toks) && toks[end].Kind != syntaxapi.EOF && toks[end].Text != "\n" && toks[end].Text != ";" && toks[end].Text != "}" {
+	depth := 0
+scanEnd:
+	for end < len(toks) && toks[end].Kind != syntaxapi.EOF && toks[end].Text != "\n" && toks[end].Text != ";" {
+		switch toks[end].Text {
+		case "{", "(", "[":
+			depth++
+		case "}", ")", "]":
+			if depth == 0 {
+				break scanEnd // 外层块闭合，停在它之前
+			}
+			depth--
+		}
 		end++
 	}
 

@@ -125,7 +125,7 @@ func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNo
 	b.WriteString("{")
 	for _, a := range node.ElemAttrs() {
 		field := matchCompField(cc, a.Name)
-		b.WriteString(field)
+		b.WriteString(e.ctx.emittedTypeName(field))
 		b.WriteString(":")
 		b.WriteString(e.jsxPropValue(cc, a, ctxNode))
 		b.WriteString(",")
@@ -153,7 +153,7 @@ func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNo
 		if !cc.Fields[f].Sig && useGenD {
 			continue
 		}
-		b.WriteString(f)
+		b.WriteString(e.ctx.emittedTypeName(f))
 		b.WriteString(":")
 		if cc.Fields[f].Sig {
 			e.ctx.needSignalImport()
@@ -191,6 +191,11 @@ func (e *Emitter) jsxPropValue(cc *CompContract, a JsxAttr, ctxNode *Node) strin
 		case JsxAttrString:
 			return jsxNormalizeStringLit(a.Value)
 		case JsxAttrExpr:
+			// 组件 props 里的箭头函数（如 onClick={() => {...}}）须降级为 Go func
+			// 字面量，否则原文 `() =>` 残留产出非法 Go（对齐 syntax.compCallTyped）。
+			if l := jsxPropLambdaExpr(a); l != "" {
+				return l
+			}
 			return e.jsxExprText(a.Value, ctxNode)
 		}
 		return "nil"

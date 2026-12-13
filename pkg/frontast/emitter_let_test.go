@@ -6,14 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // compileGo 调用生产编译器转译，作为降级对拍基准。
 func compileGo(t *testing.T, src string) string {
 	t.Helper()
-	r, err := syntax.Compile("in.gx", src)
+	r, err := Compile("in.gx", src)
 	if err != nil {
 		t.Fatalf("syntax.Compile 失败: %v", err)
 	}

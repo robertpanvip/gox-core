@@ -515,9 +515,23 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 			n.Children = append(n.Children, JsxChild{Kind: JsxChildExpr, Text: expr})
 			continue
 		}
+		// 条件分支块语法：if <expr> { <children> } [else if ...]* [else { ... }]。
+		// 对齐 syntax.parseChildren 的 atIfKeyword 分支，聚合为 JsxChildCond
+		// （复用 emit 侧 OpBranch/BranchGetter 管线）。
+		if p.atIfKeyword() {
+			if cond := p.parseCond(); cond != nil {
+				n.Children = append(n.Children, JsxChild{Kind: JsxChildCond, Cond: cond})
+				continue
+			}
+		}
 		var b strings.Builder
 		for !p.eof() && p.cur() != '<' && p.cur() != '{' {
 			if p.atLineComment() {
+				break
+			}
+			// 当前文本还是纯空白且遇到 `if `：停下交给下一轮按条件块解析
+			// （对齐 syntax.parseChildren 的边界处理）。
+			if strings.TrimSpace(b.String()) == "" && p.atIfKeyword() {
 				break
 			}
 			b.WriteByte(p.advance())
@@ -628,6 +642,134 @@ func normalizeJsxText(s string) string {
 // （JSX 不支持 React 风格块注释）时整块丢弃；仅含 // 行注释则保留为普通 childExpr。
 func jsxIsBlockCommentExpr(expr string) bool {
 	return strings.HasPrefix(strings.TrimSpace(expr), "/*")
+}
+
+// atIfKeyword 判断当前位置是否是条件分支的 `if` 起始：`if` 后必须跟空白，
+// 避免误判标识符 iffy（对齐 syntax.jsxParser.atIfKeyword）。
+func (p *jsxParser) atIfKeyword() bool {
+	if p.i+2 > len(p.src) || p.src[p.i:p.i+2] != "if" {
+		return false
+	}
+	return p.i+2 < len(p.src) && jsxIsHSpace(p.src[p.i+2])
+}
+
+// atElseKeyword 识别 `else` 后跟 `{` 或 `if`（对齐 syntax.jsxParser.atElseKeyword）。
+func (p *jsxParser) atElseKeyword() bool {
+	if p.i+4 > len(p.src) || p.src[p.i:p.i+4] != "else" {
+		return false
+	}
+	if p.i+4 >= len(p.src) || !jsxIsHSpace(p.src[p.i+4]) {
+		return false
+	}
+	j := p.i + 4
+	for j < len(p.src) && jsxIsHSpace(p.src[j]) {
+		j++
+	}
+	if j >= len(p.src) {
+		return false
+	}
+	return p.src[j] == '{' || (j+2 <= len(p.src) && p.src[j:j+2] == "if")
+}
+
+// parseCond 解析 JSX body 级 if/else if/else 条件块（对齐 syntax.jsxParser.parseCond）。
+// 调用时 p.cur() 指向 "if"。
+func (p *jsxParser) parseCond() *JsxCond {
+	c := &JsxCond{}
+	for {
+		if !p.atIfKeyword() {
+			return nil
+		}
+		p.advance() // 'i'
+		p.advance() // 'f'
+		p.ws()
+		// 条件表达式：读到顶层 '{' 为止。
+		exprStart := p.i
+		depth := 0
+		for !p.eof() {
+			ch := p.cur()
+			if ch == '(' || ch == '[' {
+				depth++
+			} else if ch == ')' || ch == ']' {
+				depth--
+			} else if ch == '{' && depth == 0 {
+				break
+			}
+			p.advance()
+		}
+		test := strings.TrimSpace(p.src[exprStart:p.i])
+		var kids []JsxChild
+		if p.cur() == '{' {
+			kids = foldJsxConds(p.parseCondBlock())
+		}
+		c.Branches = append(c.Branches, JsxCondBranch{Test: test, Children: kids})
+
+		// 跳过块间空白，检测 else。
+		save := p.i
+		p.ws()
+		if p.atElseKeyword() {
+			p.advance() // 'e'
+			p.advance() // 'l'
+			p.advance() // 's'
+			p.advance() // 'e'
+			p.ws()
+			if p.atIfKeyword() {
+				continue // else if：下一轮
+			}
+			if p.cur() == '{' {
+				elseKids := foldJsxConds(p.parseCondBlock())
+				c.Branches = append(c.Branches, JsxCondBranch{Children: elseKids})
+			}
+			break
+		}
+		p.i = save // 无 else：回退空白，交回外层
+		break
+	}
+	return c
+}
+
+// parseCondBlock 解析 { ... } 块内的 JSX children（对齐 syntax.jsxParser.parseCondBlock）。
+func (p *jsxParser) parseCondBlock() []JsxChild {
+	p.advance() // '{'
+	var kids []JsxChild
+	for !p.eof() {
+		if p.cur() == '}' {
+			p.advance()
+			return kids
+		}
+		if p.cur() == '<' && p.next() == '/' {
+			// 块内不应出现闭合标签，消费掉避免死循环。
+			for !p.eof() && p.cur() != '}' {
+				p.advance()
+			}
+			continue
+		}
+		childOpen := (p.cur() == '<' && isIdentStartByte(p.next())) || (p.cur() == '<' && p.next() == '>')
+		if childOpen {
+			kids = append(kids, JsxChild{Kind: JsxChildElement, Node: p.parseElement()})
+			continue
+		}
+		if p.cur() == '{' {
+			kids = append(kids, JsxChild{Kind: JsxChildExpr, Text: p.readBraced()})
+			continue
+		}
+		if p.atIfKeyword() {
+			if cond := p.parseCond(); cond != nil {
+				kids = append(kids, JsxChild{Kind: JsxChildCond, Cond: cond})
+				continue
+			}
+		}
+		var b strings.Builder
+		for !p.eof() && p.cur() != '<' && p.cur() != '{' && p.cur() != '}' {
+			if strings.TrimSpace(b.String()) == "" && p.atIfKeyword() {
+				break
+			}
+			b.WriteByte(p.advance())
+		}
+		if b.Len() > 0 && strings.TrimSpace(b.String()) != "" {
+			kids = append(kids, JsxChild{Kind: JsxChildText, Text: b.String()})
+		}
+	}
+	return kids
 }
 
 // parseJsxTree 从 JSX token 原文解析出结构化树。失败（空/非 < 开头）返回 nil。

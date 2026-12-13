@@ -15,8 +15,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // TestAlignComputedSigRead computed 派生信号读补 ()（对齐 syntax.collectSignalVars）。
@@ -90,11 +88,11 @@ func TestAlignAllExamples(t *testing.T) {
 		}
 		src := string(srcB)
 		var want string
-		r, e := syntax.Compile(f, src)
+		r, e := Compile(f, src)
 		if e == nil {
 			want = r.GoSource
 		} else {
-			r2, e2 := syntax.CompileScene(f, src)
+			r2, e2 := CompileScene(f, src)
 			if e2 != nil {
 				t.Fatalf("%s: compiler error: %v", filepath.Base(f), e2)
 			}

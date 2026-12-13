@@ -3,8 +3,6 @@ package frontast
 import (
 	"strings"
 	"testing"
-
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // TestDiagnoseUnimportedComp 验证未声明/未导入组件报 jsx-comp-undeclared，
@@ -196,7 +194,7 @@ func main() {
 	_ = <For each={s}>{u => <span>{u}</span>}</For>
 }
 `
-	res, err := syntax.CompileScene("in.gx", src)
+	res, err := CompileScene("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}

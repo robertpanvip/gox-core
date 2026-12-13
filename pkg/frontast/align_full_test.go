@@ -179,7 +179,7 @@ func TestAlignGenericInstantiation(t *testing.T) {
 			t.Errorf("case %d 泛型实例化 emit 错误:\n%s", i, got)
 		}
 		// 产物必须是合法 Go（对齐 InvalidGo 闸门口径）。
-		if _, err := syntax.Compile("check.go", got); err != nil {
+		if _, err := Compile("check.go", got); err != nil {
 			t.Errorf("case %d emit 产物非法: %v\n%s", i, err, got)
 		}
 	}

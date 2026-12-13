@@ -3,7 +3,6 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -29,7 +28,7 @@ func TestDiagnoseSignalDeepWrite(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			// compiler 权威消息
 			var cm string
-			res, err := syntax.CompileWithProjectContracts(c.name, c.src, syntaxapi.DefaultModule, nil, nil)
+			res, err := CompileWithProjectContracts(c.name, c.src, syntaxapi.DefaultModule, nil, nil)
 			if err == nil && res != nil && res.Analysis != nil {
 				for _, d := range res.Analysis.Diagnostics() {
 					if d.Code == "signal-deep-write" {

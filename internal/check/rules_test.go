@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 )
 
 // ---------- 规则 2：union-call-arg ----------
@@ -213,7 +213,7 @@ func f() {
     }
 }
 `
-	res, err := syntax.Compile("input.gx", src)
+	res, err := frontast.Compile("input.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func f() {
     _ = x
 }
 `
-	res, err := syntax.Compile("input.gx", src)
+	res, err := frontast.Compile("input.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}

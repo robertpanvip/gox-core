@@ -356,6 +356,48 @@ func jsxNormalizeEventHandlerTyped(a JsxAttr) string {
 	return "func(" + params + ") { " + body + " }"
 }
 
+// jsxPropLambdaExpr 把组件 props 属性里的箭头函数降级为 Go func 字面量。
+// 与 jsxNormalizeEventHandlerTyped 同构，但不假定 on* 事件语义：参数类型只在
+// ValueType 明确声明 handler 时补，无法解析则留空（对齐 syntax 的零参降级）。
+// 非箭头表达式返回 ""，调用方回退到 jsxExprText。
+func jsxPropLambdaExpr(a JsxAttr) string {
+	if a.Kind != JsxAttrExpr {
+		return ""
+	}
+	s := strings.TrimSpace(a.Value)
+	arrow := jsxTopLevelArrow(s)
+	if arrow < 0 {
+		return ""
+	}
+	params := strings.TrimSpace(s[:arrow])
+	body := strings.TrimSpace(s[arrow+2:])
+	params = strings.TrimPrefix(params, "(")
+	params = strings.TrimSuffix(params, ")")
+	params = strings.TrimSpace(params)
+	if params != "" && !strings.ContainsAny(params, " \t") && isGoIdentText(params) {
+		// 单个裸参数名：仅在能解析出 handler 首参类型时补，否则保持裸名。
+		if pt := jsxPropHandlerParamType(a.ValueType); pt != "" {
+			params += " " + pt
+		}
+	}
+	if body == "" {
+		body = " _ = nil "
+	}
+	return "func(" + params + ") { " + body + " }"
+}
+
+// jsxPropHandlerParamType 从组件 props 的 handler 类型文本取首参类型；
+// 解析不出返回 ""（不猜默认类型，与原生事件属性的 scene.EventContext 默认不同）。
+func jsxPropHandlerParamType(valueType string) string {
+	s := strings.TrimSpace(valueType)
+	if strings.HasPrefix(s, "func(") {
+		if i := strings.IndexByte(s, ')'); i > 5 {
+			return strings.TrimSpace(s[5:i])
+		}
+	}
+	return ""
+}
+
 // jsxHandlerParamType 从契约声明的 handler 类型文本取首参类型：
 // "func(scene.EventContext)" → "scene.EventContext"；空/无法解析 → 默认 scene.EventContext。
 func jsxHandlerParamType(valueType string) string {

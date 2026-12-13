@@ -290,12 +290,21 @@ func isVarBindKind(k BindKind) bool {
 }
 
 // collectSymbols 遍历标识符叶，收集变量类符号。声明类型经命名别名展开。
+// 符号携带声明所在最内层块（或函数体）的 token 下标范围，供 declaredTypeAt
+// 按坐标做块作用域遮蔽查找（对齐 syntax.collectSymbols 的 scopeOf 口径）。
 func (a *AstAnalysis) collectSymbols(root *Node) {
-	var walk func(*Node)
 	seen := map[string]bool{} // Name|DeclOffset 去重（引用叶与声明叶共享同一 Bind）
+	// 块栈：栈顶是当前声明所处的最内层作用域块。
+	var scopeStack []*Node
+	var walk func(*Node)
 	walk = func(n *Node) {
 		if n == nil {
 			return
+		}
+		// 进入块/函数体压栈，退出弹栈；函数参数声明落在其 body 块内。
+		pushScope := n.Kind == NBlock
+		if pushScope {
+			scopeStack = append(scopeStack, n)
 		}
 		if n.Kind == NIdent && n.Name != "" && n.Bind != nil && isVarBindKind(n.Bind.Kind) {
 			typ := a.expandType(typeInfoToType(n.Bind.Type), map[string]bool{n.Name: true})
@@ -309,12 +318,25 @@ func (a *AstAnalysis) collectSymbols(root *Node) {
 			key := n.Name + "|" + strconv.Itoa(declOff)
 			if !seen[key] {
 				seen[key] = true
+				// 作用域边界必须与 idxNearGx 同一套下标体系（buildOffsetIndex
+				// 把连续空白合成一个 token），不能直接用 Node.From/To（parser
+				// 每个 trivia 独立计数）。故用 block 的字节偏移经 idxAt 换算。
+				scopeFrom, scopeTo := 0, 1<<30
+				if len(scopeStack) > 0 {
+					blk := scopeStack[len(scopeStack)-1]
+					if f := a.idxAt(blk.Start().Offset); f >= 0 {
+						scopeFrom = f
+					}
+					if t := a.idxAt(blk.End().Offset); t >= 0 {
+						scopeTo = t + 1 // 含结束括号所在 token
+					}
+				}
 				sym := syntaxapi.Symbol{
 					Name:      n.Name,
 					Type:      typ,
 					DeclIdx:   a.idxAt(declOff),
-					ScopeFrom: 0,
-					ScopeTo:   1 << 30,
+					ScopeFrom: scopeFrom,
+					ScopeTo:   scopeTo,
 				}
 				a.syms = append(a.syms, sym)
 				a.symByName[n.Name] = append(a.symByName[n.Name], sym)
@@ -322,6 +344,9 @@ func (a *AstAnalysis) collectSymbols(root *Node) {
 		}
 		for _, c := range n.Children {
 			walk(c)
+		}
+		if pushScope {
+			scopeStack = scopeStack[:len(scopeStack)-1]
 		}
 	}
 	walk(root)
@@ -480,7 +505,15 @@ func (a *AstAnalysis) expandType(t syntaxapi.Type, visited map[string]bool) synt
 	if t.IsUnion() {
 		out := syntaxapi.Type{}
 		for _, m := range t.Members {
-			out.Members = append(out.Members, a.expandType(m, visited))
+			em := a.expandType(m, visited)
+			// 扁平化嵌套联合别名：`Val = Num | string`（Num = int | int64）
+			// 应展开成 [int, int64, string]，而非 [[int|int64], string]——
+			// check 的 Type.Accepts 只认扁平 Members（对齐 syntax 口径）。
+			if em.IsUnion() {
+				out.Members = append(out.Members, em.Members...)
+			} else {
+				out.Members = append(out.Members, em)
+			}
 		}
 		return out
 	}
