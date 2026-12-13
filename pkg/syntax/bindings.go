@@ -17,126 +17,61 @@ package syntax
 import (
 	"sort"
 	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // BindingKind 是一个名字被声明的语义类别。
 // 它取代各 transform 里零散的「这是不是 sig / 参数 / pub」判断。
-type BindingKind uint8
+type BindingKind = syntaxapi.BindingKind
 
 const (
-	BkParam      BindingKind = iota // 函数/方法形参
-	BkReceiver                      // 方法接收者
-	BkLocal                         // := 短变量
-	BkVar                           // var 声明（局部或包级）
-	BkConst                         // const 声明
-	BkFunc                          // 函数名 / 方法名
-	BkType                          // type 声明（含别名）
-	BkField                         // struct 字段（含匿名 struct）
-	BkEnumMember                    // enum 成员
-	BkSignal                        // sig 声明 → 运行期 Signal
-	BkComputed                      // Signal.computed 派生的只读 sig
-	BkImport                        // import 包名 / 别名
-	BkRangeVar                      // for x := range 的迭代变量
-	BkLabel                         // goto / break / continue 标签
+	BkParam      = syntaxapi.BkParam
+	BkReceiver   = syntaxapi.BkReceiver
+	BkLocal      = syntaxapi.BkLocal
+	BkVar        = syntaxapi.BkVar
+	BkConst      = syntaxapi.BkConst
+	BkFunc       = syntaxapi.BkFunc
+	BkType       = syntaxapi.BkType
+	BkField      = syntaxapi.BkField
+	BkEnumMember = syntaxapi.BkEnumMember
+	BkSignal     = syntaxapi.BkSignal
+	BkComputed   = syntaxapi.BkComputed
+	BkImport     = syntaxapi.BkImport
+	BkRangeVar   = syntaxapi.BkRangeVar
+	BkLabel      = syntaxapi.BkLabel
 )
 
-func (k BindingKind) String() string {
-	switch k {
-	case BkParam:
-		return "param"
-	case BkReceiver:
-		return "receiver"
-	case BkLocal:
-		return "local"
-	case BkVar:
-		return "var"
-	case BkConst:
-		return "const"
-	case BkFunc:
-		return "func"
-	case BkType:
-		return "type"
-	case BkField:
-		return "field"
-	case BkEnumMember:
-		return "enum"
-	case BkSignal:
-		return "sig"
-	case BkComputed:
-		return "computed"
-	case BkImport:
-		return "import"
-	case BkRangeVar:
-		return "range"
-	case BkLabel:
-		return "label"
-	}
-	return "?"
-}
-
 // Binding 是一个声明的规范化表示。DeclPos 是它在原始源码中的稳定身份。
-type Binding struct {
-	ID      int    // 绑定表内唯一编号，便于生成唯一临时名
-	Name    string // 声明名（保留源码大小写）
-	Kind    BindingKind
-	Type    string     // 类型文本（尽力推断，未知为 ""）
-	DeclPos Pos        // 声明 token 的位置（稳定身份，Offset 单调）
-	Scope   *BindScope // 所属作用域
-	IsPub   bool       // pub/enum 阶段回填：导出名映射的镜像
-	PubName string     // 导出后的名字（如 foo → Foo）
-
-	// VisibleFrom 是绑定「真正开始可见」的位置（按 Offset 比较）。
-	// 多数声明可见起点就是 DeclPos；但 Go 的语言规则是短变量声明/带初始化
-	// 的 var 声明其作用域从「声明语句结束」开始，因此 `x := x + 1` 右侧的 x
-	// 应引用外层绑定。这类声明会把 VisibleFrom 设到语句右端，ResolveAt 据此排除。
-	VisibleFrom Pos
-
-	// ImportPath 仅 BkImport 绑定使用：该包名/别名对应的 import 路径字面量。
-	// 供按「包身份」而非「包名」判定的检查器使用——用户可用任意别名导入
-	// signal runtime（import Signal / signal / s ...），只认字面 "Signal" 的
-	// 检查会被别名绕过；解析到绑定后查 ImportPath 才能覆盖所有别名形态。
-	ImportPath string
-}
+type Binding = syntaxapi.Binding
 
 // setVisibleFrom 设置绑定的可见起点。nil 安全、NoPos 忽略。
-func (bd *Binding) setVisibleFrom(pos Pos) {
+func setBindingVisibleFrom(bd *Binding, pos Pos) {
 	if bd != nil && pos.Valid() {
 		bd.VisibleFrom = pos
 	}
 }
 
 // ScopeKind 区分作用域种类；selector 保护等规则依赖它（字段/方法只在 BkField/BkFunc 有效）。
-type ScopeKind uint8
+type ScopeKind = syntaxapi.ScopeKind
 
 const (
-	SkGlobal ScopeKind = iota // 包级
-	SkFunc                    // 函数体（含接收者/参数）
-	SkBlock                   // 裸 {} 块
-	SkStruct                  // struct 定义体 / 匿名 struct（字段名空间）
-	SkFor                     // for 语句（含 init/条件/post/body）
-	SkIf                      // if 语句（含 init/条件/body/else 链）
-	SkSwitch                  // switch 语句（含 init/tag/body）
-	SkSelect                  // select 语句
+	SkGlobal = syntaxapi.SkGlobal
+	SkFunc   = syntaxapi.SkFunc
+	SkBlock  = syntaxapi.SkBlock
+	SkStruct = syntaxapi.SkStruct
+	SkFor    = syntaxapi.SkFor
+	SkIf     = syntaxapi.SkIf
+	SkSwitch = syntaxapi.SkSwitch
+	SkSelect = syntaxapi.SkSelect
 )
 
 // BindScope 是词法作用域树的一个节点。边界用 Pos.Offset 表示，不受下标漂移影响。
-type BindScope struct {
-	ID       int
-	Kind     ScopeKind
-	Parent   *BindScope
-	Children []*BindScope
-	From, To Pos                   // 覆盖的 token 区间（半开），按 Offset 比较
-	Bindings map[string][]*Binding // 同名可多次声明（不同块），按 DeclPos.Offset 排序
-}
+type BindScope = syntaxapi.BindScope
 
 // FuncSigRaw 是函数/方法声明的原始文本签名（供 B 类「调用点反查被调函数签名」）。
 // 类型文本用 exprText 原样拼接、不展开别名，与 Analysis.FuncSig 的语义展开互补。
-type FuncSigRaw struct {
-	Name       string
-	ParamTypes []string // 按参数位置；无名/共享类型以 "" 占位
-	ResultType string   // 首个返回类型文本；"" 表示无返回值
-	IsVoid     bool     // 无返回值（'(' 后直接 '{'）
-}
+type FuncSigRaw = syntaxapi.FuncSigRaw
 
 // Bindings 是贯穿管线的绑定解析服务。一次构建，全局查询。
 type Bindings struct {
@@ -1140,7 +1075,7 @@ func (b *Bindings) bindLHS(toks []Token, op int, scope *BindScope, kind BindingK
 	}
 	for i, p := range lhsIdx {
 		bd := b.addBinding(toks[p], kind, scope, types[i])
-		bd.setVisibleFrom(visibleFrom)
+		setBindingVisibleFrom(bd, visibleFrom)
 	}
 }
 

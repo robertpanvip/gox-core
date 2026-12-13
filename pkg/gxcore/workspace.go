@@ -20,7 +20,6 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/frontast"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -631,7 +630,7 @@ func (w *Workspace) dotResolveAt(uri string, line, byteCol int) *crossTarget {
 		return nil
 	}
 	// 局部绑定优先：能解析到本地声明/参数/变量时不跨包（遮蔽语义）。
-	if bd := g.q.Sema.bindings.ResolveAt(name, syntaxapi.Pos{Offset: ss}); bd != nil && bd.Kind != syntax.BkImport {
+	if bd := g.q.Sema.bindings.ResolveAt(name, syntaxapi.Pos{Offset: ss}); bd != nil && bd.Kind != syntaxapi.BkImport {
 		return nil
 	}
 	var found *pubDecl
@@ -720,7 +719,7 @@ func (g *wsGroup) dotImportRefsTo(target *pubDecl) []FileRange {
 		if g.identity == target.identity && ss == target.anchor {
 			continue // 声明自身不是引用
 		}
-		if bd := g.q.Sema.bindings.ResolveAt(name, syntaxapi.Pos{Offset: ss}); bd != nil && bd.Kind != syntax.BkImport {
+		if bd := g.q.Sema.bindings.ResolveAt(name, syntaxapi.Pos{Offset: ss}); bd != nil && bd.Kind != syntaxapi.BkImport {
 			continue // 局部遮蔽
 		}
 		out = append(out, FileRange{Start: g.fileLoc(ss), End: g.fileLoc(se)})

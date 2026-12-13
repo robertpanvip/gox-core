@@ -4,13 +4,13 @@ package gxcore
 //
 // 算法层（workspace/typelink/typednav/editorapi/semantics）原本通过
 // *syntax.Bindings 的 ResolveAt/FuncResult/FuncParamAt/FuncParamCount/SelAt/
-// FieldOf/AllBindings 取语义。本文件提供同名方法集、返回同类型 *syntax.Binding，
+// FieldOf/AllBindings 取语义。本文件提供同名方法集、返回同类型 *syntaxapi.Binding，
 // 但内部只读 frontast 的 Node.Bind——Parse 时已按词法作用域解析（遮蔽天然处理），
 // selector 尾部字段/方法、复合字面量键、enum 成员、包限定类型均已在上一轮补齐 Bind。
 // 不再自建 token 绑定表，也不二次 Resolve（会改写 Bind 指针破坏引用分组）。
 //
 // 因为方法集与 *syntax.Bindings 一致，算法层调用点无需改动；只需把
-// Semantics.bindings 指向本 facade。保留 syntax.Binding 作为对外数据载体。
+// Semantics.bindings 指向本 facade。保留 syntaxapi.Binding 作为对外数据载体。
 
 import (
 	"sort"
@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/frontast"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -33,7 +32,7 @@ type frontBindings struct {
 	// fields[typeName][field] = 该 struct 类型的字段绑定。
 	fields map[string]map[string]*frontast.Binding
 	// funcSigs 记录具名函数的原始文本签名。
-	funcSigs map[string]*syntax.FuncSigRaw
+	funcSigs map[string]*syntaxapi.FuncSigRaw
 }
 
 func newFrontBindings(root *frontast.Node) *frontBindings {
@@ -42,7 +41,7 @@ func newFrontBindings(root *frontast.Node) *frontBindings {
 		importPath: map[string]string{},
 		named:      map[string][]*frontast.Binding{},
 		fields:     map[string]map[string]*frontast.Binding{},
-		funcSigs:   map[string]*syntax.FuncSigRaw{},
+		funcSigs:   map[string]*syntaxapi.FuncSigRaw{},
 	}
 	if root == nil {
 		return f
@@ -185,7 +184,7 @@ func (f *frontBindings) collectFuncSig(n *frontast.Node) {
 	if _, exists := f.funcSigs[name]; exists {
 		return // 同名取首个（与 syntax.Bindings 一致）
 	}
-	sig := &syntax.FuncSigRaw{Name: name}
+	sig := &syntaxapi.FuncSigRaw{Name: name}
 	for _, p := range v.ParamsList {
 		typ := ""
 		if p.Type != nil {
@@ -221,12 +220,12 @@ func (f *frontBindings) collectFields(n *frontast.Node) {
 	}
 }
 
-// toSyntaxBinding 把 frontast.Binding 转成对外的 syntax.Binding。
-func (f *frontBindings) toSyntaxBinding(b *frontast.Binding) *syntax.Binding {
+// toSyntaxBinding 把 frontast.Binding 转成对外的 syntaxapi.Binding。
+func (f *frontBindings) toSyntaxBinding(b *frontast.Binding) *syntaxapi.Binding {
 	if b == nil {
 		return nil
 	}
-	out := &syntax.Binding{
+	out := &syntaxapi.Binding{
 		Name:    b.Name,
 		Kind:    bindKindToSyntax(b.Kind),
 		Type:    b.Type.String(),
@@ -238,38 +237,38 @@ func (f *frontBindings) toSyntaxBinding(b *frontast.Binding) *syntax.Binding {
 	return out
 }
 
-// bindKindToSyntax 把 frontast.BindKind 映射到 syntax.BindingKind。
-func bindKindToSyntax(k frontast.BindKind) syntax.BindingKind {
+// bindKindToSyntax 把 frontast.BindKind 映射到 syntaxapi.BindingKind。
+func bindKindToSyntax(k frontast.BindKind) syntaxapi.BindingKind {
 	switch k {
 	case frontast.BParam:
-		return syntax.BkParam
+		return syntaxapi.BkParam
 	case frontast.BRecv:
-		return syntax.BkReceiver
+		return syntaxapi.BkReceiver
 	case frontast.BVar, frontast.BResult:
-		return syntax.BkVar
+		return syntaxapi.BkVar
 	case frontast.BConst:
-		return syntax.BkConst
+		return syntaxapi.BkConst
 	case frontast.BFunc:
-		return syntax.BkFunc
+		return syntaxapi.BkFunc
 	case frontast.BType, frontast.BTypeParam:
-		return syntax.BkType
+		return syntaxapi.BkType
 	case frontast.BField:
-		return syntax.BkField
+		return syntaxapi.BkField
 	case frontast.BEnumMember:
-		return syntax.BkEnumMember
+		return syntaxapi.BkEnumMember
 	case frontast.BSig:
-		return syntax.BkSignal
+		return syntaxapi.BkSignal
 	case frontast.BImport:
-		return syntax.BkImport
+		return syntaxapi.BkImport
 	}
-	return syntax.BkLocal
+	return syntaxapi.BkLocal
 }
 
 // ResolveAt 解析 pos 处对 name 的引用。词法遮蔽由 frontast 的 Node.Bind 保证：
 // 1) pos 命中名为 name 的标识符叶 → 直接用其 Bind（覆盖算法层绝大多数精确查询）；
 // 2) 否则在同名绑定里取偏移 <= pos 的最近者（模拟词法可见），无则取最早者（前向引用）；
 // 3) 都没有返回 nil。
-func (f *frontBindings) ResolveAt(name string, pos syntaxapi.Pos) *syntax.Binding {
+func (f *frontBindings) ResolveAt(name string, pos syntaxapi.Pos) *syntaxapi.Binding {
 	if f == nil || name == "" {
 		return nil
 	}
@@ -290,7 +289,7 @@ func (f *frontBindings) ResolveAt(name string, pos syntaxapi.Pos) *syntax.Bindin
 			}
 		}
 		if !hasLocal {
-			return &syntax.Binding{Name: name, Kind: syntax.BkImport, ImportPath: path,
+			return &syntaxapi.Binding{Name: name, Kind: syntaxapi.BkImport, ImportPath: path,
 				DeclPos: syntaxapi.Pos{Offset: pos.Offset}}
 		}
 	}
@@ -358,7 +357,7 @@ func (f *frontBindings) FuncIsVoid(name string) (bool, bool) {
 
 // SelAt 解析 selector `recv.sel`：优先取 selPos 处标识符叶的 Bind（frontast 已按
 // receiver 类型挂好字段/方法绑定），否则按字段名兜底。
-func (f *frontBindings) SelAt(sel string, recvPos, selPos syntaxapi.Pos) *syntax.Binding {
+func (f *frontBindings) SelAt(sel string, recvPos, selPos syntaxapi.Pos) *syntaxapi.Binding {
 	if f == nil {
 		return nil
 	}
@@ -375,7 +374,7 @@ func (f *frontBindings) SelAt(sel string, recvPos, selPos syntaxapi.Pos) *syntax
 }
 
 // FieldOf 返回具名 struct 类型 typeName 的字段 field 绑定。
-func (f *frontBindings) FieldOf(typeName, field string) *syntax.Binding {
+func (f *frontBindings) FieldOf(typeName, field string) *syntaxapi.Binding {
 	if f == nil || typeName == "" || field == "" {
 		return nil
 	}
@@ -386,12 +385,12 @@ func (f *frontBindings) FieldOf(typeName, field string) *syntax.Binding {
 }
 
 // AllBindings 返回全部具名绑定（调试/对拍用），按声明偏移排序。
-func (f *frontBindings) AllBindings() []*syntax.Binding {
+func (f *frontBindings) AllBindings() []*syntaxapi.Binding {
 	if f == nil {
 		return nil
 	}
 	seen := map[*frontast.Binding]bool{}
-	out := []*syntax.Binding{}
+	out := []*syntaxapi.Binding{}
 	for _, list := range f.named {
 		for _, b := range list {
 			if seen[b] {
