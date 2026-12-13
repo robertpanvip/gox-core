@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
@@ -261,13 +262,23 @@ func (w *Workspace) groupForImportPath(path string) *wsGroup {
 
 // packageNameOf 从源码提取 package 声明名；取不到返回空串（归为同组）。
 func packageNameOf(src string) string {
-	a := Parse(src)
-	for i := range a.Nodes {
-		if a.Nodes[i].Kind == NPackageClause {
-			return a.Nodes[i].Name
+	root := frontast.Parse(src)
+	name := ""
+	frontWalk(root, func(n *frontast.Node) bool {
+		if n.Kind == frontast.NPackage && name == "" {
+			// package 子句的名字叶。
+			frontWalk(n, func(c *frontast.Node) bool {
+				if c.Kind == frontast.NIdent && c.Name != "" {
+					name = c.Name
+					return false
+				}
+				return true
+			})
+			return false
 		}
-	}
-	return ""
+		return true
+	})
+	return name
 }
 
 // buildGroup 把同包文档拼接成一个联合 Query，并建立偏移映射。
@@ -304,65 +315,29 @@ func buildGroup(pkg string, docs []WSDoc) *wsGroup {
 // 声明锚点"索引。这是跨包 selector（pkg.Sym）解析的目标表：被导入方的 pub 声明
 // 才对导入方可见。名字锚点取声明节点的 NIdentExpr 子节点（安放跳转/rename 区间）。
 func (g *wsGroup) buildPubDecls() {
-	nodes := g.q.AST.Nodes
-	// 先按父索引聚合子节点，避免 O(n²) 全表扫描。
-	children := make([][]int, len(nodes))
-	for j := range nodes {
-		p := nodes[j].Parent
-		if p >= 0 && p < len(nodes) {
-			children[p] = append(children[p], j)
+	frontWalk(g.q.root, func(n *frontast.Node) bool {
+		if !frontIsPub(n) {
+			return true
 		}
-	}
-	for i := range nodes {
-		n := &nodes[i]
-		if !n.IsDeclaration || n.Name == "" {
-			continue
+		leaf := frontNameLeaf(n)
+		if leaf == nil || leaf.Name == "" {
+			return true
 		}
-		isPub := false
-		for _, c := range children[i] {
-			if nodes[c].Kind == NPubModifier {
-				isPub = true
-				break
-			}
+		start, end, ok := frontNameRange(n)
+		if !ok {
+			return true
 		}
-		if !isPub {
-			continue
-		}
-		// 名字锚点：声明节点下、名字匹配的 NIdentExpr。
-		anchor := -1
-		for _, c := range children[i] {
-			if nodes[c].Kind == NIdentExpr && nodes[c].Name == n.Name {
-				anchor = c
-				break
-			}
-		}
-		if anchor < 0 {
-			continue
-		}
-		a := &nodes[anchor]
-		g.pubDecls[n.Name] = &pubDecl{
+		g.pubDecls[leaf.Name] = &pubDecl{
 			pkg:     g.pkg,
-			name:    n.Name,
-			anchor:  a.Start,
-			nameEnd: a.End,
-			fileLoc: g.fileLoc(a.Start),
-			endLoc:  g.fileLoc(a.End),
-			role:    declarationRole(n.Kind),
+			name:    leaf.Name,
+			anchor:  start,
+			nameEnd: end,
+			fileLoc: g.fileLoc(start),
+			endLoc:  g.fileLoc(end),
+			role:    frontDeclRole(n.Kind),
 		}
-	}
-}
-
-func declarationRole(k NodeKind) SymbolRole {
-	switch k {
-	case NFunctionDecl, NMethodDecl:
-		return RoleFunction
-	case NTypeDecl, NTypeSpec:
-		return RoleType
-	case NEnumDecl, NEnumMember:
-		return RoleEnum
-	default:
-		return RoleVariable
-	}
+		return true
+	})
 }
 
 func (w *Workspace) groupFor(uri string) *wsGroup {

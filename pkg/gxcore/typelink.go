@@ -3,6 +3,7 @@ package gxcore
 import (
 	"strings"
 
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
@@ -56,35 +57,34 @@ type wsTypeIndex struct {
 	methods map[string]map[string]*methodInfo // 接收者类型名 → 方法名 → 声明
 }
 
-// buildTypeIndex 从联合 AST 建类型/方法索引。名字锚点取已有 NIdentExpr，
+// buildTypeIndex 从联合 AST 建类型/方法索引。名字锚点取 frontast 声明名叶，
 // 保证 Definition/Rename 的编辑区间与声明名严格一致。
 func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 	idx := &wsTypeIndex{
 		types:   map[string]*typeDeclInfo{},
 		methods: map[string]map[string]*methodInfo{},
 	}
-	nodes := g.q.AST.Nodes
-	children := make([][]int, len(nodes))
-	for j := range nodes {
-		p := nodes[j].Parent
-		if p >= 0 && p < len(nodes) {
-			children[p] = append(children[p], j)
-		}
-	}
 
-	// 第一遍：类型声明。
-	for i := range nodes {
-		n := &nodes[i]
-		if n.Kind != NTypeDecl || n.Name == "" || !n.IsDeclaration {
-			continue
+	// 第一遍：类型声明（NType → TypeView.Kind/Name）。
+	frontWalk(g.q.root, func(n *frontast.Node) bool {
+		if n.Kind != frontast.NType {
+			return true
 		}
-		kind := typeKindAt(nodes, children, i)
-		as, ae, ok := nameAnchor(nodes, children[i], n.Name)
+		v, ok := n.View.(*frontast.TypeView)
+		if !ok || v.Name == nil || v.Name.Name == "" {
+			return true
+		}
+		name := v.Name.Name
+		kind := v.Kind
+		if kind == "" {
+			kind = "alias"
+		}
+		as, ae, ok := frontNameRange(n)
 		if !ok {
-			continue
+			return true
 		}
-		idx.types[n.Name] = &typeDeclInfo{
-			key:     typeKey{pkg: g.identity, name: n.Name},
+		idx.types[name] = &typeDeclInfo{
+			key:     typeKey{pkg: g.identity, name: name},
 			kind:    kind,
 			anchor:  as,
 			end:     ae,
@@ -94,84 +94,110 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			fields:  map[string]string{},
 		}
 		if kind == "alias" {
-			idx.types[n.Name].aliasTo = aliasTargetOf(g.src, n.Start, n.End)
+			start, end := frontByteRange(n)
+			if start >= 0 {
+				idx.types[name].aliasTo = aliasTargetOf(g.src, start, end)
+			}
 		}
-	}
+		return true
+	})
 
-	// 第二遍：方法声明（具名 receiver 方法 + 接口内方法）。
-	for i := range nodes {
-		n := &nodes[i]
-		if n.Kind != NMethodDecl || n.Name == "" || !n.IsDeclaration {
-			continue
-		}
-		pub := hasPubChild(nodes, children[i])
-		if td := enclosingInterface(nodes, n.Parent, idx); td != nil {
-			// 接口方法节点本身就是精确锚点（parser 未额外挂 NIdentExpr）。
+	// 第二遍：方法声明。两种形态：
+	//   (a) 接口内方法（NMethod，父链最近 NType kind=interface）；
+	//   (b) 具名 receiver 方法（NFunc 带 FuncView.Recv）。
+	frontWalk(g.q.root, func(n *frontast.Node) bool {
+		switch n.Kind {
+		case frontast.NMethod:
+			leaf := frontNameLeaf(n)
+			if leaf == nil || leaf.Name == "" {
+				return true
+			}
+			name := leaf.Name
+			pub := frontIsPub(n)
+			if td := frontEnclosingInterface(n, idx); td != nil {
+				start, end, ok := frontNameRange(n)
+				if !ok {
+					return true
+				}
+				fs, fe := frontByteRange(n)
+				mi := &methodInfo{
+					key:     methodKey{recv: td.key, name: name},
+					recv:    td.key,
+					name:    name,
+					sig:     methodSignature(g.src, fs, fe, name),
+					anchor:  start,
+					end:     end,
+					fileLoc: g.fileLoc(start),
+					endLoc:  g.fileLoc(end),
+					pub:     pub,
+					role:    RoleFunction,
+				}
+				td.methods[name] = mi
+				idx.addMethod(mi)
+			}
+		case frontast.NFunc:
+			v, ok := n.View.(*frontast.FuncView)
+			if !ok || v.Recv == nil || v.Name == nil || v.Name.Name == "" {
+				return true
+			}
+			name := v.Name.Name
+			recvName := frontReceiverTypeName(g.src, v.Recv)
+			if recvName == "" {
+				return true
+			}
+			as, ae, ok := frontNameRange(n)
+			if !ok {
+				return true
+			}
+			fs, fe := frontByteRange(n)
 			mi := &methodInfo{
-				key:     methodKey{recv: td.key, name: n.Name},
-				recv:    td.key,
-				name:    n.Name,
-				sig:     methodSignature(g.src, n.Start, n.End, n.Name),
-				anchor:  n.Start,
-				end:     n.End,
-				fileLoc: g.fileLoc(n.Start),
-				endLoc:  g.fileLoc(n.End),
-				pub:     pub,
+				key:     methodKey{recv: typeKey{pkg: g.identity, name: recvName}, name: name},
+				recv:    typeKey{pkg: g.identity, name: recvName},
+				name:    name,
+				sig:     methodSignature(g.src, fs, fe, name),
+				anchor:  as,
+				end:     ae,
+				fileLoc: g.fileLoc(as),
+				endLoc:  g.fileLoc(ae),
+				pub:     frontIsPub(n),
 				role:    RoleFunction,
 			}
-			td.methods[n.Name] = mi
 			idx.addMethod(mi)
-			continue
 		}
-		recvName := receiverTypeName(g.src, nodes, children[i])
-		if recvName == "" {
-			continue
-		}
-		as, ae, ok := nameAnchor(nodes, children[i], n.Name)
-		if !ok {
-			continue
-		}
-		mi := &methodInfo{
-			key:     methodKey{recv: typeKey{pkg: g.identity, name: recvName}, name: n.Name},
-			recv:    typeKey{pkg: g.identity, name: recvName},
-			name:    n.Name,
-			sig:     methodSignature(g.src, n.Start, n.End, n.Name),
-			anchor:  as,
-			end:     ae,
-			fileLoc: g.fileLoc(as),
-			endLoc:  g.fileLoc(ae),
-			pub:     pub,
-			role:    RoleFunction,
-		}
-		idx.addMethod(mi)
-	}
+		return true
+	})
 
 	// 第三遍：struct 字段（字段名 → 类型文本），供链式 receiver `b.inner.Method()`。
-	for i := range nodes {
-		n := &nodes[i]
-		if n.Kind != NFieldDecl || n.Name == "" || n.Start < 0 || n.End > len(g.src) {
-			continue
+	frontWalk(g.q.root, func(n *frontast.Node) bool {
+		if n.Kind != frontast.NField {
+			return true
 		}
-		owner := enclosingTypeDecl(nodes, n.Parent)
+		v, ok := n.View.(*frontast.FieldView)
+		if !ok || v.Name == nil || v.Name.Name == "" {
+			return true
+		}
+		owner := frontEnclosingTypeName(n)
 		if owner == "" || idx.types[owner] == nil {
-			continue
+			return true
 		}
-		toks := syntax.New(g.src[n.Start:n.End]).AllTokens()
+		start, end := frontByteRange(n)
+		if start < 0 || end > len(g.src) {
+			return true
+		}
+		toks := syntax.New(g.src[start:end]).AllTokens()
 		if len(toks) < 2 {
-			continue
+			return true
 		}
-		// 字段文本形如 `inner f.Thing`，可能带 `pub` / `sig` 修饰符（n.Start
-		// 经 closeNodeRanges 后可能并入 pubOff，故不能假定第 0 个 token 是字段名）。
 		// 按字段名文本定位锚点，取其后的 token 作为类型文本，跳过修饰符/空白/换行。
 		nameAt := -1
 		for ti, t := range toks {
-			if t.Kind == syntax.Ident && t.Text == n.Name {
+			if t.Kind == syntax.Ident && t.Text == v.Name.Name {
 				nameAt = ti
 				break
 			}
 		}
 		if nameAt < 0 {
-			continue
+			return true
 		}
 		var b strings.Builder
 		for _, t := range toks[nameAt+1:] {
@@ -188,9 +214,10 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			b.WriteString(t.Text)
 		}
 		if typ := strings.TrimSpace(b.String()); typ != "" {
-			idx.types[owner].fields[n.Name] = typ
+			idx.types[owner].fields[v.Name.Name] = typ
 		}
-	}
+		return true
+	})
 	return idx
 }
 
@@ -379,6 +406,74 @@ func paramTypeText(seg []syntax.Token) string {
 		}
 	}
 	return typeTokensText(seg[start:])
+}
+
+// frontEnclosingInterface 沿 frontast 父链找最近的 interface 类型声明，返回其 typeInfo。
+// 遇到 NFunc/NMethod 之外即停（避免在函数体里把嵌套方法误判为接口方法）。
+func frontEnclosingInterface(n *frontast.Node, idx *wsTypeIndex) *typeDeclInfo {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Kind != frontast.NType {
+			continue
+		}
+		v, ok := p.View.(*frontast.TypeView)
+		if !ok || v.Kind != "interface" || v.Name == nil {
+			return nil
+		}
+		if td := idx.types[v.Name.Name]; td != nil {
+			return td
+		}
+		return nil
+	}
+	return nil
+}
+
+// frontEnclosingTypeName 沿 frontast 父链找最近的 NType 声明名（字段名归属）。
+func frontEnclosingTypeName(n *frontast.Node) string {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Kind != frontast.NType {
+			continue
+		}
+		if v, ok := p.View.(*frontast.TypeView); ok && v.Name != nil {
+			return v.Name.Name
+		}
+	}
+	return ""
+}
+
+// frontReceiverTypeName 从 receiver 括号节点的字节范围文本提取接收者类型名，
+// 复用与 receiverTypeName 相同的 token 规则（剥变量名、剥泛型、coreTypeText 归一）。
+func frontReceiverTypeName(src string, recv *frontast.Node) string {
+	start, end := frontByteRange(recv)
+	if start < 0 || end > len(src) || start >= end {
+		return ""
+	}
+	toks := syntax.New(src[start:end]).AllTokens()
+	meaningful := make([]syntax.Token, 0, len(toks))
+	for _, t := range toks {
+		if t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
+			continue
+		}
+		meaningful = append(meaningful, t)
+	}
+	// 形态：`(` ident(var) type-expr `)`。变量名为 '(' 后首个非 _ 的 Ident。
+	varName := -1
+	for i, t := range meaningful {
+		if t.Kind == syntax.Ident && t.Text != "_" {
+			varName = i
+			break
+		}
+	}
+	if varName < 0 || varName+1 >= len(meaningful) {
+		return ""
+	}
+	var typ strings.Builder
+	for _, t := range meaningful[varName+1:] {
+		if t.Text == ")" || t.Text == "{" {
+			break
+		}
+		typ.WriteString(t.Text)
+	}
+	return coreTypeText(typ.String())
 }
 
 // enclosingTypeDecl 沿父链找最近的 NTypeDecl 名字。
@@ -904,21 +999,29 @@ func (w *Workspace) methodRenameTarget(uri string, line, byteCol int) *FileRenam
 	}
 }
 
-// methodCallRefsTo 遍历所有 group 的 NCallExpr，收集解析到同一方法声明的调用点。
+// methodCallRefsTo 遍历所有 group 的 NCall（选择器调用），收集解析到同一方法声明的调用点。
 func (w *Workspace) methodCallRefsTo(target *methodInfo) []FileRange {
 	out := []FileRange{}
 	for _, g := range w.groups {
-		for i := range g.q.AST.Nodes {
-			n := &g.q.AST.Nodes[i]
-			if n.Kind != NCallExpr || n.Name != target.name || !prevNonSpaceIsDot(g.src, n.Start) {
-				continue
+		frontWalk(g.q.root, func(n *frontast.Node) bool {
+			if n.Kind != frontast.NCall {
+				return true
 			}
-			ct := w.resolveMethodCall(g, n.Start)
-			if ct == nil || ct.info != target {
-				continue
+			v, ok := n.View.(*frontast.CallView)
+			if !ok || v.Callee == nil || v.Callee.Kind != frontast.NSelector {
+				return true
 			}
-			out = append(out, FileRange{Start: g.fileLoc(ct.selStart), End: g.fileLoc(ct.selEnd)})
-		}
+			sv, ok := v.Callee.View.(*frontast.SelectorView)
+			if !ok || sv.Field == nil || sv.Field.Name != target.name {
+				return true
+			}
+			off := sv.Field.Tok.Pos.Offset
+			ct := w.resolveMethodCall(g, off)
+			if ct != nil && ct.info == target {
+				out = append(out, FileRange{Start: g.fileLoc(ct.selStart), End: g.fileLoc(ct.selEnd)})
+			}
+			return true
+		})
 	}
 	return out
 }
