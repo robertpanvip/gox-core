@@ -21,7 +21,7 @@ import (
 
 func main() {
 	// 编译前端：默认使用 pkg/frontast 的只读 AST 前端（GoSource/SourceMap 走 AST，
-	// Analysis 复用 compiler）。GOX_FRONTEND=compiler/token/legacy 时回退旧 token 流管线。
+	// Analysis 复用 syntax）。GOX_FRONTEND=compiler/token/legacy 时回退旧 token 流管线。
 	frontast.InstallDefaultFrontend()
 	if len(os.Args) < 2 {
 		usage()

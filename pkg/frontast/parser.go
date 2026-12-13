@@ -18,7 +18,7 @@ type parser struct {
 	noNamedComposite bool
 }
 
-// Parse 从 GX 源码构建语法树。复用 compiler 的 Lexer，保证词法层一致。
+// Parse 从 GX 源码构建语法树。复用 syntax 的 Lexer，保证词法层一致。
 // 建树后立刻做一次强类型视图投影 + 名字解析（AST 只读，二者一次投影永不失效）。
 func Parse(src string) *Node {
 	toks := syntax.New(src).AllTokens()

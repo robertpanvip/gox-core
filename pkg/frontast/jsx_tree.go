@@ -57,7 +57,7 @@ type JsxStyleField struct {
 
 // parseJsxStyleObj 把 style={{...}} 的对象源码解析成结构化字段序列（旁挂，只读）。
 // 解析口径对齐 syntax.styleObjToTokens：用 syntax.Lexer token 化，顶层逗号分段、
-// 每段找顶层冒号切 key/value；只保留 Key/Value 原文，字段映射交给 emit 复用 compiler。
+// 每段找顶层冒号切 key/value；只保留 Key/Value 原文，字段映射交给 emit 复用 syntax。
 // 非对象字面量（表达式/未知形态）返回 nil，调用方按普通动态属性处理。
 func parseJsxStyleObj(raw string) *JsxStyleObj {
 	t := strings.TrimSpace(raw)

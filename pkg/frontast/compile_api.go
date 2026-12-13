@@ -3,7 +3,7 @@
 // 设计（用户钦定「切换到 AST 方式」的落地）：
 //   - GoSource / SourceMap 完全由 frontast 的只读 AST + EmitWithMap 生成——这是切换的
 //     核心：代码生成走 AST，不再走 compiler 的 token 流 desugar。
-//   - Analysis 复用 compiler 的权威语义层（符号表 / 收窄 / 诊断）。Analysis 表达的是
+//   - Analysis 复用 syntax 的权威语义层（符号表 / 收窄 / 诊断）。Analysis 表达的是
 //     GX 源码语义，坐标基于源码，与「用哪条管线生成 Go」无关，可安全复用；且 frontast
 //     本就复用 syntax.Lexer / Oracle，不重复造语义状态机。
 //   - InvalidGo 由 frontast 自己的 go/parser 闸门判定（同 compile_result.go 口径）。
@@ -134,7 +134,7 @@ func spansToSourceMap(file string, spans []SourceSpan, text string) *sourcemap.S
 
 // InstallAsCompilerFrontend 把 frontast 安装为 compiler 的编译前端。安装后所有
 // syntax.Compile* 调用点（CLI/module/LSP/cabi，无需改动）都会走 frontast AST 生成：
-// GoSource/SourceMap 由 AST 产出，Analysis 仍复用 compiler 语义层。
+// GoSource/SourceMap 由 AST 产出，Analysis 仍复用 syntax 语义层。
 // 生产入口经 InstallDefaultFrontend 默认安装；库直用/测试不调用则保持旧管线。
 func InstallAsCompilerFrontend() {
 	syntax.SetFrontend(func(file, src, module string, imports map[string]syntax.ImportInfo, contracts *syntax.PackageContracts) (*syntax.Result, error) {
