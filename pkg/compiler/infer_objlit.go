@@ -254,39 +254,54 @@ func (e *inferEngine) selectorArgExpectType(call, paren, arg *Node) TypeInfo {
 	if recvName == "" || method == "" {
 		return unknownType()
 	}
-	// receiver 变量的构造调用：沿 Bind.Decl 找 `recv := pkg.ctor(...)`。
-	pkgAlias, ctorFn := recvCtorCall(recvName, sel.Base, e.r)
-	if pkgAlias == "" || ctorFn == "" {
-		return unknownType()
-	}
-	// pkg 别名 → import path。
-	importPath := ""
-	root := astRoot(call)
-	for _, sp := range importSpecs(root) {
-		if sp.alias == pkgAlias {
-			importPath = sp.path
-			break
-		}
-	}
-	if importPath == "" {
-		return unknownType()
-	}
 	idx := anonArgIndex(paren, arg)
 	if idx < 0 {
 		return unknownType()
 	}
-	// 优先用建树阶段的真实类型查询（go/types，磁盘/wasm 虚拟 FS 同源）；
-	// 查不到或不可信时回退文本签名法，保证零行为回归。
-	pt, ok := queryExternalType(importPath, ctorFn, method, idx)
-	if !ok || pt == "" {
-		pt = syntaxapi.ExternalMethodParamType(importPath, ctorFn, method, idx)
+	specs := importSpecs(astRoot(call))
+
+	var pt string
+	qualifier := ""
+	// 分支一：receiver 是 import 别名（包级函数 pkg.fn({...})，如 app.open({...})）。
+	// import 别名不是变量，recvCtorCall 必然找不到构造调用；对齐 syntax 编译器
+	// externalFuncParamType 分支（命名前端迁移时曾遗漏）。
+	for _, sp := range specs {
+		if sp.alias == recvName && sp.path != "" {
+			qualifier = recvName
+			pt = syntaxapi.ExternalFuncParamType(sp.path, recvName, method, idx)
+			break
+		}
+	}
+	// 分支二：receiver 是局部变量构造调用（recv.method({...})，如 handle := app.use(...)）。
+	if pt == "" {
+		pkgAlias, ctorFn := recvCtorCall(recvName, sel.Base, e.r)
+		if pkgAlias != "" && ctorFn != "" {
+			importPath := ""
+			for _, sp := range specs {
+				if sp.alias == pkgAlias {
+					importPath = sp.path
+					break
+				}
+			}
+			if importPath != "" {
+				qualifier = pkgAlias
+				// 优先用建树阶段的真实类型查询（go/types，磁盘/wasm 虚拟 FS 同源）；
+				// 查不到或不可信时回退文本签名法，保证零行为回归。
+				qpt, qok := queryExternalType(importPath, ctorFn, method, idx)
+				if qok && qpt != "" {
+					pt = qpt
+				} else {
+					pt = syntaxapi.ExternalMethodParamType(importPath, ctorFn, method, idx)
+				}
+			}
+		}
 	}
 	if pt == "" {
 		return unknownType()
 	}
 	// 限定结果类型：WindowConfig → app.WindowConfig（源码包别名）。
 	if !strings.Contains(pt, ".") && !strings.HasPrefix(pt, "[]") && !strings.HasPrefix(pt, "*") {
-		pt = pkgAlias + "." + pt
+		pt = qualifier + "." + pt
 	}
 	return namedType(pt)
 }

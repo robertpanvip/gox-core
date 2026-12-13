@@ -331,6 +331,28 @@ func importPathOf(toks []Token, pkg string) string {
 	return ""
 }
 
+// ExternalFuncParamType 查询外部包「包级函数」pkg.fn(...) 第 argIdx 个实参的期望类型文本
+// （如 app.open({...}) → app.WindowConfig），供基于 AST 的前端（pkg/compiler）在对象
+// 字面量期望类型推断中使用。importPath 为函数所属包完整导入路径，pkg 为调用处包别名
+// （用于给包内类型加限定），fn 为源码书写的小写函数名（内部 upperFirst），argIdx 为
+// 实参序号。查不到返回空串。不改任何既有查询路径。
+func ExternalFuncParamType(importPath, pkg, fn string, argIdx int) string {
+	if importPath == "" || pkg == "" || fn == "" || argIdx < 0 {
+		return ""
+	}
+	dir := goListPkgDir(importPath, "")
+	sigs := parseFuncSigs(dir)
+	params, ok := sigs[expUpperFirst(fn)]
+	if !ok || argIdx >= len(params) {
+		return ""
+	}
+	typ := params[argIdx]
+	if typ == "" {
+		return ""
+	}
+	return qualifyExternalType(typ, pkg)
+}
+
 // ExternalMethodParamType 是 externalMethodParamType 的导出薄包装，供基于 AST 的
 // 前端（pkg/compiler）在对象字面量期望类型推断中查询外部包方法实参类型。
 // importPath 是 receiver 变量构造函数所属包的完整导入路径（如
