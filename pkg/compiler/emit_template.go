@@ -40,11 +40,13 @@ func (e *Emitter) emitTemplate(n *Node, b *strings.Builder) {
 	var segs []string
 	for _, p := range parts {
 		if p.isExpr {
-			expr := e.templateExprText(p.text, n)
+			// 一次 tokenize 同时得到改写文本与 int 判定（原先 templateExprText /
+			// templateExprIsInt 对同一文本各词法化一遍）。
+			expr, isInt := e.emitTemplateExpr(p.text, n)
 			if expr == "" {
 				continue
 			}
-			if e.templateExprIsInt(p.text, n, expr) {
+			if isInt {
 				e.ctx.needTplImport("strconv", strconvImportLine)
 				segs = append(segs, "strconv.Itoa("+expr+")")
 			} else {
@@ -62,10 +64,14 @@ func (e *Emitter) emitTemplate(n *Node, b *strings.Builder) {
 	b.WriteString(strings.Join(segs, "+"))
 }
 
-// templateExprText 把插值表达式 tokenize，逐 token 输出：标识符按主树绑定做 sig 读补 ()
-// 与 pub 改名（对齐 syntax.rewriteSignalReadsInTemplateExpr），其余原样（保序无损）。
-func (e *Emitter) templateExprText(text string, ctxNode *Node) string {
+// emitTemplateExpr 把插值表达式降级为 Go 文本，一次 tokenize 同时给出是否可静态判为 int。
+// 逐 token 输出：标识符按主树绑定做 sig 读补 () 与 pub 改名、importAlias.member 按 external
+// 口径还原大写（对齐 syntax.rewriteSignalReadsInTemplateExpr），其余原样（保序无损）。
+// isInt 对齐 syntax.exprIsInt：单个整数字面量，或单个标识符且绑定类型为 int。
+func (e *Emitter) emitTemplateExpr(text string, ctxNode *Node) (string, bool) {
 	toks := syntaxapi.New(text).AllTokens()
+	// 显著 token（跳过 trivia），供 int 判定复用，避免二次词法化。
+	sig := make([]syntaxapi.Token, 0, len(toks))
 	var sb strings.Builder
 	// 记录最近两个显著 token 文本，用于识别 `pkg.Member` 形态（external 大小写还原）。
 	var prev1, prev2 string
@@ -73,6 +79,7 @@ func (e *Emitter) templateExprText(text string, ctxNode *Node) string {
 		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
 		}
+		sig = append(sig, t)
 		if t.Kind == syntaxapi.Ident {
 			// `importAlias.member`：成员按 external 口径还原大写（对齐 syntax.transformExternal）。
 			if prev1 == "." && e.ctx.isImportAlias(prev2) && isLowerStartFront(t.Text) {
@@ -97,7 +104,25 @@ func (e *Emitter) templateExprText(text string, ctxNode *Node) string {
 		sb.WriteString(t.Text)
 		prev2, prev1 = prev1, t.Text
 	}
-	return sb.String()
+	return sb.String(), templateSigIsInt(e, sig, ctxNode)
+}
+
+// templateSigIsInt 从已收集的显著 token 判断是否可静态判为 int（对齐 syntax.exprIsInt）。
+// 多 token 保守不特化；单 token 为整数字面量或 int 类型标识符时返回 true。
+func templateSigIsInt(e *Emitter, sig []syntaxapi.Token, ctxNode *Node) bool {
+	if len(sig) != 1 {
+		return false
+	}
+	t := sig[0]
+	if t.Kind == syntaxapi.Number {
+		return !strings.ContainsAny(t.Text, ".eEpP")
+	}
+	if t.Kind == syntaxapi.Ident && t.Text != "true" && t.Text != "false" && t.Text != "nil" {
+		if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil {
+			return b.Type.Kind == TNamed && b.Type.Name == "int"
+		}
+	}
+	return false
 }
 
 // isImportAlias 判断名字是否为源码 import 的别名（external 大小写还原用）。
@@ -105,38 +130,6 @@ func (c *EmitCtx) isImportAlias(name string) bool {
 	for _, alias := range c.rootImports {
 		if alias == name {
 			return true
-		}
-	}
-	return false
-}
-
-// templateExprIsInt 判断插值表达式是否可静态判为 int（对齐 syntax.exprIsInt）：
-// 单个整数字面量，或单个标识符且其绑定类型是 int。
-func (e *Emitter) templateExprIsInt(text string, ctxNode *Node, generated string) bool {
-	if text == "" {
-		return false
-	}
-	toks := syntaxapi.New(text).AllTokens()
-	sig := []syntaxapi.Token{}
-	for _, t := range toks {
-		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
-			continue
-		}
-		sig = append(sig, t)
-	}
-	if len(sig) != 1 {
-		return false // 多 token 表达式保守不特化
-	}
-	t := sig[0]
-	if t.Kind == syntaxapi.Number {
-		return !strings.ContainsAny(t.Text, ".eEpP")
-	}
-	if t.Kind == syntaxapi.Ident {
-		if t.Text == "true" || t.Text == "false" || t.Text == "nil" {
-			return false
-		}
-		if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil {
-			return b.Type.Kind == TNamed && b.Type.Name == "int"
 		}
 	}
 	return false
