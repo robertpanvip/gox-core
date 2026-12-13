@@ -64,9 +64,11 @@ func (l *Lexer) skipElement() {
 		return
 	}
 	l.advance()
+	nameStart := l.i
 	for !l.eof() && isJSXNameChar(l.peek()) {
 		l.advance()
 	}
+	name := l.src[nameStart:l.i]
 	for !l.eof() {
 		l.skipWS()
 		if l.eof() {
@@ -89,8 +91,21 @@ func (l *Lexer) skipElement() {
 		}
 		if l.peek() == '>' {
 			l.advance()
-			l.skipChildren()
+			l.skipChildren(name)
 			return
+		}
+		// 嵌套空名 Fragment `< if={...}>...</>`：'<' 后是水平空白，跳过空白后
+		// 是属性名（字母）或 '>'。递归 skipElement 整体消费它，避免其 '</>'
+		// 被外层 skipChildren 误认成外层的闭合标签。
+		if l.peek() == '<' && isHSpace(l.peekAt(1)) {
+			k := l.i + 1
+			for k < len(l.src) && isHSpace(l.src[k]) {
+				k++
+			}
+			if k < len(l.src) && (isIdentStart(l.src[k]) || l.src[k] == '>' || l.src[k] == '/') {
+				l.skipElement()
+				continue
+			}
 		}
 		if l.peek() == '<' && isIdentStart(l.peekAt(1)) {
 			l.skipElement()
@@ -112,7 +127,7 @@ func (l *Lexer) skipElement() {
 	}
 }
 
-func (l *Lexer) skipChildren() {
+func (l *Lexer) skipChildren(name string) {
 	for !l.eof() {
 		// 子节点区的行/块注释：注释里的伪标签（如 // <img>）不能被当成嵌套元素，
 		// 否则 skipElement 会为其找 '</img>' 找不到而吞到 EOF，产物缺闭合报 parse EOF。
@@ -125,20 +140,41 @@ func (l *Lexer) skipChildren() {
 			continue
 		}
 		if l.peek() == '<' && l.peekAt(1) == '/' {
+			// 闭标签：读名字并与父元素名比较，只有匹配才是自己的闭合。
+			// 空名 Fragment '</>' 不能闭合有名字的元素（反之亦然），否则
+			// 嵌套 `<><X if={..}>..</></>` 的内层 '</>' 会提前闭合外层元素。
+			save := l.i
 			l.advance()
 			l.advance()
+			closeStart := l.i
 			for !l.eof() && isJSXNameChar(l.peek()) {
 				l.advance()
 			}
+			closeName := l.src[closeStart:l.i]
 			l.skipWS()
-			if l.peek() == '>' {
+			if l.peek() == '>' && closeName == name {
 				l.advance()
+				return
 			}
-			return
+			// 名字不匹配（含空名 Fragment 的 '</>'）：作为嵌套闭合跳过，继续扫描。
+			l.i = save
+			l.advance() // 只前进 '<'，继续识别下一个 token
+			continue
 		}
 		if l.peek() == '<' && isIdentStart(l.peekAt(1)) {
 			l.skipElement()
 			continue
+		}
+		// 嵌套空名 Fragment `< if={...}>...</>` 的开标签：'<' 后水平空白。
+		if l.peek() == '<' && isHSpace(l.peekAt(1)) {
+			k := l.i + 1
+			for k < len(l.src) && isHSpace(l.src[k]) {
+				k++
+			}
+			if k < len(l.src) && (isIdentStart(l.src[k]) || l.src[k] == '>' || l.src[k] == '/') {
+				l.skipElement()
+				continue
+			}
 		}
 		if l.peek() == '<' {
 			for !l.eof() && l.peek() != '>' {
@@ -574,7 +610,19 @@ func (p *jsxParser) parseChildren(n *jsxNode) {
 			}
 			return
 		}
-		if p.cur() == '<' && isIdentStart(p.next()) {
+		// 子元素开标签：<tag> / <>（空名 Fragment）/ `< if={cond}>...</>`（空名 Fragment
+		// 带指令属性：'<' 后水平空白、跳过后是属性名（字母）或 '>'/'/'）。
+		childOpen := (p.cur() == '<' && isIdentStart(p.next())) || (p.cur() == '<' && p.next() == '>')
+		if p.cur() == '<' && isHSpace(p.next()) {
+			k := p.i + 1
+			for k < len(p.src) && isHSpace(p.src[k]) {
+				k++
+			}
+			if k < len(p.src) && (isIdentStart(p.src[k]) || p.src[k] == '>' || p.src[k] == '/') {
+				childOpen = true
+			}
+		}
+		if childOpen {
 			cpos := p.pos()
 			child := p.parseElement()
 			child.pos = cpos

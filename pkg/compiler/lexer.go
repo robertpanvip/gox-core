@@ -316,10 +316,25 @@ func (l *Lexer) next() Token {
 
 	// JSX：'<' 紧跟字母（元素）或紧跟 '>'（空名 Fragment <>），且上下文不像比较表达式。
 	// 注意 '<>' 在 Go 里不构成合法表达式，识别为 Fragment 不会产生歧义。
-	if c == '<' && (isIdentStart(l.peekAt(1)) || l.peekAt(1) == '>') && !l.prevCanEndExpr() {
-		raw, _ := l.scanJSX()
-		l.prev = ";" // 让后续 '<' 仍可判为 JSX 起始
-		return Token{Kind: JSX, Text: raw, Pos: p}
+	// 另外支持「空名 Fragment 带指令属性」形态 `< if={cond}>...</>`：'<' 后是水平
+	// 空白、跳过空白后是属性名（字母）或 '>'。比较运算 `a < b` 的 '<' 前必是能
+	// 结束表达式的 token，已被 !prevCanEndExpr() 挡下，故不产生歧义。
+	if c == '<' && !l.prevCanEndExpr() {
+		jsxStart := isIdentStart(l.peekAt(1)) || l.peekAt(1) == '>'
+		if !jsxStart && isHSpace(l.peekAt(1)) {
+			k := 1
+			for k < len(l.src) && isHSpace(l.src[k]) {
+				k++
+			}
+			if k < len(l.src) && (isIdentStart(l.src[k]) || l.src[k] == '>' || l.src[k] == '/') {
+				jsxStart = true
+			}
+		}
+		if jsxStart {
+			raw, _ := l.scanJSX()
+			l.prev = ";" // 让后续 '<' 仍可判为 JSX 起始
+			return Token{Kind: JSX, Text: raw, Pos: p}
+		}
 	}
 
 	// 标识符 / 关键字

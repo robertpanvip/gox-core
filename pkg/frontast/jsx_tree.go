@@ -483,7 +483,19 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 		}
 		// 子元素开标签：普通 <tag ...> 或 Fragment <>（空名，对齐 compiler 的
 		// readName 遇 '>' 得空串）。Fragment 内置为 name=="" 的普通元素节点。
-		if (p.cur() == '<' && jsxIsIdentStart(p.next())) || (p.cur() == '<' && p.next() == '>') {
+		// 还支持「空名 Fragment 带指令属性」`< if={cond}>...</>`：'<' 后是水平
+		// 空白、跳过后是属性名（字母）或 '>'/'/'，交给 parseElement 读空名并解析属性。
+		childOpen := (p.cur() == '<' && jsxIsIdentStart(p.next())) || (p.cur() == '<' && p.next() == '>')
+		if p.cur() == '<' && jsxIsHSpace(p.next()) {
+			k := p.i + 1
+			for k < len(p.src) && jsxIsHSpace(p.src[k]) {
+				k++
+			}
+			if k < len(p.src) && (jsxIsIdentStart(p.src[k]) || p.src[k] == '>' || p.src[k] == '/') {
+				childOpen = true
+			}
+		}
+		if childOpen {
 			child := p.parseElement()
 			n.Children = append(n.Children, JsxChild{Kind: JsxChildElement, Node: child})
 			continue

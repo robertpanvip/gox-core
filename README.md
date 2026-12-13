@@ -694,4 +694,7 @@ bash build.sh        # 门禁 → 严格 TS → wasm → 单文件 playground.ht
 ### 函数签名作为类型不再吞掉后续声明（第 95 发修复）
 `widgets/nav.gx` 曾报两条语法诊断（`expected declaration, found pub` / `illegal character '?'`），表象是 `pub func Segmented` 的 `pub` 与 `width?={...}` 原样残留。真实根因与 pub/JSX 无关：`parseFuncLit` 在解析 `func(params) results` 时把结果**逐叶吞到下一个 `{`**，于是 `builders := make([]func() *scene.Instance, len(panels))` 里的**函数类型** `func() *scene.Instance` 越过 `,`，把 `len(panels))` 及后续 `for ... {` 当成自己的函数体吞掉，导致 Tabs 函数体不闭合、吞掉整个文件后半部分，Segmented 因此没能建成 `NFunc` 节点、其 token 作为散叶子原样输出。修法：`parseFuncLit` 精确解析签名的一个结果（括号结果列表或单个类型，到类型边界即停），再按签名后是否紧跟 `{` 分派——有 body 建 `NFuncLit`，无 body 建 `NFuncType`（不消费 body）。union guard 参数仍由 `parseParenGroup` 保留，round-trip 无损。回归覆盖 `make([]func() T, n)` 的指针/标识符结果、后接块语句三类，断言后续顶层声明不被吞、产物与 compiler 对拍且为合法 Go。gox-core AST 编译 49→**50/50**。
 
-> 遗留：`widgets/nav.gx` 已修复，50 个 GX 全部通过 AST 编译。gox-sample 两个 app.gx 仍卡在 JSX 块内 `if active { ... }` 控制语句块（属「JSX 内控制块改 if 指令」另一类问题，与本次修复无关）。
+### Fragment 直接带 if 指令（第 96 发修复）
+JSX 内 `if cond { <X/> } else { <Y/> }` 控制块在 AST 前端不降级，需改成 if 指令。但「分支无元素壳」的场景（`if c { {expr} }`）此前只能用 `<div if={}>` 包裹，多一层 DOM。本发让**空名 Fragment 直接带 if/else-if/else 指令**：`< if={cond}>{expr}</>< else>{expr2}</>`。修复四处：① lexer 把 `<` + 水平空白 + 属性名识别为 JSX 起始（比较运算 `a < b` 由 `prevCanEndExpr` 挡下不误判）；② `skipElement/skipChildren` 按闭标签名匹配父元素，内层 `</>` 不再提前闭合外层元素；③ `parseChildren`（compiler + AST）把空名带属性开标签当子元素；④ emit 把空名 Fragment 当**透明容器**（不产 OpElem/OpClose），分支子树直接挂在条件 `#frag` 下，与原生控制块产物同构、零额外 DOM。新增 `fragment_if_test.go` 覆盖 if-else / else-if / 嵌套 Fragment / 比较运算消歧，compiler 与 AST 对拍一致。gox-sample 两个 app.gx 的 JSX 控制块据此改为 if 指令，产物 opcode 与改前**完全等价**。
+
+> 遗留：`widgets/nav.gx` 与 gox-sample 两个 app.gx 均已修复，gox-core 50/50、gox-sample 正式产物全部通过 AST 编译。

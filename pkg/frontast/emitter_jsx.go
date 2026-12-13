@@ -120,7 +120,13 @@ func jsxIsObjectLit(raw string) bool {
 
 // walkJsxScene 递归生成 opcode（对齐 compiler.walkScene / walkSceneChildren）。
 func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxSceneGetter, slot *int, ctxNode *Node) {
-	*ops = append(*ops, jsxSceneOp{code: "OpElem", argQuote: strconv.Quote(node.ElemName()), slot: -1})
+	// 空名 Fragment（<>...</> / `< if={cond}>...</>`）是透明容器：不产出 OpElem/OpClose，
+	// 仅透传 children。这样 Fragment 直接带 if 指令时，分支子树直接挂在条件 #frag 下，
+	// 与原 JSX 控制块同构、零额外 DOM 节点。
+	transparent := node.ElemName() == ""
+	if !transparent {
+		*ops = append(*ops, jsxSceneOp{code: "OpElem", argQuote: strconv.Quote(node.ElemName()), slot: -1})
+	}
 	for _, a := range node.ElemAttrs() {
 		key := jsxCamelToKebab(a.Name)
 		// style={{...}}：对象字面量 → 强类型 <契约StyleType>{...} getter。
@@ -212,7 +218,9 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 			*slot++
 		}
 	}
-	*ops = append(*ops, jsxSceneOp{code: "OpClose", slot: -1})
+	if !transparent {
+		*ops = append(*ops, jsxSceneOp{code: "OpClose", slot: -1})
+	}
 }
 
 // jsxAttrExprValue 返回事件属性表达式源码（字符串字面量原样、expr 取 {} 内）。

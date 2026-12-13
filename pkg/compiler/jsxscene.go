@@ -660,8 +660,14 @@ func eventGetter(a jsxAttr) sceneGetter {
 // walkScene 深度优先遍历 jsxNode，产出 opcode 序列与 getter 列表。
 // slotCounter 在各子节点间共享，保证插槽索引连续。
 func walkScene(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotCounter *int, ctx *jsxSceneCtx) {
-	// 原生元素：打开标签。
-	*ops = append(*ops, sceneOp{code: "OpElem", argQuote: strconv.Quote(n.name), slot: -1})
+	// 空名 Fragment（<>...</> / `< if={cond}>...</>`）是透明容器：不产出 OpElem/OpClose，
+	// 仅透传 children。与 frontast.walkJsxScene 同口径——Fragment 直接带 if 指令时，
+	// 分支子树直接挂在条件 #frag 下，零额外 DOM 节点。
+	transparent := n.name == ""
+	if !transparent {
+		// 原生元素：打开标签。
+		*ops = append(*ops, sceneOp{code: "OpElem", argQuote: strconv.Quote(n.name), slot: -1})
+	}
 
 	for _, a := range n.attrs {
 		// A5：高置信拼错的属性名给提示——bind:value 等冒号前缀、onClik 等事件名
@@ -760,7 +766,9 @@ func walkScene(n *jsxNode, ops *[]sceneOp, getters *[]sceneGetter, slotCounter *
 
 	walkSceneChildren(n, ops, getters, slotCounter, ctx)
 
-	*ops = append(*ops, sceneOp{code: "OpClose", slot: -1})
+	if !transparent {
+		*ops = append(*ops, sceneOp{code: "OpClose", slot: -1})
+	}
 }
 
 // walkSceneChildren 遍历子节点；复合组件子节点发射 OpComp 插槽。
