@@ -10,13 +10,21 @@ package frontast
 import (
 	goparser "go/parser"
 	"go/token"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
 
-// CompileResult 是 frontast 的完整生成结果（带诊断与语法闸门）。
+// CompileResult 是 frontast 的完整生成结果，字段与 compiler.Result 一一对应。
+// 注意：生产级入口 Compile* 还会填充 File / SourceMap / Analysis；轻量包装
+// GenerateGoResult 只填 GoSource / Diags / InvalidGo（兼容既有调用与测试）。
 type CompileResult struct {
-	GoSource  string // 生成的 Go 文本（语法非法时也保留）
-	Diags     []Diag // 诊断列表（含 jsx-comp-undeclared / for-not-list / sig 安全等）
-	InvalidGo bool   // go/parser 语法校验失败标志（对齐 compiler.Result.InvalidGo）
+	File      string               // 源文件名（生产级入口填充）
+	GoSource  string               // 生成的 Go 文本（语法非法时也保留）
+	SourceMap *sourcemap.SourceMap // 基于 AST span 的行列映射（生产级入口填充）
+	Analysis  *compiler.Analysis   // 复用 compiler 的 GX 语义层（生产级入口填充）
+	Diags     []Diag               // frontast 自身只读诊断
+	InvalidGo bool                 // go/parser 语法校验失败标志（对齐 compiler.Result.InvalidGo）
 }
 
 // GenerateGoResult 从只读树生成 Go 并做只读诊断 + InvalidGo 语法闸门。

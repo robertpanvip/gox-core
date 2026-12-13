@@ -291,6 +291,11 @@ type Emitter struct {
 	// 查不到 sig binding。emitLambda 进入 body 前把锚点设为 lambda 节点（坐标
 	// 正确），emitJsx 优先用它。纯 emit 期状态，不改树。
 	scopeAnchor *Node
+
+	// spans 为主 Emit 路径的 sourcemap 收集器（复用 generate.go 的 SourceSpan）。
+	// nil 时零开销、行为与旧 Emit 完全一致；EmitWithMap 会置为非 nil 并在每个
+	// 叶子输出点登记「输出区间 → 源码 Pos」映射。
+	spans *[]SourceSpan
 }
 
 // NewEmitter 创建 emitter。
@@ -301,9 +306,42 @@ func (e *Emitter) AddRule(r emitRule) { e.extra = append(e.extra, r) }
 
 // Emit 从只读树生成 Go 文本，收尾把登记的 import 统一注入 package 之后。
 func (e *Emitter) Emit(root *Node) string {
+	return e.emit(root, nil).Text
+}
+
+// EmitWithMap 在生成 Go 文本的同时收集 sourcemap span（复用 generate.go 的
+// SourceSpan 设施）。spans 仅覆盖叶子输出（标识符/关键字/字面量/标点），这正是
+// LSP GoToGx/GxToGo 需要的锚点；编译生成的固定文本（func/.New( 等）映射到触发
+// 改写的节点位置。不改变产物文本——Emit 与 EmitWithMap 的 Text 完全一致。
+func (e *Emitter) EmitWithMap(root *Node) GenResult {
+	var spans []SourceSpan
+	return e.emit(root, &spans)
+}
+
+// writeLeaf 输出一个叶子的最终文本并登记 sourcemap span。
+func (e *Emitter) writeLeaf(n *Node, b *strings.Builder, text string) {
+	start := b.Len()
+	b.WriteString(text)
+	if e.spans == nil || text == "" || n == nil || n.Tok.Pos.Line <= 0 {
+		return
+	}
+	se := n.Tok.Pos
+	se.Offset += len(n.Tok.Text)
+	se.Col += len(n.Tok.Text)
+	*e.spans = append(*e.spans, SourceSpan{
+		OutStart: start, OutEnd: b.Len(),
+		SrcStart: n.Tok.Pos, SrcEnd: se,
+		Origin: n, Generated: text != n.Tok.Text,
+	})
+}
+
+// emit 是 Emit / EmitWithMap 的共享实现。spans 为 nil 时不采集（零开销）。
+func (e *Emitter) emit(root *Node, spans *[]SourceSpan) GenResult {
+	e.spans = spans
 	var b strings.Builder
 	e.emitNode(root, &b)
 	body := b.String()
+	e.spans = nil
 	// applyDefaults 函数（genD…）追加到文件末尾，对齐 compiler.injectApplyDefaultFuncs。
 	if len(e.ctx.pendingGenDFuncs) > 0 {
 		sort.Strings(e.ctx.pendingGenDFuncs)
@@ -316,7 +354,9 @@ func (e *Emitter) Emit(root *Node) string {
 		}
 	}
 	if len(e.ctx.imports) > 0 {
-		body = injectImports(body, e.ctx.imports)
+		var delta, at int
+		body, delta, at = injectImportsTracked(body, e.ctx.imports)
+		shiftSpans(spans, at, delta)
 	}
 	// ReconcileImports：源码用别名导入 scene/list/strconv/fmt 时，生成引用的默认
 	// 前缀改成源码别名（跳过字符串字面量）。signal 走 signalAlias 单独处理。
@@ -326,7 +366,30 @@ func (e *Emitter) Emit(root *Node) string {
 			aliases[prefix] = alias
 		}
 	}
-	return reconcileImportPrefixes(body, aliases)
+	body = reconcileImportPrefixes(body, aliases)
+	return GenResult{Text: body, Spans: nonNilSpans(spans)}
+}
+
+func nonNilSpans(spans *[]SourceSpan) []SourceSpan {
+	if spans == nil {
+		return nil
+	}
+	return *spans
+}
+
+// shiftSpans 把输出偏移 >= at 的 span 平移 delta（import 注入在 at 处插入文本后）。
+func shiftSpans(spans *[]SourceSpan, at, delta int) {
+	if spans == nil || delta == 0 {
+		return
+	}
+	for i := range *spans {
+		if (*spans)[i].OutStart >= at {
+			(*spans)[i].OutStart += delta
+		}
+		if (*spans)[i].OutEnd >= at {
+			(*spans)[i].OutEnd += delta
+		}
+	}
 }
 
 // sortedImports 按 compiler.ReconcileImports 的依赖顺序（list/scene/Signal/strconv/fmt）
@@ -353,32 +416,35 @@ func sortedImports(imports []string) []string {
 	return out
 }
 
-// injectImports 在 package 子句行尾之后插入 import 行（对齐 compiler 产物格式）。
-func injectImports(body string, imports []string) string {
+// injectImportsTracked 与 injectImports 产出一致，但额外返回插入位置 at 与文本增量
+// delta，供 sourcemap 平移注入点之后的 span。
+func injectImportsTracked(body string, imports []string) (string, int, int) {
 	if len(imports) == 0 {
-		return body
+		return body, 0, 0
 	}
-	// 按 compiler.ReconcileImports 的固定依赖顺序输出（list, scene, Signal,
-	// strconv, fmt），与注入时的遍历顺序无关，保证与 compiler 产物 token 对齐。
 	imports = sortedImports(imports)
 	pkgIdx := strings.Index(body, "package ")
 	if pkgIdx < 0 {
-		return body
+		return body, 0, 0
 	}
 	nl := strings.IndexByte(body[pkgIdx:], '\n')
 	if nl < 0 {
-		return body
+		return body, 0, 0
 	}
 	at := pkgIdx + nl + 1
-	var b strings.Builder
-	b.WriteString(body[:at])
-	b.WriteString("\n")
+	var ins strings.Builder
+	ins.WriteString("\n")
 	for _, imp := range imports {
-		b.WriteString(imp)
-		b.WriteString("\n")
+		ins.WriteString(imp)
+		ins.WriteString("\n")
 	}
-	b.WriteString(body[at:])
-	return b.String()
+	delta := ins.Len()
+	var out strings.Builder
+	out.Grow(len(body) + delta)
+	out.WriteString(body[:at])
+	out.WriteString(ins.String())
+	out.WriteString(body[at:])
+	return out.String(), at, delta
 }
 
 // emitNode 是唯一的分发入口：每个节点走一条确定逻辑，无规则链、无命中即止竞争。
@@ -408,7 +474,7 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 			e.emitTemplate(n, b)
 			return
 		}
-		b.WriteString(e.leafEmitted(n))
+		e.writeLeaf(n, b, e.leafEmitted(n))
 		return
 	}
 	// 结构改写：按 Kind 分发到唯一逻辑；每条自行决定是否接管，不相互排斥顺序。

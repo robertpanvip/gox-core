@@ -1,0 +1,129 @@
+// compile_api.go —— frontast 的生产级编译入口（对齐 compiler.Result 契约）。
+//
+// 设计（用户钦定「切换到 AST 方式」的落地）：
+//   - GoSource / SourceMap 完全由 frontast 的只读 AST + EmitWithMap 生成——这是切换的
+//     核心：代码生成走 AST，不再走 compiler 的 token 流 desugar。
+//   - Analysis 复用 compiler 的权威语义层（符号表 / 收窄 / 诊断）。Analysis 表达的是
+//     GX 源码语义，坐标基于源码，与「用哪条管线生成 Go」无关，可安全复用；且 frontast
+//     本就复用 compiler.Lexer / Oracle，不重复造语义状态机。
+//   - InvalidGo 由 frontast 自己的 go/parser 闸门判定（同 compile_result.go 口径）。
+//
+// 这样 CLI / module / LSP 切到 frontast 后，res.SourceMap / res.Analysis / res.InvalidGo
+// 全部保有，行为与旧管线等价，唯独 GoSource 的生成引擎换成了 AST。
+package frontast
+
+import (
+	goparser "go/parser"
+	"go/token"
+
+	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/sourcemap"
+)
+
+// Compile 以默认 module 转译，签名/语义对齐 compiler.Compile。
+func Compile(file, src string) (*CompileResult, error) {
+	return CompileWithModule(file, src, compiler.DefaultModule)
+}
+
+// CompileWithModule 以指定 module 转译，对齐 compiler.CompileWithModule。
+func CompileWithModule(file, src, module string) (*CompileResult, error) {
+	return CompileWithProjectContracts(file, src, module, nil, nil)
+}
+
+// CompileWithProject 携带跨文件 import 来源表，对齐 compiler.CompileWithProject。
+func CompileWithProject(file, src, module string, imports map[string]compiler.ImportInfo) (*CompileResult, error) {
+	return CompileWithProjectContracts(file, src, module, imports, nil)
+}
+
+// CompileWithContracts 携带同包组件契约，对齐 compiler.CompileWithContracts。
+func CompileWithContracts(file, src, module string, contracts *compiler.PackageContracts) (*CompileResult, error) {
+	return CompileWithProjectContracts(file, src, module, nil, contracts)
+}
+
+// CompileWithProjectContracts 同时携带 import 来源表与同包组件契约，对齐
+// compiler.CompileWithProjectContracts。GoSource/SourceMap 走 frontast AST；
+// Analysis 走 compiler 权威语义层。
+func CompileWithProjectContracts(file, src, module string, imports map[string]compiler.ImportInfo, contracts *compiler.PackageContracts) (*CompileResult, error) {
+	// 1) 语义层 + 致命诊断闸门：复用 compiler（与旧管线完全一致的诊断行为）。
+	var analysis *compiler.Analysis
+	if contracts != nil {
+		cres, err := compiler.CompileWithProjectContracts(file, src, module, imports, contracts)
+		if err != nil {
+			return nil, err
+		}
+		analysis = cres.Analysis
+	} else if imports != nil {
+		cres, err := compiler.CompileWithProject(file, src, module, imports)
+		if err != nil {
+			return nil, err
+		}
+		analysis = cres.Analysis
+	} else {
+		cres, err := compiler.CompileWithModule(file, src, module)
+		if err != nil {
+			return nil, err
+		}
+		analysis = cres.Analysis
+	}
+
+	// 2) AST 生成：GoSource + 主 Emit 路径采集的 sourcemap。
+	root := Parse(src)
+	gen := NewEmitter(NewEmitCtx(root)).EmitWithMap(root)
+	res := &CompileResult{
+		File:      file,
+		GoSource:  gen.Text,
+		SourceMap: spansToSourceMap(file, gen.Spans, gen.Text),
+		Analysis:  analysis,
+		Diags:     Diagnose(root),
+	}
+	res.InvalidGo = invalidGo(file, gen.Text)
+	return res, nil
+}
+
+// CompileScene 保留为 Compile 的同义入口，对齐 compiler.CompileScene。
+func CompileScene(file, src string) (*CompileResult, error) { return Compile(file, src) }
+
+// invalidGo 用 go/parser 校验语法（与 compiler.Result.Validate 同口径）。
+func invalidGo(file, goSrc string) bool {
+	_, err := goparser.ParseFile(token.NewFileSet(), file, goSrc, goparser.AllErrors)
+	return err != nil
+}
+
+// spansToSourceMap 把 frontast 主 Emit 路径采集的 []SourceSpan 转成 compiler 消费的
+// *sourcemap.SourceMap。OutStart（输出字节偏移）换算成输出行列；SrcStart 直接用
+// 源码 Pos 的行列（叶子的 Pos 由 Lexer 按字节列给出，与 compiler emit 同口径）。
+func spansToSourceMap(file string, spans []SourceSpan, text string) *sourcemap.SourceMap {
+	raw := make([]sourcemap.RawMapping, 0, len(spans))
+	// 预计算每个输出字节偏移对应的行/列。1 基，列按字节（与 compiler emitWithCase 一致）。
+	line, col := 1, 1
+	cursor := 0
+	lineStart := 0
+	posAt := func(off int) (int, int) {
+		// spans 按输出顺序递增，cursor 单调推进即可。
+		for cursor < off && cursor < len(text) {
+			if text[cursor] == '\n' {
+				line++
+				col = 1
+				lineStart = cursor + 1
+			} else {
+				col++
+			}
+			cursor++
+		}
+		if off <= lineStart && line > 1 {
+			return line - 1, 1
+		}
+		return line, col
+	}
+	for _, sp := range spans {
+		if sp.Origin == nil || sp.SrcStart.Line <= 0 {
+			continue
+		}
+		outLine, outCol := posAt(sp.OutStart)
+		raw = append(raw, sourcemap.RawMapping{
+			OutLine: outLine, OutCol: outCol,
+			InLine: sp.SrcStart.Line, InCol: sp.SrcStart.Col,
+		})
+	}
+	return sourcemap.Build(file, raw)
+}

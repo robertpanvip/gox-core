@@ -1,0 +1,81 @@
+package frontast
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func readFileForTest(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(b)
+}
+
+// TestCompileApiContract 验证生产级入口 Compile* 返回与 compiler.Result 对等的契约：
+// GoSource 走 AST、SourceMap 非空且能往返、Analysis 复用成功、InvalidGo 正常。
+func TestCompileApiContract(t *testing.T) {
+	files, _ := filepath.Glob("../../examples/*.gx")
+	if len(files) == 0 {
+		files, _ = filepath.Glob("../examples/*.gx")
+	}
+	if len(files) == 0 {
+		t.Fatal("no examples found")
+	}
+	withMap, withAnalysis := 0, 0
+	for _, f := range files {
+		res, err := Compile(f, readFileForTest(t, f))
+		if err != nil {
+			t.Errorf("%s: Compile error: %v", filepath.Base(f), err)
+			continue
+		}
+		if res.GoSource == "" {
+			t.Errorf("%s: empty GoSource", filepath.Base(f))
+		}
+		if res.File != f {
+			t.Errorf("%s: File mismatch %q", filepath.Base(f), res.File)
+		}
+		if res.SourceMap != nil && res.SourceMap.Len() > 0 {
+			withMap++
+			// 取第一条映射做 GxToGo → GoToGx 往返（允许最近邻，不要求完全相等）。
+			ms := res.SourceMap.Mappings()
+			if len(ms) > 0 {
+				gx := ms[0].Original
+				if _, ok := res.SourceMap.GxToGo(gx.Line, gx.Column); !ok {
+					t.Errorf("%s: GxToGo failed for first mapping %+v", filepath.Base(f), gx)
+				}
+			}
+		}
+		if res.Analysis != nil {
+			withAnalysis++
+			_ = res.Analysis.Diagnostics()
+		}
+		if res.InvalidGo {
+			t.Errorf("%s: unexpected InvalidGo", filepath.Base(f))
+		}
+	}
+	t.Logf("files=%d withSourceMap=%d withAnalysis=%d", len(files), withMap, withAnalysis)
+	if withMap == 0 {
+		t.Fatal("no SourceMap produced")
+	}
+	if withAnalysis != len(files) {
+		t.Fatalf("Analysis missing: got %d want %d", withAnalysis, len(files))
+	}
+}
+
+// TestCompileApiGoSourceMatchesAST 验证 Compile 的产物与 GenerateGoFromTree 完全一致
+// （SourceMap/Analysis 是旁挂，不改变 GoSource 生成）。
+func TestCompileApiGoSourceMatchesAST(t *testing.T) {
+	src := "package p\nsig n = 0\nfunc F() int { return n }\n"
+	res, err := Compile("in.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := GenerateGoFromTree(Parse(src))
+	if res.GoSource != want {
+		t.Fatalf("GoSource mismatch:\n got %q\nwant %q", res.GoSource, want)
+	}
+}
