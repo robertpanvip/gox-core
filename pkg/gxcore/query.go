@@ -2,18 +2,20 @@ package gxcore
 
 // query.go —— gxcore 面向 LSP/IDE 的「位置 → 语义」门面（docs/24 §2.3 P3）。
 //
-// 背景：gox-lsp（internal/lsp 与 pkg/goxlsp）原先用各自的正则 SymbolMap.At()
-// 做定义/悬停——那是「按名字取首个」的近似，无法处理遮蔽/作用域，且与 PSI 侧
-// 的 gxcore 精确语义漂移。P3 把两套 LSP 的语义查询统一改调本门面：
+// 语义权威来自 frontast 的只读 AST：每棵语法树的标识符叶在 Parse 时已按词法作用域
+// 解析好 Bind（声明名叶指向自身 Binding，引用叶指向最近的同名声明，遮蔽天然处理），
+// IsDeclName 区分声明锚点与引用。本门面只做「坐标 → 标识符叶 → Bind → 声明叶」的
+// 投影，不再自建 token 解析器、不按名字全局扫描。
 //
-//   - 输入是 LSP 坐标（0 基 line + 0 基 UTF-8 字节列，与编译器内部一致）；
-//   - 门面把坐标落到 AST 的 NodeID，再经 Semantics 的精确边回答；
-//   - 查询一律 by NodeID，内部不按名字全局扫描（用户明确否定过按名解析）。
-//
-// 消费者仍可保留各自的补全/大纲/rename 词法逻辑；定义与悬停这类「语义」查询
-// 优先走这里，std/外部符号（类型图）缺席时自然回退原有路径。
+// 对外 API（Loc/Range/DefResult/HoverResult/RenameTarget、NodeID）保持不变：
+// NodeID 仍取旧 AST 的稳定身份，由声明/引用叶的字节偏移反查得到，供 HoverByID 等
+// byId 消费者与 q.Sema 的既有边继续协作；本轮只替换位置查询的语义来源。
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/robertpanvip/gox-core/pkg/frontast"
+)
 
 // Loc 是一个 0 基源码位置。Col 为 UTF-8 字节列（与 compiler.Position 一致）。
 type Loc struct {
@@ -46,45 +48,45 @@ type HoverResult struct {
 	NodeID   NodeID
 }
 
-// Query 绑定一份源码的 AST + 语义，提供位置查询。非并发安全（每个 Session 一份）。
+// Query 绑定一份源码的 frontast 语法树，提供位置查询。非并发安全（每 Session 一份）。
 type Query struct {
+	// AST/Sema 是遗留兼容字段：尚未迁移的 workspace/typednav/typelink/editorapi
+	// 仍经由它们取 bindings/AST。位置查询本身已不再依赖二者。
 	AST  *AST
 	Sema *Semantics
+
 	src  string
+	root *frontast.Node // frontast 语法树（Parse 时已完成名字解析）
 	// lineStart[i] 是第 i 行的首字节偏移（0 基行）。
 	lineStart []int
+	// idAtOffset 把标识符叶的起始字节偏移映射到旧 AST 的 NodeID（兼容 byId 消费者）。
+	idAtOffset map[int]NodeID
 }
 
-// NewQuery 对源码建 AST + 语义并返回查询门面。空源码也返回非 nil（查询全 miss）。
+// NewQuery 对源码建 frontast 语法树并返回查询门面。空源码也返回非 nil（查询全 miss）。
 func NewQuery(src string) *Query {
-	a := Parse(src)
-	q := &Query{AST: a, Sema: Analyze(a), src: src}
+	q := &Query{src: src}
 	q.lineStart = []int{0}
 	for i := 0; i < len(src); i++ {
 		if src[i] == '\n' {
 			q.lineStart = append(q.lineStart, i+1)
 		}
 	}
-	return q
-}
-
-// nodeSpan 返回节点覆盖的 [Start,End) 字节偏移（对声明节点下探到其标识符锚点，
-// 使跳转定位到名字而非整个函数体）。
-func (q *Query) nodeSpan(n *Node) (int, int) {
-	if n == nil {
-		return -1, -1
-	}
-	start, end := n.Start, n.End
-	if n.IsDeclaration && n.Name != "" {
-		for _, ci := range n.Children {
-			c := &q.AST.Nodes[ci]
-			if c.Kind == NIdentExpr && c.Name == n.Name {
-				start, end = c.Start, c.End
-				break
+	q.root = frontast.Parse(src)
+	// 兼容：仍建旧 AST/Sema 供未迁移模块使用；并从旧 AST 建立 offset→NodeID 索引。
+	q.AST = Parse(src)
+	q.Sema = Analyze(q.AST)
+	q.idAtOffset = map[int]NodeID{}
+	if q.AST != nil {
+		for i := range q.AST.Nodes {
+			n := &q.AST.Nodes[i]
+			if n.Name != "" {
+				// 同一偏移可能有 PARAMETER 与 IDENT_EXPR，取最内层（最后写入者）。
+				q.idAtOffset[n.Start] = n.ID
 			}
 		}
 	}
-	return start, end
+	return q
 }
 
 // byteOffset 把 0 基 (line, byteCol) 转成字节偏移；越界返回 -1。
@@ -120,27 +122,329 @@ func (q *Query) lineCol(off int) Loc {
 	return Loc{Line: li, Col: off - q.lineStart[li]}
 }
 
-// NamedNodeAtOffset 返回覆盖 GX 字节偏移 off 的最内层命名节点（NIdentExpr 优先）。
-// 供外部消费者（如 gxserver 的 std 类型层回退）在光标落在标识符内部时锚定节点——
-// 与 Definition/Hover 位置查询同一套命中规则，避免各端重写遍历。未命中返回 nil。
-func (q *Query) NamedNodeAtOffset(off int) *Node {
-	return q.nodeAt(off)
+// leafAtOffset 返回起点恰好为 off 的 frontast 标识符叶（NIdent 且有名）。
+// 光标语义：off 落在 [start, start+len(Name)] 内视为命中，取覆盖它的最内层叶。
+func (q *Query) leafAtOffset(off int) *frontast.Node {
+	if off < 0 || q.root == nil {
+		return nil
+	}
+	var best *frontast.Node
+	var walk func(*frontast.Node)
+	walk = func(n *frontast.Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind == frontast.NIdent && n.Name != "" {
+			start := n.Tok.Pos.Offset
+			end := start + len(n.Text())
+			// 光标落在标识符内部或紧邻起点即命中；优先更短（更内层）者。
+			if off >= start && off <= end {
+				if best == nil || len(n.Text()) < len(best.Text()) {
+					best = n
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(q.root)
+	return best
 }
 
-// nodeAt 返回覆盖 off 的最内层命名节点（NIdentExpr 优先），供位置查询锚定 NodeID。
-// 光标语义：off 落在 [Start, End] 闭区间内即命中（LSP character 常指向标识符内某处）。
+// declLeafOf 从 Binding 找到声明名叶。
+//
+// Binding.Decl 指向声明节点（NFunc/NVar/NField/NEnumMember/...），声明锚点是它
+// 子树里第一个同名的标识符叶。这里不要求叶的 Bind 指针与 b 相等：frontast 对方法
+// 引用（f.open）会经 methodTable 生成一个同信息的新 Binding 实例，指针与声明侧不同，
+// 但二者的 Decl 指向同一个 func 节点——按 Decl 子树 + 名字定位才是稳定的声明锚点。
+func (q *Query) declLeafOf(b *frontast.Binding) *frontast.Node {
+	if b == nil {
+		return nil
+	}
+	if b.Decl != nil {
+		// 先找 Bind 指针相等的叶（普通声明/引用共享 Binding 的常见情形）。
+		var found *frontast.Node
+		var walkBind func(*frontast.Node) bool
+		walkBind = func(n *frontast.Node) bool {
+			if found != nil || n == nil {
+				return false
+			}
+			if n.Kind == frontast.NIdent && n.Name == b.Name && n.Bind == b {
+				found = n
+				return false
+			}
+			for _, c := range n.Children {
+				if !walkBind(c) {
+					return false
+				}
+			}
+			return true
+		}
+		walkBind(b.Decl)
+		if found != nil {
+			return found
+		}
+		// 退化：按名字在 Decl 子树里定位（方法引用的新 Binding 实例）。
+		var walkName func(*frontast.Node) bool
+		walkName = func(n *frontast.Node) bool {
+			if found != nil || n == nil {
+				return false
+			}
+			if n.Kind == frontast.NIdent && n.Name == b.Name {
+				found = n
+				return false
+			}
+			for _, c := range n.Children {
+				if !walkName(c) {
+					return false
+				}
+			}
+			return true
+		}
+		walkName(b.Decl)
+		if found != nil {
+			return found
+		}
+	}
+	// 兜底：binding 未带 Decl 时，从整棵树按 Bind 指针相等找声明锚点。
+	var found *frontast.Node
+	var walkAll func(*frontast.Node)
+	walkAll = func(n *frontast.Node) {
+		if found != nil || n == nil {
+			return
+		}
+		if n.Kind == frontast.NIdent && n.Name == b.Name && n.Bind == b {
+			found = n
+			return
+		}
+		for _, c := range n.Children {
+			walkAll(c)
+		}
+	}
+	walkAll(q.root)
+	return found
+}
+
+// roleOfFrontBinding 把 frontast 的 BindKind 映射到对外 SymbolRole。
+func roleOfFrontBinding(bk frontast.BindKind) SymbolRole {
+	switch bk {
+	case frontast.BFunc:
+		return RoleFunction
+	case frontast.BParam, frontast.BRecv, frontast.BResult:
+		return RoleParameter
+	case frontast.BType, frontast.BTypeParam:
+		return RoleType
+	case frontast.BEnumMember:
+		return RoleEnum
+	}
+	return RoleVariable
+}
+
+// idOfLeaf 取标识符叶对应的兼容 NodeID。
+func (q *Query) idOfLeaf(n *frontast.Node) NodeID {
+	if n == nil {
+		return NullNodeID
+	}
+	if id, ok := q.idAtOffset[n.Tok.Pos.Offset]; ok {
+		return id
+	}
+	return NullNodeID
+}
+
+// resolveLeaf 把光标命中的叶解析到声明叶与绑定。
+// 规则：声明名叶 → 自身；引用叶 → 其 Bind 指向的声明叶。
+func (q *Query) resolveLeaf(n *frontast.Node) (*frontast.Node, *frontast.Binding) {
+	if n == nil || n.Bind == nil {
+		return nil, nil
+	}
+	decl := q.declLeafOf(n.Bind)
+	if decl == nil {
+		return nil, nil
+	}
+	return decl, n.Bind
+}
+
+// NamedNodeAtOffset 返回覆盖 GX 字节偏移 off 的最内层标识符叶。
+// 保留其对外用途（std 类型层回退锚定），内部已走 frontast 命中规则。
+func (q *Query) NamedNodeAtOffset(off int) *frontast.Node {
+	return q.leafAtOffset(off)
+}
+
+// typeRefAfterStar 在 off（指向 '*'）之后寻找类型标注的标识符叶：
+// 跳过空白后取起点恰在该位置的叶。仅服务 nearby 跳转，不改变节点编辑范围。
+func (q *Query) typeRefAfterStar(off int) *frontast.Node {
+	p := off + 1
+	for p < len(q.src) && (q.src[p] == ' ' || q.src[p] == '\t') {
+		p++
+	}
+	return q.leafAtOffset(p)
+}
+
+// leafForOffset 先按精确命中找叶；'*' 上再走 nearby 兜底。
+func (q *Query) leafForOffset(off int) *frontast.Node {
+	if n := q.leafAtOffset(off); n != nil {
+		return n
+	}
+	if off >= 0 && off < len(q.src) && q.src[off] == '*' {
+		return q.typeRefAfterStar(off)
+	}
+	return nil
+}
+
+// Definition 返回光标处符号的定义位置。仅本地精确语义；未解析或远离标识符返回 nil。
+func (q *Query) Definition(line, byteCol int) *DefResult {
+	off := q.byteOffset(line, byteCol)
+	leaf := q.leafForOffset(off)
+	if leaf == nil {
+		return nil
+	}
+	decl, b := q.resolveLeaf(leaf)
+	if decl == nil {
+		return nil
+	}
+	start := decl.Tok.Pos.Offset
+	end := start + len(decl.Text())
+	return &DefResult{
+		Loc:   q.lineCol(start),
+		End:   q.lineCol(end),
+		Name:  decl.Name,
+		Role:  roleOfFrontBinding(b.Kind),
+		RefID: q.idOfLeaf(leaf),
+		DefID: q.idOfLeaf(decl),
+	}
+}
+
+// ResolveIDAt 返回光标处节点解析到的声明 NodeID。未解析引用返回 nil。
+func (q *Query) ResolveIDAt(line, byteCol int) *NodeID {
+	d := q.Definition(line, byteCol)
+	if d == nil || d.DefID == NullNodeID {
+		return nil
+	}
+	id := d.DefID
+	return &id
+}
+
+// HoverByID 按 NodeID 返回类型/说明（byId 架构服务端用）。
+func (q *Query) HoverByID(id NodeID) *HoverResult {
+	decl := q.AST.NodeByID(id)
+	if decl == nil || decl.Name == "" {
+		return nil
+	}
+	// 从声明名叶取 frontast 绑定，给出更完整的类型文本与 Role。
+	leaf := q.leafAtOffset(decl.Start)
+	var b *frontast.Binding
+	if leaf != nil {
+		b = leaf.Bind
+	}
+	role := RoleVariable
+	if b != nil {
+		role = roleOfFrontBinding(b.Kind)
+	}
+	doc := "symbol " + decl.Name
+	switch role {
+	case RoleFunction:
+		doc = "函数 " + decl.Name
+	case RoleParameter:
+		doc = "参数 " + decl.Name
+	case RoleType:
+		doc = "类型 " + decl.Name
+	case RoleEnum:
+		doc = "枚举成员 " + decl.Name
+	}
+	typeText := ""
+	if b != nil {
+		typeText = b.Type.String()
+	}
+	return &HoverResult{Name: decl.Name, TypeText: typeText, Doc: doc, Role: role, NodeID: id}
+}
+
+// Hover 返回光标处符号的类型/说明。优先取声明侧绑定（类型文本更完整）。
+func (q *Query) Hover(line, byteCol int) *HoverResult {
+	off := q.byteOffset(line, byteCol)
+	leaf := q.leafForOffset(off)
+	if leaf == nil || leaf.Bind == nil {
+		return nil
+	}
+	decl, b := q.resolveLeaf(leaf)
+	if decl == nil {
+		return nil
+	}
+	typeText := b.Type.String()
+	role := roleOfFrontBinding(b.Kind)
+	doc := "symbol " + decl.Name
+	switch role {
+	case RoleFunction:
+		doc = "函数 " + decl.Name
+	case RoleParameter:
+		doc = "参数 " + decl.Name
+	case RoleType:
+		doc = "类型 " + decl.Name
+	case RoleEnum:
+		doc = "枚举成员 " + decl.Name
+	}
+	return &HoverResult{Name: decl.Name, TypeText: typeText, Doc: doc, Role: role, NodeID: q.idOfLeaf(decl)}
+}
+
+// References 返回光标处符号的全部引用位置。
+// 遍历 frontast 树，收集所有 Bind 指向同一声明的标识符叶；声明名叶本身不计入。
+func (q *Query) References(line, byteCol int) []Range {
+	off := q.byteOffset(line, byteCol)
+	leaf := q.leafForOffset(off)
+	if leaf == nil || leaf.Bind == nil {
+		return nil
+	}
+	b := leaf.Bind
+	decl := q.declLeafOf(b)
+	var out []Range
+	var walk func(*frontast.Node)
+	walk = func(n *frontast.Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind == frontast.NIdent && n.Name == b.Name && n.Bind == b && n != decl {
+			start := n.Tok.Pos.Offset
+			out = append(out, Range{Start: q.lineCol(start), End: q.lineCol(start + len(n.Text()))})
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(q.root)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Start.Line != out[j].Start.Line {
+			return out[i].Start.Line < out[j].Start.Line
+		}
+		return out[i].Start.Col < out[j].Start.Col
+	})
+	return out
+}
+
+// --- 遗留兼容：nodeAt/nodeSpan 供未迁移的 semantics.ControlFlowRange 使用，基于旧 AST。 ---
+// 后续把 ControlFlowRange 迁到 frontast 后可删除。
+
+// nodeSpan 返回旧 AST 节点覆盖的 [Start,End) 字节偏移（声明节点下探到名字锚点）。
+func (q *Query) nodeSpan(n *Node) (int, int) {
+	if n == nil {
+		return -1, -1
+	}
+	start, end := n.Start, n.End
+	if n.IsDeclaration && n.Name != "" {
+		for _, ci := range n.Children {
+			c := &q.AST.Nodes[ci]
+			if c.Kind == NIdentExpr && c.Name == n.Name {
+				start, end = c.Start, c.End
+				break
+			}
+		}
+	}
+	return start, end
+}
+
+// nodeAt 返回旧 AST 中覆盖 off 的最内层命名节点。
 func (q *Query) nodeAt(off int) *Node {
 	if off < 0 || q.AST == nil {
 		return nil
-	}
-	// 邻近查找（对标 gopls definition/nearby.txt）：光标落在 `*T` 的 '*' 上时，
-	// 语义上应解析到类型名 T。类型引用节点的范围精确覆盖 T（供 rename/references
-	// 精确编辑），故此处特判 '*'：向后跳过空白，找起点在该处、且父为声明节点的
-	// NIdentExpr（即类型标注引用）。乘法/解引用的标识符父节点非声明，不会误伤。
-	if off < len(q.src) && q.src[off] == '*' {
-		if n := q.typeRefAfterStar(off); n != nil {
-			return n
-		}
 	}
 	var best *Node
 	for i := range q.AST.Nodes {
@@ -151,13 +455,20 @@ func (q *Query) nodeAt(off int) *Node {
 		if off < n.Start || off > n.End {
 			continue
 		}
-		// 声明节点覆盖整个函数/块；光标落在函数体内部未解析的调用上时，
-		// 不能把外层声明当成光标符号（曾导致点导入裸名误跳到 function run）。
-		// 声明节点只在名字锚点区间内参与命中。
-		if n.IsDeclaration && !q.inDeclarationName(n, off) {
-			continue
+		if n.IsDeclaration {
+			// 声明节点只在名字锚点区间内参与命中。
+			ok := false
+			for _, ci := range n.Children {
+				c := &q.AST.Nodes[ci]
+				if c.Kind == NIdentExpr && c.Name == n.Name && off >= c.Start && off <= c.End {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				continue
+			}
 		}
-		// 优先 NIdentExpr（最细粒度锚点）；同等取区间更短者。
 		if best == nil ||
 			(n.Kind == NIdentExpr && best.Kind != NIdentExpr) ||
 			(n.Kind == best.Kind && (n.End-n.Start) < (best.End-best.Start)) {
@@ -167,183 +478,7 @@ func (q *Query) nodeAt(off int) *Node {
 	return best
 }
 
-// inDeclarationName 判断光标是否落在声明节点的名字锚点上。
-// 声明节点本身覆盖整个函数/块，若不限定名字区间，函数体内未解析的标识符
-// 会误命中外层声明（返回外层函数名），掩盖真正的跨包/点导入解析。
-func (q *Query) inDeclarationName(n *Node, off int) bool {
-	if n == nil || n.Name == "" {
-		return false
-	}
-	for _, ci := range n.Children {
-		if ci < 0 || ci >= len(q.AST.Nodes) {
-			continue
-		}
-		c := &q.AST.Nodes[ci]
-		if c.Kind == NIdentExpr && c.Name == n.Name {
-			return off >= c.Start && off <= c.End
-		}
-	}
-	// 没有独立名字锚点的声明（如枚举成员）自身即锚点。
-	if n.End-n.Start <= len(n.Name)+2 {
-		return off >= n.Start && off <= n.End
-	}
-	return false
-}
-
-// typeRefAfterStar 在 off（指向 '*'）之后寻找类型标注的 NIdentExpr 引用节点：
-// 跳过空白后，取起点恰在该位置、且父节点是声明节点的 NIdentExpr。
-// 仅服务 nearby 跳转，不改变节点本身的编辑范围。
-func (q *Query) typeRefAfterStar(off int) *Node {
-	p := off + 1
-	for p < len(q.src) && (q.src[p] == ' ' || q.src[p] == '\t') {
-		p++
-	}
-	for i := range q.AST.Nodes {
-		n := &q.AST.Nodes[i]
-		if n.Kind != NIdentExpr || n.Start != p {
-			continue
-		}
-		if n.Parent < 0 || !q.AST.Nodes[n.Parent].IsDeclaration {
-			continue
-		}
-		return n
-	}
-	return nil
-}
-
-// resolveDefID 把光标命中的节点解析到声明节点 ID：
-//   - 声明节点本身 → 自身；
-//   - 声明的名字锚点（NIdentExpr，父为声明）→ 上溯到父声明；
-//   - 引用节点 → 走精确边 RefToDef。
-//
-// 未解析的引用返回 NullNodeID。
-func (q *Query) resolveDefID(n *Node) NodeID {
-	if n == nil {
-		return NullNodeID
-	}
-	if n.IsDeclaration {
-		return n.ID
-	}
-	if n.Parent >= 0 {
-		p := &q.AST.Nodes[n.Parent]
-		if p.IsDeclaration && p.Name == n.Name {
-			return p.ID
-		}
-	}
-	return q.Sema.Resolve(n.ID)
-}
-
-// Definition 返回光标处符号的定义位置。仅本地精确语义；未解析或远离标识符返回 nil。
-// 调用方在其上叠加类型图（std）兜底即可覆盖全部场景。
-func (q *Query) Definition(line, byteCol int) *DefResult {
-	off := q.byteOffset(line, byteCol)
-	n := q.nodeAt(off)
-	if n == nil {
-		return nil
-	}
-	defID := q.resolveDefID(n)
-	if defID == NullNodeID {
-		return nil
-	}
-	def := q.AST.NodeByID(defID)
-	if def == nil || def.Name == "" {
-		return nil
-	}
-	start, end := q.nodeSpan(def)
-	sym := q.Sema.SymbolAt(defID)
-	role := RoleVariable
-	if sym != nil {
-		role = sym.Role
-	}
-	return &DefResult{
-		Loc: q.lineCol(start), End: q.lineCol(end), Name: def.Name, Role: role,
-		RefID: n.ID, DefID: defID,
-	}
-}
-
-// ResolveIDAt 返回光标处节点解析到的声明 NodeID（by 精确边）。
-// 声明锚点上溯到父声明；未解析引用返回 nil。供 byId 架构的服务端按节点消费。
-func (q *Query) ResolveIDAt(line, byteCol int) *NodeID {
-	off := q.byteOffset(line, byteCol)
-	n := q.nodeAt(off)
-	if n == nil {
-		return nil
-	}
-	id := q.resolveDefID(n)
-	if id == NullNodeID {
-		return nil
-	}
-	return &id
-}
-
-// HoverByID 按节点 ID 返回类型/说明（byId 架构服务端用）。
-func (q *Query) HoverByID(id NodeID) *HoverResult {
-	def := q.AST.NodeByID(id)
-	if def == nil || def.Name == "" {
-		return nil
-	}
-	sym := q.Sema.SymbolAt(id)
-	if sym == nil {
-		return &HoverResult{Name: def.Name, Doc: "symbol " + def.Name, NodeID: id}
-	}
-	doc := "symbol " + sym.Name
-	switch sym.Role {
-	case RoleFunction:
-		doc = "函数 " + sym.Name
-	case RoleParameter:
-		doc = "参数 " + sym.Name
-	case RoleType:
-		doc = "类型 " + sym.Name
-	case RoleEnum:
-		doc = "枚举成员 " + sym.Name
-	}
-	return &HoverResult{Name: sym.Name, TypeText: sym.TypeText, Doc: doc, Role: sym.Role, NodeID: id}
-}
-
-// Hover 返回光标处符号的类型/说明。优先取声明侧符号（类型文本更完整），再退到引用侧。
-func (q *Query) Hover(line, byteCol int) *HoverResult {
-	off := q.byteOffset(line, byteCol)
-	n := q.nodeAt(off)
-	if n == nil {
-		return nil
-	}
-	id := q.resolveDefID(n)
-	if id == NullNodeID {
-		// 未解析引用（如 std/外部符号）：returns nil，让调用方回退类型图。
-		return nil
-	}
-	return q.HoverByID(id)
-}
-
-// References 返回光标处符号的全部引用位置（精确边 def→refs）。
-// 若光标在声明上，直接取其 defToRefs；若在引用上，先解析到声明再取。
-func (q *Query) References(line, byteCol int) []Range {
-	off := q.byteOffset(line, byteCol)
-	n := q.nodeAt(off)
-	if n == nil {
-		return nil
-	}
-	defID := q.resolveDefID(n)
-	if defID == NullNodeID {
-		return nil
-	}
-	refs := q.Sema.References(defID) // 已按源码顺序
-	out := make([]Range, 0, len(refs))
-	for _, rid := range refs {
-		rn := q.AST.NodeByID(rid)
-		if rn == nil {
-			continue
-		}
-		start, end := q.nodeSpan(rn)
-		out = append(out, Range{Start: q.lineCol(start), End: q.lineCol(end)})
-	}
-	return out
-}
-
 // RenameTarget 是一次精确重命名的目标集合：声明锚点 + 该声明的全部精确引用。
-// 仅包含词法作用域内解析到同一 NodeID 的位置，同名但不同作用域的符号不会混入
-// （对标 gopls rename：遮蔽符号只改内层声明与其引用）。
-// 未解析（std/外部符号）返回 nil，供调用方回退类型图/符号表路径。
 type RenameTarget struct {
 	Name      string  // 声明的标识符名（旧名）
 	DeclRange Range   // 声明锚点区间

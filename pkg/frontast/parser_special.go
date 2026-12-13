@@ -497,8 +497,21 @@ func (p *parser) tryParseNamedCompositeLit() *Node {
 		return nil
 	}
 	// 类型名之后（跳过 trivia）必须是 '{'。
+	// 换行会触发分号插入：若类型名与 '{' 之间有 Newline，则 '{' 是语句块起始
+	// 而非字面量体（典型：`_ = x` 换行后的 `{ ... }` 是独立块，不能被吞成 `x{...}`，
+	// 否则会丢掉块内的短声明遮蔽）。空格/注释不打断字面量，只有换行打断。
+	// 注意：k 的类型名扫描循环已把 trivia（含换行）跳过，故换行可能已落在 [start,k)
+	// 区间内并被当作类型名的一部分加入——必须在那里就拦截，见上方扫描循环。
+	for t := start; t < k; t++ {
+		if toks[t].Kind == syntax.Newline {
+			return nil
+		}
+	}
 	b := k
 	for b < len(toks) && isTrivia(toks[b]) {
+		if toks[b].Kind == syntax.Newline {
+			return nil
+		}
 		b++
 	}
 	if b >= len(toks) || toks[b].Text != "{" {

@@ -34,6 +34,7 @@ const (
 	BType               // 类型名
 	BTypeParam          // 泛型类型参数
 	BImport             // import 别名
+	BEnumMember         // enum 成员（包级可见，裸名引用如 Green）
 )
 
 func (k BindKind) String() string {
@@ -60,6 +61,8 @@ func (k BindKind) String() string {
 		return "typeparam"
 	case BImport:
 		return "import"
+	case BEnumMember:
+		return "enummember"
 	}
 	return "unknown"
 }
@@ -450,6 +453,22 @@ func (r *Resolver) collectDecl(n *Node, scope *Scope) {
 				b := &Binding{Name: c.Name, Kind: BImport, Decl: n, Scope: scope}
 				r.attach(c, scope.insert(b))
 				break
+			}
+		}
+	case NEnum:
+		// enum 成员（Red/Green/Blue）包级可见，裸名引用可解析。
+		// 成员名叶是 NEnumMember 下的标识符；Decl 指向 enum 声明节点，
+		// 使 gxcore 位置查询能定位到成员声明锚点。
+		for _, mem := range n.Children {
+			if mem.Kind != NEnumMember {
+				continue
+			}
+			for _, leaf := range mem.Children {
+				if leaf.Kind == NIdent && leaf.Name != "" {
+					b := &Binding{Name: leaf.Name, Kind: BEnumMember, Decl: n, Scope: scope}
+					r.attach(leaf, scope.insert(b))
+					break
+				}
 			}
 		}
 	case NDestructure:
@@ -915,6 +934,63 @@ func (r *Resolver) resolveRefsIn(sub *Node) {
 	})
 }
 
+// compositeKeyBinding 解析具名复合字面量 `T{Field: value}` 里的键标识符到字段绑定。
+// 判据：n 的父是 NCompositeLit、n 位于花括号内（非首个子类型位），且其后紧跟 ':'；
+// 类型名取字面量的类型锚点（NIdent 或 pkg.NSelector 的尾段）。返回该类型的字段绑定，
+// 类型或字段查不到时返回 nil。字段类型来自类型锚点，非按名字全局扫描。
+func (r *Resolver) compositeKeyBinding(n *Node) *Binding {
+	lit := n.Parent
+	if lit == nil || lit.Kind != NCompositeLit || len(lit.Children) == 0 {
+		return nil
+	}
+	// 键后（跳 trivia）必须紧跟 ':'，排除值位置的标识符。
+	found := false
+	for i, c := range lit.Children {
+		if c != n {
+			continue
+		}
+		for j := i + 1; j < len(lit.Children); j++ {
+			t := lit.Children[j]
+			if isTriviaLeaf(t) {
+				continue
+			}
+			if t.Kind == NPunct && t.Text() == ":" {
+				found = true
+			}
+			break
+		}
+		break
+	}
+	if !found {
+		return nil
+	}
+	// 类型锚点：第一个孩子（NIdent 类型名 / NSelector 包限定类型）。
+	typeNode := lit.Children[0]
+	typeName := ""
+	switch typeNode.Kind {
+	case NIdent:
+		typeName = typeNode.Name
+	case NSelector:
+		// pkg.T 取尾段 T。
+		for i := len(typeNode.Children) - 1; i >= 0; i-- {
+			c := typeNode.Children[i]
+			if c.Kind == NIdent && c.Name != "" {
+				typeName = c.Name
+				break
+			}
+		}
+	}
+	if typeName == "" {
+		return nil
+	}
+	return r.FieldBinding(typeName, n.Name)
+}
+
+// isTriviaLeaf 报告节点是否为 trivia 叶。
+func isTriviaLeaf(n *Node) bool {
+	return n != nil && n.Kind == NTrivia
+}
+
 func (r *Resolver) resolveRefs(root *Node) {
 	walk(root, func(n *Node) bool {
 		if n.Kind != NIdent || n.Name == "" || n.Bind != nil {
@@ -924,6 +1000,22 @@ func (r *Resolver) resolveRefs(root *Node) {
 		// 于是遍历到 a.b 时，b.Bind.Kind 直接告诉我们 b 是属性（BField）还是方法（BFunc）。
 		if sel, ok := n.Parent.View.(*SelectorView); ok && sel.Field == n {
 			n.Bind = r.MemberBinding(r.typeNameOf(sel.Base), n.Name)
+			if n.Bind == nil && sel.Base != nil && sel.Base.Kind == NIdent && sel.Base.Bind == nil {
+				// 包限定类型引用 `pkg.T`（如当前编译单元的 main.T）：base 是包名
+				// 裸标识符，成员表查不到；词法作用域若有同名类型声明即判为类型引用。
+				// 只接受 BType，避免误伤真正的字段访问 miss。
+				if s := r.nodeScope[n]; s != nil {
+					if b := s.Lookup(n.Name); b != nil && b.Kind == BType {
+						n.Bind = b
+					}
+				}
+			}
+			return true
+		}
+		// 复合字面量键：Person{Name: v} 的 Name 住在 Person 的字段作用域，
+		// 不在词法链上。按字面量类型名查字段表（非按名字全局扫描）。
+		if b := r.compositeKeyBinding(n); b != nil {
+			n.Bind = b
 			return true
 		}
 		if s := r.nodeScope[n]; s != nil {
