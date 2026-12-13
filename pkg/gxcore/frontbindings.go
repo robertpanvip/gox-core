@@ -1,0 +1,409 @@
+package gxcore
+
+// frontbindings.go —— gxcore 语义查询源的 frontast 化适配层。
+//
+// 算法层（workspace/typelink/typednav/editorapi/semantics）原本通过
+// *syntax.Bindings 的 ResolveAt/FuncResult/FuncParamAt/FuncParamCount/SelAt/
+// FieldOf/AllBindings 取语义。本文件提供同名方法集、返回同类型 *syntax.Binding，
+// 但内部只读 frontast 的 Node.Bind——Parse 时已按词法作用域解析（遮蔽天然处理），
+// selector 尾部字段/方法、复合字面量键、enum 成员、包限定类型均已在上一轮补齐 Bind。
+// 不再自建 token 绑定表，也不二次 Resolve（会改写 Bind 指针破坏引用分组）。
+//
+// 因为方法集与 *syntax.Bindings 一致，算法层调用点无需改动；只需把
+// Semantics.bindings 指向本 facade。保留 syntax.Binding 作为对外数据载体。
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/frontast"
+	"github.com/robertpanvip/gox-core/pkg/syntax"
+)
+
+// frontBindings 是基于 frontast 的绑定查询门面，方法集对齐 *syntax.Bindings。
+type frontBindings struct {
+	root *frontast.Node // 该 facade 绑定的 frontast 树
+
+	// importPath[alias] = 完整 import 路径字面量（含具名别名与默认包名末段）。
+	importPath map[string]string
+	// named[alias] 收集所有同名可绑定叶，按声明偏移排序，供按名/可见性兜底。
+	named map[string][]*frontast.Binding
+	// fields[typeName][field] = 该 struct 类型的字段绑定。
+	fields map[string]map[string]*frontast.Binding
+	// funcSigs 记录具名函数的原始文本签名。
+	funcSigs map[string]*syntax.FuncSigRaw
+}
+
+func newFrontBindings(root *frontast.Node) *frontBindings {
+	f := &frontBindings{
+		root:       root,
+		importPath: map[string]string{},
+		named:      map[string][]*frontast.Binding{},
+		fields:     map[string]map[string]*frontast.Binding{},
+		funcSigs:   map[string]*syntax.FuncSigRaw{},
+	}
+	if root == nil {
+		return f
+	}
+	var walk func(*frontast.Node)
+	walk = func(n *frontast.Node) {
+		if n == nil {
+			return
+		}
+		switch n.Kind {
+		case frontast.NImport:
+			alias, path := "", ""
+			for _, c := range n.Children {
+				if c.Kind == frontast.NIdent && c.Name != "" && alias == "" {
+					alias = c.Name
+				}
+				if c.Kind == frontast.NLit {
+					t := strings.Trim(c.Text(), "\"`")
+					if p, err := strconv.Unquote("\"" + t + "\""); err == nil {
+						path = p
+					} else {
+						path = t
+					}
+				}
+			}
+			if alias == "" && path != "" {
+				alias = lastPathSeg(path)
+			}
+			if alias != "" && alias != "." && alias != "_" {
+				f.importPath[alias] = path
+			}
+		case frontast.NIdent:
+			if n.Name != "" && n.Bind != nil {
+				f.named[n.Name] = append(f.named[n.Name], n.Bind)
+			}
+		case frontast.NFunc:
+			f.collectFuncSig(n)
+		case frontast.NType:
+			f.collectFields(n)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	// named 按声明偏移去重排序（同一 Binding 可能被多个叶引用）。
+	for name, list := range f.named {
+		seen := map[*frontast.Binding]bool{}
+		uniq := make([]*frontast.Binding, 0, len(list))
+		for _, b := range list {
+			if seen[b] {
+				continue
+			}
+			seen[b] = true
+			uniq = append(uniq, b)
+		}
+		sort.SliceStable(uniq, func(i, j int) bool {
+			return declOffset(uniq[i]) < declOffset(uniq[j])
+		})
+		f.named[name] = uniq
+	}
+	return f
+}
+
+// declOffset 返回绑定声明锚点的字节偏移。声明名叶才是带 Tok 的标识符，
+// Binding.Decl 指向声明节点（NFunc/NVar/...）通常 Tok 为零值，须下探子树找
+// 同名标识符叶（与 Query.declLeafOf 同口径）。
+func declOffset(b *frontast.Binding) int {
+	if b == nil || b.Decl == nil {
+		return 1 << 30
+	}
+	var found int = -1
+	var walk func(*frontast.Node)
+	walk = func(n *frontast.Node) {
+		if n == nil || found >= 0 {
+			return
+		}
+		if n.Kind == frontast.NIdent && n.Name == b.Name {
+			found = n.Tok.Pos.Offset
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(b.Decl)
+	if found >= 0 {
+		return found
+	}
+	return 1 << 30
+}
+
+func lastPathSeg(path string) string {
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		return path[i+1:]
+	}
+	return path
+}
+
+// newFrontBindingsWithSrc 从源码建 facade（供独立 Analyze 使用）。
+func newFrontBindingsWithSrc(src string) *frontBindings {
+	return newFrontBindings(frontast.Parse(src))
+}
+
+// frontLeafAt 返回覆盖 off 的最内层标识符叶。与 Query.leafAtOffset 同规则。
+func frontLeafAt(root *frontast.Node, off int) *frontast.Node {
+	if off < 0 || root == nil {
+		return nil
+	}
+	var best *frontast.Node
+	var walk func(*frontast.Node)
+	walk = func(n *frontast.Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind == frontast.NIdent && n.Name != "" {
+			start := n.Tok.Pos.Offset
+			end := start + len(n.Text())
+			if off >= start && off <= end {
+				if best == nil || len(n.Text()) < len(best.Text()) {
+					best = n
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return best
+}
+
+// collectFuncSig 从 NFunc 的 FuncView 收集原始文本签名。
+func (f *frontBindings) collectFuncSig(n *frontast.Node) {
+	v, ok := n.View.(*frontast.FuncView)
+	if !ok || v.Name == nil || v.Name.Name == "" {
+		return
+	}
+	name := v.Name.Name
+	if _, exists := f.funcSigs[name]; exists {
+		return // 同名取首个（与 syntax.Bindings 一致）
+	}
+	sig := &syntax.FuncSigRaw{Name: name}
+	for _, p := range v.ParamsList {
+		typ := ""
+		if p.Type != nil {
+			typ = frontast.TypeOf(p.Type).String()
+		}
+		sig.ParamTypes = append(sig.ParamTypes, typ)
+	}
+	if v.Results != nil {
+		sig.ResultType = frontast.TypeOf(v.Results).String()
+		sig.IsVoid = sig.ResultType == ""
+	} else {
+		sig.IsVoid = true
+	}
+	f.funcSigs[name] = sig
+}
+
+// collectFields 从 NType 的 TypeView.Fields 收集 struct 字段表。
+func (f *frontBindings) collectFields(n *frontast.Node) {
+	v, ok := n.View.(*frontast.TypeView)
+	if !ok || v.Name == nil || v.Name.Name == "" || v.Kind != "struct" {
+		return
+	}
+	typeName := v.Name.Name
+	for _, fld := range v.Fields {
+		fv, ok := fld.View.(*frontast.FieldView)
+		if !ok || fv.Name == nil || fv.Name.Bind == nil {
+			continue
+		}
+		if f.fields[typeName] == nil {
+			f.fields[typeName] = map[string]*frontast.Binding{}
+		}
+		f.fields[typeName][fv.Name.Name] = fv.Name.Bind
+	}
+}
+
+// toSyntaxBinding 把 frontast.Binding 转成对外的 syntax.Binding。
+func (f *frontBindings) toSyntaxBinding(b *frontast.Binding) *syntax.Binding {
+	if b == nil {
+		return nil
+	}
+	out := &syntax.Binding{
+		Name:    b.Name,
+		Kind:    bindKindToSyntax(b.Kind),
+		Type:    b.Type.String(),
+		DeclPos: syntax.Pos{Offset: declOffset(b)},
+	}
+	if b.Kind == frontast.BImport {
+		out.ImportPath = f.importPath[b.Name]
+	}
+	return out
+}
+
+// bindKindToSyntax 把 frontast.BindKind 映射到 syntax.BindingKind。
+func bindKindToSyntax(k frontast.BindKind) syntax.BindingKind {
+	switch k {
+	case frontast.BParam:
+		return syntax.BkParam
+	case frontast.BRecv:
+		return syntax.BkReceiver
+	case frontast.BVar, frontast.BResult:
+		return syntax.BkVar
+	case frontast.BConst:
+		return syntax.BkConst
+	case frontast.BFunc:
+		return syntax.BkFunc
+	case frontast.BType, frontast.BTypeParam:
+		return syntax.BkType
+	case frontast.BField:
+		return syntax.BkField
+	case frontast.BEnumMember:
+		return syntax.BkEnumMember
+	case frontast.BSig:
+		return syntax.BkSignal
+	case frontast.BImport:
+		return syntax.BkImport
+	}
+	return syntax.BkLocal
+}
+
+// ResolveAt 解析 pos 处对 name 的引用。词法遮蔽由 frontast 的 Node.Bind 保证：
+// 1) pos 命中名为 name 的标识符叶 → 直接用其 Bind（覆盖算法层绝大多数精确查询）；
+// 2) 否则在同名绑定里取偏移 <= pos 的最近者（模拟词法可见），无则取最早者（前向引用）；
+// 3) 都没有返回 nil。
+func (f *frontBindings) ResolveAt(name string, pos syntax.Pos) *syntax.Binding {
+	if f == nil || name == "" {
+		return nil
+	}
+	leaf := frontLeafAt(f.root, pos.Offset)
+	if leaf != nil && leaf.Kind == frontast.NIdent && leaf.Name == name && leaf.Bind != nil {
+		return f.toSyntaxBinding(leaf.Bind)
+	}
+	list := f.named[name]
+	// import 兜底：无别名 import 的默认包名（如 import "mod.com/foo" 的 foo）
+	// 在 frontast 里不建 BImport 绑定，需按路径末段补出 BImport 查询。
+	// 局部同名声明优先——只有 named 中无该名字的非 import 绑定时才兜底。
+	if path, isImport := f.importPath[name]; isImport {
+		hasLocal := false
+		for _, b := range list {
+			if b.Kind != frontast.BImport {
+				hasLocal = true
+				break
+			}
+		}
+		if !hasLocal {
+			return &syntax.Binding{Name: name, Kind: syntax.BkImport, ImportPath: path,
+				DeclPos: syntax.Pos{Offset: pos.Offset}}
+		}
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	// 取偏移 <= pos 的最近声明；没有则取最早声明（包级前向引用）。
+	var best *frontast.Binding
+	for _, b := range list {
+		if declOffset(b) <= pos.Offset {
+			best = b
+		} else {
+			break // list 已按偏移排序
+		}
+	}
+	if best == nil {
+		best = list[0]
+	}
+	return f.toSyntaxBinding(best)
+}
+
+// FuncResult 返回具名函数 name 的首个返回类型文本。
+func (f *frontBindings) FuncResult(name string) string {
+	if f == nil {
+		return ""
+	}
+	if sig := f.funcSigs[name]; sig != nil {
+		return sig.ResultType
+	}
+	return ""
+}
+
+// FuncParamAt 返回具名函数 name 第 idx 个参数的原始类型文本。
+func (f *frontBindings) FuncParamAt(name string, idx int) string {
+	if f == nil {
+		return ""
+	}
+	if sig := f.funcSigs[name]; sig != nil && idx >= 0 && idx < len(sig.ParamTypes) {
+		return sig.ParamTypes[idx]
+	}
+	return ""
+}
+
+// FuncParamCount 返回具名函数 name 的形参数量；未收录返回 -1。
+func (f *frontBindings) FuncParamCount(name string) int {
+	if f == nil {
+		return -1
+	}
+	if sig := f.funcSigs[name]; sig != nil {
+		return len(sig.ParamTypes)
+	}
+	return -1
+}
+
+// FuncIsVoid 判断具名函数 name 是否无返回值。
+func (f *frontBindings) FuncIsVoid(name string) (bool, bool) {
+	if f == nil {
+		return false, false
+	}
+	if sig := f.funcSigs[name]; sig != nil {
+		return sig.IsVoid, true
+	}
+	return false, false
+}
+
+// SelAt 解析 selector `recv.sel`：优先取 selPos 处标识符叶的 Bind（frontast 已按
+// receiver 类型挂好字段/方法绑定），否则按字段名兜底。
+func (f *frontBindings) SelAt(sel string, recvPos, selPos syntax.Pos) *syntax.Binding {
+	if f == nil {
+		return nil
+	}
+	leaf := frontLeafAt(f.root, selPos.Offset)
+	if leaf != nil && leaf.Kind == frontast.NIdent && leaf.Name == sel && leaf.Bind != nil {
+		return f.toSyntaxBinding(leaf.Bind)
+	}
+	for _, b := range f.named[sel] {
+		if b.Kind == frontast.BField || b.Kind == frontast.BFunc {
+			return f.toSyntaxBinding(b)
+		}
+	}
+	return nil
+}
+
+// FieldOf 返回具名 struct 类型 typeName 的字段 field 绑定。
+func (f *frontBindings) FieldOf(typeName, field string) *syntax.Binding {
+	if f == nil || typeName == "" || field == "" {
+		return nil
+	}
+	if b := f.fields[typeName][field]; b != nil {
+		return f.toSyntaxBinding(b)
+	}
+	return nil
+}
+
+// AllBindings 返回全部具名绑定（调试/对拍用），按声明偏移排序。
+func (f *frontBindings) AllBindings() []*syntax.Binding {
+	if f == nil {
+		return nil
+	}
+	seen := map[*frontast.Binding]bool{}
+	out := []*syntax.Binding{}
+	for _, list := range f.named {
+		for _, b := range list {
+			if seen[b] {
+				continue
+			}
+			seen[b] = true
+			if sb := f.toSyntaxBinding(b); sb != nil {
+				out = append(out, sb)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].DeclPos.Offset < out[j].DeclPos.Offset
+	})
+	return out
+}

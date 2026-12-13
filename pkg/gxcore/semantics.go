@@ -55,8 +55,7 @@ type Semantics struct {
 	// break/continue）互相链接，供 documentHighlight 成对高亮（对标 gopls
 	// highlight.txt）。嵌套循环按 parent 链最近的 NForStmt 归组，不串层。
 	ControlFlowLinks map[NodeID][]NodeID
-	bindings         *syntax.Bindings
-	analysis         *syntax.Analysis
+	bindings         *frontBindings
 }
 
 // Analyze 在 AST 之上构建语义：复用 syntax.Bind 作用域引擎 + syntax.Analysis 类型信息。
@@ -64,16 +63,16 @@ func Analyze(ast *AST) *Semantics {
 	if ast == nil {
 		return nil
 	}
-	toks := syntax.New(ast.Src).AllTokens()
-	bindings := syntax.Bind(toks)
-	analysis := syntax.Analyze(toks)
+	// 语义查询源走 frontast facade：Node.Bind 在 Parse 时已按词法作用域解析，
+	// 遮蔽/字段/方法/enum 均由 frontast 语义地基保证；不再自建 token 绑定表。
+	// 符号表物化仍基于旧 AST 的 NodeID（兼容 byId 消费者与结构性测试）。
+	bindings := newFrontBindingsWithSrc(ast.Src)
 
 	s := &Semantics{
 		ast:       ast,
 		RefToDef:  map[NodeID]NodeID{},
 		DefToRefs: map[NodeID][]NodeID{},
 		bindings:  bindings,
-		analysis:  analysis,
 	}
 
 	// 声明索引：byte offset → 声明节点 ID。
@@ -319,7 +318,7 @@ func roleOfExpr(k NodeKind) SymbolRole {
 // 背景：syntax.Bindings.ResolveAt 只查源码词法作用域链；struct 字段住在「类型
 // 作用域」里、不在词法链上，故 Field 在引用绑定循环里 ResolveAt 会 miss。这里补的
 // 精确边让 hover/跳转命中 FIELD_DECL。类型名/receiver 都来自 AST 局部锚点，非全局按名扫描。
-func resolveFieldBinding(ast *AST, b *syntax.Bindings, n *Node) *syntax.Binding {
+func resolveFieldBinding(ast *AST, b *frontBindings, n *Node) *syntax.Binding {
 	src := ast.Src
 
 	// 形态 1：字段名左侧（跳过空白）是 '.'。

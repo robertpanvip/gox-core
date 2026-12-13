@@ -76,6 +76,11 @@ func NewQuery(src string) *Query {
 	// 兼容：仍建旧 AST/Sema 供未迁移模块使用；并从旧 AST 建立 offset→NodeID 索引。
 	q.AST = Parse(src)
 	q.Sema = Analyze(q.AST)
+	// 算法层的语义查询源指向与 q.root 同一棵树的 facade，避免二次 Parse 带来的
+	// binding 实例不一致；Node.Bind 在 Parse 时已解析好，遮蔽/字段/方法均可靠。
+	if q.Sema != nil {
+		q.Sema.bindings = newFrontBindings(q.root)
+	}
 	q.idAtOffset = map[int]NodeID{}
 	if q.AST != nil {
 		for i := range q.AST.Nodes {
