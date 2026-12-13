@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -42,6 +43,11 @@ type AstAnalysis struct {
 	// diags 是语义诊断（AST Diagnose + 返回类型推断不匹配）。
 	diags []syntaxapi.GXDiagnostic
 
+	// imports 是跨文件 import 来源表（path → ImportInfo）。供 import-case /
+	// import-field-case 大小写诊断（对齐 syntax.transformExternal / transformCompositeFields）。
+	// nil 表示单文件模式，不做跨文件大小写检查。
+	imports map[string]syntax.ImportInfo
+
 	// offIdx 把字节偏移映射到最近的 token 下标，兼容 TypeAt/FuncSigAtTok 接口。
 	// offsets 按升序，idxAt(off) 返回 offsets 中 <= off 的最大者的 idx。
 	offsets []int
@@ -59,6 +65,16 @@ func NewAstAnalysis(src string) *AstAnalysis {
 
 // NewAstAnalysisFromTree 从已解析的树建立语义查询；src 仅用于建立坐标桥接表。
 func NewAstAnalysisFromTree(root *Node, src string) *AstAnalysis {
+	return newAstAnalysis(root, src, nil)
+}
+
+// NewAstAnalysisWithImports 携带跨文件 import 来源表建立语义查询，启用
+// import-case / import-field-case 大小写诊断（对齐 syntax 跨文件管线）。
+func NewAstAnalysisWithImports(root *Node, src string, imports map[string]syntax.ImportInfo) *AstAnalysis {
+	return newAstAnalysis(root, src, imports)
+}
+
+func newAstAnalysis(root *Node, src string, imports map[string]syntax.ImportInfo) *AstAnalysis {
 	a := &AstAnalysis{
 		root:        root,
 		src:         src,
@@ -67,6 +83,7 @@ func NewAstAnalysisFromTree(root *Node, src string) *AstAnalysis {
 		namedTypes:  map[string]syntaxapi.Type{},
 		guards:      map[posKey]syntaxapi.Guard{},
 		elseShadows: map[posKey]syntaxapi.ElseShadow{},
+		imports:     imports,
 	}
 	a.buildOffsetIndex(src)
 	if root == nil {
@@ -78,6 +95,7 @@ func NewAstAnalysisFromTree(root *Node, src string) *AstAnalysis {
 	a.collectSigs(root)
 	a.collectGuards(root)
 	a.collectDiagnostics(root)
+	a.collectImportCaseDiags(root)
 	return a
 }
 

@@ -5,9 +5,9 @@ import (
 )
 
 // TestAnalyzeSemanticsParity 验证精简语义入口 AnalyzeSemantics 与完整管线
-// CompileWithoutFrontend 在语义查询能力（Symbols/TypeAt/FuncSig）上等价。
+// CompileWithProjectContracts 在语义查询能力（Symbols/TypeAt/FuncSig）上等价。
 //
-// 这是「frontast 不再为拿 Analysis 而跑完整 token 管线」这一重构的正确性基石：
+// 这是「生产已切到 frontast.AstAnalysis，syntax 语义层仅作语法测试/对拍基准保留」这一重构的正确性基石：
 // 语义字段只在 Analyze + 返回类型推断中写入，后续 desugar/emit 不改语义。
 func TestAnalyzeSemanticsParity(t *testing.T) {
 	cases := []struct {
@@ -24,7 +24,7 @@ func TestAnalyzeSemanticsParity(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			full, err := CompileWithoutFrontend(c.name+".gx", c.src, DefaultModule, nil, nil)
+			full, err := CompileWithProjectContracts(c.name+".gx", c.src, DefaultModule, nil, nil)
 			if err != nil {
 				t.Fatalf("完整管线失败: %v", err)
 			}

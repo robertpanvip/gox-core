@@ -47,8 +47,8 @@ const aliasCompositeSrc = "package foo\n\npub type Alias = int\n\npub type MWork
 func TestImplementationsSignatureAliasInComposite(t *testing.T) {
 	w := NewWorkspace([]WSDoc{{URI: "file:///alias_comp.gx", Src: aliasCompositeSrc}})
 	cases := []struct {
-		line    int
-		anchor  string
+		line     int
+		anchor   string
 		wantImpl string
 	}{
 		{4, "MWorker", "MImpl"},

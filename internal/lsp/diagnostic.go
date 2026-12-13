@@ -9,6 +9,7 @@ import (
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/check"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
@@ -89,7 +90,7 @@ var reCannotUseUntyped = regexp.MustCompile(`cannot use .*?\(untyped ([^ ]+) con
 //
 // InvalidGo 场景下这是「唯一可信」的诊断来源——GX 层已经识别了错误，
 // go build / go/parser 对非法降级产物的报错全是首因的衍生噪声，必须过滤。
-func gxDiagnosticsFromAnalysis(res *syntax.Result) []check.Diagnostic {
+func gxDiagnosticsFromAnalysis(res *frontast.CompileResult) []check.Diagnostic {
 	if res == nil || res.Analysis == nil {
 		return nil
 	}
@@ -160,7 +161,7 @@ func toGxDiagnostics(ds []check.Diagnostic) []Diagnostic {
 }
 
 // hasUnterminatedLiteral 报告 GX 源是否存在词法级未闭合诊断（字符串/块注释）。
-func hasUnterminatedLiteral(res *syntax.Result) bool {
+func hasUnterminatedLiteral(res *frontast.CompileResult) bool {
 	if res == nil || res.Analysis == nil {
 		return false
 	}
@@ -179,7 +180,7 @@ func hasUnterminatedLiteral(res *syntax.Result) bool {
 // hover/completion/definition，这些查询编译的是同一份源码。共享缓存让这份源码
 // 只转译一次（命中时省一次 ~80ms 的整篇转译）；查询缓存的 key 也是源码全文，
 // 签名一致。Result 对下游只读（SourceMap/Analysis/GoSource 从不改写），共享安全。
-func compileAndCheckFast(gxSrc string) ([]Diagnostic, *syntax.Result, error) {
+func compileAndCheckFast(gxSrc string) ([]Diagnostic, *frontast.CompileResult, error) {
 	res, err := queryCompileCache.compile(gxSrc)
 	if err != nil {
 		return compileErrorDiagnostics(err), nil, err
@@ -189,6 +190,9 @@ func compileAndCheckFast(gxSrc string) ([]Diagnostic, *syntax.Result, error) {
 	}
 	// InvalidGo 闸门：产物非法时只发布 GX 诊断（或 parse 兜底），不叠 Go 噪声。
 	if res.InvalidGo {
+		if invalidGoHasFatalGxDiag(res) {
+			return invalidGoDiagnostics(res), nil, nil // 源码语义闸门错误：无产物
+		}
 		return invalidGoDiagnostics(res), res, nil
 	}
 	var diags []Diagnostic
@@ -210,7 +214,25 @@ func compileAndCheckFast(gxSrc string) ([]Diagnostic, *syntax.Result, error) {
 //   - GX 层无原生诊断（如 signal 被误当声明关键字，pipeline 注释里的边界场景）
 //     → 保留 go/parser 的 parse 诊断作兜底（消息经 toGxDiagnostics 归一化），
 //     否则用户会看到零诊断，掩盖「这里确实有错」的事实。
-func invalidGoDiagnostics(res *syntax.Result) []Diagnostic {
+//
+// invalidGoHasFatalGxDiag 判断 InvalidGo 产物的 GX 诊断里是否含「源码语义闸门
+// 错误」码（如 stranded-is：GX 语法本身不支持，产物本不该存在）。对齐 token
+// 管线对这些形态返回 Compile error（无产物）的语义——LSP 据此返回 nil result。
+// 与之相对，jsx-multi-root / signal 关键字等属于「源码可降级但产物语法非法」，
+// 保留 result（InvalidGo）供展示。
+func invalidGoHasFatalGxDiag(res *frontast.CompileResult) bool {
+	if res == nil || res.Analysis == nil {
+		return false
+	}
+	for _, d := range res.Analysis.Diagnostics() {
+		if d.Code == "stranded-is" {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidGoDiagnostics(res *frontast.CompileResult) []Diagnostic {
 	gxOwn := gxDiagnosticsFromAnalysis(res)
 	if len(gxOwn) > 0 {
 		return toGxDiagnostics(gxOwn)
@@ -279,7 +301,7 @@ func compileErrorDiagnostics(err error) []Diagnostic {
 	}}
 }
 
-func lexicalDiagnostics(res *syntax.Result) []Diagnostic {
+func lexicalDiagnostics(res *frontast.CompileResult) []Diagnostic {
 	var diags []Diagnostic
 	if res == nil || res.Analysis == nil {
 		return diags
@@ -297,13 +319,13 @@ func lexicalDiagnostics(res *syntax.Result) []Diagnostic {
 
 // compileAndCheck 转译 gx 源码，跑 buildcheck（go build 兜底）与 GX 语义层检查，
 // 两路诊断合并后返回（均为 GX 坐标，0 基）与产物。
-func compileAndCheck(gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *syntax.Result, error) {
+func compileAndCheck(gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *frontast.CompileResult, error) {
 	return compileAndCheckCtx(context.Background(), gxSrc, checker)
 }
 
 // compileAndCheckCtx 是 compileAndCheck 的可取消版本，供后台诊断 worker 使用。
-func compileAndCheckCtx(parent context.Context, gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *syntax.Result, error) {
-	res, err := syntax.Compile("input.gx", gxSrc)
+func compileAndCheckCtx(parent context.Context, gxSrc string, checker *buildcheck.Checker) ([]Diagnostic, *frontast.CompileResult, error) {
+	res, err := frontast.Compile("input.gx", gxSrc)
 	if err != nil {
 		// 编译期错误自带「行:列:」前缀（1 基），解析失败回退 0,0。
 		return compileErrorDiagnostics(err), nil, err
@@ -321,6 +343,9 @@ func compileAndCheckCtx(parent context.Context, gxSrc string, checker *buildchec
 	// 把真正的 GX 诊断淹没。统一走 invalidGoDiagnostics：有 GX 诊断就只发 GX，
 	// 没有就保留 parse 兜底（归一化后），绝不启动昂贵的 go build。
 	if res.InvalidGo {
+		if invalidGoHasFatalGxDiag(res) {
+			return invalidGoDiagnostics(res), nil, nil // 源码语义闸门错误：无产物
+		}
 		return invalidGoDiagnostics(res), res, nil
 	}
 	// 第一路：go build 诊断（Go 坐标 → sourcemap 回投）。

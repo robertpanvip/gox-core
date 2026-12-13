@@ -202,7 +202,7 @@ const e2eURI = "file:///acceptance/main.gx"
 
 func didChangeParams(version int, text string) map[string]any {
 	return map[string]any{
-		"textDocument": map[string]any{"uri": e2eURI, "version": version},
+		"textDocument":   map[string]any{"uri": e2eURI, "version": version},
 		"contentChanges": []any{map[string]any{"text": text}},
 	}
 }

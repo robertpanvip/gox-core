@@ -17,7 +17,7 @@ func TestTypeDefinitionVarAnnotation(t *testing.T) {
 		{URI: "file:///td_app.gx", Src: tdConsumer},
 	})
 	line := strings.Split(tdConsumer, "\n")[5] // "    var t f.Thing"
-	col := strings.Index(line, "t f.Thing")     // 变量 t
+	col := strings.Index(line, "t f.Thing")    // 变量 t
 	def := w.TypeDefinition("file:///td_app.gx", 5, col)
 	if def == nil || def.Name != "Thing" || def.Loc.URI != "file:///td_foo.gx" {
 		t.Fatalf("变量 TypeDefinition = %+v, want foo.gx Thing", def)

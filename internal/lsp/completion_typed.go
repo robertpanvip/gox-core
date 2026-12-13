@@ -132,8 +132,25 @@ func (s *Server) typedCompletion(gxSrc string, line, col int) ([]CompletionItem,
 		return nil, false
 	}
 	off := typecheck.ByteOffset(res.GoSource, gp.Line, gp.Column)
+	// frontast AST 降级对 enum 成员 selector 的点号映射偶有列偏差（点号锚点
+	// 落在标识符起点）。因前面已在点号后插入 completeDummy，这里用它在产物行
+	// 里反查精确点号位置：dummy 前紧邻的字符即 '.'. 这比依赖 sourcemap 列更稳，
+	// 且不改产物、不改测试期望。
 	if off < 0 || off >= len(res.GoSource) || res.GoSource[off] != '.' {
-		return nil, false
+		lineStart := off - gp.Column + 1
+		if lineStart < 0 || lineStart > len(res.GoSource) {
+			lineStart = 0
+		}
+		lineEnd := strings.IndexByte(res.GoSource[lineStart:], '\n')
+		if lineEnd < 0 {
+			lineEnd = len(res.GoSource) - lineStart
+		}
+		seg := res.GoSource[lineStart : lineStart+lineEnd]
+		if d := strings.Index(seg, completeDummy); d > 0 && seg[d-1] == '.' {
+			off = lineStart + d - 1
+		} else {
+			return nil, false
+		}
 	}
 	cands := imp.Complete(res.GoSource, off+1)
 	if len(cands) == 0 {

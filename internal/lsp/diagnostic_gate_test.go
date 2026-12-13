@@ -6,8 +6,8 @@ import (
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/check"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // ===== P0-1: InvalidGo 诊断闸门 =====
@@ -187,7 +187,7 @@ func main() { f(1) }
 // ===== 供其他测试复用的 GX 分析诊断提取 =====
 
 func TestGxDiagnosticsFromAnalysis(t *testing.T) {
-	res, err := syntax.Compile("in.gx", "package main\nfunc Two() any { return <div>a</div><div>b</div> }\nfunc main(){ _ = Two() }\n")
+	res, err := frontast.Compile("in.gx", "package main\nfunc Two() any { return <div>a</div><div>b</div> }\nfunc main(){ _ = Two() }\n")
 	if err != nil || res == nil {
 		t.Fatalf("compile: %v", err)
 	}

@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	tnPkgSrc = "package foo\n\npub type Thing int\n\npub func (t Thing) DoWork() {}\n"
-	tnAppSrc = "package app\n\nimport f \"mod.com/foo\"\n\nfunc run() {\n    var t f.Thing\n    t.DoWork()\n}\n"
+	tnPkgSrc  = "package foo\n\npub type Thing int\n\npub func (t Thing) DoWork() {}\n"
+	tnAppSrc  = "package app\n\nimport f \"mod.com/foo\"\n\nfunc run() {\n    var t f.Thing\n    t.DoWork()\n}\n"
 	tnImplSrc = "package app\n\npub type Worker interface {\n    pub work()\n}\n\npub type A int\npub func (a A) work() {}\n\npub type B int\npub func (b B) work() {}\n"
 )
 

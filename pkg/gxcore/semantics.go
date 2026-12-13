@@ -94,7 +94,7 @@ func Analyze(src string) *Semantics {
 				end := start + len(n.Text())
 				s.Symbols = append(s.Symbols, Symbol{
 					NodeID: id, Name: n.Name, Kind: SymDeclaration,
-					Role: roleOfFrontBinding(n.Bind.Kind),
+					Role:       roleOfFrontBinding(n.Bind.Kind),
 					StartUTF16: utf16At(src, start), EndUTF16: utf16At(src, end),
 					TypeText: n.Bind.Type.String(),
 				})
@@ -121,7 +121,7 @@ func Analyze(src string) *Semantics {
 					defID, ok := declByBinding[n.Bind]
 					sym := Symbol{
 						NodeID: id, Name: n.Name, Kind: SymReference,
-						Role: roleOfFrontBinding(n.Bind.Kind),
+						Role:       roleOfFrontBinding(n.Bind.Kind),
 						StartUTF16: utf16At(src, n.Tok.Pos.Offset),
 						EndUTF16:   utf16At(src, n.Tok.Pos.Offset+len(n.Text())),
 					}

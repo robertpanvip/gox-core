@@ -36,10 +36,10 @@ func colOf(t *testing.T, src string, line int, tok string, nth int) int {
 
 func TestLspMarkerDefinition(t *testing.T) {
 	cases := []struct {
-		name             string
-		src              string
-		line, nth        int // 光标：line 行 tok 第 nth 次出现
-		tok              string
+		name              string
+		src               string
+		line, nth         int // 光标：line 行 tok 第 nth 次出现
+		tok               string
 		wantLine, wantCol int // 期望定义位置
 	}{
 		{"调用跳函数声明", `package main

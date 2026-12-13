@@ -88,14 +88,13 @@ func TestDiagnoseTreeReadOnly(t *testing.T) {
 	}
 }
 
-// TestDiagnoseTreeViaFrontend 验证建树期诊断透过可插拔前端钩子抵达生产路径：
-// 切换后 res.Analysis.Diagnostics() 能读到这些码（CLI/LSP 的真实消费口）。
-func TestDiagnoseTreeViaFrontend(t *testing.T) {
+// TestDiagnoseTreeViaProduction 验证建树期诊断在生产编译路径可达：
+// 阶段 D 钩子移除后，生产入口直接调 frontast.Compile，res.Analysis.Diagnostics()
+// 能读到这些码（CLI/LSP 的真实消费口）。
+func TestDiagnoseTreeViaProduction(t *testing.T) {
 	src := "package p\nfunc F() any { return <div bind:value={1}>for x in y {}</div> }\n"
 	want := []string{"attr-unknown", "jsx-control-statement"}
-	InstallAsCompilerFrontend()
-	defer syntax.SetFrontend(nil)
-	res, err := syntax.Compile("in.gx", src)
+	res, err := Compile("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +104,7 @@ func TestDiagnoseTreeViaFrontend(t *testing.T) {
 	}
 	for _, code := range want {
 		if !got[code] {
-			t.Errorf("code %q not reachable via frontend switch (got %v)", code, keysOf(got))
+			t.Errorf("code %q not reachable via production compile (got %v)", code, keysOf(got))
 		}
 	}
 }

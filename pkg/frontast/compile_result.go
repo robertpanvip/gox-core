@@ -8,6 +8,7 @@
 package frontast
 
 import (
+	"fmt"
 	goparser "go/parser"
 	"go/token"
 
@@ -25,6 +26,17 @@ type CompileResult struct {
 	Analysis  syntaxapi.Analyzer   // GX 语义层（token/AST 实现皆可通过中立接口填充）
 	Diags     []Diag               // frontast 自身只读诊断
 	InvalidGo bool                 // go/parser 语法校验失败标志（对齐 syntax.Result.InvalidGo）
+}
+
+// Validate 用 Go 解析器校验生成源码的语法（不检查类型/符号），与
+// syntax.Result.Validate 同口径。生产调用点从 syntax.Compile* 改为
+// frontast.Compile* 后仍可调用本方法，保持一致的错误处理路径。
+func (r *CompileResult) Validate() error {
+	if r == nil {
+		return fmt.Errorf("nil result")
+	}
+	_, err := goparser.ParseFile(token.NewFileSet(), r.File, r.GoSource, goparser.AllErrors)
+	return err
 }
 
 // GenerateGoResult 从只读树生成 Go 并做只读诊断 + InvalidGo 语法闸门。

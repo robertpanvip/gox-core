@@ -355,11 +355,13 @@ func collectStrandedIs(root *Node, out *[]Diag) {
 		if cur.text != "is" {
 			continue
 		}
-		// 前置必须是标识符（x is T 形态），后置必须是类型起始（标识符）。
+		// 前置必须是标识符（x is T 形态），后置为类型起始：标识符或 '('
+		// （括号形式 `x is (int|string)` 同样是联合目标，须诊断而非静默产出非法 Go）。
 		if i == 0 || i+1 >= len(sig) {
 			continue
 		}
-		if sig[i-1].text == "" || !isIdentLike(sig[i-1].text) || !isIdentLike(sig[i+1].text) {
+		after := sig[i+1].text
+		if sig[i-1].text == "" || !isIdentLike(sig[i-1].text) || (!isIdentLike(after) && after != "(") {
 			continue
 		}
 		// 在同一条件（到换行 / '{' / ';' 前）扫联合 '|' / 逻辑 '||'。

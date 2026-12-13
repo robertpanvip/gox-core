@@ -28,7 +28,7 @@ func TestDiagnoseSignalDeepWrite(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			// compiler 权威消息
 			var cm string
-			res, err := syntax.CompileWithoutFrontend(c.name, c.src, syntax.DefaultModule, nil, nil)
+			res, err := syntax.CompileWithProjectContracts(c.name, c.src, syntax.DefaultModule, nil, nil)
 			if err == nil && res != nil && res.Analysis != nil {
 				for _, d := range res.Analysis.Diagnostics() {
 					if d.Code == "signal-deep-write" {

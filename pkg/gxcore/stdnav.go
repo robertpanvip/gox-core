@@ -28,7 +28,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/gxquery"
 	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 )
 
 // StdHoverResult 是 std 符号 hover 的类型层结果。
@@ -62,12 +62,12 @@ type stdResolver struct {
 type stdCompileCache struct {
 	mu   sync.Mutex
 	srcs []string
-	res  map[string]*syntax.Result
+	res  map[string]*frontast.CompileResult
 }
 
 const stdCompileCacheCap = 8
 
-func (c *stdCompileCache) get(src string) (*syntax.Result, bool) {
+func (c *stdCompileCache) get(src string) (*frontast.CompileResult, bool) {
 	c.mu.Lock()
 	if r := c.res[src]; r != nil {
 		c.mu.Unlock()
@@ -75,7 +75,7 @@ func (c *stdCompileCache) get(src string) (*syntax.Result, bool) {
 	}
 	c.mu.Unlock()
 
-	r, err := syntax.Compile("input.gx", src)
+	r, err := frontast.Compile("input.gx", src)
 	if err != nil || r == nil || r.InvalidGo || r.GoSource == "" || r.SourceMap == nil {
 		return nil, false
 	}
@@ -92,7 +92,7 @@ func (c *stdCompileCache) get(src string) (*syntax.Result, bool) {
 
 var globalStdResolver = &stdResolver{
 	root:    runtime.GOROOT(),
-	compile: &stdCompileCache{res: map[string]*syntax.Result{}},
+	compile: &stdCompileCache{res: map[string]*frontast.CompileResult{}},
 }
 
 // importer 惰性创建 GOROOT 类型图；GOROOT 不可达返回 nil（零行为回归安全阀）。

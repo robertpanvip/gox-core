@@ -3,8 +3,9 @@
 //
 // 背景：替代前端（pkg/frontast）用只读 AST 生成 GoSource/SourceMap，但下游
 // （CLI/LSP/check）消费的 Result.Analysis 需要符号表 / 收窄事实 / 函数签名 /
-// 命名类型别名。此前 frontast 只能调用 CompileWithoutFrontend 跑完整 token
-// 管线（含所有被丢弃的 desugar + emit），只为拿到 Analysis。
+// 命名类型别名。历史上 frontast 曾需跑完整 token 管线（含所有被丢弃的
+// desugar + emit）只为拿到 Analysis；阶段 D 起生产已切到 frontast.AstAnalysis，
+// 本入口仅作语法测试/对拍基准保留。
 //
 // 实证（zz_light_analysis_spike_test，2026-12-13）：Analysis 的语义字段
 // （symbols/facts/guards/sigs/namedTypes/posToIdx）只在 Analyze() 与返回类型

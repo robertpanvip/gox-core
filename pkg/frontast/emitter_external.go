@@ -129,8 +129,29 @@ func (e *Emitter) emitExternalSelector(n *Node, b *strings.Builder) {
 	} else {
 		e.emitNode(v.Base, b)
 	}
-	b.WriteString(".")
-	b.WriteString(e.externalFieldName(v.Field, v.Base))
+	// 点号与字段名也用 writeLeaf 输出，登记精确 sourcemap span。
+	// 直接 b.WriteString 会丢锚点：LSP 补全靠 GxToGo 映射点号定位补全位置，
+	// 缺锚点会落到前一个 span（base 标识符）并按列差偏移，定位到错误列。
+	dot := selectorDotLeaf(n)
+	if dot != nil {
+		e.writeLeaf(dot, b, ".")
+	} else {
+		b.WriteString(".")
+	}
+	e.writeLeaf(v.Field, b, e.externalFieldName(v.Field, v.Base))
+}
+
+// selectorDotLeaf 返回 NSelector 子树里承载 '.' 的标点叶，供 sourcemap 锚点用。
+func selectorDotLeaf(n *Node) *Node {
+	if n == nil {
+		return nil
+	}
+	for _, c := range n.Children {
+		if c.Kind == NPunct && c.Tok.Text == "." {
+			return c
+		}
+	}
+	return nil
 }
 
 // emitExternalCompositeLit 还原「外部包类型复合字面量」的顶层字段名（对齐

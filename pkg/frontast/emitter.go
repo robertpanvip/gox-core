@@ -303,6 +303,22 @@ func (c *EmitCtx) needImport(line string) {
 	}
 }
 
+// needTplImport 注入模板插值所需 import（fmt/strconv），但若源码已导入该包则跳过，
+// 避免与源码原有 import 重复（对齐 syntax.ReconcileImports）。别名场景由收尾的
+// reconcileImportPrefixes 把生成文本里的默认包前缀改成源码别名，无需在此处理。
+func (c *EmitCtx) needTplImport(prefix, line string) {
+	// importPkgs 存源码导入的包名（fmt/strconv 等，含标准库无斜杠路径）；
+	// srcHasImport 按 path 后缀匹配（/fmt 等）。两者都要查，避免标准库
+	// `import "fmt"` 因后缀带斜杠而漏判，导致重复注入 import。
+	if c.importPkgs[prefix] {
+		return
+	}
+	if suffix, ok := pkgSuffixes[prefix]; ok && c.srcHasImport(suffix) {
+		return
+	}
+	c.needImport(line)
+}
+
 // needSceneImport 注入 scene import，但若源码已导入 scene 包（含别名）则跳过。
 func (c *EmitCtx) needSceneImport() {
 	if c.importPkgs["scene"] || c.srcHasImport("/runtime/scene") {

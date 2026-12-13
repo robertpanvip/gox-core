@@ -20,9 +20,6 @@ import (
 )
 
 func main() {
-	// 编译前端：默认使用 pkg/frontast 的只读 AST 前端（GoSource/SourceMap 走 AST，
-	// Analysis 复用 syntax）。GOX_FRONTEND=compiler/token/legacy 时回退旧 token 流管线。
-	frontast.InstallDefaultFrontend()
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -394,11 +391,11 @@ func cmdBuild(args []string) error {
 		return err
 	}
 	contracts := scanSiblingContracts(f.file)
-	var res *syntax.Result
+	var res *frontast.CompileResult
 	if contracts == nil || contracts.IsEmpty() {
-		res, err = syntax.CompileWithModule(f.file, src, f.module)
+		res, err = frontast.CompileWithModule(f.file, src, f.module)
 	} else {
-		res, err = syntax.CompileWithContracts(f.file, src, f.module, contracts)
+		res, err = frontast.CompileWithContracts(f.file, src, f.module, contracts)
 	}
 	if err != nil {
 		return err
@@ -463,7 +460,7 @@ func invalidateArtifact(out string) {
 
 // reportGateFailure 打印编译器闸门失败的完整诊断与分层提示（GOX-1/7/8）。
 // parse/语法诊断经 check.CheckAll 回投 GX 坐标；gxDiags 是 Analysis 层诊断。
-func reportGateFailure(file string, res *syntax.Result, gxDiags []gxFileDiagnostic) {
+func reportGateFailure(file string, res *frontast.CompileResult, gxDiags []gxFileDiagnostic) {
 	// 用与 cmdCheck 相同的检查器拿到 parse 诊断（经 sourcemap 回投 GX 坐标）。
 	// GoSource 在 InvalidGo 时保留（见 pipeline.go），CheckAll 能正常解析出语法错误。
 	var parseDiags []check.Diagnostic
@@ -709,7 +706,7 @@ func cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := syntax.Compile(file, src)
+	res, err := frontast.Compile(file, src)
 	if err != nil {
 		return err
 	}
@@ -895,7 +892,7 @@ func cmdSourcemap(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := syntax.Compile(fileArgs[0], src)
+	res, err := frontast.Compile(fileArgs[0], src)
 	if err != nil {
 		return err
 	}
@@ -989,7 +986,7 @@ func cmdLspMap(args []string) error {
 		if err != nil {
 			return err
 		}
-		res, err := syntax.Compile(args[0], src)
+		res, err := frontast.Compile(args[0], src)
 		if err != nil {
 			return err
 		}

@@ -113,64 +113,43 @@ func TestCompileApiCrossFileDefaults(t *testing.T) {
 	}
 }
 
-// TestFrontendSwitch 验证可插拔前端钩子：安装后 syntax.Compile* 全部委托给
-// frontast（产物 = frontast AST 产物），卸载后恢复 compiler 原管线。
-func TestFrontendSwitch(t *testing.T) {
+// TestProductionCompileUsesAST 验证生产入口 Compile* 的产物走 frontast AST：
+// GoSource = AST 产物、SourceMap/Analysis 完整。阶段 D 钩子移除后，这是唯一生产路径。
+func TestProductionCompileUsesAST(t *testing.T) {
 	src := "package p\nsig n = 0\nfunc F() int { return n }\n"
-	// 卸载态：compiler 原产物。
-	syntax.SetFrontend(nil)
-	if syntax.FrontendInstalled() {
-		t.Fatal("frontend should be off")
-	}
-	oldRes, err := syntax.Compile("in.gx", src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	oldGo := oldRes.GoSource
-
-	// 安装态：syntax.Compile 委托给 frontast。
-	InstallAsCompilerFrontend()
-	if !syntax.FrontendInstalled() {
-		t.Fatal("frontend not installed")
-	}
-	defer syntax.SetFrontend(nil)
-	newRes, err := syntax.Compile("in.gx", src)
+	res, err := Compile("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	frontGo := GenerateGoFromTree(Parse(src))
-	if newRes.GoSource != frontGo {
-		t.Fatalf("switched compile did not use frontast AST:\n got %q\nwant %q", newRes.GoSource, frontGo)
+	if res.GoSource != frontGo {
+		t.Fatalf("production compile did not use frontast AST:\n got %q\nwant %q", res.GoSource, frontGo)
 	}
-	if newRes.SourceMap == nil || newRes.SourceMap.Len() == 0 {
-		t.Fatal("switched compile missing SourceMap")
+	if res.SourceMap == nil || res.SourceMap.Len() == 0 {
+		t.Fatal("production compile missing SourceMap")
 	}
-	if newRes.Analysis == nil {
-		t.Fatal("switched compile missing Analysis")
+	if res.Analysis == nil {
+		t.Fatal("production compile missing Analysis")
 	}
-	// 产物确有差异（否则切换无从验证）——本例 compiler 与 frontast 空白不同。
-	_ = oldGo
 }
 
-// TestFrontendSwitchAllExamples 端到端：安装 frontast 前端后，对全部真实 examples
-// 走 syntax.Compile*（即 CLI/module/LSP 的真实入口），验证产物=AST 产物、语法合法、
-// SourceMap/Analysis 完整。这是「切换成 AST 方式」的端到端对拍门禁。
-func TestFrontendSwitchAllExamples(t *testing.T) {
+// TestProductionCompileAllExamples 端到端：对全部真实 examples 走生产入口 Compile
+// （即 CLI/module/LSP 的真实入口），验证产物=AST 产物、SourceMap/Analysis 完整。
+// 这是「切换成 AST 方式」的端到端对拍门禁。
+func TestProductionCompileAllExamples(t *testing.T) {
 	files, _ := filepath.Glob("../../examples/*.gx")
 	if len(files) == 0 {
 		files, _ = filepath.Glob("../examples/*.gx")
 	}
-	InstallAsCompilerFrontend()
-	defer syntax.SetFrontend(nil)
 	for _, f := range files {
 		src := readFileForTest(t, f)
-		res, err := syntax.Compile(f, src)
+		res, err := Compile(f, src)
 		if err != nil {
-			t.Errorf("%s: switched Compile error: %v", filepath.Base(f), err)
+			t.Errorf("%s: production Compile error: %v", filepath.Base(f), err)
 			continue
 		}
 		if res.GoSource != GenerateGoFromTree(Parse(src)) {
-			t.Errorf("%s: switched product != AST product", filepath.Base(f))
+			t.Errorf("%s: product != AST product", filepath.Base(f))
 		}
 		if res.SourceMap == nil || res.SourceMap.Len() == 0 {
 			t.Errorf("%s: no SourceMap", filepath.Base(f))
@@ -181,73 +160,22 @@ func TestFrontendSwitchAllExamples(t *testing.T) {
 	}
 }
 
-// TestFrontendSwitchDiagMerge 验证切换后 frontast 独有诊断合入 Analysis：
-// 关闭前端时 compiler 对未导入组件不报；开启后 jsx-comp-undeclared 从
-// res.Analysis.Diagnostics() 可读，且不重复上报。
-func TestFrontendSwitchDiagMerge(t *testing.T) {
+// TestProductionCompileDiag 验证生产入口 Compile 的 frontast 独有诊断从
+// res.Analysis.Diagnostics() 可读且不重复上报（阶段 D 起由 AstAnalysis 内建，
+// 不再依赖钩子 MergeDiags）。
+func TestProductionCompileDiag(t *testing.T) {
 	src := "package p\nfunc F() any { return <Button/> }\n"
-	syntax.SetFrontend(nil)
-	off, err := syntax.Compile("in.gx", src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range off.Analysis.Diagnostics() {
-		if d.Code == "jsx-comp-undeclared" {
-			t.Fatal("compiler baseline should not report jsx-comp-undeclared")
-		}
-	}
-	InstallAsCompilerFrontend()
-	defer syntax.SetFrontend(nil)
-	on, err := syntax.Compile("in.gx", src)
+	res, err := Compile("in.gx", src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	count := 0
-	for _, d := range on.Analysis.Diagnostics() {
+	for _, d := range res.Analysis.Diagnostics() {
 		if d.Code == "jsx-comp-undeclared" {
 			count++
 		}
 	}
 	if count != 1 {
-		t.Fatalf("expect exactly 1 jsx-comp-undeclared after switch, got %d", count)
-	}
-}
-
-// TestInstallDefaultFrontend 锁定默认前端策略：默认/unknown/ast 走 AST；
-// compiler/token/legacy 回退旧管线。用 t.Setenv 隔离，测试结束自动恢复。
-func TestInstallDefaultFrontend(t *testing.T) {
-	old, had := os.LookupEnv("GOX_FRONTEND")
-	defer func() {
-		if had {
-			os.Setenv("GOX_FRONTEND", old)
-		} else {
-			os.Unsetenv("GOX_FRONTEND")
-		}
-		syntax.SetFrontend(nil)
-	}()
-
-	cases := []struct {
-		mode   string
-		unset  bool
-		wantOn bool
-	}{
-		{"", true, true},        // 未设置 → 默认 AST
-		{"ast", false, true},    // 显式 ast → AST
-		{"random", false, true}, // 未知值 → 默认 AST
-		{"compiler", false, false},
-		{"token", false, false},
-		{"legacy", false, false},
-	}
-	for _, c := range cases {
-		if c.unset {
-			os.Unsetenv("GOX_FRONTEND")
-		} else {
-			os.Setenv("GOX_FRONTEND", c.mode)
-		}
-		syntax.SetFrontend(nil)
-		InstallDefaultFrontend()
-		if got := syntax.FrontendInstalled(); got != c.wantOn {
-			t.Errorf("GOX_FRONTEND=%q (unset=%v): installed=%v, want %v", c.mode, c.unset, got, c.wantOn)
-		}
+		t.Fatalf("expect exactly 1 jsx-comp-undeclared, got %d", count)
 	}
 }

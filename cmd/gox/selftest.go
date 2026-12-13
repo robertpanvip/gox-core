@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 )
 
 // selftestCase 是一条内联转译断言，无需外部文件。
@@ -78,7 +78,7 @@ func main(){ fmt.println(show(ColorRed)) }`, []string{"type Color int", "func Sh
 
 	failed := 0
 	for _, tt := range tests {
-		res, err := syntax.Compile(tt.name+".gx", tt.src)
+		res, err := frontast.Compile(tt.name+".gx", tt.src)
 		if err != nil {
 			fmt.Printf("FAIL %-18s 转译错误: %v\n", tt.name, err)
 			failed++

@@ -15,23 +15,10 @@ package frontast
 import (
 	goparser "go/parser"
 	"go/token"
-	"os"
 
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
-
-// InstallDefaultFrontend 把 AST 前端装为生产默认，供 CLI / LSP / CABI 等入口在
-// 初始化阶段调用一次。默认走 AST；设置 GOX_FRONTEND=compiler（或 token/legacy）
-// 时回退到旧 token 流管线，作为灰度回滚开关。
-func InstallDefaultFrontend() {
-	switch os.Getenv("GOX_FRONTEND") {
-	case "compiler", "token", "legacy":
-		return
-	default:
-		InstallAsCompilerFrontend()
-	}
-}
 
 // Compile 以默认 module 转译，签名/语义对齐 syntax.Compile。
 func Compile(file, src string) (*CompileResult, error) {
@@ -65,7 +52,7 @@ func CompileWithProjectContracts(file, src, module string, imports map[string]sy
 	//    对拍已锁定其与旧 syntax.Analysis 的核心查询面严格相等）。全部语义来自
 	//    只读 AST（Node.Bind / infer / FuncView / NTypeGuard / Diagnose），不再跑
 	//    token 语义管线。接口类型为 syntaxapi.Analyzer，调用点零改动。
-	analysis := NewAstAnalysisFromTree(root, src)
+	analysis := NewAstAnalysisWithImports(root, src, imports)
 
 	ctx := NewEmitCtx(root)
 	if contracts != nil {
@@ -129,34 +116,4 @@ func spansToSourceMap(file string, spans []SourceSpan, text string) *sourcemap.S
 		})
 	}
 	return sourcemap.Build(file, raw)
-}
-
-// InstallAsCompilerFrontend 把 frontast 安装为 compiler 的编译前端。安装后所有
-// syntax.Compile* 调用点（CLI/module/LSP/cabi，无需改动）都会走 frontast AST 生成：
-// GoSource/SourceMap 由 AST 产出，Analysis 仍复用 syntax 语义层。
-// 生产入口经 InstallDefaultFrontend 默认安装；库直用/测试不调用则保持旧管线。
-func InstallAsCompilerFrontend() {
-	syntax.SetFrontend(func(file, src, module string, imports map[string]syntax.ImportInfo, contracts *syntax.PackageContracts) (*syntax.Result, error) {
-		res, err := CompileWithProjectContracts(file, src, module, imports, contracts)
-		if err != nil {
-			return nil, err
-		}
-		// frontast 独有诊断（jsx-comp-undeclared / no-raw-signal-api /
-		// no-explicit-sig-call / stranded-is …）合入 Analysis，避免切换后丢失。
-		// MergeDiags 按 Code 去重，与 compiler 语义层已有的重合码不重复上报。
-		if len(res.Diags) > 0 {
-			ext := make([]syntax.GXDiagnostic, 0, len(res.Diags))
-			for _, d := range res.Diags {
-				ext = append(ext, syntax.GXDiagnostic{Pos: d.Pos, Code: d.Code, Message: d.Message})
-			}
-			res.Analysis.MergeDiags(ext)
-		}
-		return &syntax.Result{
-			File:      res.File,
-			GoSource:  res.GoSource,
-			SourceMap: res.SourceMap,
-			Analysis:  res.Analysis,
-			InvalidGo: res.InvalidGo,
-		}, nil
-	})
 }

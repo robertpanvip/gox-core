@@ -22,7 +22,7 @@ func f() {
 func TestControlFlowSingleLoop(t *testing.T) {
 	q := NewQuery(cfSrc)
 	for _, c := range []struct{ line, col int }{
-		{3, 6}, // for
+		{3, 6},  // for
 		{5, 14}, // break
 		{7, 10}, // continue
 	} {

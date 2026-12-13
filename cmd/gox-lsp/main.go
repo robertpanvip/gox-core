@@ -11,7 +11,6 @@ import (
 
 	"github.com/robertpanvip/gox-core/internal/buildcheck"
 	"github.com/robertpanvip/gox-core/internal/lsp"
-	"github.com/robertpanvip/gox-core/pkg/frontast"
 )
 
 // traceReader / traceWriter 把 stdio 原始字节流镜像到追踪文件，
@@ -40,9 +39,6 @@ func (t *traceWriter) Write(p []byte) (int, error) {
 }
 
 func main() {
-	// 编译前端默认走 AST（同 gox CLI）；GOX_FRONTEND=compiler 可回退旧管线。
-	frontast.InstallDefaultFrontend()
-
 	// LSP 长驻进程：调高 GC 目标，降低编辑期高频编译的中止延迟
 	// （实测 2000 行单次编译 ~87ms → ~57ms）；用户显式设 GOGC 时不覆盖。
 	lsp.TuneGCForLSP()

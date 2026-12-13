@@ -46,10 +46,10 @@ func (e *Emitter) emitTemplate(n *Node, b *strings.Builder) {
 				continue
 			}
 			if e.templateExprIsInt(p.text, n, expr) {
-				e.ctx.needImport(strconvImportLine)
+				e.ctx.needTplImport("strconv", strconvImportLine)
 				segs = append(segs, "strconv.Itoa("+expr+")")
 			} else {
-				e.ctx.needImport(fmtImportLine)
+				e.ctx.needTplImport("fmt", fmtImportLine)
 				segs = append(segs, "fmt.Sprint("+expr+")")
 			}
 		} else if p.text != "" {

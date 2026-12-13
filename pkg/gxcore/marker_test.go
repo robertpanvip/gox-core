@@ -381,11 +381,11 @@ func TestGxMarkerNearbyStar(t *testing.T) {
 func TestGxMarkerTypeAnnotationRefs(t *testing.T) {
 	// 类型标注建引用边：各形态的光标都应解析到对应类型声明，而非命中声明名。
 	cases := []struct {
-		name       string
-		src        string
-		line, col  int // 光标位置（类型标注起点/前缀）
-		wantLine   int
-		wantName   string
+		name      string
+		src       string
+		line, col int // 光标位置（类型标注起点/前缀）
+		wantLine  int
+		wantName  string
 	}{
 		{"简单类型", "package main\n\ntype T int\n\nvar x T\n", 4, 6, 2, "T"},
 		{"指针-*", "package main\n\ntype T int\n\nvar x *T\n", 4, 6, 2, "T"},

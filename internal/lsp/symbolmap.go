@@ -13,11 +13,11 @@ type SymbolMap = gxsymbol.SymbolMap
 func BuildSymbolMap(src string) *SymbolMap { return gxsymbol.BuildSymbolMap(src) }
 
 // 以下 helper 被本包 server.go（rename 流程）引用，薄转发到共享实现。
-func splitLines(s string) []string          { return gxsymbol.SplitLines(s) }
-func isIdentByte(c byte) bool               { return gxsymbol.IdentByte(c) }
-func isIdentStart(c byte) bool              { return gxsymbol.IdentStart(c) }
-func isBuiltinIdent(s string) bool          { return gxsymbol.IsBuiltinIdent(s) }
-func isBuiltinTypeName(s string) bool       { return gxsymbol.IsBuiltinTypeName(s) }
-func isGoKeywordLocal(s string) bool        { return gxsymbol.IsGoKeyword(s) }
-func upperFirstLocal(s string) string       { return gxsymbol.UpperFirst(s) }
-func lowerFirstLocal(s string) string       { return gxsymbol.LowerFirst(s) }
+func splitLines(s string) []string    { return gxsymbol.SplitLines(s) }
+func isIdentByte(c byte) bool         { return gxsymbol.IdentByte(c) }
+func isIdentStart(c byte) bool        { return gxsymbol.IdentStart(c) }
+func isBuiltinIdent(s string) bool    { return gxsymbol.IsBuiltinIdent(s) }
+func isBuiltinTypeName(s string) bool { return gxsymbol.IsBuiltinTypeName(s) }
+func isGoKeywordLocal(s string) bool  { return gxsymbol.IsGoKeyword(s) }
+func upperFirstLocal(s string) string { return gxsymbol.UpperFirst(s) }
+func lowerFirstLocal(s string) string { return gxsymbol.LowerFirst(s) }

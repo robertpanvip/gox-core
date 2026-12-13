@@ -4,6 +4,7 @@ package frontast
 import (
 	"strings"
 
+	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -489,4 +490,197 @@ func (a *AstAnalysis) NamedType(name string) (syntaxapi.Type, bool) {
 		}
 	}
 	return t, ok && t.String() != "unknown"
+}
+
+// ---- 跨文件大小写诊断（import-case / import-field-case）----
+
+// collectImportCaseDiags 在携带跨文件 import 来源表时，从只读 AST 复刻 syntax
+// 的 transformExternal / transformCompositeFields 的大小写诊断（不改产物：
+// 产物侧由 emit 的 external 还原负责；这里只报"写错大小写"给 LSP/check）。
+//
+// 覆盖两类：
+//   - import-case：selector `util.ADD` 的右侧写错大小写（导出的是 Add）；
+//   - import-field-case：外部包复合字面量 `util.box{VALUE: 9}` 的字段名写错。
+func (a *AstAnalysis) collectImportCaseDiags(root *Node) {
+	if len(a.imports) == 0 {
+		return
+	}
+	// import 别名 → ImportInfo：只有 ImportGX 来源严格查导出表。
+	aliasInfo := map[string]syntax.ImportInfo{}
+	for _, sp := range importSpecs(root) {
+		if info, ok := a.imports[sp.path]; ok && info.Origin == syntax.ImportGX {
+			aliasInfo[sp.alias] = info
+		}
+	}
+	if len(aliasInfo) == 0 {
+		return
+	}
+	var walk func(*Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		switch n.Kind {
+		case NSelector:
+			a.checkSelectorCase(n, aliasInfo)
+		case NCompositeLit:
+			a.checkCompositeCase(n, aliasInfo)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+}
+
+// checkSelectorCase 检查 `alias.Sel` 右侧大小写（对齐 caseFoldTopLevelExport）。
+func (a *AstAnalysis) checkSelectorCase(n *Node, aliasInfo map[string]syntax.ImportInfo) {
+	ch := n.Children
+	if len(ch) < 3 || ch[0].Kind != NIdent || ch[1].Text() != "." || ch[2].Kind != NIdent {
+		return
+	}
+	info, ok := aliasInfo[ch[0].Name]
+	if !ok {
+		return
+	}
+	sel, exports := ch[2].Name, info.Exports
+	if _, exists := exports[sel]; exists {
+		return
+	}
+	if _, isExport := exports[upperFirstSimple(sel)]; isExport {
+		return
+	}
+	if real := caseFoldGXExportFront(exports, sel); real != "" {
+		appendDiagAt(a, ch[2], "import-case",
+			"符号 \""+sel+"\" 大小写错误：包 "+info.Path+" 导出的是 \""+real+"\"")
+	}
+}
+
+// checkCompositeCase 检查 `alias.Type{Field: ...}` 字段名大小写
+// （对齐 caseFoldGXField）。字段名条目在 exports 中以 "Type.orig" 为键。
+func (a *AstAnalysis) checkCompositeCase(n *Node, aliasInfo map[string]syntax.ImportInfo) {
+	ch := n.Children
+	// 形态：ident "." ident "{" ... "}"
+	if len(ch) < 4 || ch[0].Kind != NIdent || ch[1].Text() != "." || ch[2].Kind != NIdent || ch[3].Text() != "{" {
+		return
+	}
+	info, ok := aliasInfo[ch[0].Name]
+	if !ok {
+		return
+	}
+	typeName, exports := ch[2].Name, info.Exports
+	// 字段名区：从 '{' 之后到匹配的 '}'，只处理相对深度 0 的 `ident :`。
+	depth := 0
+	for i := 4; i < len(ch); i++ {
+		c := ch[i]
+		switch c.Text() {
+		case "{", "(", "[":
+			depth++
+			continue
+		case "}", ")", "]":
+			if c.Text() == "}" && depth == 0 {
+				return
+			}
+			depth--
+			continue
+		}
+		if depth != 0 || c.Kind != NIdent {
+			continue
+		}
+		// 下一个显著 token 是否为 ':'
+		k := i + 1
+		for k < len(ch) && ch[k].Kind == NTrivia {
+			k++
+		}
+		if k >= len(ch) || ch[k].Text() != ":" {
+			continue
+		}
+		field := c.Name
+		if _, exists := exports[typeName+"."+field]; exists {
+			continue
+		}
+		if real := caseFoldGXFieldFront(exports, typeName, field); real != "" {
+			appendDiagAt(a, c, "import-field-case",
+				"字段 \""+field+"\" 大小写错误：类型 "+typeName+" 导出的是 \""+real+"\"")
+		}
+	}
+}
+
+// appendDiagAt 用标识符叶的源码位置追加一条诊断。
+func appendDiagAt(a *AstAnalysis, n *Node, code, msg string) {
+	pos := n.Tok.Pos
+	a.diags = append(a.diags, syntaxapi.GXDiagnostic{Pos: pos, Code: code, Message: msg})
+}
+
+// caseFoldGXExportFront 按大小写不敏感在 GX 顶层导出表里找唯一导出名，
+// 排除书写本身已是原名/导出名的情况（对齐 syntax.caseFoldTopLevelExport）。
+func caseFoldGXExportFront(exports map[string]string, sel string) string {
+	candidates := map[string]bool{}
+	for k, v := range exports {
+		if strings.Contains(k, ".") {
+			continue
+		}
+		if strings.EqualFold(k, sel) || strings.EqualFold(v, sel) {
+			candidates[v] = true
+		}
+	}
+	if len(candidates) != 1 {
+		return ""
+	}
+	var only string
+	for v := range candidates {
+		only = v
+	}
+	if sel == only {
+		return ""
+	}
+	for k, exp := range exports {
+		if strings.Contains(k, ".") {
+			continue
+		}
+		if k == sel && exp == only {
+			return ""
+		}
+	}
+	return only
+}
+
+// caseFoldGXFieldFront 按大小写不敏感在 GX 字段导出表里找唯一导出字段名
+// （对齐 syntax.caseFoldGXField）。键为 "Type.orig"，值为导出字段名。
+func caseFoldGXFieldFront(exports map[string]string, typeName, field string) string {
+	candidates := map[string]bool{}
+	for k, v := range exports {
+		dot := strings.Index(k, ".")
+		if dot < 0 {
+			continue
+		}
+		typ, orig := k[:dot], k[dot+1:]
+		if typ != typeName && typ != upperFirstSimple(typeName) {
+			continue
+		}
+		if strings.EqualFold(orig, field) || strings.EqualFold(v, field) {
+			candidates[v] = true
+		}
+	}
+	if len(candidates) != 1 {
+		return ""
+	}
+	var only string
+	for v := range candidates {
+		only = v
+	}
+	if field == only {
+		return ""
+	}
+	for k, exp := range exports {
+		dot := strings.Index(k, ".")
+		if dot < 0 {
+			continue
+		}
+		typ, orig := k[:dot], k[dot+1:]
+		if (typ == typeName || typ == upperFirstSimple(typeName)) && orig == field && exp == only {
+			return ""
+		}
+	}
+	return only
 }

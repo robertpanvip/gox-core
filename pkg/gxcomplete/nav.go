@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 )
 
 // Def 是一次跳转定义的结果。
@@ -47,7 +47,7 @@ func (s *Session) navProbe(gxSrc string, line, col int) (off int, goSrc string, 
 	if col > len(runes) || !isIdentRune(runes[col-1]) {
 		return 0, "", nil, false
 	}
-	res, err := syntax.Compile("input.gx", gxSrc)
+	res, err := frontast.Compile("input.gx", gxSrc)
 	if err != nil || res == nil || res.GoSource == "" || res.InvalidGo || res.SourceMap == nil {
 		return 0, "", nil, false
 	}

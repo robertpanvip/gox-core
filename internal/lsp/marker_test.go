@@ -31,9 +31,9 @@ func openDoc(src string) (*Server, string) {
 
 func TestDesktopMarkerDefinition(t *testing.T) {
 	cases := []struct {
-		name             string
-		src              string
-		line, char       int
+		name              string
+		src               string
+		line, char        int
 		wantLine, wantCol int
 	}{
 		{"调用跳声明", "package main\npub func Greet() {}\nfunc main() { Greet() }\n", 2, 14, 1, 9},
