@@ -109,6 +109,16 @@ func (p *parser) parseTopLevel() *Node {
 			return wrap
 		}
 		decl.IsPub = true
+		// pub var (...) 分组：pub 前缀在外层 NVar 上，buildNameCase 读的是每个
+		// 子 NVar（Bind.Decl）的 IsPub，故把 pub 传播到分组内各子变量声明，
+		// 否则 a/b 不映射为 A/B（自检「pub var group」失败）。
+		if decl.Kind == NVar {
+			for _, ch := range decl.Children {
+				if ch.Kind == NVar {
+					ch.IsPub = true
+				}
+			}
+		}
 		// 把 pub 前缀与其后 trivia 插到声明 Children 最前
 		all := make([]*Node, 0, len(trivia)+1+len(decl.Children))
 		all = append(all, prefix)

@@ -246,7 +246,7 @@ func (e *Emitter) emitMapFilter(inner, outer *Node, b *strings.Builder) {
 	}
 	b.WriteString("MapFilter(")
 	e.emitArgsOnly(icv, b)
-	b.WriteString(",")
+	b.WriteString(", ") // 两参之间留空格，对齐 runtime/list.MapFilter 与自检「链式换型」期望
 	e.emitArgsOnly(ocv, b)
 	b.WriteString(")")
 }

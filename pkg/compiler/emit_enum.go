@@ -237,6 +237,34 @@ func (e *Emitter) emitEnumValue(expr string, info enumInfo) string {
 // rewriteEnumExpr 改写值表达式里的 enum 引用（点号 + 拼接名 + 裸类型名）。
 func (e *Emitter) rewriteEnumExpr(expr string, info enumInfo) string {
 	toks := compilerLexSignificant(expr)
+	// 若表达式里没有任何需要改写的 token，直接原样返回，保留源码的空格布局
+	// （如 `1 << iota` 无 enum 引用/大写裸标识符，不应被压成 `1<<iota`，
+	//  自检「位标志 enum」即因此失败）。只有确实发生改写时才走下面的无空格拼接。
+	needed := false
+	for i := 0; i < len(toks); i++ {
+		if i+2 < len(toks) && toks[i+1] == "." {
+			if _, ok := e.ctx.enumMembers[toks[i]+"."+toks[i+2]]; ok {
+				needed = true
+				break
+			}
+		}
+		t := toks[i]
+		if _, ok := e.ctx.enumConsts[t]; ok {
+			needed = true
+			break
+		}
+		if _, ok := e.ctx.enumTypes[t]; ok {
+			needed = true
+			break
+		}
+		if isUpperStartName(t) && !enumExprKeyword(t) {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return strings.TrimSpace(expr)
+	}
 	var sb strings.Builder
 	for i := 0; i < len(toks); i++ {
 		// 点号引用 X.Y
