@@ -98,72 +98,17 @@ func newAstAnalysis(root *Node, src string, imports map[string]syntaxapi.ImportI
 	return a
 }
 
-// buildOffsetIndex 建立字节偏移→token 下标的桥接表。这里只做纯文本扫描
-// （不借 syntax 词法器的语义），只为兼容 token 下标的对外查询接口。语义值
-// 仍全部来自 AST。阶段 C 词法器搬入 syntaxapi 后可改为复用其 Lexer。
+// buildOffsetIndex 建立字节偏移→token 下标的桥接表。
+// P2-A：直接复用 syntaxapi 权威 Lexer 的 Token 序列（含 trivia，与 AllTokens
+// 下标一比一对应），替换原先自实现的近似文本扫描器——保证 TypeAt(name, idx)
+// 的 idx 语义与真实词法一致（尤其 JSX / 字符串 / 注释边界），并消除第二套词法。
 func (a *AstAnalysis) buildOffsetIndex(src string) {
-	// 每个非 trivia 起点记一个 token；下标与 token 流口径对齐（含 trivia 也计数，
-	// 使 idxAt 行为接近 syntax.AllTokens）。这里用 UTF-8 字节扫描，空格/换行/
-	// 注释作为独立 token 计入，保证 TypeAt(name, idx) 的 idx 语义一致。
-	i := 0
-	for i < len(src) {
-		start := i
-		c := src[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
-			for i < len(src) && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n') {
-				i++
-			}
-		case c == '/' && i+1 < len(src) && (src[i+1] == '/' || src[i+1] == '*'):
-			if src[i+1] == '/' {
-				for i < len(src) && src[i] != '\n' {
-					i++
-				}
-			} else {
-				i += 2
-				for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-					i++
-				}
-				if i+1 < len(src) {
-					i += 2
-				} else {
-					i = len(src)
-				}
-			}
-		case c == '"' || c == '\'' || c == '`':
-			q := c
-			i++
-			for i < len(src) {
-				if src[i] == '\\' && q != '`' {
-					i += 2
-					continue
-				}
-				if src[i] == q {
-					i++
-					break
-				}
-				i++
-			}
-		default:
-			// 标识符 / 数字 / 运算符：按连续同类块切分（足够定位，不求精确词法）。
-			isWord := isIdentByte(c)
-			i++
-			for i < len(src) {
-				cs := src[i]
-				if isWord {
-					if isIdentByte(cs) || cs >= '0' && cs <= '9' {
-						i++
-						continue
-					}
-				} else if !isIdentByte(cs) && !(cs >= '0' && cs <= '9') && cs != ' ' && cs != '\t' && cs != '\r' && cs != '\n' {
-					i++
-					continue
-				}
-				break
-			}
-		}
-		a.offsets = append(a.offsets, start)
-		a.idxOf = append(a.idxOf, len(a.offsets)-1)
+	toks := syntaxapi.New(src).AllTokens()
+	a.offsets = make([]int, 0, len(toks))
+	a.idxOf = make([]int, 0, len(toks))
+	for i, tk := range toks {
+		a.offsets = append(a.offsets, tk.Pos.Offset)
+		a.idxOf = append(a.idxOf, i)
 	}
 }
 
