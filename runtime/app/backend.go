@@ -57,6 +57,9 @@ import (
 
 // BackendFactory 构造一个后端实例。装配层实现它并注册到注册表。
 // 传入的是已规范化的配置；工厂可据此选择具体窗口实现。
+//
+// Deprecated: 注册表（Register / OpenBackend）是遗留的窗口级装配便利层。新后端
+// 请直接实现 Backend 接口并经 Use(backend) 注入，无需工厂与字符串注册。
 type BackendFactory func(cfg WindowConfig) (Window, error)
 
 // ---- Backend 接入接口（gx.use(Backend) 的注入点）----
@@ -107,10 +110,10 @@ type BackendDescriptor interface {
 // Capabilities 是后端运行期能力声明：装配层据此决定是否降级 / 告警。
 // 声明 false 不代表功能禁用——后端仍可在 Open 时静默忽略不支持的配置。
 type Capabilities struct {
-	MultiWindow      bool // 单事件循环管理多窗口（P4 目标态）
-	Transparent      bool // 透明 framebuffer（配合无边框做悬浮面板）
-	Incremental      bool // 增量帧提交（FramePresenter / delta 协议）
-	VSyncControl     bool // 可编程 vsync（帧时钟硬件同步）
+	MultiWindow  bool // 单事件循环管理多窗口（P4 目标态）
+	Transparent  bool // 透明 framebuffer（配合无边框做悬浮面板）
+	Incremental  bool // 增量帧提交（FramePresenter / delta 协议）
+	VSyncControl bool // 可编程 vsync（帧时钟硬件同步）
 
 	// MousePassthrough 是「整窗或区域任一支持」的兼容位（旧消费者只读它）。
 	// 精确能力请用 WindowPassthrough / RegionPassthrough：
@@ -180,6 +183,9 @@ var registry = struct {
 
 // Register 注册一个命名后端工厂。重复注册同名会覆盖（后注册者胜），
 // 便于装配层用自定义实现替换默认。name 非空且大小写敏感。
+//
+// Deprecated: 注册表是遗留的窗口级装配便利层。新后端请实现 Backend 接口，
+// 经 Use(backend) 直接注入，无需字符串名字与工厂注册。
 func Register(name string, factory BackendFactory) error {
 	if name == "" {
 		return fmt.Errorf("app: Backend 名不能为空")
@@ -194,6 +200,8 @@ func Register(name string, factory BackendFactory) error {
 }
 
 // MustRegister 同 Register，但注册失败时 panic（适合初始化期确定性配置）。
+//
+// Deprecated: 同 Register，请改用 Use(backend) 接口注入。
 func MustRegister(name string, factory BackendFactory) {
 	if err := Register(name, factory); err != nil {
 		panic(err)
@@ -259,6 +267,9 @@ var _ Backend = headlessBackendImpl{}
 //
 // "headless" 或空串走内置 HeadlessWindow（无需注册）；其余名字必须已 Register。
 // Open / OpenWith 的行为不变——它们不查注册表，便于老代码零改动。
+//
+// Deprecated: 请改用 Use(backend) + Handle.Render，由 Host 统一装配后端；不再需要
+// 按字符串名查注册表。本函数作为兼容入口保留，仍可工作。
 func OpenBackend(cfg WindowConfig) (*App, error) {
 	cfg = cfg.normalize()
 	if cfg.Backend == "headless" {

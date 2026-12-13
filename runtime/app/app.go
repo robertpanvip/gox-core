@@ -118,7 +118,7 @@ type Window interface {
 type App struct {
 	win           Window
 	cfg           WindowConfig
-	inst          *scene.Instance    // render 前为 nil
+	inst          *scene.Instance      // render 前为 nil
 	owner         *signal.Owner        // render 建树的根 Owner：组件内 effect/computed/cleanup 归属它
 	runtime       *signal.Runtime      // 本 App 专属的 UI 任务运行时（多 App 隔离）
 	globalLease   *signal.GlobalLease  // 对默认 Runtime 的兼容桥接租约（GX Signal.safe）
@@ -162,11 +162,17 @@ type App struct {
 //	app.Run()
 //
 // 等价用法：OpenWith(cfg, &app.HeadlessWindow{Out: os.Stdout})。
+//
+// Deprecated: 新代码请使用 Use(backend) 取得 Handle，再经 Handle.Render / Handle.Run
+// 走 Host 统一应用宿主（多窗口 + 共享事件循环 + 窗口级故障隔离）。Open / OpenWith
+// 作为窗口级兼容入口保留，仍可工作，但不再作为推荐的应用入口。
 func Open(cfg WindowConfig) (*App, error) {
 	return OpenWith(cfg, &HeadlessWindow{Out: os.Stdout})
 }
 
 // OpenWith 同 Open，但允许注入自定义窗口后端（Skia / wgpu / GLFW ...）。
+//
+// Deprecated: 请改用 Use(backend) + Handle.Render，由 Host 统一装配窗口后端。
 func OpenWith(cfg WindowConfig, win Window) (*App, error) {
 	if win == nil {
 		return nil, fmt.Errorf("app: 窗口后端不能为 nil")

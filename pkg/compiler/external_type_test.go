@@ -108,3 +108,38 @@ func diskLookupOrEmpty() typecheck.Lookup {
 	}
 	return func(string) ([]typecheck.File, bool) { return nil, false }
 }
+
+// TestResetExternalTypeQueryKeepsResult 重建查询器（丢弃持久类型图）后，
+// 期望类型推断结果不变——证明失效入口不破坏行为，仅换掉缓存。
+func TestResetExternalTypeQueryKeepsResult(t *testing.T) {
+	if diskLookup() == nil {
+		t.Skip("disk lookup unavailable")
+	}
+	defer restoreExtTypeQuery()()
+
+	ResetExternalTypeQuery()
+	root := Parse(objectLitExpectSrc)
+	lit := anonLitAt(root)
+	if lit == nil || !lit.HasInferredType || lit.InferredType.String() != "app.WindowConfig" {
+		t.Fatal("inference changed after ResetExternalTypeQuery")
+	}
+}
+
+// TestInvalidateExternalTypeCache 统一失效入口（文本法 + go/types 两侧）后
+// 结果仍一致；importPath 定向与空串全量两种入参都覆盖。
+func TestInvalidateExternalTypeCache(t *testing.T) {
+	if diskLookup() == nil {
+		t.Skip("disk lookup unavailable")
+	}
+	defer restoreExtTypeQuery()()
+
+	const appPath = "github.com/robertpanvip/gox-core/runtime/app"
+	for _, ip := range []string{appPath, ""} {
+		InvalidateExternalTypeCache(ip)
+		root := Parse(objectLitExpectSrc)
+		lit := anonLitAt(root)
+		if lit == nil || !lit.HasInferredType || lit.InferredType.String() != "app.WindowConfig" {
+			t.Fatalf("inference changed after InvalidateExternalTypeCache(%q)", ip)
+		}
+	}
+}

@@ -30,6 +30,25 @@
 //   - 读 signal/computed 时，若存在当前观察者，登记依赖边；
 //   - 写 signal 时，向下游传播脏标记（computed）并收集 effect 重跑；
 //   - computed 惰性求值：脏标记只在真正被读时触发重算，避免中间抖动。
+//
+// # 架构不变量（线程与多实例契约）
+//
+// 下列约束是响应式系统正确性的前提，调用方（App / Host）必须遵守：
+//
+//  1. 单一 UI Runtime 线程：包级 ownerStack（见 owner.go）与 observers 是全局
+//     单例，不含 goroutine 分桶。同一时刻只允许一个 UI Runtime 线程执行
+//     Signal 读写 / Owner 建树 / 依赖重算；不同 Runtime 不得并发触碰响应式状态。
+//  2. 后台线程隔离：网络 / IO / 定时器等后台 goroutine 不得直接读写 Signal，
+//     必须经 Signal.Safe(fn) 把闭包投递回绑定的 UI Runtime 执行。
+//  3. 多 App 共用 Host：同一 Host 下的多个 App 共享一个 UI 事件循环与同一 UI
+//     线程，各自的 Owner 树相互独立，但响应式状态仍在同一线程上串行更新。
+//  4. 多 Host 不并行响应式：允许进程内存在多个 Host，但其 UI Loop 不得在多个
+//     goroutine 上并行执行响应式更新；需要并行时须由宿主保证互斥。
+//
+// 运行时守卫：默认发布构建不在热路径抓栈（零开销）；仅在 -tags gxthreadcheck
+// 构建下启用线程亲和检查——由宿主调用 BindUIThread 绑定唯一合法 UI goroutine，
+// 违规写入「报告 + 继续」而非 panic，用于调试环境把并发隐患提前暴露为可读栈。
+// 该守卫是调试辅助，不是运行时保护；正确性仍依赖上述契约被遵守。
 package signal
 
 import (

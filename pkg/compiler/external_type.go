@@ -23,6 +23,7 @@ import (
 	"sync"
 
 	"github.com/robertpanvip/gox-core/internal/typecheck"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // ExternalTypeQuery 在建树阶段查外部包 ctorFn 构造的 receiver 上 methodName 方法
@@ -32,8 +33,35 @@ type ExternalTypeQuery func(importPath, ctorFn, methodName string, argIdx int) (
 
 var (
 	extTypeQueryMu sync.RWMutex
-	extTypeQuery   ExternalTypeQuery = NewExternalTypeQuery(diskLookup())
+	// defaultLookup 缓存默认磁盘查询器的 Lookup，供 ResetExternalTypeQuery 重建 importer 时复用。
+	defaultLookup                   = diskLookup()
+	extTypeQuery  ExternalTypeQuery = NewExternalTypeQuery(defaultLookup)
 )
+
+// ResetExternalTypeQuery 重建默认磁盘查询器，丢弃其持有的持久 go/types 类型图。
+//
+// importer 为复用而持久缓存依赖包的类型图；当被查询包源码在会话内变更（依赖升级、
+// 生成代码刷新）时，需要重建以取回新签名。重建后回退链自动生效：新 importer 为空，
+// 首次查询会重新Check。并发安全——重建与查询经同一把 extTypeQueryMu 串行化。
+//
+// 注意：wasm/IDE 侧若注入了自定义查询器（embedstd.Lookup），重建默认查询器会
+// 覆盖该注入；此类宿主应在源码变更后自行重新注入自己的查询器。
+func ResetExternalTypeQuery() {
+	fresh := NewExternalTypeQuery(defaultLookup)
+	extTypeQueryMu.Lock()
+	extTypeQuery = fresh
+	extTypeQueryMu.Unlock()
+}
+
+// InvalidateExternalTypeCache 一次性使两条类型查询路径的缓存失效：
+//   - syntaxapi 的文本签名/go list 目录缓存（按 importPath 定向，空串清全部）；
+//   - compiler 的持久 go/types importer 类型图（全量重建）。
+//
+// 这是源码变更后的统一失效入口，调用方无需了解内部有两套缓存。并发安全。
+func InvalidateExternalTypeCache(importPath string) {
+	syntaxapi.InvalidateGoSigCache(importPath)
+	ResetExternalTypeQuery()
+}
 
 // SetExternalTypeQuery 注入外部类型查询器。传 nil 表示关闭真实类型查询、纯走文本法
 // （用于测试隔离或工具链不可用的环境）。并发安全。

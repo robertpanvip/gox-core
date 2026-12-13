@@ -30,6 +30,35 @@ var funcSigCache sync.Map // map[string]map[string][]string
 // listDirCache 缓存 importPath → 包目录；失败结果（空串）不缓存。
 var listDirCache sync.Map // map[string]string
 
+// InvalidateGoSigCache 使外部 Go 包签名/类型信息缓存失效。
+//
+// 这些缓存服务于 LSP / IDE 的长期会话：一旦被测/被查询包的源码在会话内发生
+// 变更（编辑、依赖升级、wasm embedstd 数据刷新），缓存中的签名与类型文本会
+// 陈旧。调用方应在检测到源码变更时调用本函数刷新。
+//
+//   - importPath 为空：清空全部缓存（全量失效，适合模块整体重载）。
+//   - importPath 非空：仅清除该包及其解析产物（funcSigCache / pkgTypeInfoCache
+//     以包目录为 key，故先经 listDirCache 反查目录）。
+//
+// 并发安全，可与查询并发调用。
+func InvalidateGoSigCache(importPath string) {
+	if importPath == "" {
+		funcSigCache.Range(func(k, _ any) bool { funcSigCache.Delete(k); return true })
+		listDirCache.Range(func(k, _ any) bool { listDirCache.Delete(k); return true })
+		pkgTypeInfoCache.Range(func(k, _ any) bool { pkgTypeInfoCache.Delete(k); return true })
+		return
+	}
+	// 定向失效：先删 importPath → 目录，再用目录清两份解析缓存。
+	// LoadAndDelete 原子取值并删除，避免与并发查询读到半失效状态。
+	if v, ok := listDirCache.LoadAndDelete(importPath); ok {
+		dir, _ := v.(string)
+		if dir != "" {
+			funcSigCache.Delete(dir)
+			pkgTypeInfoCache.Delete(dir)
+		}
+	}
+}
+
 // goListPkgDir 返回 importPath 对应包的源码目录。用 go list 以支持 module/GOPATH。
 // toolchain 允许注入（测试用），默认 "go"。
 func goListPkgDir(importPath, toolchain string) string {
