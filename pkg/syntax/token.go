@@ -9,80 +9,35 @@
 // 类型合法性由 GX 语义层主责；go/types（buildcheck）只兜底检查降级代码的合法性，如 TS 之于 JS。
 package syntax
 
-import "unicode"
+import (
+	"unicode"
 
-// Kind 是 token 类别。Space/Newline 作为 token 保留，使输出无损还原未改写的源码格式。
-type Kind int
-
-const (
-	Space    Kind = iota // 横向空白（空格/Tab）
-	Newline              // \n 或 \r\n
-	Ident                // 标识符 / 关键字
-	Number               // 数字字面量
-	String               // 字符串字面量（含引号）
-	Template             // 模板字符串字面量（含反引号，内部有 ${...} 插值）
-	Rune                 // rune 字面量
-	Comment              // 行注释或块注释
-	Operator             // 运算符 / 标点
-	JSX                  // 一个完整 JSX 元素的原文
-	EOF
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
-func (k Kind) String() string {
-	switch k {
-	case Space:
-		return "space"
-	case Newline:
-		return "newline"
-	case Ident:
-		return "ident"
-	case Number:
-		return "number"
-	case String:
-		return "string"
-	case Template:
-		return "template"
-	case Rune:
-		return "rune"
-	case Comment:
-		return "comment"
-	case Operator:
-		return "operator"
-	case JSX:
-		return "jsx"
-	case EOF:
-		return "eof"
-	}
-	return "?"
-}
+// 词法数据类型已迁入 pkg/syntaxapi，这里用类型别名保持全仓零改动兼容。
+// 阶段 F 删除本包后，调用方只需把 import 从 syntax 换成 syntaxapi。
+type (
+	Kind  = syntaxapi.Kind
+	Pos   = syntaxapi.Pos
+	Token = syntaxapi.Token
+)
 
-// Pos 是 1 基的源码位置，Offset 是 0 基字节偏移。
-type Pos struct {
-	Offset int
-	Line   int
-	Col    int
-}
+const (
+	Space    = syntaxapi.Space
+	Newline  = syntaxapi.Newline
+	Ident    = syntaxapi.Ident
+	Number   = syntaxapi.Number
+	String   = syntaxapi.String
+	Template = syntaxapi.Template
+	Rune     = syntaxapi.Rune
+	Comment  = syntaxapi.Comment
+	Operator = syntaxapi.Operator
+	JSX      = syntaxapi.JSX
+	EOF      = syntaxapi.EOF
+)
 
-var NoPos = Pos{}
-
-func (p Pos) valid() bool { return p.Line > 0 }
-
-// Token 是词法单元。Skip 供各转换层标记「删除」；Origin 供生成 token 标注来源。
-type Token struct {
-	Kind    Kind
-	Text    string
-	Pos     Pos
-	Skip    bool
-	IsGen   bool // 由转换层生成（sourcemap 仍按 Pos 映射）
-	NoLower bool // 大写来自 pub 提升（声明/引用还原），pubonly emit 阶段禁止降级
-
-	// 为何需要 NoLower：管线中途 pub 声明 foo 会被提升成 Foo、其引用经 restoreRefs
-	// 也改写为 Foo；此时原始书写名已丢失，emit 若只按文本查 caseMap，会把 pub 提升的
-	// Foo 与「无 pub 大写声明 Foo」混为一谈而误降。提升处打标记后，emit 按标记跳过，
-	// 使两者文本同为 Foo 仍能正确分流（依据符号 IsPub，而非文本猜测）。
-}
-
-func (t Token) is(text string) bool { return t.Kind == Ident && t.Text == text }
+var NoPos = syntaxapi.NoPos
 
 func upperFirst(s string) string {
 	if s == "" {

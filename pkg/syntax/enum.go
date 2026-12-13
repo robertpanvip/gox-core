@@ -76,13 +76,13 @@ func transformEnum(in []Token, names map[string]string) []Token {
 		t := s.toks[i]
 		isPub := false
 		enumIdx := -1
-		if t.is("pub") {
+		if t.Is("pub") {
 			k := s.ns(i + 1)
-			if k < len(s.toks) && s.toks[k].is("enum") {
+			if k < len(s.toks) && s.toks[k].Is("enum") {
 				isPub = true
 				enumIdx = k
 			}
-		} else if t.is("enum") {
+		} else if t.Is("enum") {
 			enumIdx = i
 		}
 		if enumIdx < 0 {

@@ -1373,7 +1373,7 @@ func isComparableType(toks []Token, typ string, depth int) bool {
 	}
 	// 具名类型：查本文件 type 声明，递归底层类型。
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("type") {
+		if !toks[i].Is("type") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -1384,7 +1384,7 @@ func isComparableType(toks []Token, typ string, depth int) bool {
 		if k < 0 || k >= len(toks) {
 			return false
 		}
-		if toks[k].is("struct") {
+		if toks[k].Is("struct") {
 			br := nextSig(toks, k+1)
 			if br < 0 || br >= len(toks) || toks[br].Text != "{" {
 				return false
@@ -1431,7 +1431,7 @@ func isComparableType(toks []Token, typ string, depth int) bool {
 func structFieldTypeFromToks(toks []Token, typeName, field string) string {
 	n := len(toks)
 	for i := 0; i < n; i++ {
-		if !toks[i].is("type") {
+		if !toks[i].Is("type") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -1439,7 +1439,7 @@ func structFieldTypeFromToks(toks []Token, typeName, field string) string {
 			continue
 		}
 		k := nextSig(toks, j+1)
-		if k < 0 || k >= n || !toks[k].is("struct") {
+		if k < 0 || k >= n || !toks[k].Is("struct") {
 			continue
 		}
 		br := nextSig(toks, k+1)
@@ -1544,7 +1544,7 @@ func isGetterVarFromToks(toks []Token, name string) bool {
 		if rhs < 0 || rhs >= n {
 			continue
 		}
-		if toks[rhs].is("func") {
+		if toks[rhs].Is("func") {
 			lp := nextSig(toks, rhs+1)
 			if lp >= 0 && lp < n && toks[lp].Text == "(" {
 				return true

@@ -30,7 +30,7 @@ func checkFieldMethodNameCollision(toks []Token, b *Bindings) []GXDiagnostic {
 	// 字段类型文本表（字段名 → 类型）：判定同名字段是否为函数类型。
 	structs := collectStructTypes(toks)
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		ro, rc, ok := funcReceiverParens(toks, i)

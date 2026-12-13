@@ -221,7 +221,7 @@ func topLevelCommaCount(toks []Token, open, close int) int {
 func collectListVars(toks []Token) map[string]bool {
 	vars := map[string]bool{}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("list") {
+		if !toks[i].Is("list") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -229,7 +229,7 @@ func collectListVars(toks []Token) map[string]bool {
 			continue
 		}
 		j = nextSig(toks, j+1)
-		if j < 0 || !toks[j].is("List") {
+		if j < 0 || !toks[j].Is("List") {
 			continue
 		}
 		// list.List 前可能是：':=' / 'var' / 变量名（参数）。
@@ -237,7 +237,7 @@ func collectListVars(toks []Token) map[string]bool {
 		if p < 0 {
 			continue
 		}
-		if toks[p].Text == ":=" || toks[p].is("var") {
+		if toks[p].Text == ":=" || toks[p].Is("var") {
 			// 赋值/声明：变量名在 := / var 之前
 			v := prevSig(toks, p-1)
 			if v >= 0 && toks[v].Kind == Ident && !isGoKeyword(toks[v].Text) {
@@ -407,14 +407,14 @@ func typeEnd(toks []Token, start int) int {
 	// 通道方向前缀：<-chan T
 	if t.Text == "<-" {
 		j := nextSig(toks, i+1)
-		if j >= 0 && toks[j].is("chan") {
+		if j >= 0 && toks[j].Is("chan") {
 			return typeEnd(toks, j+1) // chan 后即为元素类型
 		}
 		return i + 1
 	}
 
 	switch {
-	case t.is("chan"):
+	case t.Is("chan"):
 		// chan T 或 chan<- T
 		j := nextSig(toks, i+1)
 		if j >= 0 && toks[j].Text == "<-" {
@@ -425,7 +425,7 @@ func typeEnd(toks []Token, start int) int {
 		}
 		return i + 1
 
-	case t.is("map"):
+	case t.Is("map"):
 		// map[K]V：吞掉 [K] 后继续解析 V
 		j := nextSig(toks, i+1)
 		if j >= 0 && toks[j].Text == "[" {
@@ -436,7 +436,7 @@ func typeEnd(toks []Token, start int) int {
 		}
 		return i + 1
 
-	case t.is("func"):
+	case t.Is("func"):
 		// 函数类型：func 参数表 [结果]
 		j := nextSig(toks, i+1)
 		if j < 0 || toks[j].Text != "(" {
@@ -463,7 +463,7 @@ func typeEnd(toks []Token, start int) int {
 		}
 		return close + 1
 
-	case t.is("struct") || t.is("interface"):
+	case t.Is("struct") || t.Is("interface"):
 		// struct{...} / interface{...}
 		j := nextSig(toks, i+1)
 		if j >= 0 && toks[j].Text == "{" {

@@ -54,7 +54,7 @@ type objField struct {
 func collectStructTypes(toks []Token) map[string]*structInfo {
 	out := map[string]*structInfo{}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("type") {
+		if !toks[i].Is("type") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -63,7 +63,7 @@ func collectStructTypes(toks []Token) map[string]*structInfo {
 		}
 		name := toks[j].Text
 		k := nextSig(toks, j+1)
-		if k < 0 || !toks[k].is("struct") {
+		if k < 0 || !toks[k].Is("struct") {
 			continue
 		}
 		open := nextSig(toks, k+1)
@@ -290,7 +290,7 @@ func inferValueType(toks []Token, from, to int, b *Bindings) string {
 		if open >= 0 && toks[open].Text == "{" {
 			close := matchDelimSkipSpace(toks, open, "{", "}")
 			if close > open && close <= to {
-				if toks[firstSig].is("struct") {
+				if toks[firstSig].Is("struct") {
 					return exprText(toks, firstSig, close+1)
 				}
 				if !isGoKeyword(toks[firstSig].Text) {
@@ -310,7 +310,7 @@ func inferValueType(toks []Token, from, to int, b *Bindings) string {
 	}
 	// bool 字面量（值区间可能含尾随空白，不能只判单 token）
 	for i := from; i < to; i++ {
-		if toks[i].is("true") || toks[i].is("false") {
+		if toks[i].Is("true") || toks[i].Is("false") {
 			return "bool"
 		}
 	}
@@ -676,7 +676,7 @@ func resolveExpectTypeRaw(toks []Token, lit *objectLit, an *Analysis, structs ma
 		return inferArgExpectType(toks, open, an, b)
 	}
 	// 3) return {...}
-	if toks[p].is("return") {
+	if toks[p].Is("return") {
 		return inferReturnExpectType(toks, open, an, b)
 	}
 	return ""
@@ -695,7 +695,7 @@ func lookupVarTypeAtEq(toks []Token, eqIdx int) string {
 		return ""
 	}
 	varIdx := prevSig(toks, nameIdx-1)
-	if varIdx < 0 || !toks[varIdx].is("var") {
+	if varIdx < 0 || !toks[varIdx].Is("var") {
 		return ""
 	}
 	// 取 TYPE 文本：从 typeIdx 到 '=' 之前（跳过空白）
@@ -725,7 +725,7 @@ func lookupVarType(toks []Token, nameIdx int, b *Bindings) string {
 	}
 	// 回退：旧扫描（var 声明显式类型）。
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("var") {
+		if !toks[i].Is("var") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -878,7 +878,7 @@ func selectorPkgBefore(toks []Token, fnIdx int) string {
 // 用原始 token（不展开别名），避免 FuncSig 的别名展开破坏类型名。
 func declaredParamTypeAt(toks []Token, funcName string, idx int) string {
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		nameIdx := funcNameAt(toks, i)
@@ -918,7 +918,7 @@ func inferReturnExpectType(toks []Token, open int, an *Analysis, b *Bindings) st
 	// 从 return 向前找最近的 func 关键字
 	funcIdx := -1
 	for i := open - 1; i >= 0; i-- {
-		if toks[i].is("func") {
+		if toks[i].Is("func") {
 			funcIdx = i
 			break
 		}
@@ -940,7 +940,7 @@ func inferReturnExpectType(toks []Token, open int, an *Analysis, b *Bindings) st
 	if openParen < 0 {
 		return ""
 	}
-	if toks[openParen].Kind == Ident && !toks[openParen].is("func") {
+	if toks[openParen].Kind == Ident && !toks[openParen].Is("func") {
 		openParen = nextSig(toks, openParen+1) // 跳过函数名
 	} else if toks[openParen].Text == "(" {
 		// 方法：func (recv T) name(...) —— 跳过接收者和名字
@@ -1119,7 +1119,7 @@ func typeCompatible(target, vt string) bool {
 func collectCompContracts(toks []Token, structs map[string]*structInfo) map[string]string {
 	out := map[string]string{}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		nameIdx := funcNameAt(toks, i)

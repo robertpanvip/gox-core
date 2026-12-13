@@ -47,7 +47,7 @@ func buildCaseMap(b *Bindings, exempt map[string]bool) map[string]string {
 		return out
 	}
 	for _, bd := range b.all {
-		if bd.IsPub || !bd.DeclPos.valid() || !isUpperStart(bd.Name) || !emittedDeclKind(bd.Kind) {
+		if bd.IsPub || !bd.DeclPos.Valid() || !isUpperStart(bd.Name) || !emittedDeclKind(bd.Kind) {
 			continue
 		}
 		// pub type 的 sig 字段名无法在源码写 pub，但语义上导出，豁免 p_ 降级。

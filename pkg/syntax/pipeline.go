@@ -366,7 +366,7 @@ func emitWithCase(toks []Token, file string, caseMap map[string]string) (string,
 				text = low
 			}
 		}
-		if t.Kind != Space && t.Kind != Newline && t.Pos.valid() {
+		if t.Kind != Space && t.Kind != Newline && t.Pos.Valid() {
 			raw = append(raw, sourcemap.RawMapping{
 				OutLine: line, OutCol: col, InLine: t.Pos.Line, InCol: t.Pos.Col,
 			})

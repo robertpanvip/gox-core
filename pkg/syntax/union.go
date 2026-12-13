@@ -122,17 +122,17 @@ func findTypeRoots(toks []Token) []int {
 		case "var", "const":
 			roots = append(roots, declRoots(toks, i, false)...)
 		case "type":
-			if !toks[i].is("type") {
+			if !toks[i].Is("type") {
 				continue
 			}
 			roots = append(roots, declRoots(toks, i, true)...)
 		case "func":
-			if !toks[i].is("func") {
+			if !toks[i].Is("func") {
 				continue
 			}
 			roots = append(roots, funcRoots(toks, i)...)
 		case "struct":
-			if !toks[i].is("struct") {
+			if !toks[i].Is("struct") {
 				continue
 			}
 			roots = append(roots, fieldRoots(toks, i)...)

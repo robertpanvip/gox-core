@@ -117,7 +117,7 @@ func skipTypeParams(toks []Token, from int) int {
 func collectSignalFieldDecls(toks []Token) []signalFieldDecl {
 	var out []signalFieldDecl
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("type") {
+		if !toks[i].Is("type") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -126,7 +126,7 @@ func collectSignalFieldDecls(toks []Token) []signalFieldDecl {
 		}
 		typeName := toks[j].Text
 		k := skipTypeParams(toks, j+1) // 兼容 `type X[T any] struct{...}`
-		if k < 0 || !toks[k].is("struct") {
+		if k < 0 || !toks[k].Is("struct") {
 			continue
 		}
 		open := nextSig(toks, k+1)
@@ -140,7 +140,7 @@ func collectSignalFieldDecls(toks []Token) []signalFieldDecl {
 		// `pub type X struct` 的 sig 字段无法写 `pub sig x`（语法不支持），
 		// 但语义上随 pub 类型导出。记录类型 pub 状态，供 caseMap 豁免字段名。
 		isPubType := false
-		if p := prevSig(toks, i-1); p >= 0 && toks[p].is("pub") {
+		if p := prevSig(toks, i-1); p >= 0 && toks[p].Is("pub") {
 			isPubType = true
 		}
 		for _, seg := range splitStructFields(toks, open+1, close) {
@@ -150,10 +150,10 @@ func collectSignalFieldDecls(toks []Token) []signalFieldDecl {
 			}
 			// `pub sig field T`：pub 修饰的是 sig 字段本身，跳过 pub 定位 sig。
 			// pub token 物理保留在 sig 之前，降级后由 pub 机制提升字段名大小写。
-			if toks[first].is("pub") {
+			if toks[first].Is("pub") {
 				first = nextSigIn(toks, first+1, seg[1])
 			}
-			if first < 0 || !toks[first].is("sig") {
+			if first < 0 || !toks[first].Is("sig") {
 				continue
 			}
 			nameIdx := nextSigIn(toks, first+1, seg[1])
@@ -209,7 +209,7 @@ func buildSignalFieldTable(toks []Token, decls []signalFieldDecl) signalFieldTab
 	// 收集所有 struct 字段类型（含普通字段）。sig 字段降级后类型是
 	// Signal.Signal[T]，普通字段是其声明类型——沿链传播时据此逐级求 receiver 类型。
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("type") {
+		if !toks[i].Is("type") {
 			continue
 		}
 		tn := nextSig(toks, i+1)
@@ -217,7 +217,7 @@ func buildSignalFieldTable(toks []Token, decls []signalFieldDecl) signalFieldTab
 			continue
 		}
 		sk := skipTypeParams(toks, tn+1) // 兼容 `type X[T any] struct{...}`
-		if sk < 0 || !toks[sk].is("struct") {
+		if sk < 0 || !toks[sk].Is("struct") {
 			continue
 		}
 		open := nextSig(toks, sk+1)
@@ -237,7 +237,7 @@ func buildSignalFieldTable(toks []Token, decls []signalFieldDecl) signalFieldTab
 			if first < 0 || toks[first].Kind != Ident || isGoKeyword(toks[first].Text) {
 				continue
 			}
-			if toks[first].is("sig") {
+			if toks[first].Is("sig") {
 				first = nextSigIn(toks, first+1, seg[1])
 				if first < 0 || toks[first].Kind != Ident {
 					continue
@@ -745,7 +745,7 @@ func containerElemTypeFromDeclAt(toks []Token, declIdx int) string {
 		// N-1：`m["k"]` 的 '[' 是索引而非 []T 类型起点，第二次访问同名 token 时
 		// 会被本分支误判。只有 `var m map[K]V` / `var m []T` 才是声明——
 		// 短声明 `m := map...` 走上面的 := 分支，不会出现在这里。
-		if p := prevSig(toks, declIdx-1); p < 0 || !toks[p].is("var") {
+		if p := prevSig(toks, declIdx-1); p < 0 || !toks[p].Is("var") {
 			return ""
 		}
 		te := typeRangeEnd(toks, after)
@@ -1104,7 +1104,7 @@ func checkSignalValueDeepWriteFunc(toks []Token, isSig func(name string, pos Pos
 			msg = "sig 持有的复合值不支持字段直接赋值（" + toks[id].Text + "." + toks[field].Text + " = ...）；请整体替换 sig，如 " + toks[id].Text + "(新值)"
 		}
 		dpos := toks[i].Pos
-		if reportPos.valid() {
+		if reportPos.Valid() {
 			dpos = reportPos // JSX 片段假坐标回投到 JSX 根真实位置
 		}
 		AppendDiag(diags, dpos, "signal-deep-write", msg)
@@ -1317,7 +1317,7 @@ func signalExprPassthrough(toks []Token, from, to int, b *Bindings, tbl signalFi
 	}
 
 	// Signal.New(...) / Signal.Computed(...) / Signal.xxx 调用 → 整段直通
-	if t.is("Signal") {
+	if t.Is("Signal") {
 		if dot := nextSigIn(toks, first+1, to); dot >= 0 && toks[dot].Text == "." {
 			// prevSigIn 的 end 是「包含」端点：传 to-1，避免把区间外的 token
 			// （如复合字面量的 '}'）误计入直通区间导致产物多出一个 '}'。
@@ -1338,7 +1338,7 @@ func signalExprPassthrough(toks []Token, from, to int, b *Bindings, tbl signalFi
 // 它会把首值永久缓存，普通变量后续改动就反映不出来（第八轮用户诉求）。
 func exprHasSignalRead(toks []Token, from, to int, b *Bindings, tbl signalFieldTable, posOverride Pos) bool {
 	posAt := func(t Token) Pos {
-		if posOverride.valid() {
+		if posOverride.Valid() {
 			return posOverride
 		}
 		return t.Pos

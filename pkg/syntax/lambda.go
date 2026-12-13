@@ -367,7 +367,7 @@ func declaredVoidFunc(toks []Token, name string, b *Bindings) bool {
 		return isVoid
 	}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -506,10 +506,10 @@ func inferContextFuncType(toks []Token, l *lambdaExpr, an *Analysis, sigTypes ma
 			if t.Kind == Space || t.Kind == Newline || t.Kind == Comment {
 				continue
 			}
-			if t.is("func") {
+			if t.Is("func") {
 				funcTok = i
 			}
-			if t.is("var") || t.Text == ";" || t.Text == "{" || t.Text == "}" {
+			if t.Is("var") || t.Text == ";" || t.Text == "{" || t.Text == "}" {
 				break
 			}
 		}
@@ -626,7 +626,7 @@ func inferParamTypeFromBody(toks []Token, l *lambdaExpr, name string) string {
 		n := nextSig(toks, i+1)
 		if p >= 0 && toks[p].Text == "(" && n >= 0 && toks[n].Text == ")" {
 			callName := prevSig(toks, p-1)
-			if callName >= 0 && toks[callName].is("len") {
+			if callName >= 0 && toks[callName].Is("len") {
 				return "string" // 无法确定是 string 还是 slice，默认 string
 			}
 		}
@@ -777,7 +777,7 @@ func inferExprType(toks []Token, start, end int, params []lambdaParam, sigTypes 
 		}
 	}
 	// len(...) → int
-	if toks[start].is("len") {
+	if toks[start].Is("len") {
 		return "int"
 	}
 	// 字符串拼接：含任意顶层（depth==0）字符串字面量 → string。
@@ -1038,7 +1038,7 @@ func literalType(t Token) string {
 	case Rune:
 		return "rune"
 	}
-	if t.is("true") || t.is("false") {
+	if t.Is("true") || t.Is("false") {
 		return "bool"
 	}
 	return ""

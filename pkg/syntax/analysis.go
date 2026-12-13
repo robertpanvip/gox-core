@@ -18,75 +18,14 @@ package syntax
 import (
 	"fmt"
 	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // ---------- 类型表示 ----------
 
-// Type 是 GX 类型层的最小类型表示。联合用 Members（长度 >=2）表达，
-// 非联合用 Name 表达；"any" / "unknown" 是特殊名字，表示无约束或未能推断。
-type Type struct {
-	Name    string // 非联合类型名；联合时为空
-	Members []Type // 非空表示联合类型
-}
-
-// IsUnion 报告是否为联合类型。
-func (t Type) IsUnion() bool { return len(t.Members) >= 2 }
-
-// String 返回可读类型文本（联合成员以 | 连接）。
-func (t Type) String() string {
-	if !t.IsUnion() {
-		if t.Name == "" {
-			return "unknown"
-		}
-		return t.Name
-	}
-	parts := make([]string, 0, len(t.Members))
-	for _, m := range t.Members {
-		parts = append(parts, m.String())
-	}
-	return strings.Join(parts, "|")
-}
-
-// Has 报告类型是否可容纳指定成员文本（精确匹配）。any 视作可容纳任意成员。
-func (t Type) Has(member string) bool {
-	if t.Name == "any" {
-		return true
-	}
-	if t.IsUnion() {
-		for _, m := range t.Members {
-			if m.String() == member {
-				return true
-			}
-		}
-		return false
-	}
-	return t.Name == member
-}
-
-// Accepts 判断本类型（通常是联合）能否接受一个值。
-// value 是值的类型文本，untyped 表示该值是 Go 无类型常量（字面量 / const）。
-// 遵循 Go 可赋值规则：无类型常量可隐式转换到兼容的类型族。
-func (t Type) Accepts(value string, untyped bool) bool {
-	if t.Name == "any" {
-		return true // any 接受一切
-	}
-	if value == "" {
-		// 无法确认值类型时不应静默放过（M-3）：让调用方报出"无法确认类型"
-		// 而不是误判为兼容。实际调用路径（check/rules.go）已用 known() 预过滤，
-		// 这里收紧只影响未来可能遗漏该检查的新调用点。
-		return false
-	}
-	candidates := []Type{t}
-	if t.IsUnion() {
-		candidates = t.Members
-	}
-	for _, c := range candidates {
-		if assignableTo(c.String(), value, untyped) {
-			return true
-		}
-	}
-	return false
-}
+// Type 已迁入 pkg/syntaxapi，这里用类型别名保持兼容。
+type Type = syntaxapi.Type
 
 // assignableTo 判断 value 类型能否赋给 target 类型。
 // untyped 时按 Go 无类型常量规则放宽到类型族；具类型时要求精确匹配。
@@ -153,114 +92,21 @@ func isStringType(s string) bool  { return s == "string" }
 
 // Without 从类型中排除一个成员（用于 else 分支收窄）。
 // 非联合类型无法做有意义的排除，原样返回；联合排空后记为 never。
-func (t Type) Without(member string) Type {
-	if !t.IsUnion() {
-		return t
-	}
-	var rest []Type
-	for _, m := range t.Members {
-		if m.String() != member {
-			rest = append(rest, m)
-		}
-	}
-	switch len(rest) {
-	case 0:
-		return Type{Name: "never"}
-	case 1:
-		return rest[0]
-	default:
-		return Type{Members: rest}
-	}
-}
-
 // ---------- 符号、收窄事实、守卫、诊断 ----------
 
-// Symbol 是变量声明的符号：名字、声明类型、声明下标与可见作用域（token 下标区间）。
-type Symbol struct {
-	Name      string
-	Type      Type
-	DeclIdx   int
-	ScopeFrom int
-	ScopeTo   int
-}
-
-// NarrowFact 表示在 token 下标 [From, To) 内，变量 Var 的有效类型被收窄为 Type。
-// Shadowed 表示 desugar 是否在该区间注入了 shadow（值确实被窄化，可参与运算）：
-//   - then 守卫块内为 true（注入 x := __gx_v）；
-//   - else 分支：剩余为单一具体类型且块内用到 x 时为 true（注入 x := x.(Narrow)），
-//     否则为 false（剩余仍是联合或块内未用 x，仅保留类型供穷尽性分析）。
-type NarrowFact struct {
-	Var      string
-	Type     Type
-	From     int
-	To       int
-	Shadowed bool
-}
-
-// Guard 是一个已识别的 is 守卫，供 desugar 生成 comma-ok 断言使用。
-// 所有位置均为原始源码位置（transforms 保留 Pos），因此不受 desugar 改写的下标漂移影响。
-type Guard struct {
-	Pos          Pos     // if token 位置（GuardAt 的键、临时变量命名锚点）
-	EndPos       Pos     // 守卫块 '{' 位置（desugar 用它定位跳过点）
-	Recv         string  // 被守卫变量（selector 守卫为整条链文本，如 "b.val"）
-	RecvPos      Pos     // 被守卫变量位置（shadow 生成复用）
-	Target       Type    // 目标类型
-	TypeToks     []Token // 目标类型原始 token（保留位置，供 emit / sourcemap）
-	ThenUsesRecv bool    // then 块内是否引用了 recv；false 时不注入 shadow 避免未使用错误
-
-	// RecvToks：被守卫者的原始 token。单一标识符时与 Recv 等价；selector 守卫
-	// （`if b.val is int`）是 `b . val` 链——comma-ok 断言目标与 then 块内收窄
-	// 改写都按链处理（块内 `b.val` 读替换为收窄临时变量）。
-	RecvToks []Token
-	// TailToks：复合条件的 `&&` 尾部原始 token（从类型之后到 '{' 之前，含 `&&`）。
-	// 简单守卫（`if v is int {`）为 nil。desugar 生成 `; ok && <tail>`，
-	// tail 内的 recv 读取替换为收窄临时变量。
-	TailToks []Token
-	// LeadToks：守卫之前的 && 前置条件原始 token（从 if 后到守卫前的最后一个
-	// && 之前，不含该 &&）。desugar 生成 `; <lead> && <ok>`，lead 里的 recv
-	// 读不替换（断言尚未建立，recv 仍是擦除后的 any）。
-	LeadToks []Token
-	// Negated：`if !(x is T)`。then 分支内 recv 不是 T，无法收窄，故不做
-	// 块内 shadow 与收窄改写；生成 `; !ok`。
-	Negated bool
-	// CondUsesRecv：条件整体（then 块或 && 尾部）是否用到 recv。comma-ok 的
-	// 第一个返回值据此决定绑定具名变量还是 '_'。与 ThenUsesRecv 分开：
-	// `if v is int && len(v) > 0 { println("ok") }` 的 then 块不用 recv，
-	// 不能注入块 shadow（未使用变量报错），但断言结果必须绑定。
-	CondUsesRecv bool
-}
-
-// ElseShadow 描述一个 else 分支可注入的 shadow。
-// 当 x 的联合类型经 is 守卫排除目标类型后，剩余类型 Narrow 若为单一具体类型
-// （可作 Go 类型断言 x.(Narrow)），desugar 就在 else 块首注入
-//
-//	x := x.(Narrow)
-//
-// 使 else 内 x 具有收窄后的真实类型（而非擦除后的 any），从而可直接参与运算。
-// 以 else 块 '{' 的 Pos 作为键，与 GuardAt 一样不受 desugar 下标漂移影响。
-type ElseShadow struct {
-	Recv    string
-	RecvPos Pos
-	Narrow  Type
-}
-
-// GXDiagnostic 是 GX 语义层产出的一条诊断，位置为 GX 源码坐标（1 基）。
-type GXDiagnostic struct {
-	Pos     Pos
-	Code    string
-	Message string
-}
+// 这些语义数据类型已迁入 pkg/syntaxapi，这里用类型别名保持兼容。
+type (
+	Symbol       = syntaxapi.Symbol
+	NarrowFact   = syntaxapi.NarrowFact
+	Guard        = syntaxapi.Guard
+	ElseShadow   = syntaxapi.ElseShadow
+	GXDiagnostic = syntaxapi.GXDiagnostic
+)
 
 // AppendDiag 追加一条 GX 诊断到 diags；diags 为 nil 时静默（单阶段/单文件路径）。
 // 供各 desugar 层统一复用，避免重复手写 append + 构造式。
 func AppendDiag(diags *[]GXDiagnostic, pos Pos, code, msg string) {
-	if diags != nil {
-		*diags = append(*diags, GXDiagnostic{Pos: pos, Code: code, Message: msg})
-	}
-}
-
-func (d GXDiagnostic) String() string {
-	return fmt.Sprintf("%d:%d: %s: %s", d.Pos.Line, d.Pos.Col, d.Code, d.Message)
+	syntaxapi.AppendDiag(diags, pos, code, msg)
 }
 
 type posKey struct{ line, col int }
@@ -314,7 +160,7 @@ func Analyze(toks []Token) *Analysis {
 // （经 sourcemap 映射回 GX 后）还原成 token 下标，进而复用精确作用域查询。
 func (a *Analysis) indexPositions(toks []Token) {
 	for i, t := range toks {
-		if !t.Pos.valid() || t.Kind == Space || t.Kind == Newline || t.Kind == Comment {
+		if !t.Pos.Valid() || t.Kind == Space || t.Kind == Newline || t.Kind == Comment {
 			continue
 		}
 		k := keyOf(t.Pos)
@@ -578,7 +424,7 @@ func (a *Analysis) collectNamedTypes(toks []Token) {
 	}
 	var decls []decl
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("type") {
+		if !toks[i].Is("type") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -608,7 +454,7 @@ func (a *Analysis) collectNamedTypes(toks []Token) {
 
 	// 分组 type 声明
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("type") {
+		if !toks[i].Is("type") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -748,7 +594,7 @@ func isSimpleIdent(s string) bool {
 func findFuncRanges(toks []Token) []funcRange {
 	var out []funcRange
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -775,7 +621,7 @@ func findFuncRanges(toks []Token) []funcRange {
 func (a *Analysis) collectSymbols(toks []Token) {
 	// 函数参数 / 接收者：作用域为函数体。
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -818,7 +664,7 @@ func (a *Analysis) collectSymbols(toks []Token) {
 
 	// var / const 声明（含分组）。
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("var") && !toks[i].is("const") {
+		if !toks[i].Is("var") && !toks[i].Is("const") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -972,7 +818,7 @@ func parseGuardAt(toks []Token, i int) (parsedGuard, bool) {
 // 不如在这里报出明确诊断，引导用户拆成简单守卫。
 func checkStrandedIs(toks []Token) error {
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("is") {
+		if !toks[i].Is("is") {
 			continue
 		}
 		p := prevSig(toks, i-1)
@@ -999,7 +845,7 @@ func checkStrandedIs(toks []Token) error {
 func (a *Analysis) collectGuards(toks []Token) {
 	processed := map[int]bool{}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("if") || processed[i] {
+		if !toks[i].Is("if") || processed[i] {
 			continue
 		}
 		if _, ok := parseGuardAt(toks, i); !ok {
@@ -1098,7 +944,7 @@ func (a *Analysis) processChain(toks []Token, start int, processed map[int]bool)
 
 		// 寻找 else 分支。
 		k := nextSig(toks, thenClose+1)
-		if k < 0 || !toks[k].is("else") {
+		if k < 0 || !toks[k].Is("else") {
 			// 链尾无 else 兜底：覆盖 >=2 个成员且仍有剩余时，报穷尽性。
 			// 单分支守卫（只判断一种情况）是常见写法，不报以免噪音。
 			if covered >= 2 && cur.String() != "never" && cur.String() != "unknown" {
@@ -1111,7 +957,7 @@ func (a *Analysis) processChain(toks []Token, start int, processed map[int]bool)
 		if m < 0 {
 			return
 		}
-		if toks[m].is("if") {
+		if toks[m].Is("if") {
 			g2, ok2 := parseGuardAt(toks, m)
 			if !ok2 {
 				return

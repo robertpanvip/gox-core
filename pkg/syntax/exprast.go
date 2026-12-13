@@ -142,7 +142,7 @@ func ParseSignalExprs(toks []Token, b *Bindings) *SignalAST {
 		t := toks[i]
 
 		// 1) sig 声明：sig name [= expr]
-		if t.is("sig") {
+		if t.Is("sig") {
 			if j := nextSig(toks, i+1); j >= 0 && toks[j].Kind == Ident && !isGoKeyword(toks[j].Text) {
 				n := &GXExpr{
 					Kind:    ExSignalDecl,
@@ -476,7 +476,7 @@ func ParseDefaultCalls(in []Token, defs map[string]*funcDefault) *DefaultCallAST
 		if !ok {
 			continue
 		}
-		if p := prevSig(in, i-1); p >= 0 && in[p].is("func") {
+		if p := prevSig(in, i-1); p >= 0 && in[p].Is("func") {
 			continue
 		}
 		if p := prevSig(in, i-1); p >= 0 && in[p].Text == "." {

@@ -132,7 +132,7 @@ func exprIsInt(inner []Token, ctx []Token, useIdx int, b *Bindings) bool {
 	if tk.Kind == Number {
 		return !strings.ContainsAny(tk.Text, ".eEpP")
 	}
-	if tk.Kind == Ident && !tk.is("true") && !tk.is("false") && !tk.is("nil") {
+	if tk.Kind == Ident && !tk.Is("true") && !tk.Is("false") && !tk.Is("nil") {
 		// 在主流 ctx 里按名字查声明类型；useIdx 是模板位置。
 		return lookupIdentType(b, ctx, tk.Text, useIdx) == "int"
 	}

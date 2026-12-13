@@ -67,7 +67,7 @@ func transformFuncReturnInfer(toks []Token, an *Analysis, b *Bindings, sigTypes 
 	var cands []*returnInferCandidate
 	byName := map[string]*returnInferCandidate{}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		nameIdx := funcNameAt(toks, i)
@@ -180,7 +180,7 @@ func hasExplicitResult(toks []Token, from, to int) bool {
 func nestedFuncRanges(toks []Token, brace, bodyEnd int) [][2]int {
 	var ranges [][2]int
 	for i := brace + 1; i < bodyEnd && i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		// 函数体内的 func 都是字面量：形如 func(...) {...} 或 func(...) T {...}。
@@ -416,7 +416,7 @@ func inferLambdaExprType(toks []Token, from, to int, outerParams []lambdaParam, 
 		return "func(" + strings.Join(ps, ", ") + ") " + res
 	}
 	// 形态 2：func 字面量 `func(...) T {...}` / `func(...) {...}`。
-	if !toks[from].is("func") {
+	if !toks[from].Is("func") {
 		return ""
 	}
 	open, close, ok := funcParamParens(toks, from)

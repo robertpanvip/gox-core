@@ -75,7 +75,7 @@ func detectDestructures(toks []Token) []destructure {
 		from := i
 		if useVar {
 			// '=' 形式：必须是 var { ... } = expr
-			if p < 0 || !toks[p].is("var") {
+			if p < 0 || !toks[p].Is("var") {
 				continue
 			}
 			from = p
@@ -162,7 +162,7 @@ func destructSourceFields(toks []Token, ident string, at int, structs map[string
 		if e < 0 || e >= at {
 			continue
 		}
-		if toks[e].is("struct") {
+		if toks[e].Is("struct") {
 			open := nextSig(toks, e+1)
 			if open < 0 || toks[open].Text != "{" {
 				continue

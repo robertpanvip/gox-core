@@ -22,11 +22,11 @@ func checkCrossThreadSigWrite(toks []Token, sigs map[string]bool) []GXDiagnostic
 
 	// 找每个 go func 的函数体范围 [body, bodyEnd)。
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("go") {
+		if !toks[i].Is("go") {
 			continue
 		}
 		f := nextSig(toks, i+1)
-		if f < 0 || !toks[f].is("func") {
+		if f < 0 || !toks[f].Is("func") {
 			continue
 		}
 		// func 参数括号

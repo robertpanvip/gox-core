@@ -57,7 +57,7 @@ func inferIdentFromParams(toks []Token, name string, useIdx int) string {
 	best := ""
 	bestDecl := -1
 	for i := 0; i < useIdx && i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		open, close, ok := funcParamParens(toks, i)
@@ -92,7 +92,7 @@ func inferIdentFromDecl(toks []Token, name string, useIdx int) string {
 			continue
 		}
 		// var name T [= ...]
-		if p := prevSig(toks, i-1); p >= 0 && toks[p].is("var") {
+		if p := prevSig(toks, i-1); p >= 0 && toks[p].Is("var") {
 			k := nextSig(toks, i+1)
 			if k < 0 || k >= useIdx {
 				continue
@@ -131,7 +131,7 @@ func inferIdentFromDecl(toks []Token, name string, useIdx int) string {
 // 从 xs 推断元素类型。支持 []T / 数组 / string（rune）。
 func inferIdentFromRange(toks []Token, name string, useIdx int) string {
 	for i := 0; i < useIdx && i < len(toks); i++ {
-		if !toks[i].is("range") {
+		if !toks[i].Is("range") {
 			continue
 		}
 		// 找 `for ... := range xs` 里的 name（在 := 左边）
@@ -210,10 +210,10 @@ func inferExprLitType(toks []Token, from, to int) string {
 	}
 	// 单个标识符：再查一次它的声明（支持链式 i := j; j := 0）
 	if to-from == 1 && toks[from].Kind == Ident {
-		if toks[from].is("true") || toks[from].is("false") {
+		if toks[from].Is("true") || toks[from].Is("false") {
 			return "bool"
 		}
-		if toks[from].is("nil") {
+		if toks[from].Is("nil") {
 			return ""
 		}
 		return inferIdentType(toks, toks[from].Text, from)
@@ -239,7 +239,7 @@ func inferExprLitType(toks []Token, from, to int) string {
 	}
 	// bool 字面量（表达式含 true/false 且是简单比较）
 	for i := from; i < to; i++ {
-		if toks[i].is("true") || toks[i].is("false") {
+		if toks[i].Is("true") || toks[i].Is("false") {
 			return "bool"
 		}
 	}
@@ -363,7 +363,7 @@ func compositeLitType(toks []Token, from, to int) string {
 	if from >= to {
 		return ""
 	}
-	isMap := toks[from].is("map")
+	isMap := toks[from].Is("map")
 	if !isMap && toks[from].Text != "[" {
 		return ""
 	}

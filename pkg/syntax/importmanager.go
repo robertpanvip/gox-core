@@ -39,7 +39,7 @@ func newImportManager(toks []Token, module string) *ImportManager {
 		module:    module,
 	}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("import") {
+		if !toks[i].Is("import") {
 			continue
 		}
 		// 单行 import：import [alias] "path"
@@ -198,7 +198,7 @@ func ReconcileImports(in []Token, module string) []Token {
 func injectImportSpecs(toks []Token, specs []runtimeImport) []Token {
 	insert := 0
 	for i, t := range toks {
-		if t.is("package") {
+		if t.Is("package") {
 			for j := i + 1; j < len(toks); j++ {
 				if toks[j].Kind == Newline {
 					insert = j + 1

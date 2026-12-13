@@ -94,7 +94,7 @@ func collectImportSpecs(toks []Token) []importSpec {
 		specs = append(specs, importSpec{alias: alias, path: realPath, pkg: pkg})
 	}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("import") {
+		if !toks[i].Is("import") {
 			continue
 		}
 		j := i + 1
@@ -126,7 +126,7 @@ func collectImportSpecs(toks []Token) []importSpec {
 			continue
 		}
 		alias := ""
-		for j < len(toks) && toks[j].Kind != Newline && !toks[j].is("import") {
+		for j < len(toks) && toks[j].Kind != Newline && !toks[j].Is("import") {
 			t := toks[j]
 			if t.Kind == Ident && alias == "" {
 				alias = t.Text
@@ -146,7 +146,7 @@ func collectImportSpecs(toks []Token) []importSpec {
 func ScanPackageName(src string) string {
 	toks := New(src).AllTokens()
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("package") {
+		if !toks[i].Is("package") {
 			continue
 		}
 		j := i + 1
@@ -224,8 +224,8 @@ func (s *Scope) collectPrivate(toks []Token) {
 			}
 			// 包级 var/const/type 的名字不进私有表：它们不会出现在 selector 右侧，
 			// 若收录反而会误保护「同名的外部结构体字段」。真正要保护的是 struct 字段。
-			if t.is("type") {
-				if st := nextSig(toks, j+1); st >= 0 && toks[st].is("struct") {
+			if t.Is("type") {
+				if st := nextSig(toks, j+1); st >= 0 && toks[st].Is("struct") {
 					if br := nextSig(toks, st+1); br >= 0 && toks[br].Text == "{" {
 						s.collectStructFields(toks, br, addField)
 					}

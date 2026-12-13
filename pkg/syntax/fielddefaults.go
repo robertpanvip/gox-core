@@ -39,7 +39,7 @@ type fieldDefaultTable map[string]map[string]*fieldDefault
 func collectAndStripFieldDefaults(in []Token) fieldDefaultTable {
 	out := fieldDefaultTable{}
 	for i := 0; i < len(in); i++ {
-		if !in[i].is("type") {
+		if !in[i].Is("type") {
 			continue
 		}
 		j := nextSig(in, i+1)
@@ -48,7 +48,7 @@ func collectAndStripFieldDefaults(in []Token) fieldDefaultTable {
 		}
 		typeName := in[j].Text
 		k := skipTypeParams(in, j+1)
-		if k < 0 || !in[k].is("struct") {
+		if k < 0 || !in[k].Is("struct") {
 			continue
 		}
 		open := nextSig(in, k+1)
@@ -64,7 +64,7 @@ func collectAndStripFieldDefaults(in []Token) fieldDefaultTable {
 			if first < 0 || in[first].Kind != Ident {
 				continue
 			}
-			isSig := in[first].is("sig")
+			isSig := in[first].Is("sig")
 			nameIdx := first
 			if isSig {
 				nameIdx = nextSigIn(in, first+1, seg[1])

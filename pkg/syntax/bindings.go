@@ -100,7 +100,7 @@ type Binding struct {
 
 // setVisibleFrom 设置绑定的可见起点。nil 安全、NoPos 忽略。
 func (bd *Binding) setVisibleFrom(pos Pos) {
-	if bd != nil && pos.valid() {
+	if bd != nil && pos.Valid() {
 		bd.VisibleFrom = pos
 	}
 }
@@ -238,7 +238,7 @@ func (b *Bindings) scanPubMarks(toks []Token) {
 		b.addExport(t.Text, up)
 	}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("pub") {
+		if !toks[i].Is("pub") {
 			continue
 		}
 		k := s.ns(i + 1)
@@ -419,19 +419,19 @@ func (b *Bindings) scan(toks []Token, start, end int, scope *BindScope) {
 	for i := start; i < end; i++ {
 		t := toks[i]
 		switch {
-		case t.is("func"):
+		case t.Is("func"):
 			i = b.scanFunc(toks, i, end, scope)
-		case t.is("type"):
+		case t.Is("type"):
 			i = b.scanType(toks, i, end, scope)
-		case t.is("sig"):
+		case t.Is("sig"):
 			if j := nextSig(toks, i+1); j >= 0 && j < end && toks[j].Kind == Ident && !isGoKeyword(toks[j].Text) {
 				b.addBinding(toks[j], BkSignal, scope, "")
 			}
-		case t.is("var"), t.is("const"):
+		case t.Is("var"), t.Is("const"):
 			i = b.scanVarConst(toks, i, end, scope)
-		case t.is("import"):
+		case t.Is("import"):
 			i = b.scanImport(toks, i, end, scope)
-		case t.is("enum"):
+		case t.Is("enum"):
 			b.scanEnum(toks, i, end, scope)
 		case t.Text == "computed" || t.Text == "Computed":
 			if name := computedAssignTarget(toks, i); name != "" {
@@ -445,7 +445,7 @@ func (b *Bindings) scan(toks []Token, start, end int, scope *BindScope) {
 		case t.Text == "range":
 			// for k, v := range m：把刚收集的左侧升级为 BkRangeVar。
 			b.upgradeRangeVars(toks, i, scope)
-		case t.is("struct"):
+		case t.Is("struct"):
 			// 匿名 struct {...}：建字段名空间。
 			if br := nextSig(toks, i+1); br >= 0 && br < end && toks[br].Text == "{" {
 				close := matchDelim(toks, br, "{", "}")
@@ -457,7 +457,7 @@ func (b *Bindings) scan(toks []Token, start, end int, scope *BindScope) {
 					i = close
 				}
 			}
-		case t.is("for"), t.is("if"), t.is("switch"), t.is("select"):
+		case t.Is("for"), t.Is("if"), t.Is("switch"), t.Is("select"):
 			// 控制语句：init 变量（for i := 0 / if x := f()）的作用域仅限本语句，
 			// 不得泄漏到外层。为整条语句建独立作用域 [关键字, body右括号)，
 			// 在其中扫描 init + 条件 + body，返回 body 右括号让外层跳过。
@@ -490,11 +490,11 @@ func (b *Bindings) scanControl(toks []Token, ci, end int, parent *BindScope) int
 
 	var kind ScopeKind
 	switch {
-	case toks[ci].is("for"):
+	case toks[ci].Is("for"):
 		kind = SkFor
-	case toks[ci].is("if"):
+	case toks[ci].Is("if"):
 		kind = SkIf
-	case toks[ci].is("switch"):
+	case toks[ci].Is("switch"):
 		kind = SkSwitch
 	default:
 		kind = SkSelect
@@ -522,14 +522,14 @@ func (b *Bindings) scanElseChain(toks []Token, thenClose, end int, scope *BindSc
 	last := thenClose
 	for {
 		j := nextSig(toks, last+1)
-		if j < 0 || j >= end || !toks[j].is("else") {
+		if j < 0 || j >= end || !toks[j].Is("else") {
 			break
 		}
 		k := nextSig(toks, j+1)
 		if k < 0 || k >= end {
 			break
 		}
-		if toks[k].is("if") {
+		if toks[k].Is("if") {
 			// else if：作为新的 if 语句扫描，但 parent 用当前 scope 以共享 init。
 			last = b.scanControl(toks, k, end, scope)
 		} else if toks[k].Text == "{" {
@@ -730,7 +730,7 @@ func scopeLookupType(b *Bindings, scope *BindScope, name string) string {
 // collectFuncSig 对同名声明有去重保护，主 scan 阶段重复收集不会覆盖。
 func (b *Bindings) prescanFuncSigs(toks []Token) {
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		open, close, ok := funcParamParens(toks, i)
@@ -859,7 +859,7 @@ func (b *Bindings) scanType(toks []Token, ti, end int, scope *BindScope) int {
 	b.addBinding(toks[j], BkType, scope, "")
 	// type Name struct { fields }
 	st := nextSig(toks, j+1)
-	if st >= 0 && st < end && toks[st].is("struct") {
+	if st >= 0 && st < end && toks[st].Is("struct") {
 		br := nextSig(toks, st+1)
 		if br >= 0 && br < end && toks[br].Text == "{" {
 			close := matchDelim(toks, br, "{", "}")
@@ -875,7 +875,7 @@ func (b *Bindings) scanType(toks []Token, ti, end int, scope *BindScope) int {
 	}
 	// type Name interface { pub method() ... }：建成员 scope 并登记方法，
 	// 让 SelAt 对接口类型 receiver 能查到方法绑定（AST 完整性）。
-	if st >= 0 && st < end && toks[st].is("interface") {
+	if st >= 0 && st < end && toks[st].Is("interface") {
 		br := nextSig(toks, st+1)
 		if br >= 0 && br < end && toks[br].Text == "{" {
 			close := matchDelim(toks, br, "{", "}")
@@ -912,7 +912,7 @@ func interfaceMethodIdxs(toks []Token, open, close int) []int {
 			expect = true
 			continue
 		}
-		if t.Kind == Space || t.Kind == Comment || t.is("pub") {
+		if t.Kind == Space || t.Kind == Comment || t.Is("pub") {
 			continue
 		}
 		if expect && t.Kind == Ident && !isGoKeyword(t.Text) {
@@ -973,7 +973,7 @@ func declTypeAfterName(toks []Token, nameIdx, limit int) string {
 // scanVarConst 处理 var/const 声明（单条或分组）。
 func (b *Bindings) scanVarConst(toks []Token, vi, end int, scope *BindScope) int {
 	kind := BkVar
-	if toks[vi].is("const") {
+	if toks[vi].Is("const") {
 		kind = BkConst
 	}
 	j := nextSig(toks, vi+1)
@@ -1386,13 +1386,13 @@ func structFieldIdxs(toks []Token, open, close int) []int {
 		}
 		// pub 是可见性修饰符，不是字段名：跳过它，让紧跟其后的真字段名
 		// （如 `pub x int` 的 x）被登记为字段。否则会把 pub 误登记成字段。
-		if t.is("pub") {
+		if t.Is("pub") {
 			continue
 		}
 		// sig 是 Signal 字段声明关键字，同样不是字段名：`sig dir string` 的真
 		// 字段名是 dir。不跳过会把 sig 误登记成字段，导致 SelAt 查不到真实字段
 		// （撞名 getter 场景下会把 s.dir 误判为方法引用——见 restoreRefs 保护）。
-		if t.is("sig") {
+		if t.Is("sig") {
 			continue
 		}
 		if expect && t.Kind == Ident && !isGoKeyword(t.Text) {
@@ -1421,7 +1421,7 @@ func (b *Bindings) ResolveAt(name string, pos Pos) *Binding {
 			// 引用点：VisibleFrom 为声明真正生效的偏移（:= 场景是语句结束处），
 			// 未设置时回退到 DeclPos。这样 `x := x + 1` 右侧的 x 不命中新绑定。
 			from := c.VisibleFrom.Offset
-			if !c.VisibleFrom.valid() {
+			if !c.VisibleFrom.Valid() {
 				from = c.DeclPos.Offset
 			}
 			if from <= off {

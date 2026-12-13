@@ -81,10 +81,10 @@ func checkNoRawSignalAPI(toks []Token, b *Bindings) error {
 					continue // 用户同名变量/其他包的 import：合法访问，放行
 				}
 				pkgRef = true // signal runtime 的 import（任意别名）
-			} else if toks[i].is("Signal") {
+			} else if toks[i].Is("Signal") {
 				pkgRef = true // 隐式占位包名，编译器后续注入 import
 			}
-		} else if toks[i].is("Signal") {
+		} else if toks[i].Is("Signal") {
 			pkgRef = true
 		}
 		if !pkgRef {
@@ -221,7 +221,7 @@ func checkNoExplicitSigCall(toks []Token, b *Bindings, tbl signalFieldTable) err
 func transformLetDecls(in []Token) []Token {
 	changed := false
 	for _, t := range in {
-		if t.is("let") {
+		if t.Is("let") {
 			changed = true
 			break
 		}
@@ -232,7 +232,7 @@ func transformLetDecls(in []Token) []Token {
 	out := make([]Token, 0, len(in)+8)
 	for i := 0; i < len(in); i++ {
 		t := in[i]
-		if !t.is("let") {
+		if !t.Is("let") {
 			out = append(out, t)
 			continue
 		}
@@ -329,7 +329,7 @@ func collectSignalVars(toks []Token) map[string]bool {
 			continue
 		}
 		// sig name = ...
-		if t.is("sig") {
+		if t.Is("sig") {
 			if j := nextSig(toks, i+1); j >= 0 && toks[j].Kind == Ident && !isGoKeyword(toks[j].Text) {
 				sigs[toks[j].Text] = true
 			}
@@ -354,7 +354,7 @@ func collectSignalVars(toks []Token) map[string]bool {
 func collectSignalTypes(toks []Token) map[string]string {
 	out := map[string]string{}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("sig") && !toks[i].is("let") {
+		if !toks[i].Is("sig") && !toks[i].Is("let") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -389,7 +389,7 @@ func computedAssignTarget(toks []Token, computedIdx int) string {
 		return ""
 	}
 	recv := prevSig(toks, dot-1)
-	if recv < 0 || !toks[recv].is("Signal") {
+	if recv < 0 || !toks[recv].Is("Signal") {
 		return ""
 	}
 	// 向左找 `=`/`:=`，再找赋值目标标识符
@@ -420,7 +420,7 @@ func rewriteSignals(toks []Token, ast *SignalAST, b *Bindings) []Token {
 		t := toks[i]
 
 		// 1) sig 声明：sig name = expr → var name = Signal.New(expr)
-		if t.is("sig") {
+		if t.Is("sig") {
 			if j := nextSig(toks, i+1); j >= 0 && toks[j].Kind == Ident && !isGoKeyword(toks[j].Text) {
 				// M-4：必须有显式 `=`。否则 `sig x` 的 nextSig 会指向后续语句，
 				// 把下一条语句吞进 Signal.New(...)。无 `=` 时只降级为 `var name`，
@@ -458,7 +458,7 @@ func rewriteSignals(toks []Token, ast *SignalAST, b *Bindings) []Token {
 		// 局部/参数/类型绑定（如 `Signal := Holder{...}; Signal.val`），它是一次普通
 		// 字段访问，不是手写运行时包名。误标 IsGen 会让 ReconcileImports 在别名冲突时
 		// 把它连同 import 一起替换成 Signal2.val，静默篡改语义。
-		if t.is("Signal") {
+		if t.Is("Signal") {
 			if j := nextSig(toks, i+1); j >= 0 && toks[j].Text == "." {
 				bd := b.ResolveAt(t.Text, t.Pos)
 				if bd == nil || bd.Kind == BkImport {
@@ -665,7 +665,7 @@ func rewriteSignalsByTree(toks []Token, ast *SignalAST, b *Bindings) []Token {
 		}
 
 		// Signal.xxx 标记（与 E1 一致）：把用户写的 Signal 包名标为生成 token。
-		if t.is("Signal") {
+		if t.Is("Signal") {
 			if j := nextSig(toks, i+1); j >= 0 && toks[j].Text == "." {
 				bd := b.ResolveAt(t.Text, t.Pos)
 				if bd == nil || bd.Kind == BkImport {
@@ -813,7 +813,7 @@ func isMapLiteralOpen(toks []Token, open int) bool {
 		if t.Kind == Newline || t.Text == ";" || t.Text == "{" || t.Text == "}" || t.Text == "," {
 			return false // 越过语句/字段边界，不是同一个 map 类型
 		}
-		if t.is("map") {
+		if t.Is("map") {
 			if k := nextSig(toks, j+1); k >= 0 && toks[k].Text == "[" {
 				return true
 			}
@@ -844,13 +844,13 @@ func isSignalDeclTarget(toks []Token, i int) bool {
 		return true
 	}
 	if p := prevSig(toks, i-1); p >= 0 {
-		if toks[p].is("var") || toks[p].is("sig") || toks[p].is("let") {
+		if toks[p].Is("var") || toks[p].Is("sig") || toks[p].Is("let") {
 			return true
 		}
 		// var name TYPE = ... （name 后是类型，再后是 =）：name 仍是声明目标
 		if n := nextSig(toks, i+1); n >= 0 && toks[n].Kind == Ident && !isGoKeyword(toks[n].Text) {
 			if e := nextSig(toks, n+1); e >= 0 && toks[e].Text == "=" {
-				if toks[p].is("var") {
+				if toks[p].Is("var") {
 					return true
 				}
 			}
@@ -884,19 +884,19 @@ func inDeclZone(toks []Token, i int) bool {
 		case "(":
 			// func 参数列表：'(' 前是 func 关键字或函数名（函数名前是 func）
 			p := prevSig(toks, j-1)
-			if p >= 0 && toks[p].is("func") {
+			if p >= 0 && toks[p].Is("func") {
 				return true
 			}
 			if p >= 0 && toks[p].Kind == Ident {
 				q := prevSig(toks, p-1)
-				if q >= 0 && toks[q].is("func") {
+				if q >= 0 && toks[q].Is("func") {
 					return true
 				}
 			}
 			return false
 		case "{":
 			// struct 字段块：'{' 前是 struct 关键字
-			if p := prevSig(toks, j-1); p >= 0 && toks[p].is("struct") {
+			if p := prevSig(toks, j-1); p >= 0 && toks[p].Is("struct") {
 				return true
 			}
 			return false

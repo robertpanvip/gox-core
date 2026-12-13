@@ -347,7 +347,7 @@ func ScanExports(src string) map[string]string {
 func scanFieldExports(toks []Token) map[string]string {
 	out := map[string]string{}
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("type") {
+		if !toks[i].Is("type") {
 			continue
 		}
 		j := nextSig(toks, i+1)
@@ -356,7 +356,7 @@ func scanFieldExports(toks []Token) map[string]string {
 		}
 		typeName := toks[j].Text
 		k := nextSig(toks, j+1)
-		if k < 0 || !toks[k].is("struct") {
+		if k < 0 || !toks[k].Is("struct") {
 			continue
 		}
 		br := nextSig(toks, k+1)
@@ -369,7 +369,7 @@ func scanFieldExports(toks []Token) map[string]string {
 		}
 		typeUp := upperFirst(typeName)
 		for p := br + 1; p < close; p++ {
-			if !toks[p].is("pub") {
+			if !toks[p].Is("pub") {
 				continue
 			}
 			f := nextSig(toks, p+1)
@@ -377,7 +377,7 @@ func scanFieldExports(toks []Token) map[string]string {
 				continue
 			}
 			// `pub sig field T`：pub 修饰的是字段名 field，跳过 sig 关键字。
-			if toks[f].is("sig") {
+			if toks[f].Is("sig") {
 				f = nextSig(toks, f+1)
 				if f < 0 || f >= close {
 					continue
@@ -408,7 +408,7 @@ func transformPubWithBindings(in []Token, names map[string]string, b *Bindings) 
 	out := make([]Token, 0, len(s.toks))
 	for i := 0; i < len(s.toks); i++ {
 		t := s.toks[i]
-		if t.is("pub") {
+		if t.Is("pub") {
 			k := s.ns(i + 1)
 			s.applyPubAt(k)
 			continue // 丢弃 pub 本身

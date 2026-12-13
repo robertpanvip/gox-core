@@ -70,7 +70,7 @@ func parseSelectorChain(toks []Token, p int, limit int) int {
 // 保持不转换（既有约定）：带括号的复合条件 `(x is T && ...)`、`||` 条件、
 // 一条 && 链上出现多个 is（引导拆分）。
 func parseTypeGuard(toks []Token, i int) (typeGuard, bool) {
-	if !toks[i].is("if") {
+	if !toks[i].Is("if") {
 		return typeGuard{}, false
 	}
 	p := nextSig(toks, i+1)
@@ -97,7 +97,7 @@ func parseParenTypeGuard(toks []Token, ifIdx, open int) (typeGuard, bool) {
 	}
 	recvEnd := parseSelectorChain(toks, p, len(toks))
 	q := nextSig(toks, recvEnd+1)
-	if q < 0 || !toks[q].is("is") {
+	if q < 0 || !toks[q].Is("is") {
 		return typeGuard{}, false
 	}
 	ts := nextSig(toks, q+1)
@@ -132,7 +132,7 @@ func parseNegatedTypeGuard(toks []Token, ifIdx, bang int) (typeGuard, bool) {
 	}
 	recvEnd := parseSelectorChain(toks, p, len(toks))
 	q := nextSig(toks, recvEnd+1)
-	if q < 0 || !toks[q].is("is") {
+	if q < 0 || !toks[q].Is("is") {
 		return typeGuard{}, false
 	}
 	ts := nextSig(toks, q+1)
@@ -184,7 +184,7 @@ loop:
 		}
 		// is 也可能是普通变量名（Kind 同为 Ident），只有其后紧跟类型起始
 		// token 才是守卫关键字：`if is && x is int` 的第一个 is 后是 &&，跳过。
-		if t.is("is") && depth == 0 {
+		if t.Is("is") && depth == 0 {
 			n := nextSig(toks, k+1)
 			if n >= 0 && isTypeStartTok(toks[n]) {
 				isIdx = k
@@ -366,7 +366,7 @@ func transformTypeGuard(in []Token, an *Analysis) []Token {
 				continue
 			}
 		}
-		if !in[i].is("if") {
+		if !in[i].Is("if") {
 			out = append(out, in[i])
 			continue
 		}

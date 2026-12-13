@@ -127,7 +127,7 @@ func TestLexPositionLineCol(t *testing.T) {
 	all := New(src).AllTokens()
 	var f Token
 	for _, tok := range all {
-		if tok.is("func") {
+		if tok.Is("func") {
 			f = tok
 			break
 		}

@@ -702,3 +702,14 @@ bash build.sh        # 门禁 → 严格 TS → wasm → 单文件 playground.ht
 JSX 内 `if cond { <X/> } else { <Y/> }` 控制块在 AST 前端不降级，需改成 if 指令。但「分支无元素壳」的场景（`if c { {expr} }`）此前只能用 `<div if={}>` 包裹，多一层 DOM。本发让**空名 Fragment 直接带 if/else-if/else 指令**：`< if={cond}>{expr}</>< else>{expr2}</>`。修复四处：① lexer 把 `<` + 水平空白 + 属性名识别为 JSX 起始（比较运算 `a < b` 由 `prevCanEndExpr` 挡下不误判）；② `skipElement/skipChildren` 按闭标签名匹配父元素，内层 `</>` 不再提前闭合外层元素；③ `parseChildren`（compiler + AST）把空名带属性开标签当子元素；④ emit 把空名 Fragment 当**透明容器**（不产 OpElem/OpClose），分支子树直接挂在条件 `#frag` 下，与原生控制块产物同构、零额外 DOM。新增 `fragment_if_test.go` 覆盖 if-else / else-if / 嵌套 Fragment / 比较运算消歧，compiler 与 AST 对拍一致。gox-sample 两个 app.gx 的 JSX 控制块据此改为 if 指令，产物 opcode 与改前**完全等价**。
 
 > 遗留：`widgets/nav.gx` 与 gox-sample 两个 app.gx 均已修复，gox-core 50/50、gox-sample 正式产物全部通过 AST 编译。
+
+## 删除 pkg/syntax 分阶段计划（进行中）
+
+目标：生产路径已全走 `pkg/frontast` 只读 AST 前端，`pkg/syntax` 的 desugar/emit 管线成为死代码。分阶段拆除，每阶段独立提交、可回滚。顺序 A→B→C→D→E→F 不可颠倒（D 依赖 B 的语义接管、C 先于 D 否则 frontast 先崩）。
+
+- [x] **阶段 A**：新建 `pkg/syntaxapi` 中立包，承载词法数据类型（Kind/Pos/Token）+ 纯语义数据（Type/Symbol/NarrowFact/Guard/ElseShadow/GXDiagnostic/FuncSig）+ UTF 位置编码；`syntax` 用类型别名/转发函数过渡，全仓零改动。`Token.is`/`Pos.valid` 随类型迁入改为导出 `Is`/`Valid`，syntax 包内 141 处调用点机械适配。全仓 build/test 绿。
+- [ ] **阶段 B**：语义层 AST 化——frontast 建 `AstAnalysis` 替代 `syntax.AnalyzeSemantics`，符号/收窄/签名/命名类型四项与旧 token 语义对拍。最大风险阶段。
+- [ ] **阶段 C**：词法器（Lexer/New/AllTokens/scanUnterminated）搬入 syntaxapi，frontast 十余处 `syntax.New()` 改指新包。
+- [ ] **阶段 D**：全仓调用点去壳；彻底删除 `SetFrontend` 钩子与 `GOX_FRONTEND=compiler/token/legacy` 回退开关（决策：彻底删除）。
+- [ ] **阶段 E**：删 desugar/emit 死代码（约 1.47 万行）；672 个旧测试逐个甄别，行为契约迁移为 frontast 行为测试，仅纯 token pass 内部用例删除。
+- [ ] **阶段 F**：物理删除 `pkg/syntax`，全仓 import 清零，gox-sample 验证。

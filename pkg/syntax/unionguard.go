@@ -71,7 +71,7 @@ func rewriteUnionsByTree(in []Token, ast *UnionAST) []Token {
 func collectUnionGuards(toks []Token) []unionGuard {
 	var guards []unionGuard
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		// 定位参数列表的 '('，区分三种 func：

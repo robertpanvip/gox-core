@@ -1,5 +1,7 @@
 package syntax
 
+import "github.com/robertpanvip/gox-core/pkg/syntaxapi"
+
 // =============================================================================
 // 函数签名索引
 //
@@ -11,14 +13,8 @@ package syntax
 // desugar 后所有联合都变成 any，AST 上无从得知契约；签名索引是唯一的真值来源。
 // =============================================================================
 
-// FuncSig 是一个函数声明的签名记录。
-type FuncSig struct {
-	Name     string
-	Params   []Type // 参数类型（按位置；无名参数以 unknown 占位）
-	Results  []Type // 返回值类型
-	BodyFrom int    // 函数体 token 区间（开区间），用于定位 return 归属
-	BodyTo   int
-}
+// FuncSig 已迁入 pkg/syntaxapi，这里用类型别名保持兼容。
+type FuncSig = syntaxapi.FuncSig
 
 // FuncSig 返回名为 name 的函数签名（首个匹配）。
 func (a *Analysis) FuncSig(name string) (FuncSig, bool) {
@@ -84,7 +80,7 @@ func (a *Analysis) FuncSigAtGx(line, col int) (FuncSig, bool) {
 // collectSigs 扫描所有 func 声明，建立函数签名索引。
 func (a *Analysis) collectSigs(toks []Token) {
 	for i := 0; i < len(toks); i++ {
-		if !toks[i].is("func") {
+		if !toks[i].Is("func") {
 			continue
 		}
 		nameIdx := funcNameAt(toks, i)

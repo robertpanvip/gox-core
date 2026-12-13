@@ -50,7 +50,7 @@ func f(v any) {
 	a := Analyze(toks)
 	// 找到 if token，GuardAt 应命中
 	for _, tk := range toks {
-		if tk.is("if") {
+		if tk.Is("if") {
 			g, ok := a.GuardAt(tk.Pos)
 			if !ok {
 				t.Fatal("if 守卫未被 Analyze 识别")
@@ -69,7 +69,7 @@ func TestAnalyzeGuardAtMissForPlainIf(t *testing.T) {
 	toks := New(src).AllTokens()
 	a := Analyze(toks)
 	for _, tk := range toks {
-		if tk.is("if") {
+		if tk.Is("if") {
 			if _, ok := a.GuardAt(tk.Pos); ok {
 				t.Error("普通 if 不应被识别为 is 守卫")
 			}
@@ -226,7 +226,7 @@ func TestResultCarriesAnalysis(t *testing.T) {
 	toks := New("package main\nfunc f(v any) { if (v is int) { println(v) } }\n").AllTokens()
 	hit := false
 	for _, tk := range toks {
-		if tk.is("if") {
+		if tk.Is("if") {
 			if _, ok := res.Analysis.GuardAt(tk.Pos); ok {
 				hit = true
 			}

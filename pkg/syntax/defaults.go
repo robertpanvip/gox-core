@@ -38,7 +38,7 @@ type funcDefault struct {
 func collectDefaults(in []Token) map[string]*funcDefault {
 	out := map[string]*funcDefault{}
 	for i := 0; i < len(in); i++ {
-		if !in[i].is("func") {
+		if !in[i].Is("func") {
 			continue
 		}
 		nameIdx := funcNameAt(in, i)
@@ -192,7 +192,7 @@ func expandDefaults(in []Token, defs map[string]*funcDefault) []Token {
 			continue
 		}
 		// 排除声明本身：前一个有效 token 是 func。
-		if p := prevSig(in, i-1); p >= 0 && in[p].is("func") {
+		if p := prevSig(in, i-1); p >= 0 && in[p].Is("func") {
 			continue
 		}
 		// 排除 selector 调用 obj.f(...) 与方法调用，避免同名误伤。
