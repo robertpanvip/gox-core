@@ -448,38 +448,3 @@ func tokNumber(s string, off int) syntax.Token {
 func tokNewline(off int) syntax.Token {
 	return syntax.Token{Kind: syntax.Newline, Text: "\n", Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-
-// replaceSelf 在父节点中把 n 换成 repl。
-func replaceSelf(n, repl *Node) {
-	if n == nil || n.Parent == nil {
-		return
-	}
-	for i, c := range n.Parent.Children {
-		if c == n {
-			n.Parent.Children[i] = repl
-			repl.Parent = n.Parent
-			return
-		}
-	}
-}
-
-// replaceSelfWithMany 在父节点中把 n 换成一串节点 repl（供语句级 desugar 用，
-// 如 question 的一条语句展开成「取错赋值 + if 提前 return」多条语句）。
-func replaceSelfWithMany(n *Node, repl []*Node) {
-	if n == nil || n.Parent == nil || len(repl) == 0 {
-		return
-	}
-	for i, c := range n.Parent.Children {
-		if c == n {
-			next := make([]*Node, 0, len(n.Parent.Children)-1+len(repl))
-			next = append(next, n.Parent.Children[:i]...)
-			for _, r := range repl {
-				r.Parent = n.Parent
-				next = append(next, r)
-			}
-			next = append(next, n.Parent.Children[i+1:]...)
-			n.Parent.Children = next
-			return
-		}
-	}
-}

@@ -244,14 +244,8 @@ func (p *jsxParser) advance() byte {
 	return c
 }
 
-func jsxIsIdentStart(c byte) bool {
-	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-func jsxIsIdentPart(c byte) bool {
-	return jsxIsIdentStart(c) || (c >= '0' && c <= '9')
-}
 func jsxIsNameChar(c byte) bool {
-	return jsxIsIdentPart(c) || c == '-' || c == '.' || c == ':'
+	return isIdentPartByte(c) || c == '-' || c == '.' || c == ':'
 }
 func jsxIsHSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
 
@@ -485,13 +479,13 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 		// readName 遇 '>' 得空串）。Fragment 内置为 name=="" 的普通元素节点。
 		// 还支持「空名 Fragment 带指令属性」`< if={cond}>...</>`：'<' 后是水平
 		// 空白、跳过后是属性名（字母）或 '>'/'/'，交给 parseElement 读空名并解析属性。
-		childOpen := (p.cur() == '<' && jsxIsIdentStart(p.next())) || (p.cur() == '<' && p.next() == '>')
+		childOpen := (p.cur() == '<' && isIdentStartByte(p.next())) || (p.cur() == '<' && p.next() == '>')
 		if p.cur() == '<' && jsxIsHSpace(p.next()) {
 			k := p.i + 1
 			for k < len(p.src) && jsxIsHSpace(p.src[k]) {
 				k++
 			}
-			if k < len(p.src) && (jsxIsIdentStart(p.src[k]) || p.src[k] == '>' || p.src[k] == '/') {
+			if k < len(p.src) && (isIdentStartByte(p.src[k]) || p.src[k] == '>' || p.src[k] == '/') {
 				childOpen = true
 			}
 		}

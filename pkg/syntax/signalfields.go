@@ -928,16 +928,6 @@ func isBuiltinType(t string) bool {
 	return false
 }
 
-// isSignalSelector 判断位置 i 处的二段式 `recv . field` 是否是 sig 字段读。
-// 统一入口 resolveSignalSel 的薄包装，保留给 rewriteSignalFieldRefs 使用。
-func isSignalSelector(toks []Token, i int, b *Bindings, tbl signalFieldTable) (field string, ok bool, fieldIdx int) {
-	sel, ok := resolveSignalSel(toks, i, toks[i].Pos, b, tbl, 0)
-	if !ok {
-		return "", false, -1
-	}
-	return sel.field, true, sel.fieldIdx
-}
-
 // silentIndexedSignalField 检测「索引元素的 sig 字段读未被改写」的静默漏改
 // 场景（第十二轮 §4.5 立规矩，第十三轮 P1-A 收窄判据）。只在极窄窗口报警：
 //   - 链首标识符后有索引 '['（x[i].f），且链能走到一个尾字段名 f；

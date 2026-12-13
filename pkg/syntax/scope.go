@@ -41,8 +41,6 @@ type Scope struct {
 	privateFields map[string]bool       // 仅 struct 字段与方法名——真正可能出现在 selector 右侧的私有符号（L-7）
 }
 
-func (s *Scope) HasImport(name string) bool { _, ok := s.imports[name]; return ok }
-
 // ImportOf 返回 import 的解析结果；第二个返回值表示是否存在该 import。
 func (s *Scope) ImportOf(name string) (ImportInfo, bool) {
 	info, ok := s.imports[name]

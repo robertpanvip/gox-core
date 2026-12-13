@@ -10,7 +10,6 @@
 package frontast
 
 import (
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -328,30 +327,30 @@ func upperFirstSimple(s string) string {
 // ---------------------------------------------------------------------------
 
 func collectStrandedIs(root *Node, out *[]Diag) {
-	// is 复合条件在 frontast 里可能没被 parse 进 NIf（tryParseGuardCond 对 ||
-	// 返回 nil，parseExpr 又提前停），故从原始源码 token 扫描，对齐 compiler 的
-	// checkStrandedIs 在 transformTypeGuard 之后查残留的做法。
-	src := ""
-	if fv, ok := root.View.(*FileView); ok {
-		src = fv.Source
-	}
-	if src == "" {
-		return
-	}
-	toks := syntax.New(src).AllTokens()
-	// 收集显著 token（跳过 trivia）。
+	// 类型信息/语法 token 全部来自 AST 叶子自带的 Tok——不再重新 lex 源码。
+	// 每个 AST 叶子都保留原始 Tok（Kind/Text/Pos），walk 按源码顺序遍历叶子即可
+	// 复现 compiler checkStrandedIs 在 transformTypeGuard 之后查残留 is 的做法。
+	// 注意：复合 is（int|string / A || B）在 AST 里以 NTypeGuard 或破碎的
+	// NExprStmt 叶子序列承载，'is'/'|'/'||' 均作为叶子 token 保留，可被 walk 收集。
 	type st struct {
 		text string
 		pos  syntax.Pos
 	}
 	var sig []st
-	for _, tk := range toks {
-		switch tk.Kind {
-		case syntax.Space, syntax.Newline, syntax.Comment, syntax.EOF:
-			continue
+	walk(root, func(n *Node) bool {
+		// 只收集无子节点的叶子 token，跳过 trivia（空白/换行/注释）。
+		if len(n.Children) == 0 {
+			switch n.Tok.Kind {
+			case syntax.Space, syntax.Newline, syntax.Comment, syntax.EOF:
+				// skip
+			default:
+				if n.Tok.Text != "" {
+					sig = append(sig, st{n.Tok.Text, n.Tok.Pos})
+				}
+			}
 		}
-		sig = append(sig, st{tk.Text, tk.Pos})
-	}
+		return true
+	})
 	for i, cur := range sig {
 		if cur.text != "is" {
 			continue
@@ -399,8 +398,6 @@ func isIdentLike(s string) bool {
 	r := rune(s[0])
 	return r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
-
-var _ = strconv.Itoa // 保留引用（诊断文本格式化若需）
 
 // ---------------------------------------------------------------------------
 // signal-deep-write：sig 持有的复合值不支持字段/索引深写（对齐 compiler

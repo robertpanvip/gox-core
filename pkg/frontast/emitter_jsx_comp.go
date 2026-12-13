@@ -118,7 +118,7 @@ func (e *Emitter) jsxCompCallTyped(callName string, cc *CompContract, node JsxNo
 	b.WriteString(callName)
 	b.WriteString("(")
 	if useGenD {
-		b.WriteString(e.ctx.emittedFuncName("genD" + typeName))
+		b.WriteString(e.ctx.emittedTypeName("genD" + typeName))
 		b.WriteString("(")
 	}
 	b.WriteString(typeName)
@@ -225,11 +225,11 @@ func (e *Emitter) jsxSigFieldValue(T string, a JsxAttr, ctxNode *Node) string {
 	rewritten := e.jsxExprText(expr, ctxNode)
 
 	// 档1 透传：裸 item getter（forItemParam 单标识符）。
-	if jsxIsGoIdent(trim) && e.forItemParam != "" && trim == e.forItemParam {
+	if isGoIdentText(trim) && e.forItemParam != "" && trim == e.forItemParam {
 		return trim
 	}
 	// 档1 透传：裸 sig 变量 `title`（GX 源码里 sig 读不写 ()）——传 getter 本身。
-	if jsxIsGoIdent(trim) {
+	if isGoIdentText(trim) {
 		if b := e.ctx.resolver.LookupFrom(ctxNode, trim); b != nil && b.IsSig() {
 			return trim
 		}
@@ -262,7 +262,7 @@ func sigCallIdent(s string) string {
 		return ""
 	}
 	inner := strings.TrimSpace(strings.TrimSuffix(s, "()"))
-	if jsxIsGoIdent(inner) {
+	if isGoIdentText(inner) {
 		return inner
 	}
 	return ""

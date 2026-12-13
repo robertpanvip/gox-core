@@ -1,7 +1,6 @@
 package syntax
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -591,34 +590,4 @@ func prevSig(toks []Token, i int) int {
 		return i
 	}
 	return -1
-}
-
-func injectListImport(toks []Token, path string) []Token {
-	quoted := strconv.Quote(path)
-	for _, t := range toks {
-		if t.Kind == String && t.Text == quoted {
-			return toks // 已存在
-		}
-	}
-	insert := 0
-	for i, t := range toks {
-		if t.is("package") {
-			for j := i + 1; j < len(toks); j++ {
-				if toks[j].Kind == Newline {
-					insert = j + 1
-					break
-				}
-			}
-			break
-		}
-	}
-	p := toks[0].Pos
-	imp := []Token{
-		tokNewline(p),
-		tokIdent("import", p), tokSpace(" ", p), tokString(quoted, p), tokNewline(p),
-	}
-	out := append([]Token{}, toks[:insert]...)
-	out = append(out, imp...)
-	out = append(out, toks[insert:]...)
-	return out
 }

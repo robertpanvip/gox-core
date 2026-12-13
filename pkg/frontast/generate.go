@@ -60,13 +60,6 @@ func (p *GenPlan) InsertBefore(n *Node, text string) {
 	}
 }
 
-// InsertAfter 声明在节点 n 的输出之后插入 text。
-func (p *GenPlan) InsertAfter(n *Node, text string) {
-	if n != nil {
-		p.insertAfter[n] += text
-	}
-}
-
 // merged 合并另一份计划（后写入者覆盖同键，insert 追加）。供多个 transform 组合。
 func (p *GenPlan) merged(other *GenPlan) {
 	for n, t := range other.replace {

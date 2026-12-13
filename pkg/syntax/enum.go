@@ -478,37 +478,6 @@ func genGoCode(code string, p Pos) []Token {
 	return out
 }
 
-// ensureImport 在 package 子句之后插入一个带别名的 import（若路径已存在则不重复）。
-func ensureImport(toks []Token, path string) []Token {
-	quoted := strconv.Quote(path)
-	for _, t := range toks {
-		if t.Kind == String && t.Text == quoted {
-			return toks
-		}
-	}
-	insert := 0
-	for i, t := range toks {
-		if t.is("package") {
-			for j := i + 1; j < len(toks); j++ {
-				if toks[j].Kind == Newline {
-					insert = j + 1
-					break
-				}
-			}
-			break
-		}
-	}
-	p := toks[0].Pos
-	imp := []Token{
-		tokNewline(p),
-		tokIdent("import", p), tokSpace(" ", p), tokString(quoted, p), tokNewline(p),
-	}
-	out := append([]Token{}, toks[:insert]...)
-	out = append(out, imp...)
-	out = append(out, toks[insert:]...)
-	return out
-}
-
 func (s *stream) findBraceClose(open int) int {
 	depth := 0
 	for i := open; i < len(s.toks); i++ {

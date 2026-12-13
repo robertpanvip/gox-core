@@ -113,11 +113,6 @@ func jsxHasUnsupported(root JsxNodeI) bool {
 	return false
 }
 
-func jsxIsObjectLit(raw string) bool {
-	t := strings.TrimSpace(raw)
-	return len(t) >= 2 && (t[0] == '{' && t[len(t)-1] == '}')
-}
-
 // walkJsxScene 递归生成 opcode（对齐 syntax.walkScene / walkSceneChildren）。
 func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxSceneGetter, slot *int, ctxNode *Node) {
 	// 空名 Fragment（<>...</> / `< if={cond}>...</>`）是透明容器：不产出 OpElem/OpClose，
@@ -221,14 +216,6 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 	if !transparent {
 		*ops = append(*ops, jsxSceneOp{code: "OpClose", slot: -1})
 	}
-}
-
-// jsxAttrExprValue 返回事件属性表达式源码（字符串字面量原样、expr 取 {} 内）。
-func jsxAttrExprValue(a JsxAttr) string {
-	if a.Kind == JsxAttrExpr {
-		return a.Value
-	}
-	return a.Value
 }
 
 // jsxSceneOpText 生成一条 scene.Op{...} 文本，字段顺序 Code/Arg/Key/Slot 对齐 compiler。
@@ -360,7 +347,7 @@ func jsxNormalizeEventHandlerTyped(a JsxAttr) string {
 	params = strings.TrimPrefix(params, "(")
 	params = strings.TrimSuffix(params, ")")
 	params = strings.TrimSpace(params)
-	if params != "" && !strings.ContainsAny(params, " \t") && jsxIsGoIdent(params) {
+	if params != "" && !strings.ContainsAny(params, " \t") && isGoIdentText(params) {
 		params += " " + jsxHandlerParamType(a.ValueType)
 	}
 	if body == "" {
@@ -403,17 +390,4 @@ func jsxTopLevelArrow(s string) int {
 		}
 	}
 	return -1
-}
-
-func jsxIsGoIdent(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i, r := range s {
-		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9') {
-			continue
-		}
-		return false
-	}
-	return true
 }

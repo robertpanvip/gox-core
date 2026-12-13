@@ -288,24 +288,6 @@ func receiverBaseType(e ast.Expr) string {
 	return ""
 }
 
-// externalFuncReturnType 查包级函数 fn 的返回类型文本（GX 小写 fn → Go upperFirst）。
-// 命中返回带 pkg 限定符的类型文本（如 *app.Handle），否则 ""。
-func externalFuncReturnType(toks []Token, pkg, fn string) string {
-	if pkg == "" || fn == "" {
-		return ""
-	}
-	importPath := importPathOf(toks, pkg)
-	if importPath == "" {
-		return ""
-	}
-	info := parsePkgTypeInfo(goListPkgDir(importPath, ""))
-	ret, ok := info.funcReturns[upperFirst(fn)]
-	if !ok || ret == "" {
-		return ""
-	}
-	return qualifyExternalType(ret, pkg)
-}
-
 // externalMethodParamType 解析「变量调用方法」场景：recvVar 是局部变量，
 // 由 pkg.ctorFn(...) 构造；先查 ctorFn 返回类型得 receiver 基类型，再查该类型的
 // 方法 method 第 argIdx 参数类型。命中返回带 pkg 前缀的类型文本。
@@ -374,21 +356,6 @@ func ExternalMethodParamType(importPath, ctorFn, method string, argIdx int) stri
 		return ""
 	}
 	params, ok := methods[upperFirst(method)]
-	if !ok || argIdx >= len(params) || params[argIdx] == "" {
-		return ""
-	}
-	return params[argIdx]
-}
-
-// ExternalFuncParamType 是 externalFuncParamType 的导出薄包装（包级函数实参类型），
-// 同样供 AST 前端查询。importPath 为包完整路径，fn 为源码书写函数名。
-func ExternalFuncParamType(importPath, fn string, argIdx int) string {
-	if importPath == "" || fn == "" || argIdx < 0 {
-		return ""
-	}
-	dir := goListPkgDir(importPath, "")
-	info := parsePkgTypeInfo(dir)
-	params, ok := info.funcParams[upperFirst(fn)]
 	if !ok || argIdx >= len(params) || params[argIdx] == "" {
 		return ""
 	}

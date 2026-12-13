@@ -154,7 +154,7 @@ func startsUpper(s string) bool {
 //     判定），后跟 '(' 即报错，强制写 `recv.field` 让编译器补 ()。
 //
 // 形态排除：复合字段键 ({name: ...})、声明目标、声明区不报。selector 右侧不再是
-// 无条件排除——它正是 sig 字段的所在，交由 isSignalSelector 精确判定（普通方法
+// 无条件排除——它正是 sig 字段的所在，由 signalFieldTable 精确判定（普通方法
 // 如 s.HasSelection() 不会被误判，因为 HasSelection 不是 sig 字段）。
 //
 // 不误伤：context getter（scoreCtx.use() 后的 score()）是 BkLocal 且非 sig 字段；
@@ -958,9 +958,6 @@ func signalImportPath(module string) string {
 	}
 	return module + "/runtime/signal"
 }
-
-// trimSignalText 仅用于诊断展示：去掉空白。
-func trimSignalText(s string) string { return strings.TrimSpace(s) }
 
 // rewriteJSXInterpSignals 是给 JSX 插值片段专用的 sig 读改写（两参数版）。
 //

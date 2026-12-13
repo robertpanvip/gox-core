@@ -436,7 +436,7 @@ func isSignalTypeText(t string) bool {
 // 类型名与字段名均走 emit 产物名（pub 降级），默认值表达式原样。
 func (c *EmitCtx) genApplyDefaultFunc(lay *structDefaultLayout, fnName string) string {
 	typ := c.emittedTypeName(lay.Name)
-	fnName = c.emittedFuncName(fnName)
+	fnName = c.emittedTypeName(fnName)
 	var b strings.Builder
 	fmt.Fprintf(&b, "func %s(a %s, assigned uint64) %s {\n", fnName, typ, typ)
 	sort.SliceStable(lay.Apply.Slots, func(i, j int) bool { return lay.Apply.Slots[i].Bit < lay.Apply.Slots[j].Bit })
@@ -448,42 +448,12 @@ func (c *EmitCtx) genApplyDefaultFunc(lay *structDefaultLayout, fnName string) s
 	return b.String()
 }
 
-func (c *EmitCtx) emittedFuncName(name string) string {
-	if mapped, ok := c.nameCase[name]; ok {
-		return mapped
-	}
-	return name
-}
-
 func (c *EmitCtx) emittedFieldName(typeName, field string) string {
 	// 字段 pub 降级：大写字段若被 nameCase 映射则用映射名。
 	if mapped, ok := c.nameCase[field]; ok {
 		return mapped
 	}
 	return field
-}
-
-// zeroValueForType 返回类型 T 的零值文本（对齐 compiler.signalZeroValueToken）。
-func zeroValueForType(t string) string {
-	s := strings.TrimSpace(t)
-	inner := s
-	if i := strings.Index(s, "["); i >= 0 {
-		if j := strings.LastIndex(s, "]"); j > i {
-			inner = strings.TrimSpace(s[i+1 : j])
-		}
-	}
-	switch inner {
-	case "string":
-		return `""`
-	case "bool":
-		return "false"
-	case "int", "int8", "int16", "int32", "int64", "uint", "uint8",
-		"uint16", "uint32", "uint64", "uintptr", "byte", "rune",
-		"float32", "float64", "complex64", "complex128":
-		return "0"
-	default:
-		return "nil"
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -645,7 +615,7 @@ func (e *Emitter) emitCompositeLitWithDefaults(n *Node, b *strings.Builder) bool
 				mask |= uint64(1) << uint(slot.Bit)
 			}
 		}
-		fnName := e.ctx.emittedFuncName("genD" + lay.Name)
+		fnName := e.ctx.emittedTypeName("genD" + lay.Name)
 		b.WriteString(fnName)
 		b.WriteString("(")
 		b.WriteString(lit.String())

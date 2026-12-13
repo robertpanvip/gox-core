@@ -31,11 +31,6 @@ func (c *EmitCtx) srcHasImport(suffix string) bool {
 	return c.srcImportAlias(suffix) != ""
 }
 
-// builtinSuffix 返回包名对应的已知 import path 后缀（scene/list/strconv/fmt）；未知返回空。
-func builtinSuffix(pkg string) string {
-	return pkgSuffixes[pkg]
-}
-
 // reconcileImportPrefixes 把生成文本里的默认包前缀（scene. / list. / strconv. / fmt.）
 // 替换为源码实际别名。跳过字符串字面量，只在标识符边界替换。
 func reconcileImportPrefixes(body string, aliases map[string]string) string {

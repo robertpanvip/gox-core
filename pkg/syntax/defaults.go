@@ -287,10 +287,3 @@ func expandDefaultsByTree(in []Token, defs map[string]*funcDefault) []Token {
 	}
 	return rewriteDefaultsByTree(in, ParseDefaultCalls(in, defs))
 }
-
-// transformDefaults 是默认值变换的入口：先收集/剥离声明，再补全调用点。
-// 供 CompileStage 等无需提前 Analyze 的场景使用。
-func transformDefaults(in []Token) []Token {
-	out, defs := stripDefaults(in)
-	return expandDefaultsByTree(out, defs)
-}
