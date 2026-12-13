@@ -212,3 +212,42 @@ func TestFrontendSwitchDiagMerge(t *testing.T) {
 		t.Fatalf("expect exactly 1 jsx-comp-undeclared after switch, got %d", count)
 	}
 }
+
+// TestInstallDefaultFrontend 锁定默认前端策略：默认/unknown/ast 走 AST；
+// compiler/token/legacy 回退旧管线。用 t.Setenv 隔离，测试结束自动恢复。
+func TestInstallDefaultFrontend(t *testing.T) {
+	old, had := os.LookupEnv("GOX_FRONTEND")
+	defer func() {
+		if had {
+			os.Setenv("GOX_FRONTEND", old)
+		} else {
+			os.Unsetenv("GOX_FRONTEND")
+		}
+		compiler.SetFrontend(nil)
+	}()
+
+	cases := []struct {
+		mode   string
+		unset  bool
+		wantOn bool
+	}{
+		{"", true, true},        // 未设置 → 默认 AST
+		{"ast", false, true},    // 显式 ast → AST
+		{"random", false, true}, // 未知值 → 默认 AST
+		{"compiler", false, false},
+		{"token", false, false},
+		{"legacy", false, false},
+	}
+	for _, c := range cases {
+		if c.unset {
+			os.Unsetenv("GOX_FRONTEND")
+		} else {
+			os.Setenv("GOX_FRONTEND", c.mode)
+		}
+		compiler.SetFrontend(nil)
+		InstallDefaultFrontend()
+		if got := compiler.FrontendInstalled(); got != c.wantOn {
+			t.Errorf("GOX_FRONTEND=%q (unset=%v): installed=%v, want %v", c.mode, c.unset, got, c.wantOn)
+		}
+	}
+}

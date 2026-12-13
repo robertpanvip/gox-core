@@ -14,8 +14,15 @@ import (
 	"unsafe"
 
 	"github.com/robertpanvip/gox-core/pkg/compiler"
+	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
+
+func init() {
+	// C-ABI 与 CLI/LSP 共用同一默认前端：AST。
+	// GOX_FRONTEND=compiler 可回退旧 token 流管线。
+	frontast.InstallDefaultFrontend()
+}
 
 //export gx_version
 func gx_version() *C.char {

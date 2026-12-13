@@ -2,9 +2,10 @@
 // 切换到替代前端（如 pkg/frontast 的只读 AST 前端）。
 //
 // 设计：compiler.Compile* 的全部公开入口最终汇聚到 compileWithModeContracts。
-// 在该函数最顶部检查 activeFrontend：非 nil 即委托，nil 时走既有 token 流管线
-// （默认零回归）。钩子类型是函数值而非接口，避免 compiler 反向 import frontast
-// 造成循环依赖——由 main/初始化方调用 frontast.InstallAsCompilerFrontend 注入。
+// 在该函数最顶部检查 activeFrontend：非 nil 即委托，nil 时走既有 token 流管线。
+// 生产入口（CLI/LSP/CABI）默认通过 frontast.InstallDefaultFrontend 装 AST 前端；
+// 库直用与单元测试不装钩子，保持旧管线零回归。
+// 钩子类型是函数值而非接口，避免 compiler 反向 import frontast 造成循环依赖。
 package compiler
 
 // CompileFrontend 是与 compileWithModeContracts 同签名的编译前端。

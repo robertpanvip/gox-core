@@ -15,10 +15,23 @@ package frontast
 import (
 	goparser "go/parser"
 	"go/token"
+	"os"
 
 	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 )
+
+// InstallDefaultFrontend 把 AST 前端装为生产默认，供 CLI / LSP / CABI 等入口在
+// 初始化阶段调用一次。默认走 AST；设置 GOX_FRONTEND=compiler（或 token/legacy）
+// 时回退到旧 token 流管线，作为灰度回滚开关。
+func InstallDefaultFrontend() {
+	switch os.Getenv("GOX_FRONTEND") {
+	case "compiler", "token", "legacy":
+		return
+	default:
+		InstallAsCompilerFrontend()
+	}
+}
 
 // Compile 以默认 module 转译，签名/语义对齐 compiler.Compile。
 func Compile(file, src string) (*CompileResult, error) {
@@ -119,10 +132,10 @@ func spansToSourceMap(file string, spans []SourceSpan, text string) *sourcemap.S
 	return sourcemap.Build(file, raw)
 }
 
-// InstallAsCompilerFrontend 把 frontast 安装为 compiler 的默认编译前端。安装后所有
+// InstallAsCompilerFrontend 把 frontast 安装为 compiler 的编译前端。安装后所有
 // compiler.Compile* 调用点（CLI/module/LSP/cabi，无需改动）都会走 frontast AST 生成：
 // GoSource/SourceMap 由 AST 产出，Analysis 仍复用 compiler 语义层。
-// 这是「切换成 AST 方式」的唯一开关；不调用则完全保持旧管线（默认零回归）。
+// 生产入口经 InstallDefaultFrontend 默认安装；库直用/测试不调用则保持旧管线。
 func InstallAsCompilerFrontend() {
 	compiler.SetFrontend(func(file, src, module string, imports map[string]compiler.ImportInfo, contracts *compiler.PackageContracts) (*compiler.Result, error) {
 		res, err := CompileWithProjectContracts(file, src, module, imports, contracts)

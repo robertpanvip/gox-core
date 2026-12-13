@@ -20,12 +20,9 @@ import (
 )
 
 func main() {
-	// 编译前端切换开关：GOX_FRONTEND=ast 时把全部 compiler.Compile* 调用点切到
-	// pkg/frontast 的只读 AST 前端（GoSource/SourceMap 走 AST，Analysis 复用 compiler）。
-	// 未设置或为其它值时保持默认 token 流管线，零回归。
-	if os.Getenv("GOX_FRONTEND") == "ast" {
-		frontast.InstallAsCompilerFrontend()
-	}
+	// 编译前端：默认使用 pkg/frontast 的只读 AST 前端（GoSource/SourceMap 走 AST，
+	// Analysis 复用 compiler）。GOX_FRONTEND=compiler/token/legacy 时回退旧 token 流管线。
+	frontast.InstallDefaultFrontend()
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)

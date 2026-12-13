@@ -667,6 +667,8 @@ gox lsp-map ./examples                            # 项目符号 JSON
 gox lsp                                           # 启动 LSP
 ```
 
+> **编译前端**：CLI（`gox`）、独立 LSP（`gox-lsp`）、C-ABI（`libgox.so`）默认走 `pkg/frontast` 的**只读 AST 前端**（GoSource/SourceMap 由 AST 生成，Analysis 复用 compiler 语义层）。CI/灰度回滚设 `GOX_FRONTEND=compiler`（或 `token` / `legacy`）即切回旧 token 流管线。直接 import `pkg/compiler` 的库调用不受影响，仍走旧管线（零回归）。
+
 ## Web Playground（单文件 / 内置 LSP）
 
 `examples/playground` 是一个"用 GX 写 GX"的自举 playground：桌面（Rust/wgpu + winit）与网页（web+wasm）共用同一份 GX 场景树。
