@@ -703,9 +703,9 @@ JSX 内 `if cond { <X/> } else { <Y/> }` 控制块在 AST 前端不降级，需�
 
 > 遗留：`widgets/nav.gx` 与 gox-sample 两个 app.gx 均已修复，gox-core 50/50、gox-sample 正式产物全部通过 AST 编译。
 
-## 删除 pkg/syntax 分阶段计划（进行中）
+## 删除 pkg/syntax 分阶段计划（✅ 已完成）
 
-目标：生产路径已全走 `pkg/frontast` 只读 AST 前端，`pkg/syntax` 的 desugar/emit 管线成为死代码。分阶段拆除，每阶段独立提交、可回滚。顺序 A→B→C→D→E→F 不可颠倒（D 依赖 B 的语义接管、C 先于 D 否则 frontast 先崩）。
+目标：生产路径已全走 `pkg/frontast` 只读 AST 前端，`pkg/syntax` 的 desugar/emit 管线成为死代码。分阶段拆除，每阶段独立提交、可回滚。顺序 A→B→C→D→E→F 不可颠倒（D 依赖 B 的语义接管、C 先于 D 否则 frontast 先崩）。**A→F 全部完成，`pkg/syntax` 已物理删除，全仓 import 清零。**
 
 - [x] **阶段 A**：新建 `pkg/syntaxapi` 中立包，承载词法数据类型（Kind/Pos/Token）+ 纯语义数据（Type/Symbol/NarrowFact/Guard/ElseShadow/GXDiagnostic/FuncSig）+ UTF 位置编码；`syntax` 用类型别名/转发函数过渡，全仓零改动。`Token.is`/`Pos.valid` 随类型迁入改为导出 `Is`/`Valid`，syntax 包内 141 处调用点机械适配。全仓 build/test 绿。
 - [x] **阶段 B**：语义层 AST 化——frontast 建 `AstAnalysis` 实现 `syntaxapi.Analyzer` 接口，语义全部来自只读 AST（`Node.Bind` / `infer` / `FuncView` / `NTypeGuard` / `Diagnose`），不再走 token 流。用阶段 0 契约快照对拍旧 `syntax.Analysis`：核心消费面（FuncSig/FuncSigAtGx/TypeAtGx/NamedType/Guard/Else/Diag）逐字严格相等，函数签名归一化旧 `params=[package]` bug 后相等，类型/符号要求 AST 只增强不减弱（如 `x:unknown`→`x:int`、`sig count:Signal[int]`）。补齐 union-member / infer-return-mismatch 两条诊断。8 个契约 case 全绿。生产切换（接口化 Result.Analysis + 删除 SetFrontend 钩子）并入阶段 D 统一处理。
@@ -714,10 +714,10 @@ JSX 内 `if cond { <X/> } else { <Y/> }` 控制块在 AST 前端不降级，需�
   - [x] **D-1 接口化 Analysis**：`syntax.Result.Analysis` / `frontast.CompileResult.Analysis` / `module.CompiledFile.Analysis` / `internal/check.Checker.an` 从 `*syntax.Analysis` 改为中立接口 `syntaxapi.Analyzer`；下游 4 类方法调用（Diagnostics/FuncSig/FuncSigAtGx/NamedType/TypeAtGx/GuardAt/MergeDiags）全在接口面内，`res.Analysis == nil` 判断因生产路径恒非 nil 而语义不变。全仓 build/test 绿。
   - [x] **D-2 生产语义层切 AstAnalysis**：`CompileWithProjectContracts` 的 Analysis 从 `syntax.AnalyzeSemantics(src)`（token 语义层）改为 `NewAstAnalysisFromTree(root, src)`（阶段 B 的 AST 语义层），同一棵只读树同时供语义查询/代码生成/诊断。契约对拍 + 15 个 examples 产物**逐字节一致**（基线 HEAD 对照），全量测试绿。关键前提：`AstAnalysis.collectDiagnostics` 已内建 `Diagnose(root)` 全部诊断，钩子里的 `MergeDiags(ext)` 自此冗余。
   - [x] **D-3 删钩子与回退开关**：删 `GOX_FRONTEND` 回退开关、`SetFrontend`/`FrontendInstalled`/`CompileWithoutFrontend`/`CompileFrontend` 钩子（`pkg/syntax/frontend.go` 物理删除），生产调用点去壳改指 frontast。补齐 4 类行为差：模板字符串重复 `import "fmt"`、跨文件 import-case/import-field-case 诊断、InvalidGo 源码语义闸门错误（stranded-is）与产物非法的区分、enum 补全 sourcemap 点号定位鲁棒性。全仓 build/test(34 包)/vet/wasm 交叉编译绿，15 examples 产物与 D-2 基线逐字节一致。
-- [x] **阶段 E**（E-1～E-4 已提交，E-5 物理删包另排期）：把 syntax 对外能力迁入中立包 `pkg/syntaxapi`，**生产代码对 `pkg/syntax` 的 import 已清零**。
+- [x] **阶段 E**（已完成）：把 syntax 对外能力迁入中立包 `pkg/syntaxapi`，**生产代码对 `pkg/syntax` 的 import 已清零**。
   - [x] **E-1 词法载体与纯数据载体**：`Token`/`Kind`/`Pos`/`Binding`/`BindingKind`/`Bk*`/`BindScope`/`ScopeKind`/`FuncSigRaw`/`ImportInfo`/`ContractSnapshot` 等迁入 syntaxapi，syntax 侧改类型别名/转发函数过渡；`Binding.setVisibleFrom` 改包级函数解除方法羁绊。全仓 build/test 绿。
   - [x] **E-2 Format/JSX 文本解析器**：`Format` 与独立 JSX 文本解析器（jsxParser/jsxNode/jsxCond 等）整体迁入 syntaxapi，`syntax.Format` 改转发。50 个真实 GX 文件 + 12 个 format 用例零差异。
   - [x] **E-3 Scan 系列 + 契约快照**：`ParseErrorPos`/`ScanPackageName`/`ScanImports`/`ScanExports` 迁入 syntaxapi；`ScanPackageContracts` 用 frontast AST 重写为 `frontast.ScanPackageContracts`（返回 `*syntaxapi.ContractSnapshot`），契约参数 API 快照化。50 真实 GX + 边界 case、widget/popover 跨文件产物零差异。
   - [x] **E-4 LowerStyleObj/ExternalMethodParamType + stage AST 化**：`LowerStyleObj`/`ExternalMethodParamType` 迁入 syntaxapi；cmd/gox 的 `CompileStage` 从 token 阶段 dump 改为 frontast AST dump + Go 产物。73 个 style 场景零差异，examples/widgets 产物零差异，全仓 build/test/vet/wasm 绿。
-  - [ ] **E-5 物理删除（另排期，决策：先固化成果）**：测试层仍依赖 syntax（功能测试用 `syntax.Compile` 作基准、对拍用其未导出符号、spec 用例锁定 token 管线产物风格）。曾尝试把测试批量切到 `frontast.Compile*`，暴露 6 处 frontast emit 能力缺口（多返回值括号、lambda 函数类型推断、对象字面量字段类型反推、信号 `++` 降级、错误返回补零值），确认为真实语义功能差异而非纯风格差异。本阶段暂缓，相关改动已回退并保存 patch 备份，全仓恢复绿；另开专项补齐 frontast emit 能力后再删包。
-- [ ] **阶段 F**：物理删除 `pkg/syntax`，全仓 import 清零，gox-sample 验证（依赖 E-5）。
+  - [x] **E-5 测试迁移 + frontast 能力补齐**：把全部功能测试从 `syntax.Compile*` 切到 `frontast.Compile*`，暴露并修复 frontast 相对 token 管线的真实能力缺口：多返回值括号 `(int, string)`、lambda 函数类型参数 `func(x int) int`、裸对象字面量字段类型反推生成匿名 struct、信号 `count++` → `count(count()+1)` 降级、错误传播返回补零值 `return "", err`、多行调用尾逗号、JSX body 级 `if/else` 条件块解析、块作用域遮蔽符号查找（符号携带真实 ScopeFrom/To）、嵌套联合别名扁平化。全部以 spec/行为测试为准绳，不改断言。全仓 build/test 绿。
+- [x] **阶段 F**：物理删除 `pkg/syntax`（131 个文件），删除迁移期对拍测试脚手架（analysis/astanalysis 契约对拍 + golden、lexer parity），改指已迁入 syntaxapi/frontast 的等价入口。**全仓 import syntax 清零**，build/test(34 包)/vet/wasm 绿，examples/gox-sample 产物验证。
