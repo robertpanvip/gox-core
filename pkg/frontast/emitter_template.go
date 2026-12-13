@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -71,10 +70,10 @@ func (e *Emitter) templateExprText(text string, ctxNode *Node) string {
 	// 记录最近两个显著 token 文本，用于识别 `pkg.Member` 形态（external 大小写还原）。
 	var prev1, prev2 string
 	for _, t := range toks {
-		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
+		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
 		}
-		if t.Kind == syntax.Ident {
+		if t.Kind == syntaxapi.Ident {
 			// `importAlias.member`：成员按 external 口径还原大写（对齐 syntax.transformExternal）。
 			if prev1 == "." && e.ctx.isImportAlias(prev2) && isLowerStartFront(t.Text) {
 				sb.WriteString(upperFirstSimple(t.Text))
@@ -118,9 +117,9 @@ func (e *Emitter) templateExprIsInt(text string, ctxNode *Node, generated string
 		return false
 	}
 	toks := syntaxapi.New(text).AllTokens()
-	sig := []syntax.Token{}
+	sig := []syntaxapi.Token{}
 	for _, t := range toks {
-		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
+		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
 		}
 		sig = append(sig, t)
@@ -129,10 +128,10 @@ func (e *Emitter) templateExprIsInt(text string, ctxNode *Node, generated string
 		return false // 多 token 表达式保守不特化
 	}
 	t := sig[0]
-	if t.Kind == syntax.Number {
+	if t.Kind == syntaxapi.Number {
 		return !strings.ContainsAny(t.Text, ".eEpP")
 	}
-	if t.Kind == syntax.Ident {
+	if t.Kind == syntaxapi.Ident {
 		if t.Text == "true" || t.Text == "false" || t.Text == "nil" {
 			return false
 		}

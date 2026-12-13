@@ -15,7 +15,7 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // CompContract 是一个组件的契约：props struct 类型名 + 该 struct 的字段表。
@@ -114,7 +114,7 @@ func structTypeName(t TypeInfo) string {
 
 // mergeContractSnapshot 把外部注入的契约快照并入本文件表（本文件优先，对齐
 // syntax.mergeContracts / mergeSignalFields 的「本文件已有项优先」语义）。
-func mergeContractSnapshot(dst map[string]*CompContract, snap *syntax.ContractSnapshot) {
+func mergeContractSnapshot(dst map[string]*CompContract, snap *syntaxapi.ContractSnapshot) {
 	if snap == nil {
 		return
 	}

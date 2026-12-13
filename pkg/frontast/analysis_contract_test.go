@@ -114,7 +114,7 @@ func snapshotOf(a syntaxapi.Analyzer, src string) string {
 	//    name => (type, shadowed) 的语义集合（去重，不含坐标 multiplicity）。
 	ts := set()
 	for i, tk := range toks {
-		if tk.Kind != syntax.Ident || noiseNames[tk.Text] {
+		if tk.Kind != syntaxapi.Ident || noiseNames[tk.Text] {
 			continue
 		}
 		t := a.TypeAt(tk.Text, i)
@@ -129,7 +129,7 @@ func snapshotOf(a syntaxapi.Analyzer, src string) string {
 	// 4) TypeAtGx：GX 坐标查询命中语义 => 记录 name => type 集合。
 	tg := set()
 	for _, tk := range toks {
-		if tk.Kind != syntax.Ident || noiseNames[tk.Text] {
+		if tk.Kind != syntaxapi.Ident || noiseNames[tk.Text] {
 			continue
 		}
 		if t, ok := a.TypeAtGx(tk.Text, tk.Pos.Line, tk.Pos.Col); ok {
@@ -146,7 +146,7 @@ func snapshotOf(a syntaxapi.Analyzer, src string) string {
 		}
 	}
 	for _, tk := range toks {
-		if tk.Kind == syntax.Ident && !noiseNames[tk.Text] {
+		if tk.Kind == syntaxapi.Ident && !noiseNames[tk.Text] {
 			candidates.add(tk.Text)
 		}
 	}
@@ -170,7 +170,7 @@ func snapshotOf(a syntaxapi.Analyzer, src string) string {
 	// 7) FuncSigAtGx：GX 坐标查询，记录可命中的签名集合（去重）。
 	fg := set()
 	for _, tk := range toks {
-		if tk.Kind != syntax.Ident || noiseNames[tk.Text] {
+		if tk.Kind != syntaxapi.Ident || noiseNames[tk.Text] {
 			continue
 		}
 		if sig, ok := a.FuncSigAtGx(tk.Pos.Line, tk.Pos.Col); ok {
@@ -234,7 +234,7 @@ func writeSet(b *strings.Builder, tag string, s strSet) {
 	}
 }
 
-func typesText(ts []syntax.Type) string {
+func typesText(ts []syntaxapi.Type) string {
 	parts := make([]string, 0, len(ts))
 	for _, t := range ts {
 		parts = append(parts, t.String())

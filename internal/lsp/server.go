@@ -19,6 +19,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Server 是 GX 语言服务器。
@@ -380,8 +381,8 @@ func (s *Server) publishDiagnosticsSnapshot(uri, text string, diags []Diagnostic
 	if len(diags) > 0 {
 		lines := strings.Split(text, "\n")
 		for i := range diags {
-			diags[i].Range.Start.Character = syntax.ByteColToUtf16Col(lineAt(lines, diags[i].Range.Start.Line), diags[i].Range.Start.Character)
-			diags[i].Range.End.Character = syntax.ByteColToUtf16Col(lineAt(lines, diags[i].Range.End.Line), diags[i].Range.End.Character)
+			diags[i].Range.Start.Character = syntaxapi.ByteColToUtf16Col(lineAt(lines, diags[i].Range.Start.Line), diags[i].Range.Start.Character)
+			diags[i].Range.End.Character = syntaxapi.ByteColToUtf16Col(lineAt(lines, diags[i].Range.End.Line), diags[i].Range.End.Character)
 		}
 	}
 	_ = s.writeMessage(w, NotificationMessage{

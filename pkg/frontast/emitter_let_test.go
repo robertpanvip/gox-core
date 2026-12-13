@@ -34,7 +34,7 @@ func normGo(t *testing.T, src string) string {
 	var b strings.Builder
 	for _, tok := range toks {
 		switch tok.Kind {
-		case syntax.Space, syntax.Newline, syntax.Comment, syntax.EOF:
+		case syntaxapi.Space, syntaxapi.Newline, syntaxapi.Comment, syntaxapi.EOF:
 			continue
 		}
 		b.WriteString(tok.Text)

@@ -170,8 +170,8 @@ func (s *Session) Diagnostics() []Diagnostic {
 //
 // 列编码约定：本包所有 line/col 均为 0 基 UTF-8 **字节列**（与 GX 编译器内部一致），
 // 不是 LSP 默认的 UTF-16 code unit。宿主（JS/wasm）需自行保证传入的列与编辑器光标
-// 编码一致：若编辑器按 UTF-16 报告列，宿主应先用 syntax.Utf16ColToByteCol 换算，
-// 并对返回的 Range.Character 用 syntax.ByteColToUtf16Col 转回。
+// 编码一致：若编辑器按 UTF-16 报告列，宿主应先用 syntaxapi.Utf16ColToByteCol 换算，
+// 并对返回的 Range.Character 用 syntaxapi.ByteColToUtf16Col 转回。
 func (s *Session) HoverAt(line, col int) *Hover {
 	// P3：本地符号先走 gxcore 精确语义（按 NodeID 解析，处理遮蔽）。
 	// 命中声明后，用位置取该声明的富展示文本；取不到则用 gxcore 的类型文本。

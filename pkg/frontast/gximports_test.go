@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // GX 跨模块导出表对拍：外部 GX 包（ImportGX）的符号与复合字面量字段名严格按
@@ -68,11 +69,11 @@ var gxImportsParityCases = []struct {
 	},
 }
 
-func gxImportsFor(depSrc string) map[string]syntax.ImportInfo {
-	return map[string]syntax.ImportInfo{
+func gxImportsFor(depSrc string) map[string]syntaxapi.ImportInfo {
+	return map[string]syntaxapi.ImportInfo{
 		"example.com/proj/util": {
 			Path:    "example.com/proj/util",
-			Origin:  syntax.ImportGX,
+			Origin:  syntaxapi.ImportGX,
 			Exports: syntax.ScanExports(depSrc),
 		},
 	}

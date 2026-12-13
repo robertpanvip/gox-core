@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 func readFileForTest(t *testing.T, path string) string {
@@ -93,11 +94,11 @@ func TestCompileApiCrossFileDefaults(t *testing.T) {
 	srcA := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\ntype PopoverProps struct { sig label string; width string = \"240\"; sig open bool = false; a string = \"A\"; b string = \"B\"; c string = \"C\"; d string = \"D\"; e string = \"E\" }\npub func Popover(props PopoverProps) *scene.Instance { return <div width={props.width}>{props.label}</div> }\n"
 	srcB := "package widgets\nimport scene \"github.com/robertpanvip/gox-core/runtime/scene\"\npub func Page() *scene.Instance { sig t = \"hi\"; return <div><Popover label={t}/></div> }\n"
 	pc := syntax.ScanPackageContracts(map[string]string{"a.gx": srcA})
-	cr, err := syntax.CompileWithContracts("b.gx", srcB, syntax.DefaultModule, pc)
+	cr, err := syntax.CompileWithContracts("b.gx", srcB, syntaxapi.DefaultModule, pc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := CompileWithContracts("b.gx", srcB, syntax.DefaultModule, pc)
+	fr, err := CompileWithContracts("b.gx", srcB, syntaxapi.DefaultModule, pc)
 	if err != nil {
 		t.Fatal(err)
 	}

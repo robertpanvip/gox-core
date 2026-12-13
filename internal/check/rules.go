@@ -6,7 +6,7 @@ import (
 	"go/token"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // =============================================================================
@@ -16,7 +16,7 @@ import (
 // valueType 是一个表达式的类型推断结果。
 // Text 是类型文本；无类型常量（Go untyped constant）用内部标记 int-lit /
 // float-lit / rune-lit / string-lit / bool-lit，配合 Untyped=true，
-// 交给 syntax.Type.Accepts 按 Go 可赋值规则判定。
+// 交给 syntaxapi.Type.Accepts 按 Go 可赋值规则判定。
 // Text 为空表示无法判定（放过，避免误报）。
 type valueType struct {
 	Text    string
@@ -272,7 +272,7 @@ func (v *visitor) checkAssign(as *ast.AssignStmt) {
 }
 
 // checkOneAssign 检查单个赋值是否符合联合类型，不符则报 union-assign。
-func (v *visitor) checkOneAssign(pos token.Pos, name string, union syntax.Type, val valueType, expr ast.Expr) {
+func (v *visitor) checkOneAssign(pos token.Pos, name string, union syntaxapi.Type, val valueType, expr ast.Expr) {
 	if !known(val) || union.Accepts(val.Text, val.Untyped) {
 		return
 	}
@@ -287,10 +287,10 @@ func (v *visitor) checkOneAssign(pos token.Pos, name string, union syntax.Type, 
 }
 
 // unionHasCompositeMember 报告联合类型是否含复合类型成员（擦除后的匿名结构等）。
-func unionHasCompositeMember(t syntax.Type) bool {
+func unionHasCompositeMember(t syntaxapi.Type) bool {
 	members := t.Members
 	if len(members) == 0 {
-		members = []syntax.Type{t}
+		members = []syntaxapi.Type{t}
 	}
 	for _, m := range members {
 		s := m.String()

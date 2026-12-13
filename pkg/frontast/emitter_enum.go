@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -298,7 +297,7 @@ func compilerLexSignificant(text string) []string {
 	toks := syntaxapi.New(text).AllTokens()
 	var out []string
 	for _, t := range toks {
-		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
+		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
 		}
 		if t.Text == "" {

@@ -18,11 +18,12 @@ import (
 
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Compile 以默认 module 转译，签名/语义对齐 syntax.Compile。
 func Compile(file, src string) (*CompileResult, error) {
-	return CompileWithModule(file, src, syntax.DefaultModule)
+	return CompileWithModule(file, src, syntaxapi.DefaultModule)
 }
 
 // CompileWithModule 以指定 module 转译，对齐 syntax.CompileWithModule。
@@ -31,7 +32,7 @@ func CompileWithModule(file, src, module string) (*CompileResult, error) {
 }
 
 // CompileWithProject 携带跨文件 import 来源表，对齐 syntax.CompileWithProject。
-func CompileWithProject(file, src, module string, imports map[string]syntax.ImportInfo) (*CompileResult, error) {
+func CompileWithProject(file, src, module string, imports map[string]syntaxapi.ImportInfo) (*CompileResult, error) {
 	return CompileWithProjectContracts(file, src, module, imports, nil)
 }
 
@@ -43,7 +44,7 @@ func CompileWithContracts(file, src, module string, contracts *syntax.PackageCon
 // CompileWithProjectContracts 同时携带 import 来源表与同包组件契约，对齐
 // syntax.CompileWithProjectContracts。GoSource/SourceMap 走 frontast AST；
 // Analysis 走 compiler 权威语义层。
-func CompileWithProjectContracts(file, src, module string, imports map[string]syntax.ImportInfo, contracts *syntax.PackageContracts) (*CompileResult, error) {
+func CompileWithProjectContracts(file, src, module string, imports map[string]syntaxapi.ImportInfo, contracts *syntax.PackageContracts) (*CompileResult, error) {
 	// 1) AST 建树：GoSource / SourceMap / 语义查询共用同一棵只读树。
 	//    携带跨文件契约时注入快照：跨文件组件调用命中 struct props 契约 + 默认值补全。
 	root := Parse(src)

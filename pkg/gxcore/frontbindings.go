@@ -19,6 +19,7 @@ import (
 
 	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // frontBindings 是基于 frontast 的绑定查询门面，方法集对齐 *syntax.Bindings。
@@ -229,7 +230,7 @@ func (f *frontBindings) toSyntaxBinding(b *frontast.Binding) *syntax.Binding {
 		Name:    b.Name,
 		Kind:    bindKindToSyntax(b.Kind),
 		Type:    b.Type.String(),
-		DeclPos: syntax.Pos{Offset: declOffset(b)},
+		DeclPos: syntaxapi.Pos{Offset: declOffset(b)},
 	}
 	if b.Kind == frontast.BImport {
 		out.ImportPath = f.importPath[b.Name]
@@ -268,7 +269,7 @@ func bindKindToSyntax(k frontast.BindKind) syntax.BindingKind {
 // 1) pos 命中名为 name 的标识符叶 → 直接用其 Bind（覆盖算法层绝大多数精确查询）；
 // 2) 否则在同名绑定里取偏移 <= pos 的最近者（模拟词法可见），无则取最早者（前向引用）；
 // 3) 都没有返回 nil。
-func (f *frontBindings) ResolveAt(name string, pos syntax.Pos) *syntax.Binding {
+func (f *frontBindings) ResolveAt(name string, pos syntaxapi.Pos) *syntax.Binding {
 	if f == nil || name == "" {
 		return nil
 	}
@@ -290,7 +291,7 @@ func (f *frontBindings) ResolveAt(name string, pos syntax.Pos) *syntax.Binding {
 		}
 		if !hasLocal {
 			return &syntax.Binding{Name: name, Kind: syntax.BkImport, ImportPath: path,
-				DeclPos: syntax.Pos{Offset: pos.Offset}}
+				DeclPos: syntaxapi.Pos{Offset: pos.Offset}}
 		}
 	}
 	if len(list) == 0 {
@@ -357,7 +358,7 @@ func (f *frontBindings) FuncIsVoid(name string) (bool, bool) {
 
 // SelAt 解析 selector `recv.sel`：优先取 selPos 处标识符叶的 Bind（frontast 已按
 // receiver 类型挂好字段/方法绑定），否则按字段名兜底。
-func (f *frontBindings) SelAt(sel string, recvPos, selPos syntax.Pos) *syntax.Binding {
+func (f *frontBindings) SelAt(sel string, recvPos, selPos syntaxapi.Pos) *syntax.Binding {
 	if f == nil {
 		return nil
 	}

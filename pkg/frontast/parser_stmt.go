@@ -4,11 +4,11 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
-func (p *parser) isStmtStart(t syntax.Token) bool {
-	if t.Kind != syntax.Ident && t.Text != ";" {
+func (p *parser) isStmtStart(t syntaxapi.Token) bool {
+	if t.Kind != syntaxapi.Ident && t.Text != ";" {
 		return false
 	}
 	switch t.Text {
@@ -19,7 +19,7 @@ func (p *parser) isStmtStart(t syntax.Token) bool {
 		return p.stmtIsVarDecl()
 	}
 	// 标签语句 `L:`（标识符后紧跟冒号）。
-	if t.Kind == syntax.Ident && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == ":" {
+	if t.Kind == syntaxapi.Ident && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == ":" {
 		return true
 	}
 	return false
@@ -61,7 +61,7 @@ func (p *parser) parseBlock() *Node {
 			continue
 		}
 		// var 形态 destructure：`var { a, b } = rhs`。
-		if t.Kind == syntax.Ident && t.Text == "var" {
+		if t.Kind == syntaxapi.Ident && t.Text == "var" {
 			if ds := p.tryParseDestructure(); ds != nil {
 				n.Add(ds)
 				if p.pos <= blockBefore {
@@ -98,7 +98,7 @@ func (p *parser) parseStmt() *Node {
 		// parseExpr 在 ',' / ';' / ')' / '}' 处自然停止，循环逐个吃表达式。
 		for !p.atEnd() {
 			t := p.cur()
-			if t.Text == "}" || t.Text == ")" || t.Text == ";" || t.Text == "\n" || t.Kind == syntax.EOF {
+			if t.Text == "}" || t.Text == ")" || t.Text == ";" || t.Text == "\n" || t.Kind == syntaxapi.EOF {
 				break
 			}
 			if t.Text == "," {
@@ -157,7 +157,7 @@ func (p *parser) parseStmt() *Node {
 		return p.parseConst()
 	}
 	// 标签语句 `L:`：标识符紧跟冒号（同行），且不是三目/其他。
-	if !p.atEnd() && p.cur().Kind == syntax.Ident && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == ":" {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == ":" {
 		return p.parseLabel()
 	}
 	if p.isIdentText("var") || p.isIdentText("sig") || p.isIdentText("let") {
@@ -274,7 +274,7 @@ func (p *parser) parseCaseClause() *Node {
 	p.eatText(n, p.cur().Text, NKeyword) // case / default
 	p.eatTrivia(n)
 	// 冒号前的 case 表达式（default 无）：逐叶透传。
-	for !p.atEnd() && p.cur().Text != ":" && p.cur().Text != "{" && p.cur().Kind != syntax.EOF {
+	for !p.atEnd() && p.cur().Text != ":" && p.cur().Text != "{" && p.cur().Kind != syntaxapi.EOF {
 		if isTrivia(p.cur()) {
 			n.Add(Leaf(NTrivia, p.cur(), p.pos))
 		} else {
@@ -311,7 +311,7 @@ func (p *parser) parseSimplePrefixStmt(kind NodeKind, kw string) *Node {
 	n := &Node{Kind: kind}
 	p.eatText(n, kw, NKeyword)
 	p.eatTrivia(n)
-	if !p.atEnd() && p.cur().Text != "\n" && p.cur().Text != "}" && p.cur().Kind != syntax.EOF {
+	if !p.atEnd() && p.cur().Text != "\n" && p.cur().Text != "}" && p.cur().Kind != syntaxapi.EOF {
 		n.Add(p.parseExpr(0))
 	}
 	return n
@@ -323,7 +323,7 @@ func (p *parser) parseBranchStmt(kw string) *Node {
 	p.eatText(n, kw, NKeyword)
 	p.eatTrivia(n)
 	if (kw == "goto" || kw == "break" || kw == "continue") && !p.atEnd() &&
-		p.cur().Kind == syntax.Ident && p.cur().Text != "\n" {
+		p.cur().Kind == syntaxapi.Ident && p.cur().Text != "\n" {
 		id := Leaf(NIdent, p.cur(), p.pos)
 		id.Name = p.cur().Text
 		n.Add(id)
@@ -368,7 +368,7 @@ func (p *parser) parseConst() *Node {
 		return n
 	}
 	// 单行 const：名字 + 可选类型 + '=' 表达式，逐叶保序（const 在切片里不做语义降级）。
-	for !p.atEnd() && p.cur().Text != "\n" && p.cur().Text != "}" && p.cur().Kind != syntax.EOF {
+	for !p.atEnd() && p.cur().Text != "\n" && p.cur().Text != "}" && p.cur().Kind != syntaxapi.EOF {
 		k := classifyTok(p.cur())
 		leaf := Leaf(k, p.cur(), p.pos)
 		if k == NIdent {
@@ -388,13 +388,13 @@ func (p *parser) parseConst() *Node {
 func (p *parser) stmtIsVarDecl() bool {
 	for k := p.pos + 1; k < len(p.toks); k++ {
 		t := p.toks[k]
-		if t.Kind == syntax.EOF || t.Text == "\n" || t.Text == ";" {
+		if t.Kind == syntaxapi.EOF || t.Text == "\n" || t.Text == ";" {
 			return false
 		}
-		if t.Kind == syntax.Space || t.Kind == syntax.Comment {
+		if t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Comment {
 			continue
 		}
-		return t.Kind == syntax.Ident
+		return t.Kind == syntaxapi.Ident
 	}
 	return false
 }
@@ -408,7 +408,7 @@ func (p *parser) hasTopSemiBeforeBrace() bool {
 	depth := 0
 	for k := p.pos; k < len(p.toks); k++ {
 		t := p.toks[k]
-		if t.Kind == syntax.EOF {
+		if t.Kind == syntaxapi.EOF {
 			return false
 		}
 		switch t.Text {
@@ -568,7 +568,7 @@ func (p *parser) parseForStmt() *Node {
 		k := NPunct
 		if isTrivia(t) {
 			k = NTrivia
-		} else if t.Kind == syntax.Ident {
+		} else if t.Kind == syntaxapi.Ident {
 			k = NIdent // 循环变量/range 变量，保留名字语义供降级遍历
 		}
 		h.Add(Leaf(k, t, idx))
@@ -603,7 +603,7 @@ func (p *parser) parseExprStmt() *Node {
 		n.Add(Leaf(NAssign, p.cur(), ai)) // 赋值运算符叶
 		p.pos++
 		p.eatTrivia(n)
-		if !p.atEnd() && p.cur().Text != "}" && p.cur().Text != "\n" && p.cur().Kind != syntax.EOF {
+		if !p.atEnd() && p.cur().Text != "}" && p.cur().Text != "\n" && p.cur().Kind != syntaxapi.EOF {
 			n.Add(p.parseExpr(0))
 		}
 		p.attachQuestion(n)
@@ -628,7 +628,7 @@ func (p *parser) attachQuestion(n *Node) {
 		pending = append(pending, Leaf(NTrivia, p.cur(), p.pos))
 		p.pos++
 	}
-	if p.atEnd() || p.cur().Text != "?" || p.cur().Kind != syntax.Operator {
+	if p.atEnd() || p.cur().Text != "?" || p.cur().Kind != syntaxapi.Operator {
 		p.pos = saved
 		return
 	}
@@ -647,9 +647,9 @@ func (p *parser) attachQuestion(n *Node) {
 	}
 	// `?` 之后到语句边界不得再有有效 token（否则是表达式内嵌 `?`，编译器会报错）。
 	j := qi + 1
-	for j < len(p.toks) && p.toks[j].Kind != syntax.EOF {
+	for j < len(p.toks) && p.toks[j].Kind != syntaxapi.EOF {
 		t := p.toks[j]
-		if t.Kind == syntax.Newline || t.Text == ";" || t.Text == "}" {
+		if t.Kind == syntaxapi.Newline || t.Text == ";" || t.Text == "}" {
 			break
 		}
 		if !isTrivia(t) {

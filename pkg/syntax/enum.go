@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // enum 转换：把 GX 的 enum 声明展开为原生 Go 的具名类型 + const 组 + String()/Parse()。
@@ -53,7 +55,7 @@ type gxEnumRef struct {
 
 // CompletionDummy 是 LSP 点号补全的占位符前缀（typecheck.Complete 与
 // completion_typed 共用此常量，保证改写判定与插入方一致）。
-const CompletionDummy = "GxCompleteX_"
+const CompletionDummy = syntaxapi.CompletionDummy
 
 // gxEnumDecl genEnum 的声明侧摘要；transformEnum 每展开一个 enum 后消费。
 type gxEnumDecl struct {

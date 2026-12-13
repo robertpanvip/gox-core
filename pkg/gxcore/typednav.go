@@ -8,7 +8,6 @@ package gxcore
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -75,7 +74,7 @@ func (w *Workspace) TypeDefinition(uri string, line, byteCol int) *FileDef {
 	}
 	// 再按「变量/参数的类型」解析：Bindings.Type 已覆盖 var 标注、短变量
 	// 声明的函数返回值推断（§10.14）。
-	bd := g.q.Sema.bindings.ResolveAt(name, syntax.Pos{Offset: ss})
+	bd := g.q.Sema.bindings.ResolveAt(name, syntaxapi.Pos{Offset: ss})
 	if bd == nil || bd.Type == "" {
 		return nil
 	}
@@ -218,11 +217,11 @@ func (w *Workspace) canonicalSig(sig, pkgID string) string {
 func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string]bool) string {
 	toks := syntaxapi.New(text).AllTokens()
 	// 去掉 EOF；其余 token（含空格）原样参与重建。
-	if len(toks) > 0 && toks[len(toks)-1].Kind == syntax.EOF {
+	if len(toks) > 0 && toks[len(toks)-1].Kind == syntaxapi.EOF {
 		toks = toks[:len(toks)-1]
 	}
 	skipSpace := func(i int) int {
-		for i < len(toks) && toks[i].Kind == syntax.Space {
+		for i < len(toks) && toks[i].Kind == syntaxapi.Space {
 			i++
 		}
 		return i
@@ -230,7 +229,7 @@ func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string
 	var b strings.Builder
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		if t.Kind != syntax.Ident || t.Text == "map" || t.Text == "chan" || isBuiltinType(t.Text) {
+		if t.Kind != syntaxapi.Ident || t.Text == "map" || t.Text == "chan" || isBuiltinType(t.Text) {
 			b.WriteString(t.Text)
 			continue
 		}
@@ -238,7 +237,7 @@ func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string
 		j := skipSpace(i + 1)
 		if j < len(toks) && toks[j].Text == "." {
 			k := skipSpace(j + 1)
-			if k < len(toks) && toks[k].Kind == syntax.Ident {
+			if k < len(toks) && toks[k].Kind == syntaxapi.Ident {
 				qual, nm := t.Text, toks[k].Text
 				b.WriteString(w.expandNamedType(qual, nm, ctx, seen))
 				i = k // 跳过限定符/点/名字，中间空白一并吸收
@@ -257,7 +256,7 @@ func (w *Workspace) canonicalFragment(text string, ctx *wsGroup, seen map[string
 func (w *Workspace) expandNamedType(qual, name string, ctx *wsGroup, seen map[string]bool) string {
 	targetGroup := ctx
 	if qual != "" {
-		if bd := ctx.q.Sema.bindings.ResolveAt(qual, syntax.Pos{Offset: 0}); bd != nil && bd.ImportPath != "" {
+		if bd := ctx.q.Sema.bindings.ResolveAt(qual, syntaxapi.Pos{Offset: 0}); bd != nil && bd.ImportPath != "" {
 			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
 				targetGroup = tg
 			} else {

@@ -1,0 +1,151 @@
+package syntaxapi
+
+// carriers.go — 从 pkg/syntax 迁入的对外数据载体。
+//
+// 这些类型在 gxcore/frontast/module 的生产路径里仅作数据消费（读字段/构造字面量/作 map key），
+// 不依赖 token 流或 desugar/emit 管线。迁入中立包后，生产代码可零依赖 pkg/syntax。
+// 算法侧（Bk*/BindingKind/String）随载体一并迁入，保持行为逐字一致。
+
+// DefaultModule 是 GX 默认模块路径。
+const DefaultModule = "github.com/robertpanvip/gox-core"
+
+// CompletionDummy 是 LSP 点号补全的占位符前缀（typecheck.Complete 使用）。
+const CompletionDummy = "GxCompleteX_"
+
+// ImportOrigin 标记一条 import 的来源。
+type ImportOrigin uint8
+
+const (
+	ImportGo ImportOrigin = iota
+	ImportGX
+)
+
+// ImportInfo 是单条 import 的解析结果。
+type ImportInfo struct {
+	Pkg     string
+	Path    string
+	Origin  ImportOrigin
+	Exports map[string]string
+}
+
+// BindingKind 是一个名字被声明的语义类别。
+type BindingKind uint8
+
+const (
+	BkParam      BindingKind = iota
+	BkReceiver
+	BkLocal
+	BkVar
+	BkConst
+	BkFunc
+	BkType
+	BkField
+	BkEnumMember
+	BkSignal
+	BkComputed
+	BkImport
+	BkRangeVar
+	BkLabel
+)
+
+func (k BindingKind) String() string {
+	switch k {
+	case BkParam:
+		return "param"
+	case BkReceiver:
+		return "receiver"
+	case BkLocal:
+		return "local"
+	case BkVar:
+		return "var"
+	case BkConst:
+		return "const"
+	case BkFunc:
+		return "func"
+	case BkType:
+		return "type"
+	case BkField:
+		return "field"
+	case BkEnumMember:
+		return "enum"
+	case BkSignal:
+		return "sig"
+	case BkComputed:
+		return "computed"
+	case BkImport:
+		return "import"
+	case BkRangeVar:
+		return "range"
+	case BkLabel:
+		return "label"
+	}
+	return "?"
+}
+
+// ScopeKind 区分作用域种类。
+type ScopeKind uint8
+
+const (
+	SkGlobal ScopeKind = iota
+	SkFunc
+	SkBlock
+	SkStruct
+	SkFor
+	SkIf
+	SkSwitch
+	SkSelect
+)
+
+// BindScope 是词法作用域树的一个节点。边界用 Pos.Offset 表示。
+type BindScope struct {
+	ID       int
+	Kind     ScopeKind
+	Parent   *BindScope
+	Children []*BindScope
+	From, To Pos
+	Bindings map[string][]*Binding
+}
+
+// Binding 是一个声明的规范化表示。DeclPos 是它在原始源码中的稳定身份。
+type Binding struct {
+	ID          int
+	Name        string
+	Kind        BindingKind
+	Type        string
+	DeclPos     Pos
+	Scope       *BindScope
+	IsPub       bool
+	PubName     string
+	VisibleFrom Pos
+	ImportPath  string
+}
+
+// FuncSigRaw 是函数/方法声明的原始文本签名。
+type FuncSigRaw struct {
+	Name       string
+	ParamTypes []string
+	ResultType string
+	IsVoid     bool
+}
+
+// ContractSnapshot 是同包兄弟文件预扫描出的组件契约快照（只读）。
+type ContractSnapshot struct {
+	Comps     map[string]string
+	Structs   map[string]*ContractStruct
+	SigFields map[string]map[string]string
+	AllFields map[string]map[string]string
+	Defaults  map[string]map[string]ContractFieldDefault
+}
+
+// ContractStruct 是一个具名 struct 的字段结构与声明顺序。
+type ContractStruct struct {
+	Name   string
+	Fields map[string]string
+	Order  []string
+}
+
+// ContractFieldDefault 是一个字段的默认值信息。
+type ContractFieldDefault struct {
+	Expr  string
+	IsSig bool
+}

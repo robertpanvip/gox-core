@@ -19,7 +19,7 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // ---------------------------------------------------------------------------
@@ -28,9 +28,9 @@ import (
 
 // Start 返回节点覆盖源码的起始位置。内部节点取首个非 trivia 叶的 Tok.Pos，
 // 叶节点取自身 Tok.Pos。若整棵子树都是 trivia，退化为首个叶的 Tok.Pos。
-func (n *Node) Start() syntax.Pos {
+func (n *Node) Start() syntaxapi.Pos {
 	if n == nil {
-		return syntax.NoPos
+		return syntaxapi.NoPos
 	}
 	if len(n.Children) == 0 {
 		return n.Tok.Pos
@@ -45,9 +45,9 @@ func (n *Node) Start() syntax.Pos {
 
 // End 返回节点覆盖源码的结束位置（最后一个叶的 Tok.Pos）。trivia 也计入，
 // 使 [Start,End] 覆盖节点原文的全部字节范围。
-func (n *Node) End() syntax.Pos {
+func (n *Node) End() syntaxapi.Pos {
 	if n == nil {
-		return syntax.NoPos
+		return syntaxapi.NoPos
 	}
 	if len(n.Children) == 0 {
 		return n.Tok.Pos

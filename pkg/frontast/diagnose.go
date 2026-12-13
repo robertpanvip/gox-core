@@ -23,14 +23,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Diag 是 frontast 的一条只读诊断。
 type Diag struct {
-	Code    string     // 稳定诊断码，如 "jsx-comp-undeclared"
-	Message string     // 可读消息（含修法提示）
-	Pos     syntax.Pos // GX 源码坐标（行/列/偏移）
+	Code    string        // 稳定诊断码，如 "jsx-comp-undeclared"
+	Message string        // 可读消息（含修法提示）
+	Pos     syntaxapi.Pos // GX 源码坐标（行/列/偏移）
 }
 
 // DiagSeed 是建树期就地捕获的诊断候选：只有码 + 消息，坐标在建树期拿不到

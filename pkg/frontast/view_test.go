@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // 阶段0 invariant：视图字段必须是指向宿主 Children 的指针别名，
@@ -158,7 +158,7 @@ func TestTypeText(t *testing.T) {
 	if found != "[]int" {
 		t.Errorf("TypeText(slice) = %q, want []int", found)
 	}
-	_ = syntax.NoPos // 保持 compiler 依赖显式，便于后续 Pos 断言扩展
+	_ = syntaxapi.NoPos // 保持 compiler 依赖显式，便于后续 Pos 断言扩展
 }
 
 // 旁路生成地基：恒等原型 GenerateIdentity(Parse(src)) == src，

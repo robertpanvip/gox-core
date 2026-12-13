@@ -15,7 +15,7 @@ package gxcore
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // CompletionItem 是一条语义补全候选。
@@ -75,7 +75,7 @@ func (w *Workspace) Completion(uri string, line, byteCol int) []CompletionItem {
 
 	// 形态A：包别名 `f.` → 列出被导入包的 pub 声明。
 	if recv != "" {
-		if bd := g.q.Sema.bindings.ResolveAt(recv, syntax.Pos{Offset: recvOff}); bd != nil && bd.ImportPath != "" {
+		if bd := g.q.Sema.bindings.ResolveAt(recv, syntaxapi.Pos{Offset: recvOff}); bd != nil && bd.ImportPath != "" {
 			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
 				return pubCompletions(tg)
 			}
@@ -135,7 +135,7 @@ func (w *Workspace) Completion(uri string, line, byteCol int) []CompletionItem {
 // resolveReceiver 把点号左侧标识符解析为类型 key：先查变量绑定 Type，
 // 再当作类型名直接解析（含别名展开）。
 func (w *Workspace) resolveReceiver(g *wsGroup, name string, off int) *typeKey {
-	if bd := g.q.Sema.bindings.ResolveAt(name, syntax.Pos{Offset: off}); bd != nil && bd.Type != "" {
+	if bd := g.q.Sema.bindings.ResolveAt(name, syntaxapi.Pos{Offset: off}); bd != nil && bd.Type != "" {
 		if k := w.resolveTypeRefDepth(g, bd.Type, off, map[typeKey]bool{}); k != nil {
 			return k
 		}
@@ -252,7 +252,7 @@ func (w *Workspace) SignatureAt(uri string, line, byteCol int) *SignatureInfo {
 	nameOff := s + 1
 
 	// 若 `alias.fn(`，切到被导入包组查签名。
-	bd := g.q.Sema.bindings.ResolveAt(fname, syntax.Pos{Offset: nameOff})
+	bd := g.q.Sema.bindings.ResolveAt(fname, syntaxapi.Pos{Offset: nameOff})
 	sg := g
 	if bd != nil && bd.ImportPath != "" {
 		if alt := w.groupForImportPath(bd.ImportPath); alt != nil {

@@ -4,7 +4,7 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 func (p *parser) parseTypeDecl() *Node {
@@ -12,7 +12,7 @@ func (p *parser) parseTypeDecl() *Node {
 	p.eatText(n, "type", NKeyword)
 	p.eatTrivia(n)
 	// 类型名
-	if !p.atEnd() && p.cur().Kind == syntax.Ident {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
 		id.Name = p.cur().Text
@@ -27,7 +27,7 @@ func (p *parser) parseTypeDecl() *Node {
 		if close > p.pos {
 			for i := p.pos; i <= close; i++ {
 				leaf := Leaf(NPunct, p.toks[i], i)
-				if p.toks[i].Kind == syntax.Ident {
+				if p.toks[i].Kind == syntaxapi.Ident {
 					leaf.Kind = NIdent
 					leaf.Name = p.toks[i].Text
 				}
@@ -42,7 +42,7 @@ func (p *parser) parseTypeDecl() *Node {
 		}
 	}
 	// struct 关键字
-	if !p.atEnd() && p.cur().Kind == syntax.Ident && p.cur().Text == "struct" {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident && p.cur().Text == "struct" {
 		p.eatText(n, "struct", NKeyword)
 		p.eatTrivia(n)
 		if !p.atEnd() && p.cur().Text == "{" {
@@ -52,7 +52,7 @@ func (p *parser) parseTypeDecl() *Node {
 	}
 	// interface 关键字：`type R interface { [pub] m(params) results ... }`。
 	// 方法建成 NMethod 声明节点，使 lowerPub 用统一规则降级（pub 提升/大写私有 p_）。
-	if !p.atEnd() && p.cur().Kind == syntax.Ident && p.cur().Text == "interface" {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident && p.cur().Text == "interface" {
 		p.eatText(n, "interface", NKeyword)
 		p.eatTrivia(n)
 		if !p.atEnd() && p.cur().Text == "{" {
@@ -123,7 +123,7 @@ func (p *parser) parseInterfaceBody() *Node {
 			p.pos++
 			continue
 		}
-		if t.Kind == syntax.Ident {
+		if t.Kind == syntaxapi.Ident {
 			blk.Add(p.parseInterfaceMethod())
 			continue
 		}
@@ -146,7 +146,7 @@ func (p *parser) parseInterfaceMethod() *Node {
 		p.eatTrivia(m)
 	}
 	// 方法名
-	if !p.atEnd() && p.cur().Kind == syntax.Ident {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident {
 		mi := p.pos
 		id := Leaf(NIdent, p.toks[mi], mi)
 		id.Name = p.toks[mi].Text
@@ -159,7 +159,7 @@ func (p *parser) parseInterfaceMethod() *Node {
 	// ';' 本身由 parseInterfaceBody 作为 NPunct 透传，保证 round-trip 无损。
 	for !p.atEnd() {
 		t := p.cur()
-		if t.Kind == syntax.Newline || t.Text == "}" || t.Text == ";" {
+		if t.Kind == syntaxapi.Newline || t.Text == "}" || t.Text == ";" {
 			break
 		}
 		idx := p.pos
@@ -187,7 +187,7 @@ func (p *parser) parseField() *Node {
 	end := fieldStart
 	depth := 0
 scanLoop:
-	for end < len(p.toks) && p.toks[end].Kind != syntax.EOF {
+	for end < len(p.toks) && p.toks[end].Kind != syntaxapi.EOF {
 		t := p.toks[end]
 		switch t.Text {
 		case "(", "[", "{":
@@ -203,7 +203,7 @@ scanLoop:
 				break scanLoop // 浅层 '}'：本字段声明结束
 			}
 		}
-		if depth == 0 && (t.Kind == syntax.Newline || t.Text == ";") {
+		if depth == 0 && (t.Kind == syntaxapi.Newline || t.Text == ";") {
 			break
 		}
 		end++
@@ -237,7 +237,7 @@ scanLoop:
 	namesEnd := k
 	if k < len(sig) && p.toks[sig[k]].Text != "*" {
 		j := k
-		for j < len(sig) && p.toks[sig[j]].Kind == syntax.Ident {
+		for j < len(sig) && p.toks[sig[j]].Kind == syntaxapi.Ident {
 			if j+1 < len(sig) && p.toks[sig[j+1]].Text == "." {
 				break // selector → 嵌入字段
 			}
@@ -279,9 +279,9 @@ scanLoop:
 		switch {
 		case isTrivia(t):
 			f.Add(Leaf(NTrivia, t, i))
-		case t.Kind == syntax.Ident && (t.Text == "pub" || t.Text == "sig") && i < typeStartTok && len(nameIdx) == 0 && i != fieldStart:
+		case t.Kind == syntaxapi.Ident && (t.Text == "pub" || t.Text == "sig") && i < typeStartTok && len(nameIdx) == 0 && i != fieldStart:
 			f.Add(Leaf(NKeyword, t, i))
-		case t.Kind == syntax.Ident:
+		case t.Kind == syntaxapi.Ident:
 			id := Leaf(NIdent, t, i)
 			f.Add(id)
 		default:
@@ -309,7 +309,7 @@ scanLoop:
 		switch {
 		case isTrivia(t):
 			f.Add(Leaf(NTrivia, t, i))
-		case t.Kind == syntax.String || t.Kind == syntax.Template || t.Kind == syntax.Rune:
+		case t.Kind == syntaxapi.String || t.Kind == syntaxapi.Template || t.Kind == syntaxapi.Rune:
 			tl := Leaf(NLit, t, i)
 			f.Add(tl)
 			if f.MemberTag == nil {
@@ -362,7 +362,7 @@ func (p *parser) parseVar() *Node {
 		return n
 	}
 	// 名称（支持多名字 `var x, y = pair()`：名字后方逗号与空白按原序挂进节点）
-	if !p.atEnd() && p.cur().Kind == syntax.Ident {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
 		id.Name = p.cur().Text
@@ -378,7 +378,7 @@ func (p *parser) parseVar() *Node {
 		n.Add(Leaf(NPunct, p.cur(), p.pos))
 		p.pos++
 		p.eatTrivia(n)
-		if !p.atEnd() && p.cur().Kind == syntax.Ident {
+		if !p.atEnd() && p.cur().Kind == syntaxapi.Ident {
 			id := Leaf(NIdent, p.cur(), p.pos)
 			id.Name = p.cur().Text
 			n.Add(id)
@@ -397,7 +397,7 @@ func (p *parser) parseVar() *Node {
 	if !p.atEnd() && p.cur().Text == "=" {
 		p.eatText(n, "=", NPunct)
 		p.eatTrivia(n)
-		if !p.atEnd() && !isTrivia(p.cur()) && p.cur().Kind != syntax.EOF {
+		if !p.atEnd() && !isTrivia(p.cur()) && p.cur().Kind != syntaxapi.EOF {
 			n.Add(p.parseExpr(0))
 		}
 	}
@@ -418,7 +418,7 @@ func (p *parser) parseVarGroupBody(group *Node) {
 			p.eatTrivia(group)
 			continue
 		}
-		if t.Kind == syntax.Ident {
+		if t.Kind == syntaxapi.Ident {
 			decl := &Node{Kind: NVar}
 			id := Leaf(NIdent, t, p.pos)
 			id.Name = t.Text
@@ -433,7 +433,7 @@ func (p *parser) parseVarGroupBody(group *Node) {
 			}
 			// `= expr`（分组内少见）：原样消费到换行或 ')'
 			if !p.atEnd() && p.cur().Text == "=" {
-				for !p.atEnd() && p.cur().Text != ")" && p.cur().Kind != syntax.Newline {
+				for !p.atEnd() && p.cur().Text != ")" && p.cur().Kind != syntaxapi.Newline {
 					decl.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
 					p.pos++
 				}
@@ -448,25 +448,25 @@ func (p *parser) parseVarGroupBody(group *Node) {
 }
 
 // classifyTok 根据 token 类别返回叶节点 Kind。
-func classifyTok(t syntax.Token) NodeKind {
+func classifyTok(t syntaxapi.Token) NodeKind {
 	if isTrivia(t) {
 		return NTrivia
 	}
 	switch t.Kind {
-	case syntax.Ident:
+	case syntaxapi.Ident:
 		return NIdent
-	case syntax.String, syntax.Number, syntax.Rune, syntax.Template:
+	case syntaxapi.String, syntaxapi.Number, syntaxapi.Rune, syntaxapi.Template:
 		return NLit
 	}
 	return NPunct
 }
 
 // isTypeStart 判断当前 token 是否可能是类型起始（受控子集认标识符/切片/指针）。
-func (p *parser) isTypeStart(t syntax.Token) bool {
-	return (t.Kind == syntax.Ident || t.Text == "[" || t.Text == "*") && !isStmtBoundary(t)
+func (p *parser) isTypeStart(t syntaxapi.Token) bool {
+	return (t.Kind == syntaxapi.Ident || t.Text == "[" || t.Text == "*") && !isStmtBoundary(t)
 }
 
-func isStmtBoundary(t syntax.Token) bool {
+func isStmtBoundary(t syntaxapi.Token) bool {
 	return t.Text == "=" || t.Text == "\n" || t.Text == ";" || t.Text == "{" || t.Text == "}"
 }
 
@@ -486,7 +486,7 @@ func (p *parser) parseFunc() *Node {
 		p.eatTrivia(n)
 	}
 	// 函数名（方法在 receiver 之后）
-	if !p.atEnd() && p.cur().Kind == syntax.Ident {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
 		id.Name = p.cur().Text
@@ -562,7 +562,7 @@ func (p *parser) parseResultList() *Node {
 			p.pos++
 			continue
 		}
-		if t.Kind == syntax.Ident {
+		if t.Kind == syntaxapi.Ident {
 			n.Add(p.parseType()) // 单个类型（含联合）
 			continue
 		}

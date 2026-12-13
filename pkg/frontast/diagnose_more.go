@@ -14,7 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // collectMoreDiags 追加 compiler 侧其余诊断（在 Diagnose 主 walk 后调用）。
@@ -42,7 +42,7 @@ func collectUnterminated(root *Node, out *[]Diag) {
 		}
 		t := n.Tok
 		switch t.Kind {
-		case syntax.Comment:
+		case syntaxapi.Comment:
 			if strings.HasPrefix(t.Text, "/*") && !strings.HasSuffix(strings.TrimSpace(t.Text), "*/") {
 				*out = append(*out, Diag{
 					Code:    "unterminated-comment",
@@ -50,7 +50,7 @@ func collectUnterminated(root *Node, out *[]Diag) {
 					Pos:     t.Pos,
 				})
 			}
-		case syntax.String:
+		case syntaxapi.String:
 			s := t.Text
 			if strings.HasPrefix(s, "`") {
 				if !strings.HasSuffix(s, "`") {
@@ -334,14 +334,14 @@ func collectStrandedIs(root *Node, out *[]Diag) {
 	// NExprStmt 叶子序列承载，'is'/'|'/'||' 均作为叶子 token 保留，可被 walk 收集。
 	type st struct {
 		text string
-		pos  syntax.Pos
+		pos  syntaxapi.Pos
 	}
 	var sig []st
 	walk(root, func(n *Node) bool {
 		// 只收集无子节点的叶子 token，跳过 trivia（空白/换行/注释）。
 		if len(n.Children) == 0 {
 			switch n.Tok.Kind {
-			case syntax.Space, syntax.Newline, syntax.Comment, syntax.EOF:
+			case syntaxapi.Space, syntaxapi.Newline, syntaxapi.Comment, syntaxapi.EOF:
 				// skip
 			default:
 				if n.Tok.Text != "" {

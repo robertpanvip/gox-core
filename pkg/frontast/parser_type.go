@@ -4,7 +4,7 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 func (p *parser) parseCallArgsParen() *Node {
@@ -49,7 +49,7 @@ func (p *parser) parseParenGroup() *Node {
 		//   - 参数区是单个标识符 `apply(x => x*2, 5)`：在 Ident 处前瞻到 '=>'，
 		//     同样交给 parseParenLambda，避免 'x' 被误当成类型解析掉。
 		// 两者都保证参数区被纳入 lambda 节点，desugar 后不会多出前缀 '()' 或残留 '=>'。
-		if depth == 1 && (t.Text == "(" || t.Kind == syntax.Ident) && p.parenHasTopArrow(idx) {
+		if depth == 1 && (t.Text == "(" || t.Kind == syntaxapi.Ident) && p.parenHasTopArrow(idx) {
 			if lam := p.parseParenLambda(); lam != nil {
 				n.Add(lam)
 				break // lambda 已消费到本层 ')' 前的 body，收尾 ')' 由下一轮处理
@@ -78,7 +78,7 @@ func (p *parser) parseParenGroup() *Node {
 				break // lambda 已消费到 ')' 前的 body，循环收尾 ')' 由下一轮处理
 			}
 		}
-		if depth == 1 && t.Kind == syntax.Ident {
+		if depth == 1 && t.Kind == syntaxapi.Ident {
 			n.Add(p.parseType())
 			continue
 		}
@@ -150,9 +150,9 @@ func (p *parser) parseType() *Node {
 	for i := start; i < end; i++ {
 		k := NPunct
 		switch p.toks[i].Kind {
-		case syntax.Ident:
+		case syntaxapi.Ident:
 			k = NIdent
-		case syntax.String, syntax.Number, syntax.Rune, syntax.Template:
+		case syntaxapi.String, syntaxapi.Number, syntaxapi.Rune, syntaxapi.Template:
 			k = NLit
 		}
 		if isTrivia(p.toks[i]) {
@@ -170,15 +170,15 @@ func (p *parser) parseType() *Node {
 }
 
 // isTypeStartTok 判断 token 是否可能是类型起始（对齐 syntax.isTypeStartTok）。
-func (p *parser) isTypeStartTok(t syntax.Token) bool {
-	if t.Kind == syntax.Operator {
+func (p *parser) isTypeStartTok(t syntaxapi.Token) bool {
+	if t.Kind == syntaxapi.Operator {
 		switch t.Text {
 		case "*", "[", "<-", "(":
 			return true
 		}
 		return false
 	}
-	if t.Kind != syntax.Ident {
+	if t.Kind != syntaxapi.Ident {
 		return false
 	}
 	switch t.Text {
@@ -279,7 +279,7 @@ func (p *parser) typeEndAt(start int) int {
 	// （如 `xs []int`），不能吞进同一类型原子。
 	end := i + 1
 	for end < len(p.toks) {
-		if end+1 < len(p.toks) && p.toks[end].Text == "." && p.toks[end+1].Kind == syntax.Ident {
+		if end+1 < len(p.toks) && p.toks[end].Text == "." && p.toks[end+1].Kind == syntaxapi.Ident {
 			end += 2
 			continue
 		}
@@ -461,7 +461,7 @@ func (p *parser) parseTypeAtom() *Node {
 	}
 	// 后缀必须【紧跟】标识符（无 trivia），否则是「参数名 类型」分隔。
 	for !p.atEnd() {
-		if p.cur().Text == "." && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Kind == syntax.Ident {
+		if p.cur().Text == "." && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Kind == syntaxapi.Ident {
 			c := ensureContainer()
 			dot := Leaf(NPunct, p.cur(), p.pos)
 			dot.Parent = c

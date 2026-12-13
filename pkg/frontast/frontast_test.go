@@ -3,7 +3,7 @@ package frontast
 import (
 	"testing"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // TestRoundTrip 验证 parser+printer 无损：未做降级时输出应逐字节等于源码。
@@ -32,10 +32,10 @@ func TestRoundTrip(t *testing.T) {
 }
 
 // tokenFingerprint 返回 token 序列的 Kind/Text 指纹，用于结构检查。
-func tokenFingerprint(toks []syntax.Token) string {
+func tokenFingerprint(toks []syntaxapi.Token) string {
 	var s string
 	for _, t := range toks {
-		if t.Kind == syntax.EOF {
+		if t.Kind == syntaxapi.EOF {
 			continue
 		}
 		s += t.Kind.String() + ":" + t.Text + "|"

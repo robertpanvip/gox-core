@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -46,7 +45,7 @@ type AstAnalysis struct {
 	// imports 是跨文件 import 来源表（path → ImportInfo）。供 import-case /
 	// import-field-case 大小写诊断（对齐 syntax.transformExternal / transformCompositeFields）。
 	// nil 表示单文件模式，不做跨文件大小写检查。
-	imports map[string]syntax.ImportInfo
+	imports map[string]syntaxapi.ImportInfo
 
 	// offIdx 把字节偏移映射到最近的 token 下标，兼容 TypeAt/FuncSigAtTok 接口。
 	// offsets 按升序，idxAt(off) 返回 offsets 中 <= off 的最大者的 idx。
@@ -70,11 +69,11 @@ func NewAstAnalysisFromTree(root *Node, src string) *AstAnalysis {
 
 // NewAstAnalysisWithImports 携带跨文件 import 来源表建立语义查询，启用
 // import-case / import-field-case 大小写诊断（对齐 syntax 跨文件管线）。
-func NewAstAnalysisWithImports(root *Node, src string, imports map[string]syntax.ImportInfo) *AstAnalysis {
+func NewAstAnalysisWithImports(root *Node, src string, imports map[string]syntaxapi.ImportInfo) *AstAnalysis {
 	return newAstAnalysis(root, src, imports)
 }
 
-func newAstAnalysis(root *Node, src string, imports map[string]syntax.ImportInfo) *AstAnalysis {
+func newAstAnalysis(root *Node, src string, imports map[string]syntaxapi.ImportInfo) *AstAnalysis {
 	a := &AstAnalysis{
 		root:        root,
 		src:         src,
@@ -222,7 +221,7 @@ func (a *AstAnalysis) offsetOfGx(line, col int) int {
 // ---- 类型文本转换 ----
 
 // typeFromText 把规范类型文本转成 syntaxapi.Type。联合以 | 切分（顶层），
-// 与 syntax.Type.String() 的可读形态互逆。
+// 与 syntaxapi.Type.String() 的可读形态互逆。
 func typeFromText(s string) syntaxapi.Type {
 	s = strings.TrimSpace(s)
 	if s == "" {

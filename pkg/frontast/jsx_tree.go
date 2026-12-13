@@ -1,6 +1,6 @@
 // jsx_tree.go —— JSX 原文 → 结构化旁挂树（只读，不改主 AST）。
 //
-// compiler 把整个 JSX 块词法成一个 syntax.JSX token；本文件在 frontast 侧把该
+// compiler 把整个 JSX 块词法成一个 syntaxapi.JSX token；本文件在 frontast 侧把该
 // token 的原文解析成 JsxNode 结构（元素/属性/子节点），旁挂到 NJsx.JsxInfo。
 // 解析口径对齐 syntax.jsx.go 的 jsxParser（名称字符/引号/花括号/子节点），
 // 但只保留 emit scene opcode 所需的语义，不承载诊断/格式化。
@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 	"github.com/robertpanvip/gox-core/runtime/scene"
 )
@@ -67,7 +66,7 @@ func parseJsxStyleObj(raw string) *JsxStyleObj {
 	}
 	inner := t[1 : len(t)-1]
 	toks := syntaxapi.New(inner).AllTokens()
-	if len(toks) > 0 && toks[len(toks)-1].Kind == syntax.EOF {
+	if len(toks) > 0 && toks[len(toks)-1].Kind == syntaxapi.EOF {
 		toks = toks[:len(toks)-1]
 	}
 	segs := jsxSplitTopLevel(toks, 0, len(toks))
@@ -104,7 +103,7 @@ func parseJsxStyleObj(raw string) *JsxStyleObj {
 			return nil
 		}
 		key := toks[keyIdx].Text
-		if toks[keyIdx].Kind == syntax.String {
+		if toks[keyIdx].Kind == syntaxapi.String {
 			if u, err := strconv.Unquote(key); err == nil {
 				key = u
 			}
@@ -127,7 +126,7 @@ func parseJsxStyleObj(raw string) *JsxStyleObj {
 }
 
 // jsxSplitTopLevel 对齐 syntax.splitTopLevelSegs：按顶层逗号切段。
-func jsxSplitTopLevel(toks []syntax.Token, start, limit int) [][2]int {
+func jsxSplitTopLevel(toks []syntaxapi.Token, start, limit int) [][2]int {
 	var segs [][2]int
 	depth := 0
 	segStart := start
@@ -147,7 +146,7 @@ func jsxSplitTopLevel(toks []syntax.Token, start, limit int) [][2]int {
 				any = false
 			}
 		default:
-			if toks[k].Kind != syntax.Space && toks[k].Kind != syntax.Newline && toks[k].Kind != syntax.Comment {
+			if toks[k].Kind != syntaxapi.Space && toks[k].Kind != syntaxapi.Newline && toks[k].Kind != syntaxapi.Comment {
 				any = true
 			}
 		}
@@ -159,9 +158,9 @@ func jsxSplitTopLevel(toks []syntax.Token, start, limit int) [][2]int {
 }
 
 // jsxNextSig 返回 [start,limit) 内第一个有效（非空白/注释）token 下标。
-func jsxNextSig(toks []syntax.Token, start, limit int) int {
+func jsxNextSig(toks []syntaxapi.Token, start, limit int) int {
 	for k := start; k < limit && k < len(toks); k++ {
-		if toks[k].Kind != syntax.Space && toks[k].Kind != syntax.Newline && toks[k].Kind != syntax.Comment {
+		if toks[k].Kind != syntaxapi.Space && toks[k].Kind != syntaxapi.Newline && toks[k].Kind != syntaxapi.Comment {
 			return k
 		}
 	}

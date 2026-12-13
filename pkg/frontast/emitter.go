@@ -19,7 +19,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // EmitCtx 是生成期的语义上下文（只读输入树，不写回树）。
@@ -85,7 +85,7 @@ type EmitCtx struct {
 	//   - mergeContractSnapshot 把跨文件组件契约并入 comps（<Popover/> 命中 PopoverProps）；
 	//   - mergeFieldDefaultsSnapshot 把跨文件 struct 字段默认值并入 structLayouts。
 	// nil 时完全等价 NewEmitCtx（单文件模式零回归）。
-	contractSnap *syntax.ContractSnapshot
+	contractSnap *syntaxapi.ContractSnapshot
 
 	// localCompParams 是本文件声明的组件函数 → 首参类型文本。用于 JSX 组件调用时
 	// 校验跨文件契约是否与本文件签名一致（不一致则回退 scene.Props，对齐 compiler）。
@@ -104,7 +104,7 @@ func NewEmitCtx(root *Node) *EmitCtx {
 // 契约并入 comps、跨文件 struct 字段默认值并入 structLayouts。nil 快照完全等价于
 // NewEmitCtx（单文件模式零回归）。这是跨文件组件调用（<Popover/>）命中 struct props
 // 契约与默认值补全的入口（对齐 syntax.CompileWithContracts）。
-func NewEmitCtxWithSnapshot(root *Node, snap *syntax.ContractSnapshot) *EmitCtx {
+func NewEmitCtxWithSnapshot(root *Node, snap *syntaxapi.ContractSnapshot) *EmitCtx {
 	r := Resolve(root)
 	c := &EmitCtx{
 		resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{},

@@ -47,7 +47,7 @@ type Project struct {
 	Root          string               // 项目根目录（绝对路径）
 	ModulePath    string               // Go module 路径，如 example.com/proj
 	Prefer        Prefer               // 歧义裁决
-	RuntimeModule string               // gox 运行时 module（算 runtime/scene 等 import 路径），默认 syntax.DefaultModule
+	RuntimeModule string               // gox 运行时 module（算 runtime/scene 等 import 路径），默认 syntaxapi.DefaultModule
 	packages      map[string]*GXModule // importPath → 包
 	order         []*GXModule          // 拓扑序（被依赖方在前），Build 时填充
 }
@@ -94,7 +94,7 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 	}
 	p := &Project{
 		Root: abs, ModulePath: strings.TrimSuffix(modulePath, "/"),
-		Prefer: prefer, RuntimeModule: syntax.DefaultModule,
+		Prefer: prefer, RuntimeModule: syntaxapi.DefaultModule,
 		packages: map[string]*GXModule{},
 	}
 
@@ -170,15 +170,15 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 // Resolve 解析一条 import 路径，返回其来源信息。
 // 第二个返回值为 true 表示命中本地 GX 包（调用方应据此走 ImportGX 分支）。
 // 仅当 PreferGo 或路径不在本地包索引时，才按 Go 来源处理。
-func (p *Project) Resolve(importPath string) (syntax.ImportInfo, bool) {
+func (p *Project) Resolve(importPath string) (syntaxapi.ImportInfo, bool) {
 	if p.Prefer != PreferGo {
 		if g, ok := p.packages[importPath]; ok {
-			return syntax.ImportInfo{
-				Path: importPath, Origin: syntax.ImportGX, Exports: g.Exports,
+			return syntaxapi.ImportInfo{
+				Path: importPath, Origin: syntaxapi.ImportGX, Exports: g.Exports,
 			}, true
 		}
 	}
-	return syntax.ImportInfo{Path: importPath, Origin: syntax.ImportGo}, false
+	return syntaxapi.ImportInfo{Path: importPath, Origin: syntaxapi.ImportGo}, false
 }
 
 // packagesForImport 返回给定 import 路径指向的 GX 包（仅本地 GX 来源）。
@@ -191,8 +191,8 @@ func (p *Project) packagesForImport(importPath string) (*GXModule, bool) {
 }
 
 // importMapFor 为一个文件的所有 import 构造来源表，喂给 syntax.CompileWithProject。
-func (p *Project) importMapFor(src string) map[string]syntax.ImportInfo {
-	out := map[string]syntax.ImportInfo{}
+func (p *Project) importMapFor(src string) map[string]syntaxapi.ImportInfo {
+	out := map[string]syntaxapi.ImportInfo{}
 	for _, path := range syntax.ScanImports(src) {
 		info, _ := p.Resolve(path)
 		out[path] = info

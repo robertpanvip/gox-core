@@ -10,7 +10,7 @@ import (
 	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // coreCompletion 先问 gxcore 统一核心：用户包内类型方法、struct 字段、
@@ -55,10 +55,10 @@ func coreCompletionKind(c gxcore.CompletionItem) int {
 	}
 }
 
-// completeDummy 与 pkg/syntax.CompletionDummy 保持一致：补全占位符。
+// completeDummy 与 pkg/syntaxapi.CompletionDummy 保持一致：补全占位符。
 // 编译器的 enum 引用改写靠同一字面量识别占位符（保留点号锚点），常量定义
 // 在 compiler 包，这里只做别名引用。
-const completeDummy = syntax.CompletionDummy
+const completeDummy = syntaxapi.CompletionDummy
 
 // gxIdentChar 薄转发到共享标识符规则（阶段 4）。
 func gxIdentChar(b byte) bool {

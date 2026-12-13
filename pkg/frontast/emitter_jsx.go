@@ -255,10 +255,10 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 	toks := syntaxapi.New(text).AllTokens()
 	var parts []string
 	for _, t := range toks {
-		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
+		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
 		}
-		if t.Kind == syntax.Ident {
+		if t.Kind == syntaxapi.Ident {
 			// <For> render body 的 item 参数是 func() T getter：读它必须补 ()，
 			// 让子树 getter 登记对 item sig 的依赖（对齐 syntax.forItemParam）。
 			if e.forItemParam != "" && t.Text == e.forItemParam {

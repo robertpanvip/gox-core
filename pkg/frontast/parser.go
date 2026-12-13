@@ -1,7 +1,6 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -9,7 +8,7 @@ import (
 // 关键：所有 token（含 Space/Newline/Comment trivia）都会作为叶节点挂进树，
 // 保证 printer 能无损还原源码格式——这是字节对拍的基础。
 type parser struct {
-	toks []syntax.Token
+	toks []syntaxapi.Token
 	pos  int
 
 	// noNamedComposite 在 if 条件表达式解析期间置位：if 条件末尾的 '{' 必是
@@ -37,7 +36,7 @@ func Parse(src string) *Node {
 func (p *parser) parseFile() *Node {
 	f := &Node{Kind: NFile}
 	// EOF 不挂进树（printer 不输出），但保留其位置信息用于区间闭合。
-	for p.pos < len(p.toks) && p.toks[p.pos].Kind == syntax.EOF {
+	for p.pos < len(p.toks) && p.toks[p.pos].Kind == syntaxapi.EOF {
 		p.pos++
 	}
 	for p.pos < len(p.toks) {
@@ -66,11 +65,11 @@ func (p *parser) parseTopLevel() *Node {
 	}
 
 	switch {
-	case t.Kind == syntax.Ident && t.Text == "package":
+	case t.Kind == syntaxapi.Ident && t.Text == "package":
 		return p.parsePackage()
-	case t.Kind == syntax.Ident && t.Text == "import":
+	case t.Kind == syntaxapi.Ident && t.Text == "import":
 		return p.parseImport()
-	case t.Kind == syntax.Ident && t.Text == "pub":
+	case t.Kind == syntaxapi.Ident && t.Text == "pub":
 		// pub 前缀：记录 pub 与其后 trivia，解析紧随的声明并标记 IsPub。
 		pubTok := p.cur()
 		p.pos++
@@ -82,7 +81,7 @@ func (p *parser) parseTopLevel() *Node {
 			p.pos++
 		}
 		var decl *Node
-		if !p.atEnd() && p.cur().Kind == syntax.Ident {
+		if !p.atEnd() && p.cur().Kind == syntaxapi.Ident {
 			switch p.cur().Text {
 			case "func":
 				decl = p.parseFunc()
@@ -117,33 +116,33 @@ func (p *parser) parseTopLevel() *Node {
 		all = append(all, decl.Children...)
 		decl.Children = all
 		return decl
-	case t.Kind == syntax.Ident && (t.Text == "var" || t.Text == "sig" || t.Text == "let"):
+	case t.Kind == syntaxapi.Ident && (t.Text == "var" || t.Text == "sig" || t.Text == "let"):
 		return p.parseVar()
-	case t.Kind == syntax.Ident && t.Text == "func":
+	case t.Kind == syntaxapi.Ident && t.Text == "func":
 		return p.parseFunc()
-	case t.Kind == syntax.Ident && t.Text == "type":
+	case t.Kind == syntaxapi.Ident && t.Text == "type":
 		return p.parseTypeDecl()
-	case t.Kind == syntax.Ident && t.Text == "enum":
+	case t.Kind == syntaxapi.Ident && t.Text == "enum":
 		return p.parseEnum()
-	case t.Kind == syntax.Ident && t.Text == "const":
+	case t.Kind == syntaxapi.Ident && t.Text == "const":
 		return p.parseConst()
 	}
 
 	// 未知顶层 token：单列成 punct/keyword 叶，保守透传（切片不覆盖的语法）。
 	p.pos++
 	k := NPunct
-	if t.Kind == syntax.Ident {
+	if t.Kind == syntaxapi.Ident {
 		k = NKeyword
 	}
 	return Leaf(k, t, idx)
 }
 
-func isTrivia(t syntax.Token) bool {
-	return t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment
+func isTrivia(t syntaxapi.Token) bool {
+	return t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment
 }
 
-func (p *parser) cur() syntax.Token { return p.toks[p.pos] }
-func (p *parser) atEnd() bool       { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == syntax.EOF }
+func (p *parser) cur() syntaxapi.Token { return p.toks[p.pos] }
+func (p *parser) atEnd() bool          { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == syntaxapi.EOF }
 
 // peekReceiverParen 判断当前 p.cur()=='(' 是否是方法 receiver 括号。
 // 判据：跳过括号内 trivia 找到 ')'，其后（跳过 trivia）应是一个 Ident（方法名），
@@ -151,7 +150,7 @@ func (p *parser) atEnd() bool       { return p.pos >= len(p.toks) || p.toks[p.po
 func (p *parser) peekReceiverParen() bool {
 	depth := 0
 	j := p.pos
-	for ; j < len(p.toks) && p.toks[j].Kind != syntax.EOF; j++ {
+	for ; j < len(p.toks) && p.toks[j].Kind != syntaxapi.EOF; j++ {
 		t := p.toks[j]
 		if t.Text == "(" {
 			depth++
@@ -169,7 +168,7 @@ func (p *parser) peekReceiverParen() bool {
 	for j < len(p.toks) && isTrivia(p.toks[j]) {
 		j++
 	}
-	if j >= len(p.toks) || p.toks[j].Kind != syntax.Ident {
+	if j >= len(p.toks) || p.toks[j].Kind != syntaxapi.Ident {
 		return false
 	}
 	j++ // 越过方法名
@@ -181,7 +180,7 @@ func (p *parser) peekReceiverParen() bool {
 
 // isIdentText 判断当前 token 是否为指定文本的标识符。
 func (p *parser) isIdentText(s string) bool {
-	return !p.atEnd() && p.cur().Kind == syntax.Ident && p.cur().Text == s
+	return !p.atEnd() && p.cur().Kind == syntaxapi.Ident && p.cur().Text == s
 }
 
 // eatTrivia 消费并挂接 trivia 到节点。
@@ -198,7 +197,7 @@ func (p *parser) eatTrivia(n *Node) {
 // 当前声明的类型或 `= expr`（如 `sig n\nfunc f(){}` 曾把 func 吞进 NVar，致树建错、
 // Print 仍无损却让 emitRule 无法正确降级）。换行由上层作为独立 trivia 挂接，无损。
 func (p *parser) eatTriviaInline(n *Node) {
-	for !p.atEnd() && isTrivia(p.cur()) && p.cur().Kind != syntax.Newline {
+	for !p.atEnd() && isTrivia(p.cur()) && p.cur().Kind != syntaxapi.Newline {
 		idx := p.pos
 		n.Add(Leaf(NTrivia, p.cur(), idx))
 		p.pos++
@@ -223,7 +222,7 @@ func (p *parser) parsePackage() *Node {
 	n := &Node{Kind: NPackage}
 	p.eatText(n, "package", NKeyword)
 	p.eatTrivia(n)
-	if !p.atEnd() && p.cur().Kind == syntax.Ident {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident {
 		idx := p.pos
 		id := Leaf(NIdent, p.cur(), idx)
 		id.Name = p.cur().Text
@@ -237,8 +236,8 @@ func (p *parser) parsePackage() *Node {
 // 点导入的 `.`。`.` 在词法层是 Operator、不是 Ident，若不在此识别，点导入
 // `. "path"` 的别名会被兜底成独立 punct 叶、路径另起一个 NImport，导致树
 // 破碎（facade/emitter 无法从单一 NImport 同时取到别名与路径）。
-func isImportAlias(t syntax.Token) bool {
-	return t.Kind == syntax.Ident || t.Text == "."
+func isImportAlias(t syntaxapi.Token) bool {
+	return t.Kind == syntaxapi.Ident || t.Text == "."
 }
 
 // parseImport 解析 `import "path"`、`import alias "path"` 或 `import . "path"`。
@@ -276,7 +275,7 @@ func (p *parser) parseImport() *Node {
 					p.pos++
 				}
 			}
-			if !p.atEnd() && p.cur().Kind == syntax.String {
+			if !p.atEnd() && p.cur().Kind == syntaxapi.String {
 				entry.Add(Leaf(NLit, p.cur(), p.pos))
 				p.pos++
 			}
@@ -303,7 +302,7 @@ func (p *parser) parseImport() *Node {
 		p.pos++
 		p.eatTrivia(n)
 	}
-	if !p.atEnd() && p.cur().Kind == syntax.String {
+	if !p.atEnd() && p.cur().Kind == syntaxapi.String {
 		idx := p.pos
 		n.Add(Leaf(NLit, p.cur(), idx))
 		p.pos++

@@ -16,7 +16,6 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -235,10 +234,10 @@ func (e *Emitter) jsxForRenderBody(body, paramName string, ctxNode *Node) string
 	toks := syntaxapi.New(body).AllTokens()
 	var b strings.Builder
 	for _, t := range toks {
-		if t.Kind == syntax.EOF {
+		if t.Kind == syntaxapi.EOF {
 			continue
 		}
-		if t.Kind == syntax.JSX {
+		if t.Kind == syntaxapi.JSX {
 			// 嵌套 render body JSX：建树 + 递归降级（item sig 读补 ()）。
 			sub := parseJsxTree(t.Text)
 			if sub == nil {
@@ -248,13 +247,13 @@ func (e *Emitter) jsxForRenderBody(body, paramName string, ctxNode *Node) string
 			b.WriteString(e.jsxNodeExpr(sub, ctxNode))
 			continue
 		}
-		if t.Kind == syntax.Ident && t.Text == paramName {
+		if t.Kind == syntaxapi.Ident && t.Text == paramName {
 			// item 参数 sig 化：读 u → u()（对齐 syntax.forItemParam 改写）。
 			b.WriteString(paramName)
 			b.WriteString("()")
 			continue
 		}
-		if t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
+		if t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
 		}
 		b.WriteString(t.Text)
@@ -407,7 +406,7 @@ func (e *Emitter) inferForKeyTypeFront(kBody, kName, kTypeSrc string) string {
 	bodyToks := syntaxapi.New(kBody).AllTokens()
 	for i, t := range bodyToks {
 		switch t.Kind {
-		case syntax.Space, syntax.Comment, syntax.Newline, syntax.EOF:
+		case syntaxapi.Space, syntaxapi.Comment, syntaxapi.Newline, syntaxapi.EOF:
 			continue
 		}
 		idxs = append(idxs, i)
@@ -421,7 +420,7 @@ func (e *Emitter) inferForKeyTypeFront(kBody, kName, kTypeSrc string) string {
 			return ""
 		}
 		p++
-		if p >= len(idxs) || bodyToks[idxs[p]].Kind != syntax.Ident {
+		if p >= len(idxs) || bodyToks[idxs[p]].Kind != syntaxapi.Ident {
 			return ""
 		}
 		field := bodyToks[idxs[p]].Text
@@ -504,7 +503,7 @@ func (e *Emitter) isComparableTypeFront(t string, depth int) bool {
 // exprMentionsIdentFront 判断表达式源码里是否出现标识符 name（对齐 syntax.exprMentionsIdent）。
 func exprMentionsIdentFront(expr, name string) bool {
 	for _, t := range syntaxapi.New(expr).AllTokens() {
-		if t.Kind == syntax.Ident && t.Text == name {
+		if t.Kind == syntaxapi.Ident && t.Text == name {
 			return true
 		}
 	}

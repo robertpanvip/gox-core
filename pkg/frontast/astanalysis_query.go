@@ -4,7 +4,6 @@ package frontast
 import (
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -506,9 +505,9 @@ func (a *AstAnalysis) collectImportCaseDiags(root *Node) {
 		return
 	}
 	// import 别名 → ImportInfo：只有 ImportGX 来源严格查导出表。
-	aliasInfo := map[string]syntax.ImportInfo{}
+	aliasInfo := map[string]syntaxapi.ImportInfo{}
 	for _, sp := range importSpecs(root) {
-		if info, ok := a.imports[sp.path]; ok && info.Origin == syntax.ImportGX {
+		if info, ok := a.imports[sp.path]; ok && info.Origin == syntaxapi.ImportGX {
 			aliasInfo[sp.alias] = info
 		}
 	}
@@ -534,7 +533,7 @@ func (a *AstAnalysis) collectImportCaseDiags(root *Node) {
 }
 
 // checkSelectorCase 检查 `alias.Sel` 右侧大小写（对齐 caseFoldTopLevelExport）。
-func (a *AstAnalysis) checkSelectorCase(n *Node, aliasInfo map[string]syntax.ImportInfo) {
+func (a *AstAnalysis) checkSelectorCase(n *Node, aliasInfo map[string]syntaxapi.ImportInfo) {
 	ch := n.Children
 	if len(ch) < 3 || ch[0].Kind != NIdent || ch[1].Text() != "." || ch[2].Kind != NIdent {
 		return
@@ -558,7 +557,7 @@ func (a *AstAnalysis) checkSelectorCase(n *Node, aliasInfo map[string]syntax.Imp
 
 // checkCompositeCase 检查 `alias.Type{Field: ...}` 字段名大小写
 // （对齐 caseFoldGXField）。字段名条目在 exports 中以 "Type.orig" 为键。
-func (a *AstAnalysis) checkCompositeCase(n *Node, aliasInfo map[string]syntax.ImportInfo) {
+func (a *AstAnalysis) checkCompositeCase(n *Node, aliasInfo map[string]syntaxapi.ImportInfo) {
 	ch := n.Children
 	// 形态：ident "." ident "{" ... "}"
 	if len(ch) < 4 || ch[0].Kind != NIdent || ch[1].Text() != "." || ch[2].Kind != NIdent || ch[3].Text() != "{" {

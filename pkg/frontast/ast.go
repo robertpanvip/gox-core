@@ -28,7 +28,7 @@
 package frontast
 
 import (
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // NodeKind 是语法节点类别。
@@ -224,7 +224,7 @@ type Node struct {
 	Kind NodeKind
 
 	// Tok 是叶节点对应的原始 token（内部节点为零值）。
-	Tok syntax.Token
+	Tok syntaxapi.Token
 
 	// TextOverride 非 nil 时 printer 用它替代 Tok.Text（降级改写用）。
 	TextOverride *string
@@ -407,7 +407,7 @@ func (n *Node) Add(c *Node) {
 }
 
 // Leaf 构造叶节点。标识符叶自动带 Name，便于降级阶段按名字判定（sig/pub 引用）。
-func Leaf(k NodeKind, tok syntax.Token, idx int) *Node {
+func Leaf(k NodeKind, tok syntaxapi.Token, idx int) *Node {
 	n := &Node{Kind: k, Tok: tok, From: idx, To: idx + 1}
 	if k == NIdent {
 		n.Name = tok.Text
@@ -430,21 +430,21 @@ func walk(n *Node, fn func(*Node) bool) {
 
 // --- token 构造 helper（供降级时生成子树）---
 
-func tokIdent(s string, off int) syntax.Token {
-	return syntax.Token{Kind: syntax.Ident, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokIdent(s string, off int) syntaxapi.Token {
+	return syntaxapi.Token{Kind: syntaxapi.Ident, Text: s, Pos: syntaxapi.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokOp(s string, off int) syntax.Token {
-	return syntax.Token{Kind: syntax.Operator, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokOp(s string, off int) syntaxapi.Token {
+	return syntaxapi.Token{Kind: syntaxapi.Operator, Text: s, Pos: syntaxapi.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokSpace(s string, off int) syntax.Token {
-	return syntax.Token{Kind: syntax.Space, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokSpace(s string, off int) syntaxapi.Token {
+	return syntaxapi.Token{Kind: syntaxapi.Space, Text: s, Pos: syntaxapi.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokString(s string, off int) syntax.Token {
-	return syntax.Token{Kind: syntax.String, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokString(s string, off int) syntaxapi.Token {
+	return syntaxapi.Token{Kind: syntaxapi.String, Text: s, Pos: syntaxapi.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokNumber(s string, off int) syntax.Token {
-	return syntax.Token{Kind: syntax.Number, Text: s, Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokNumber(s string, off int) syntaxapi.Token {
+	return syntaxapi.Token{Kind: syntaxapi.Number, Text: s, Pos: syntaxapi.Pos{Offset: off, Line: 1, Col: off + 1}}
 }
-func tokNewline(off int) syntax.Token {
-	return syntax.Token{Kind: syntax.Newline, Text: "\n", Pos: syntax.Pos{Offset: off, Line: 1, Col: off + 1}}
+func tokNewline(off int) syntaxapi.Token {
+	return syntaxapi.Token{Kind: syntaxapi.Newline, Text: "\n", Pos: syntaxapi.Pos{Offset: off, Line: 1, Col: off + 1}}
 }

@@ -1,5 +1,7 @@
 package syntax
 
+import "github.com/robertpanvip/gox-core/pkg/syntaxapi"
+
 // contractsnapshot.go — PackageContracts 的只读导出视图。
 //
 // PackageContracts 的内部表（comps/structs/sigs/defs）均为非导出类型，外部
@@ -9,32 +11,13 @@ package syntax
 // 快照是纯增量：不改变 PackageContracts 的构造、合并与管线注入行为。
 
 // ContractSnapshot 是同包兄弟文件预扫描出的组件契约快照（只读）。
-type ContractSnapshot struct {
-	// Comps 组件名 → props struct 类型名（如 Card → CardProps），键为 Go 侧名字
-	// （本文件 pub 提升前书写名；与 collectCompContracts 输出一致）。
-	Comps map[string]string
-	// Structs 类型名 → 字段结构（字段名 → 类型文本，含声明顺序）。
-	Structs map[string]*ContractStruct
-	// SigFields 类型名 → sig 字段名 → 字段类型文本（书写名，JSX props sig 判定用）。
-	SigFields map[string]map[string]string
-	// AllFields 类型名 → 所有字段名 → 类型文本（书写名，链式 selector 用）。
-	AllFields map[string]map[string]string
-	// Defaults 类型名 → 字段名 → 默认值信息。
-	Defaults map[string]map[string]ContractFieldDefault
-}
+type ContractSnapshot = syntaxapi.ContractSnapshot
 
 // ContractStruct 是一个具名 struct 的字段结构与声明顺序。
-type ContractStruct struct {
-	Name   string
-	Fields map[string]string // 字段名 → 类型文本
-	Order  []string          // 字段声明顺序
-}
+type ContractStruct = syntaxapi.ContractStruct
 
 // ContractFieldDefault 是一个字段的默认值信息。
-type ContractFieldDefault struct {
-	Expr  string // 默认值表达式文本（无空白，如 "9"、"\"x\""、"true"）
-	IsSig bool   // 是否 sig 字段（补全时须包 Signal.New）
-}
+type ContractFieldDefault = syntaxapi.ContractFieldDefault
 
 // Snapshot 把内部契约表转成只读导出快照。pc 为 nil 时返回 nil。
 // 返回的结构全部是新分配的副本，调用方修改不影响内部表。

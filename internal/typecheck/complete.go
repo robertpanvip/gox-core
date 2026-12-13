@@ -14,7 +14,7 @@ import (
 	"go/types"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // Candidate 是一条补全候选。Kind ∈ package|function|method|field|variable|constant|type。
@@ -26,9 +26,9 @@ type Candidate struct {
 	Pkg string
 }
 
-// completeDummy 补全占位符前缀。唯一定义在 pkg/syntax.CompletionDummy——
+// completeDummy 补全占位符前缀。唯一定义在 pkg/syntaxapi.CompletionDummy——
 // 编译器的 enum 引用改写依赖同一字面量识别占位符（保留点号锚点）。
-const completeDummy = syntax.CompletionDummy
+const completeDummy = syntaxapi.CompletionDummy
 
 func isIdentChar(b byte) bool {
 	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80

@@ -2,6 +2,8 @@ package syntax
 
 import (
 	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // collections 转换：把集合链式调用与切片类型提升为 gx 运行时。
@@ -49,7 +51,7 @@ var upperChainMethodSet = func() map[string]bool {
 // DefaultModule 是 gox 运行时的 module 路径。跨文件项目模式下项目 module 与
 // 运行时 module 必须解耦：runtime 包（runtime/scene、runtime/signal、runtime/list）
 // 永远在 gox 自己的 module 下，与用户项目的 module 无关。
-const DefaultModule = "github.com/robertpanvip/gox-core"
+const DefaultModule = syntaxapi.DefaultModule
 
 // defaultModule 保留为包内别名，兼容既有引用。
 const defaultModule = DefaultModule

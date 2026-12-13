@@ -1,6 +1,10 @@
 package syntax
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
+)
 
 // Scope 收集「本文件小写声明的符号」，供外部符号还原时防误伤。
 //
@@ -15,11 +19,11 @@ import "strconv"
 // ImportOrigin 标记一条 import 的来源。
 //   - ImportGo: 外部/运行时 Go 包，维持 upperFirst 兼容旧写法。
 //   - ImportGX: 本地 GX 模块，符号大小写严格由被导入方 pub 决定。
-type ImportOrigin uint8
+type ImportOrigin = syntaxapi.ImportOrigin
 
 const (
-	ImportGo ImportOrigin = iota
-	ImportGX
+	ImportGo = syntaxapi.ImportGo
+	ImportGX = syntaxapi.ImportGX
 )
 
 // ImportInfo 是单条 import 的解析结果。
@@ -28,12 +32,7 @@ const (
 //   - Origin: Go / GX；
 //   - Exports: 仅 GX 来源有效——「书写方使用的名字 → 被导入方导出名」。
 //     由被导入方 pub 表严格给出，不做 upperFirst 猜测。
-type ImportInfo struct {
-	Pkg     string
-	Path    string
-	Origin  ImportOrigin
-	Exports map[string]string
-}
+type ImportInfo = syntaxapi.ImportInfo
 
 type Scope struct {
 	imports       map[string]ImportInfo // import 包名 / 别名 → 解析结果（升级自 map[string]bool）

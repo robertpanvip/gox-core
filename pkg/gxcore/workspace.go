@@ -21,6 +21,7 @@ import (
 
 	"github.com/robertpanvip/gox-core/pkg/frontast"
 	"github.com/robertpanvip/gox-core/pkg/syntax"
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // FileLoc 是一个带文件归属的位置（0 基 line + 0 基 UTF-8 字节列）。
@@ -630,7 +631,7 @@ func (w *Workspace) dotResolveAt(uri string, line, byteCol int) *crossTarget {
 		return nil
 	}
 	// 局部绑定优先：能解析到本地声明/参数/变量时不跨包（遮蔽语义）。
-	if bd := g.q.Sema.bindings.ResolveAt(name, syntax.Pos{Offset: ss}); bd != nil && bd.Kind != syntax.BkImport {
+	if bd := g.q.Sema.bindings.ResolveAt(name, syntaxapi.Pos{Offset: ss}); bd != nil && bd.Kind != syntax.BkImport {
 		return nil
 	}
 	var found *pubDecl
@@ -719,7 +720,7 @@ func (g *wsGroup) dotImportRefsTo(target *pubDecl) []FileRange {
 		if g.identity == target.identity && ss == target.anchor {
 			continue // 声明自身不是引用
 		}
-		if bd := g.q.Sema.bindings.ResolveAt(name, syntax.Pos{Offset: ss}); bd != nil && bd.Kind != syntax.BkImport {
+		if bd := g.q.Sema.bindings.ResolveAt(name, syntaxapi.Pos{Offset: ss}); bd != nil && bd.Kind != syntax.BkImport {
 			continue // 局部遮蔽
 		}
 		out = append(out, FileRange{Start: g.fileLoc(ss), End: g.fileLoc(se)})
@@ -741,7 +742,7 @@ func (w *Workspace) crossResolve(g *wsGroup, off int) *crossTarget {
 	if aliasOff < 0 {
 		return nil
 	}
-	bd := g.q.Sema.bindings.ResolveAt(alias, syntax.Pos{Offset: aliasOff})
+	bd := g.q.Sema.bindings.ResolveAt(alias, syntaxapi.Pos{Offset: aliasOff})
 	if bd == nil || bd.ImportPath == "" {
 		return nil
 	}
@@ -818,7 +819,7 @@ func (g *wsGroup) selectorRefsTo(target *pubDecl) []FileRange {
 		if aliasOff < 0 {
 			continue
 		}
-		bd := g.q.Sema.bindings.ResolveAt(alias, syntax.Pos{Offset: aliasOff})
+		bd := g.q.Sema.bindings.ResolveAt(alias, syntaxapi.Pos{Offset: aliasOff})
 		if bd == nil || bd.ImportPath == "" || !g.importTargets(bd.ImportPath, target) {
 			continue
 		}

@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/pkg/syntax"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
@@ -280,10 +279,10 @@ func (e *Emitter) transparentSigChain(s string) bool {
 	var ids []string
 	sawCall, sawDot := false, false
 	for _, t := range toks {
-		if t.Kind == syntax.EOF || t.Kind == syntax.Space || t.Kind == syntax.Newline || t.Kind == syntax.Comment {
+		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
 		}
-		if t.Kind == syntax.Ident {
+		if t.Kind == syntaxapi.Ident {
 			ids = append(ids, t.Text)
 			continue
 		}
@@ -302,7 +301,7 @@ func (e *Emitter) transparentSigChain(s string) bool {
 func (e *Emitter) exprHasSigRead(expr string, ctxNode *Node) bool {
 	toks := syntaxapi.New(expr).AllTokens()
 	for i, t := range toks {
-		if t.Kind != syntax.Ident {
+		if t.Kind != syntaxapi.Ident {
 			continue
 		}
 		if e.forItemParam != "" && t.Text == e.forItemParam {
