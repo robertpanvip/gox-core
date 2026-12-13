@@ -57,13 +57,13 @@ func CompileWithContracts(file, src, module string, contracts *compiler.PackageC
 // compiler.CompileWithProjectContracts。GoSource/SourceMap 走 frontast AST；
 // Analysis 走 compiler 权威语义层。
 func CompileWithProjectContracts(file, src, module string, imports map[string]compiler.ImportInfo, contracts *compiler.PackageContracts) (*CompileResult, error) {
-	// 1) 语义层 + 致命诊断闸门：复用 compiler 权威语义层（绕过前端钩子避免递归）。
-	//    与旧管线完全一致的诊断行为；GoSource 在下一步换成 AST 产物。
-	cres, err := compiler.CompileWithoutFrontend(file, src, module, imports, contracts)
-	if err != nil {
-		return nil, err
-	}
-	analysis := cres.Analysis
+	// 1) 语义层：用精简语义入口 compiler.AnalyzeSemantics 构建权威语义查询
+	//    （符号 / 收窄 / 函数签名 / 命名类型），不再跑完整 token 管线。
+	//    实证见 compiler/zz_light_analysis_spike_test：语义字段只在 Analyze +
+	//    返回类型推断中写入，后续 desugar/emit 只产出将被丢弃的 GoSource。
+	//    结构诊断（signal-deep-write / style-unknown-prop 等）改由 AST 侧 Diagnose
+	//    提供并经 InstallAsCompilerFrontend 的 MergeDiags 合入。
+	analysis := compiler.AnalyzeSemantics(src)
 
 	// 2) AST 生成：GoSource + 主 Emit 路径采集的 sourcemap。
 	//    携带跨文件契约时注入快照：跨文件组件调用命中 struct props 契约 + 默认值补全。

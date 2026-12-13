@@ -29,6 +29,7 @@ func collectMoreDiags(root *Node, r *Resolver, out *[]Diag) {
 	collectCrossThreadSigWrite(root, r, out)
 	collectFieldMethodCollision(root, r, out)
 	collectStrandedIs(root, out)
+	collectSignalDeepWrite(root, r, out)
 }
 
 // ---------------------------------------------------------------------------
@@ -400,3 +401,162 @@ func isIdentLike(s string) bool {
 }
 
 var _ = strconv.Itoa // 保留引用（诊断文本格式化若需）
+
+// ---------------------------------------------------------------------------
+// signal-deep-write：sig 持有的复合值不支持字段/索引深写（对齐 compiler
+// checkSignalValueDeepWrite / rewriteSignalFieldRefs 的 B4/C2 诊断）。
+//
+// 编译器在 desugar 后看到的是 `s().field = v` / `s()[0].field = v`，据此判定；
+// 这里在原始 AST 上看到的是 `s.field = v` / `s[0].field = v`——沿赋值左值的
+// selector/index 链往左剥到根标识符，若根绑定是 sig，则写目标落在 sig 持有的
+// 复合值内部（字段/元素），不会触发 sig 写、UI 静默不刷新，报 signal-deep-write。
+// ---------------------------------------------------------------------------
+func collectSignalDeepWrite(root *Node, r *Resolver, out *[]Diag) {
+	if root == nil || r == nil {
+		return
+	}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NAssign || len(n.Children) == 0 {
+			return true
+		}
+		// 左值 = NAssign 的第一个子节点（表达式）；赋值运算符叶是 Kind==NAssign 的叶。
+		lhs := effectiveLHS(n)
+		if lhs == nil {
+			return true
+		}
+		reportSignalDeepWriteLHS(lhs, r, out)
+		return true
+	})
+}
+
+// effectiveLHS 返回 NAssign 左边第一个表达式子节点（跳过 NTrivia）。
+func effectiveLHS(n *Node) *Node {
+	for _, c := range n.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		return c
+	}
+	return nil
+}
+
+// reportSignalDeepWriteLHS 对单条赋值左值判定并报告。lhs 形如
+// selector(index(ident s, ...), .field) / selector(ident s, .field) 等。
+func reportSignalDeepWriteLHS(lhs *Node, r *Resolver, out *[]Diag) {
+	// 逐层往左剥 selector / index，统计：
+	//   indexed      —— 是否经过索引段（切片元素字段写）
+	//   deepSegments —— 根之后的中间 .field 段数（嵌套字段写）
+	//   chain        —— 从根开始的 original 文本链（用于坐标与兜底）
+	cur := lhs
+	indexed := false
+	segments := 0 // selector + index 总层数（写目标到根的距离）
+	for {
+		switch cur.Kind {
+		case NSelector:
+			// selector 子节点：[receiver, punct('.'), ident(field)]
+			if len(cur.Children) == 0 {
+				return
+			}
+			cur = cur.Children[0]
+			segments++
+			continue
+		case NIndex:
+			// index 子节点：[receiver, punct('['), expr, punct(']')]
+			if len(cur.Children) == 0 {
+				return
+			}
+			cur = cur.Children[0]
+			indexed = true
+			segments++
+			continue
+		case NTrivia:
+			if len(cur.Children) == 0 {
+				return
+			}
+			cur = cur.Children[0]
+			continue
+		}
+		break
+	}
+	// 至少经过一层 selector/index；裸写 `s = v` 不是深写。
+	if segments == 0 || cur.Kind != NIdent || cur.Name == "" {
+		return
+	}
+	// 根绑定必须是 sig。
+	b := r.LookupFrom(cur, cur.Name)
+	if b == nil || !b.IsSig() {
+		return
+	}
+	// 复用写链文本构造（与 compiler exprText(desugar 后) 同形态：根加 () ）。
+	chain := desugaredChainText(lhs)
+	pos := lhs.Tok.Pos
+	rootName := cur.Name
+	msg := ""
+	switch {
+	case indexed && segments <= 2:
+		// rows()[0].name = ...（索引 + 一层字段写）
+		msg = "sig 持有的切片元素字段直接赋值不会触发刷新（" + chain +
+			"）；请整体替换后重新赋值 sig，如 " + rootName + "(新切片)"
+	case segments >= 2:
+		// o().h.n = ...（嵌套选择器深写）
+		msg = "sig 持有的复合值不支持嵌套字段直接赋值（" + chain +
+			"）；请整体替换后重新赋值 sig，如 " + rootName + "(新值)"
+	default:
+		// p.n = ...（单层字段写）
+		msg = "sig 持有的复合值不支持字段直接赋值（" + rootName + "." + leafFieldName(lhs) +
+			" = ...）；请整体替换 sig，如 " + rootName + "(新值)"
+	}
+	*out = append(*out, Diag{Code: "signal-deep-write", Message: msg, Pos: pos})
+}
+
+// leafFieldName 返回 selector 的字段名（'.' 之后的标识符，非 receiver）。
+// selector 子节点形态：[receiver, punct('.'), ident(field)]。
+func leafFieldName(n *Node) string {
+	if n.Kind == NSelector {
+		seenDot := false
+		for _, c := range n.Children {
+			if c.Kind == NPunct && c.Tok.Text == "." {
+				seenDot = true
+				continue
+			}
+			if seenDot && c.Kind == NIdent && c.Name != "" {
+				return c.Name
+			}
+		}
+		// 兜底：某些形态 punct 未单独建叶，取最后一个 ident。
+		var last string
+		for _, c := range n.Children {
+			if c.Kind == NIdent && c.Name != "" {
+				last = c.Name
+			}
+		}
+		return last
+	}
+	return ""
+}
+
+// desugaredChainText 把原始左值链渲染成 compiler desugar 后的文本形态：
+// 根标识符后加 "()"（sig 读调用化），其余 .field / [expr] 原样拼接。
+// 例如 selector(selector(ident o,.h),.n) → "o().h.n"；
+// selector(index(ident rows,[0]),.name) → "rows()[0].name"。
+func desugaredChainText(n *Node) string {
+	switch n.Kind {
+	case NSelector:
+		if len(n.Children) == 0 {
+			return ""
+		}
+		recv := desugaredChainText(n.Children[0])
+		field := leafFieldName(n)
+		return recv + "." + field
+	case NIndex:
+		if len(n.Children) < 3 {
+			return ""
+		}
+		recv := desugaredChainText(n.Children[0])
+		idx := Print(n.Children[2])
+		return recv + "[" + strings.TrimSpace(idx) + "]"
+	case NIdent:
+		return n.Name + "()"
+	}
+	return Print(n)
+}
