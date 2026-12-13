@@ -4,7 +4,7 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
-// parser 把 syntax.Lexer 产出的 token 流解析成语法树。
+// parser 把 syntaxapi.Lexer 产出的 token 流解析成语法树。
 // 关键：所有 token（含 Space/Newline/Comment trivia）都会作为叶节点挂进树，
 // 保证 printer 能无损还原源码格式——这是字节对拍的基础。
 type parser struct {

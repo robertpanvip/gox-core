@@ -3,7 +3,7 @@
 //
 // 本包只负责「项目视图 + 来源解析 + 转译调度」，实际的符号还原与大小写处理
 // 交给 pkg/compiler（保持纯转译职责）。compiler 不 import 本包，避免环依赖：
-// 本包调用 syntax.CompileWithProject 并把 import 来源表喂给它。
+// 本包调用 compiler.CompileWithProjectContracts 并把 import 来源表喂给它。
 package module
 
 import (
@@ -189,7 +189,7 @@ func (p *Project) packagesForImport(importPath string) (*GXModule, bool) {
 	return g, ok
 }
 
-// importMapFor 为一个文件的所有 import 构造来源表，喂给 syntax.CompileWithProject。
+// importMapFor 为一个文件的所有 import 构造来源表，喂给 compiler.CompileWithProjectContracts。
 func (p *Project) importMapFor(src string) map[string]syntaxapi.ImportInfo {
 	out := map[string]syntaxapi.ImportInfo{}
 	for _, path := range syntaxapi.ScanImports(src) {

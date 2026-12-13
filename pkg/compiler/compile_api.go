@@ -1,15 +1,14 @@
-// compile_api.go —— compiler 的生产级编译入口（对齐 syntax.Result 契约）。
+// compile_api.go —— compiler 的生产级编译入口。
 //
-// 设计（用户钦定「切换到 AST 方式」的落地）：
-//   - GoSource / SourceMap 完全由 compiler 的只读 AST + EmitWithMap 生成——这是切换的
-//     核心：代码生成走 AST，不再走 compiler 的 token 流 desugar。
-//   - Analysis 复用 syntax 的权威语义层（符号表 / 收窄 / 诊断）。Analysis 表达的是
-//     GX 源码语义，坐标基于源码，与「用哪条管线生成 Go」无关，可安全复用；且 compiler
-//     本就复用 syntax.Lexer / Oracle，不重复造语义状态机。
+// 设计（「切换到 AST 方式」已完成的现状）：
+//   - GoSource / SourceMap 完全由 compiler 的只读 AST + EmitWithMap 生成：代码生成
+//     走 AST，前端经 ParseContext 只解析一次（frontend_context.go）。
+//   - Analysis 由 AST 语义层 AstAnalysis 提供（符号表 / 收窄 / 诊断），与旧 token
+//     语义管线的核心查询面经契约对拍严格相等；语义值全部来自只读 AST。
 //   - InvalidGo 由 compiler 自己的 go/parser 闸门判定（同 compile_result.go 口径）。
 //
-// 这样 CLI / module / LSP 切到 compiler 后，res.SourceMap / res.Analysis / res.InvalidGo
-// 全部保有，行为与旧管线等价，唯独 GoSource 的生成引擎换成了 AST。
+// CLI / module / LSP 消费本入口后，res.SourceMap / res.Analysis / res.InvalidGo
+// 全部保有，行为与旧管线等价。
 package compiler
 
 import (
@@ -20,29 +19,29 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
-// Compile 以默认 module 转译，签名/语义对齐 syntax.Compile。
+// Compile 以默认 module 转译（生产入口族的基础形态）。
 func Compile(file, src string) (*CompileResult, error) {
 	return CompileWithModule(file, src, syntaxapi.DefaultModule)
 }
 
-// CompileWithModule 以指定 module 转译，对齐 syntax.CompileWithModule。
+// CompileWithModule 以指定 module 转译（runtime import 路径前缀可覆盖）。
 func CompileWithModule(file, src, module string) (*CompileResult, error) {
 	return CompileWithProjectContracts(file, src, module, nil, nil)
 }
 
-// CompileWithProject 携带跨文件 import 来源表，对齐 syntax.CompileWithProject。
+// CompileWithProject 携带跨文件 import 来源表（import-case 诊断用）。
 func CompileWithProject(file, src, module string, imports map[string]syntaxapi.ImportInfo) (*CompileResult, error) {
 	return CompileWithProjectContracts(file, src, module, imports, nil)
 }
 
-// CompileWithContracts 携带同包组件契约，对齐 syntax.CompileWithContracts。
+// CompileWithContracts 携带同包组件契约（跨文件组件调用命中 struct props）。
 func CompileWithContracts(file, src, module string, contracts *syntaxapi.ContractSnapshot) (*CompileResult, error) {
 	return CompileWithProjectContracts(file, src, module, nil, contracts)
 }
 
-// CompileWithProjectContracts 同时携带 import 来源表与同包组件契约，对齐
-// syntax.CompileWithProjectContracts。GoSource/SourceMap 走 compiler AST；
-// Analysis 走 compiler 权威语义层。
+// CompileWithProjectContracts 同时携带 import 来源表与同包组件契约。
+// GoSource/SourceMap 走 compiler AST；Analysis 走 AST 语义层 AstAnalysis；
+// 前端经 ParseContext 只解析一次，AstAnalysis / Emitter / Diagnose 共享同一 Resolver。
 func CompileWithProjectContracts(file, src, module string, imports map[string]syntaxapi.ImportInfo, contracts *syntaxapi.ContractSnapshot) (*CompileResult, error) {
 	// 1) 前端上下文：tokenize/parse/annotate/resolve 各一次（frontend_context.go），
 	//    下面的 AstAnalysis / Emitter / Diagnose 全部共享同一棵树与同一个 Resolver。
@@ -72,7 +71,7 @@ func CompileWithProjectContracts(file, src, module string, imports map[string]sy
 	return res, nil
 }
 
-// CompileScene 保留为 Compile 的同义入口，对齐 syntax.CompileScene。
+// CompileScene 保留为 Compile 的同义入口（scene 时代命名兼容）。
 func CompileScene(file, src string) (*CompileResult, error) { return Compile(file, src) }
 
 // invalidGo 用 go/parser 校验语法（与 syntax.Result.Validate 同口径）。
