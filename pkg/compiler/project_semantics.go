@@ -1,0 +1,296 @@
+package compiler
+
+// project_semantics.go —— Project 作为「类型语义唯一权威」的投影出口。
+//
+// 背景（评审第 4 轮 P1）：gxcore.Workspace 曾独立维护一套 wsTypeIndex，自己从
+// compiler AST 重新推导类型 kind、字段类型、方法归属、别名目标——与 Project 持有
+// 的语义事实重复，且共享 AST 并不等于共享语义结果。本文件把这些「语义事实」的
+// 计算收敛到 compiler.Project：一份实现、一次计算，gxcore 只消费投影、保留锚点。
+//
+// 边界（与评审的最终架构一致）：
+//   - Project 提供：类型身份（TypeKey）、kind、字段类型、方法归属/公开性/签名、
+//     别名展开目标——都是纯语义事实，不含任何文件坐标。
+//   - Workspace 保留：声明锚点、方法位置、调用点索引、引用位置、文件坐标映射。
+//
+// 投影结果按 (TypeKey) 语义派生，直接读包内已解析的 FrontendContext.Root（每份
+// 源码只 Parse 一次，见 analyze_project.go），不产生新的解析，也不缓存跨 Link 的
+// 陈旧状态——调用方每次拿到的是当前 Project 状态的快照。
+
+import (
+	"strings"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
+)
+
+// MethodSemantics 是方法语义事实（不含坐标/锚点，锚点仍由 gxcore 持有）。
+type MethodSemantics struct {
+	Name   string   // 方法名
+	Sig    string   // 规范化签名 "(T1,T2)->R"（唯一出口 MethodSignature）
+	Pub    bool     // 是否 pub（跨包可见）
+	Recv   TypeKey  // 接收者类型身份
+	Iface  bool     // 是否为接口内声明的方法
+	NodeOf *Node    // 声明节点（供上层定位锚点；语义不依赖它）
+}
+
+// TypeSemantics 是某类型身份的语义投影（类型身份 + 成员，纯语义无坐标）。
+type TypeSemantics struct {
+	Key     TypeKey                     // 类型身份
+	Kind    string                      // struct / interface / alias / other
+	Fields  map[string]string           // 字段名 → 规范化类型文本
+	Methods map[string]*MethodSemantics // 方法名 → 语义（含接口方法与具名方法）
+	AliasTo string                      // kind=alias 且纯别名时为目标类型文本；否则空
+}
+
+// TypeSemanticsOf 返回 key 对应类型的语义投影。类型不存在返回 nil。
+// 语义从 owner 包的 FrontendContext AST 派生，是类型语义的唯一实现。
+func (p *Project) TypeSemanticsOf(key TypeKey) *TypeSemantics {
+	if p == nil || key.Name == "" {
+		return nil
+	}
+	p.ensureLinked()
+	pkg := p.packages[key.Package]
+	if pkg == nil || !p.pkgDeclares(pkg, key.Name) {
+		return nil
+	}
+	sem := &TypeSemantics{
+		Key:     key,
+		Kind:    "other",
+		Fields:  map[string]string{},
+		Methods: map[string]*MethodSemantics{},
+	}
+	for _, fu := range pkg.Files {
+		if fu == nil || fu.Root == nil {
+			continue
+		}
+		collectTypeSemantics(fu, key.Name, sem)
+	}
+	return sem
+}
+
+// collectTypeSemantics 从单个 FileUnit 的 AST 抽取名为 typeName 的类型语义，
+// 合并进 sem。多个文件可对同一类型贡献不同成员（接口方法/具名方法分文件声明）。
+func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
+	src := fu.Src
+	if src == "" && fu.FE != nil {
+		src = fu.FE.Source
+	}
+	frontWalk(fu.Root, func(n *Node) bool {
+		switch n.Kind {
+		case NType:
+			tv, ok := n.View.(*TypeView)
+			if !ok || tv.Name == nil || tv.Name.Name != typeName {
+				return true
+			}
+			kind := tv.Kind
+			if kind == "" {
+				kind = "alias"
+			}
+			if sem.Kind == "other" || kind == "struct" || kind == "interface" {
+				sem.Kind = kind
+			}
+			// 字段类型：统一 compiler.Print（与 gxcore 结构化投影逐字节同口径）。
+			for _, f := range tv.Fields {
+				fv, ok := f.View.(*FieldView)
+				if !ok || fv.Name == nil || fv.Name.Name == "" || fv.Type == nil {
+					continue
+				}
+				if t := strings.TrimSpace(Print(fv.Type)); t != "" {
+					sem.Fields[fv.Name.Name] = t
+				}
+			}
+			// 别名目标：从 Underlying 子树打印；纯别名（type A = B）时非空。
+			if kind == "alias" && tv.Underlying != nil {
+				if t := strings.TrimSpace(Print(tv.Underlying)); t != "" && sem.AliasTo == "" {
+					sem.AliasTo = t
+				}
+			}
+			// 接口方法：NMethod 散叶，签名走 token 权威实现。
+			for _, m := range tv.Methods {
+				if m == nil || m.Name == "" {
+					continue
+				}
+				s, e := nodeByteRange(m)
+				sig := MethodSignature(src, s, e, m.Name)
+				sem.addMethod(&MethodSemantics{
+					Name: m.Name, Sig: sig, Pub: nodeIsPub(m),
+					Recv: sem.Key, Iface: true, NodeOf: m,
+				})
+			}
+		case NFunc:
+			fv, ok := n.View.(*FuncView)
+			if !ok || fv.Recv == nil || fv.Name == nil || fv.Name.Name == "" {
+				return true
+			}
+			recv := receiverTypeName(fv.Recv, src)
+			if recv != typeName {
+				return true
+			}
+			// 具名方法签名：结构化投影优先，缺口回退 token 权威实现。
+			sig := MethodSignatureOfFuncView(fv)
+			if sig == "" {
+				s, e := nodeByteRange(n)
+				sig = MethodSignature(src, s, e, fv.Name.Name)
+			}
+			sem.addMethod(&MethodSemantics{
+				Name: fv.Name.Name, Sig: sig, Pub: nodeIsPub(n),
+				Recv: sem.Key, Iface: false, NodeOf: n,
+			})
+		}
+		return true
+	})
+}
+
+func (sem *TypeSemantics) addMethod(m *MethodSemantics) {
+	if existing := sem.Methods[m.Name]; existing == nil || m.Sig != "" {
+		// 具名方法（结构化、签名更完整）覆盖接口散叶同名的空壳；否则保留首个。
+		sem.Methods[m.Name] = m
+	}
+}
+
+// nodeByteRange 返回节点覆盖的 [start,end) 字节区间（下探带 Tok 的叶）。
+// 与 gxcore.frontByteRange 同口径：声明节点 Tok 常为零值，必须下探。
+func nodeByteRange(n *Node) (int, int) {
+	start, end := -1, -1
+	frontWalk(n, func(c *Node) bool {
+		if c == nil {
+			return true
+		}
+		if c.Tok.Pos.Offset >= 0 && c.Text() != "" {
+			s := c.Tok.Pos.Offset
+			e := s + len(c.Text())
+			if start < 0 || s < start {
+				start = s
+			}
+			if e > end {
+				end = e
+			}
+		}
+		return true
+	})
+	return start, end
+}
+
+// nodeIsPub 判断声明是否带 pub 修饰符：优先读 IsPub 标注，退化查子树修饰符叶。
+// 与 gxcore.frontIsPub 同口径。
+func nodeIsPub(n *Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.IsPub {
+		return true
+	}
+	for _, c := range n.Children {
+		if c.Kind == NIdent && c.Name == "pub" {
+			return true
+		}
+	}
+	return false
+}
+
+// receiverTypeName 从 receiver 括号节点提取接收者类型名（去变量名/指针/泛型）。
+// 与 gxcore.frontReceiverTypeName 同口径（token 提取；AST 结构化缺口待补）。
+func receiverTypeName(recv *Node, src string) string {
+	s, e := nodeByteRange(recv)
+	if s < 0 || e > len(src) || s >= e {
+		return ""
+	}
+	toks := syntaxapi.New(src[s:e]).AllTokens()
+	meaningful := make([]syntaxapi.Token, 0, len(toks))
+	for _, t := range toks {
+		if t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
+			continue
+		}
+		meaningful = append(meaningful, t)
+	}
+	// 形态：`(` ident(var) type-expr `)`。变量名为 '(' 后首个非 _ 的 Ident。
+	varName := -1
+	for i, t := range meaningful {
+		if t.Kind == syntaxapi.Ident && t.Text != "_" {
+			varName = i
+			break
+		}
+	}
+	if varName < 0 || varName+1 >= len(meaningful) {
+		return ""
+	}
+	var typ strings.Builder
+	for _, t := range meaningful[varName+1:] {
+		if t.Text == ")" || t.Text == "{" {
+			break
+		}
+		typ.WriteString(t.Text)
+	}
+	return CoreTypeText(typ.String())
+}
+
+// MethodSignatureOfFuncView 从结构化 FuncView 投影规范化签名 "(T1,T2)->R"，
+// 与 token 版 MethodSignature 逐字节同口径。结构化信息不全时返回空串，由调用方
+// 回退 token 路径。这是 gxcore.structuredMethodSignature 上移到 compiler 的统一出口。
+func MethodSignatureOfFuncView(v *FuncView) string {
+	if v == nil {
+		return ""
+	}
+	params := make([]string, 0, len(v.ParamsList))
+	for _, pv := range v.ParamsList {
+		if pv.Type == nil {
+			return ""
+		}
+		t := TypeOf(pv.Type).String()
+		if t == "" {
+			return ""
+		}
+		if pv.IsVariadic {
+			t = "..." + t
+		}
+		params = append(params, t)
+	}
+	if v.Params == nil && len(v.ParamsList) == 0 {
+		return ""
+	}
+	return FormatMethodSignature(params, ResultTextOfNode(v.Results))
+}
+
+// ResultTextOfNode 从 NResultList 投影结果类型文本（gxcore.structuredResultText
+// 上移到 compiler 的统一出口）：单结果纯文本、多结果 "(a,b)"、无结果空串。
+func ResultTextOfNode(results *Node) string {
+	if results == nil {
+		return ""
+	}
+	var parts []string
+	for _, c := range results.Children {
+		if t := TypeOf(c).String(); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	if len(parts) == 0 {
+		return TypeOf(results).String()
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return "(" + strings.Join(parts, ",") + ")"
+}
+
+// AliasTargetOf 从 `type A = B` 声明源码片段 [start,end) 提取别名目标文本 B；
+// 无 '=' 返回空串（`type A int` 是定义新类型，不是别名）。
+// 这是 gxcore.aliasTargetOf 上移到 compiler 的统一出口，供 Project 语义投影
+// 与退化兜底共用，避免 gxcore 再维护第二套 token 提取。
+func AliasTargetOf(src string, start, end int) string {
+	if start < 0 || end > len(src) || start >= end {
+		return ""
+	}
+	toks := syntaxapi.New(src[start:end]).AllTokens()
+	for i, t := range toks {
+		if t.Text == "=" && i+1 < len(toks) {
+			var b strings.Builder
+			for _, nt := range toks[i+1:] {
+				if nt.Kind == syntaxapi.Newline {
+					break
+				}
+				b.WriteString(nt.Text)
+			}
+			return strings.TrimSpace(b.String())
+		}
+	}
+	return ""
+}

@@ -59,13 +59,23 @@ type wsTypeIndex struct {
 
 // buildTypeIndex 从联合 AST 建类型/方法索引。名字锚点取 compiler 声明名叶，
 // 保证 Definition/Rename 的编辑区间与声明名严格一致。
+//
+// 语义所有权（评审第 4 轮 P1）：kind / 字段类型 / 别名目标 / 方法签名 / 方法归属 /
+// 公开性全部由 compiler.Project.TypeSemanticsOf 提供——类型语义的唯一权威实现。
+// 本函数只从联合 AST 取「声明名锚点 + 文件坐标」（Workspace 的职责），不再自行
+// Tokenize/AST 投影语义事实。索引里的语义字段是 Project 投影的镜像，锚点是本地
+// 的编辑器事实；二者同源一致由 TestProjectSemanticsAgreeWithTypeIndex 类对拍锁定。
+//
+// g.identity 与 Project 的包导入路径一致（NewWorkspace 用同一个 id 调
+// AddParsedFile 与设置 g.identity），故 typeKey.pkg 可直接作为 Project 查询键。
 func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 	idx := &wsTypeIndex{
 		types:   map[string]*typeDeclInfo{},
 		methods: map[string]map[string]*methodInfo{},
 	}
+	proj := g.w.project
 
-	// 第一遍：类型声明（NType → TypeView.Kind/Name）。
+	// 第一遍：类型声明。锚点取联合 AST；语义（kind/aliasTo）取 Project 投影。
 	frontWalk(g.q.root, func(n *compiler.Node) bool {
 		if n.Kind != compiler.NType {
 			return true
@@ -75,13 +85,15 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			return true
 		}
 		name := v.Name.Name
-		kind := v.Kind
-		if kind == "" {
-			kind = "alias"
-		}
 		as, ae, ok := frontNameRange(n)
 		if !ok {
 			return true
+		}
+		key := compiler.TypeKey{Package: g.identity, Name: name}
+		kind, aliasTo := "other", ""
+		if sem := proj.TypeSemanticsOf(key); sem != nil {
+			kind = sem.Kind
+			aliasTo = sem.AliasTo
 		}
 		idx.types[name] = &typeDeclInfo{
 			key:     typeKey{pkg: g.identity, name: name},
@@ -92,19 +104,13 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			endLoc:  g.fileLoc(ae),
 			methods: map[string]*methodInfo{},
 			fields:  map[string]string{},
-		}
-		if kind == "alias" {
-			start, end := frontByteRange(n)
-			if start >= 0 {
-				idx.types[name].aliasTo = aliasTargetOf(g.src, start, end)
-			}
+			aliasTo: aliasTo,
 		}
 		return true
 	})
 
-	// 第二遍：方法声明。两种形态：
-	//   (a) 接口内方法（NMethod，父链最近 NType kind=interface）；
-	//   (b) 具名 receiver 方法（NFunc 带 FuncView.Recv）。
+	// 第二遍：方法声明。锚点取联合 AST；语义（sig/pub/recv/iface）取 Project 投影。
+	// 两种形态：(a) 接口内方法 NMethod；(b) 具名 receiver 方法 NFunc。
 	frontWalk(g.q.root, func(n *compiler.Node) bool {
 		switch n.Kind {
 		case compiler.NMethod:
@@ -113,30 +119,30 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 				return true
 			}
 			name := leaf.Name
-			pub := frontIsPub(n)
-			if td := frontEnclosingInterface(n, idx); td != nil {
-				start, end, ok := frontNameRange(n)
-				if !ok {
-					return true
-				}
-				// NMethod（接口方法）为散叶 AST，签名统一走 compiler.MethodSignature
-				// （签名规则的唯一权威，与具名方法结构化投影逐字节同口径）。
-				fs, fe := frontByteRange(n)
-				mi := &methodInfo{
-					key:     methodKey{recv: td.key, name: name},
-					recv:    td.key,
-					name:    name,
-					sig:     compiler.MethodSignature(g.src, fs, fe, name),
-					anchor:  start,
-					end:     end,
-					fileLoc: g.fileLoc(start),
-					endLoc:  g.fileLoc(end),
-					pub:     pub,
-					role:    RoleFunction,
-				}
-				td.methods[name] = mi
-				idx.addMethod(mi)
+			td := frontEnclosingInterface(n, idx)
+			if td == nil {
+				return true
 			}
+			start, end, ok := frontNameRange(n)
+			if !ok {
+				return true
+			}
+			sem := proj.TypeSemanticsOf(compiler.TypeKey{Package: g.identity, Name: td.key.name})
+			ms := typeSemMethod(sem, name)
+			mi := &methodInfo{
+				key:     methodKey{recv: td.key, name: name},
+				recv:    td.key,
+				name:    name,
+				sig:     methodSemSig(ms),
+				anchor:  start,
+				end:     end,
+				fileLoc: g.fileLoc(start),
+				endLoc:  g.fileLoc(end),
+				pub:     methodSemPub(ms),
+				role:    RoleFunction,
+			}
+			td.methods[name] = mi
+			idx.addMethod(mi)
 		case compiler.NFunc:
 			v, ok := n.View.(*compiler.FuncView)
 			if !ok || v.Recv == nil || v.Name == nil || v.Name.Name == "" {
@@ -151,24 +157,22 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			if !ok {
 				return true
 			}
-			// P2-B：具名方法签名直接由结构化 FuncView（ParamsList/Results）投影，
-			// 不再 Tokenize 整个方法声明（格式与 token 版逐字节同口径）。
-			sig := structuredMethodSignature(v)
-			if sig == "" {
-				// 缺口兜底：结构化信息不全（手工构造的树等）回退统一 token 提取。
-				fs, fe := frontByteRange(n)
-				sig = compiler.MethodSignature(g.src, fs, fe, name)
+			sem := proj.TypeSemanticsOf(compiler.TypeKey{Package: g.identity, Name: recvName})
+			ms := typeSemMethod(sem, name)
+			rk := typeKey{pkg: g.identity, name: recvName}
+			if ms != nil {
+				rk = typeKey{pkg: ms.Recv.Package, name: ms.Recv.Name}
 			}
 			mi := &methodInfo{
-				key:     methodKey{recv: typeKey{pkg: g.identity, name: recvName}, name: name},
-				recv:    typeKey{pkg: g.identity, name: recvName},
+				key:     methodKey{recv: rk, name: name},
+				recv:    rk,
 				name:    name,
-				sig:     sig,
+				sig:     methodSemSig(ms),
 				anchor:  as,
 				end:     ae,
 				fileLoc: g.fileLoc(as),
 				endLoc:  g.fileLoc(ae),
-				pub:     frontIsPub(n),
+				pub:     methodSemPub(ms),
 				role:    RoleFunction,
 			}
 			idx.addMethod(mi)
@@ -176,7 +180,7 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		return true
 	})
 
-	// 第三遍：struct 字段（字段名 → 类型文本），供链式 receiver `b.inner.Method()`。
+	// 第三遍：struct 字段类型文本取 Project 投影（供链式 receiver `b.inner.Method()`）。
 	frontWalk(g.q.root, func(n *compiler.Node) bool {
 		if n.Kind != compiler.NField {
 			return true
@@ -189,106 +193,37 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 		if owner == "" || idx.types[owner] == nil {
 			return true
 		}
-		// P2-B：优先直接打印结构化 FieldView.Type 类型子树（保留源码 trivia，
-		// 与旧 token 拼接逐字节同口径且天然跳过结构标签与 pub/sig 修饰），
-		// 不再重新 Tokenize 字段源码。
-		if v.Type != nil {
-			if typ := strings.TrimSpace(compiler.Print(v.Type)); typ != "" {
-				idx.types[owner].fields[v.Name.Name] = typ
-				return true
-			}
-		}
-		// 缺口兜底：类型子树缺失/不可打印时回退 token 提取；该缺口待建树期
-		// 补结构化后单独评估移除。
-		start, end := frontByteRange(n)
-		if start < 0 || end > len(g.src) {
-			return true
-		}
-		toks := syntaxapi.New(g.src[start:end]).AllTokens()
-		if len(toks) < 2 {
-			return true
-		}
-		// 按字段名文本定位锚点，取其后的 token 作为类型文本，跳过修饰符/空白/换行。
-		nameAt := -1
-		for ti, t := range toks {
-			if t.Kind == syntaxapi.Ident && t.Text == v.Name.Name {
-				nameAt = ti
-				break
-			}
-		}
-		if nameAt < 0 {
-			return true
-		}
-		var b strings.Builder
-		for _, t := range toks[nameAt+1:] {
-			if t.Kind == syntaxapi.Newline {
-				break
-			}
-			if t.Kind == syntaxapi.Space {
-				b.WriteString(" ")
-				continue
-			}
-			if t.Kind == syntaxapi.Ident && (t.Text == "pub" || t.Text == "sig") {
-				continue
-			}
-			b.WriteString(t.Text)
-		}
-		if typ := strings.TrimSpace(b.String()); typ != "" {
-			idx.types[owner].fields[v.Name.Name] = typ
+		sem := proj.TypeSemanticsOf(compiler.TypeKey{Package: g.identity, Name: owner})
+		if ft := typeSemField(sem, v.Name.Name); ft != "" {
+			idx.types[owner].fields[v.Name.Name] = ft
 		}
 		return true
 	})
 	return idx
 }
 
-// structuredMethodSignature 从结构化 FuncView 投影规范化签名 "(int,string)->bool"，
-// 与 token 版 methodSignature 输出逐字节同口径（implements 跨路径比对依赖一致）。
-// 结构化信息不全（参数/结果子树缺节点）时返回空串，由调用方回退 token 提取。
-func structuredMethodSignature(v *compiler.FuncView) string {
-	if v == nil {
-		return ""
+// 以下是对 *compiler.TypeSemantics / *compiler.MethodSemantics 的 nil-safe 取值
+// 薄封装，让 buildTypeIndex 在语义缺失（手工构造树、Project 未建模）时零崩溃回退。
+func typeSemMethod(s *compiler.TypeSemantics, name string) *compiler.MethodSemantics {
+	if s == nil {
+		return nil
 	}
-	params := make([]string, 0, len(v.ParamsList))
-	for _, pv := range v.ParamsList {
-		if pv.Type == nil {
-			return ""
-		}
-		t := compiler.TypeOf(pv.Type).String()
-		if t == "" {
-			return ""
-		}
-		if pv.IsVariadic {
-			t = "..." + t
-		}
-		params = append(params, t)
-	}
-	if v.Params == nil && len(v.ParamsList) == 0 {
-		return "" // 参数括号缺失（非方法形态），交回 token 路径
-	}
-	// 签名拼装走 compiler 共享出口，与 token 路径统一格式规则。
-	return compiler.FormatMethodSignature(params, structuredResultText(v.Results))
+	return s.Methods[name]
 }
-
-// structuredResultText 从 NResultList 投影结果类型文本：单结果为纯类型文本，
-// 多结果为 "(a,b)"（与 token 版 ') 到 '{' 的提取口径一致）；无结果为空串。
-func structuredResultText(results *compiler.Node) string {
-	if results == nil {
+func methodSemSig(m *compiler.MethodSemantics) string {
+	if m == nil {
 		return ""
 	}
-	var parts []string
-	for _, c := range results.Children {
-		// 逗号/括号/trivia 散叶投影为空串，天然被跳过；类型片段/联合类型投影出文本。
-		if t := compiler.TypeOf(c).String(); t != "" {
-			parts = append(parts, t)
-		}
+	return m.Sig
+}
+func methodSemPub(m *compiler.MethodSemantics) bool {
+	return m != nil && m.Pub
+}
+func typeSemField(s *compiler.TypeSemantics, field string) string {
+	if s == nil {
+		return ""
 	}
-	if len(parts) == 0 {
-		return compiler.TypeOf(results).String()
-	}
-	if len(parts) == 1 {
-		return parts[0]
-	}
-	return "(" + strings.Join(parts, ",") + ")"
+	return s.Fields[field]
 }
 
 // methodSignature 是测试与兼容用的薄封装；签名规则的唯一权威实现在
@@ -368,28 +303,6 @@ func frontReceiverTypeName(src string, recv *compiler.Node) string {
 		typ.WriteString(t.Text)
 	}
 	return coreTypeText(typ.String())
-}
-
-// aliasTargetOf 从 `type A = B` 声明文本取别名目标类型文本 B；无 '=' 返回空串
-// （`type A int` 是定义新类型，不是别名）。
-func aliasTargetOf(src string, start, end int) string {
-	if start < 0 || end > len(src) || start >= end {
-		return ""
-	}
-	toks := syntaxapi.New(src[start:end]).AllTokens()
-	for i, t := range toks {
-		if t.Text == "=" && i+1 < len(toks) {
-			var b strings.Builder
-			for _, nt := range toks[i+1:] {
-				if nt.Kind == syntaxapi.Newline {
-					break
-				}
-				b.WriteString(nt.Text)
-			}
-			return strings.TrimSpace(b.String())
-		}
-	}
-	return ""
 }
 
 func (idx *wsTypeIndex) addMethod(mi *methodInfo) {
