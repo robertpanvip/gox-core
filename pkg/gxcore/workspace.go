@@ -200,6 +200,20 @@ type Workspace struct {
 	// authority 是 go/types 类型权威层（懒加载、并发安全、可选）。
 	// 仅 implements 等需要真实类型身份的场景消费；不可用/失败时安全回退轻量图。
 	authority *typeAuthority
+
+	// project 是项目级语义事实的权威（P1-1）。由同一批文档的单文件 FE 构建，
+	// 与编辑器索引（pubDecls/wsTypeIndex）共享解析产物。跨包符号的"是否导出"
+	// 等语义判定以 Project 为准；编辑器锚点/坐标映射仍由 Workspace 持有。
+	project *compiler.Project
+}
+
+// Project 返回本工作区的项目级语义权威（跨文件/跨包符号、导入、类型成员）。
+// 供 LSP/WASM/CLI 消费统一的语义事实，无需另建一套项目模型。
+func (w *Workspace) Project() *compiler.Project {
+	if w == nil {
+		return nil
+	}
+	return w.project
 }
 
 // NewWorkspace 按 package 声明分组、组内按给定顺序拼接文档建工作区。
@@ -218,6 +232,9 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 	w := &Workspace{groups: map[string]*wsGroup{}, byURI: map[string]string{},
 		types: map[string]*wsTypeIndex{}, byImportPath: map[string]*wsGroup{}}
 	w.authority = newTypeAuthority(w)
+	// P1-1：同一批文档构建项目级语义权威。复用下面 scanSingleFileMeta 的单次
+	// 解析产物（FE），不额外 Parse——Workspace 与 Project 共享 AST/Resolver。
+	w.project = compiler.NewProject()
 	// 按 identity 收集文档：有 ImportPath 用完整路径（区分 a/util 与 b/util），
 	// 否则回退 package 声明名（兼容旧调用与单包场景）。保持插入顺序。
 	// P2-D：每份源码只 Parse 一次，一次提取 package 名与 dot imports——
@@ -237,7 +254,11 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 		}
 		pkgDocs[id] = append(pkgDocs[id], d)
 		w.byURI[d.URI] = id
+		// 复用同一棵解析树加入 Project（零额外 Parse）。
+		w.project.AddParsedFile(id, d.URI, meta.FE)
 	}
+	// Project 建跨包/跨文件语义关联（包级 scope、导出表、import、类型成员）。
+	w.project.Link()
 	for _, id := range pkgOrder {
 		g := buildGroupWithMeta(metaByURI, pkgDocs[id])
 		g.identity = id
@@ -265,16 +286,21 @@ func (w *Workspace) groupForImportPath(path string) *wsGroup {
 }
 
 // singleFileMeta 是单份源码一次 Parse 提取的元数据（P2-D）。
+// FE 保留完整前端上下文，供 Project 复用同一棵树（P1-1：Workspace 与 Project
+// 共享解析产物，不再各解析一次）。
 type singleFileMeta struct {
-	pkg        string   // package 声明名；取不到为空
-	dotImports []string // . 导入路径列表
+	pkg        string                    // package 声明名；取不到为空
+	dotImports []string                  // . 导入路径列表
+	FE         *compiler.FrontendContext // 唯一解析上下文（Root + Resolver + Source）
 }
 
-// scanSingleFileMeta 对单份源码 Parse 一次，一次提取 package 名与 dot imports。
-// 旧实现 packageNameOf 与 buildGroup 各 Parse 一次，这里合并为一次（2N → N）。
+// scanSingleFileMeta 对单份源码 Parse 一次，一次提取 package 名与 dot imports，
+// 并保留完整 FE 供 Project 复用。旧实现 packageNameOf 与 buildGroup 各 Parse 一次，
+// 这里合并为一次（2N → N）；P1-1 起 Project 直接复用此 FE，不产生第 N+1 次 Parse。
 func scanSingleFileMeta(src string) singleFileMeta {
-	root := compiler.Parse(src)
-	var m singleFileMeta
+	fe := compiler.ParseContext(src)
+	root := fe.Root
+	m := singleFileMeta{FE: fe}
 	frontWalk(root, func(n *compiler.Node) bool {
 		if n.Kind == compiler.NPackage && m.pkg == "" {
 			frontWalk(n, func(c *compiler.Node) bool {
@@ -666,6 +692,12 @@ func (w *Workspace) dotResolveAt(uri string, line, byteCol int) *crossTarget {
 		if d == nil {
 			continue
 		}
+		// P1-1：导出语义以 Project 为权威（未建模包回退到 pubDecls 锚点）。
+		if w.project != nil {
+			if pkg := w.project.Package(tg.identity); pkg != nil && pkg.Export(name) == nil {
+				continue
+			}
+		}
 		if found != nil && found != d {
 			return nil // 两个点导入导出同名：歧义，不跳转
 		}
@@ -775,6 +807,13 @@ func (w *Workspace) crossResolve(g *wsGroup, off int) *crossTarget {
 	decl := target.pubDecls[sel]
 	if decl == nil {
 		return nil
+	}
+	// P1-1：导出语义以 Project 为权威——若 Project 已建模目标包，则符号必须在其
+	// 导出表中才算跨包可见。未建模的包（std/外部）回退到 pubDecls 锚点判定。
+	if w.project != nil {
+		if pkg := w.project.Package(target.identity); pkg != nil && pkg.Export(sel) == nil {
+			return nil
+		}
 	}
 	return &crossTarget{group: target, decl: decl, selStart: selStart, selEnd: selEnd}
 }

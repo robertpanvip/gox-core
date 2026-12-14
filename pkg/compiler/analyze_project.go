@@ -200,6 +200,39 @@ func (p *Project) AddFile(pkgPath, fileName, src string) *FileUnit {
 	return fu
 }
 
+// AddParsedFile 用已解析的前端上下文加入一个文件，不再自行 Parse。
+// 供上层（如 gxcore.Workspace）与自己的编辑器索引共享同一棵树与 Resolver，
+// 避免同一份源码在两套模型里各解析一次。src 可为空（从 fe.Source 取）。
+func (p *Project) AddParsedFile(pkgPath, fileName string, fe *FrontendContext) *FileUnit {
+	if p == nil || fe == nil || fe.Root == nil {
+		return nil
+	}
+	pkg := p.packages[pkgPath]
+	if pkg == nil {
+		pkg = &Package{
+			Path:        pkgPath,
+			project:     p,
+			scope:       newScope(nil, nil),
+			imports:     map[string]*Package{},
+			exports:     map[string]*Binding{},
+			fieldTable:  map[string]map[string]*Binding{},
+			methodTable: map[string]map[string]*Binding{},
+		}
+		p.packages[pkgPath] = pkg
+		p.order = append(p.order, pkg)
+	}
+	fu := &FileUnit{Path: fileName, Src: fe.Source, FE: fe, Root: fe.Root, Res: fe.Resolver}
+	pkg.Files = append(pkg.Files, fu)
+	if pkg.Name == "" {
+		pkg.Name = packageNameOf(fe.Root)
+	}
+	if pkg.Name != "" {
+		p.byName[pkg.Name] = pkg
+	}
+	p.linked = false
+	return fu
+}
+
 // AddPackage 一次性加入一个包的多个源文件（同 package 名）。
 // name 显式给出 package 名（可与路径末段不同）。
 func (p *Project) AddPackage(pkgPath, name string, sources ...string) *Package {

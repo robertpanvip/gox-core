@@ -63,3 +63,38 @@ func keysOfGroups(m map[string]*wsGroup) []string {
 	}
 	return out
 }
+
+// P1-1：Workspace 持有项目级语义权威 Project，且与编辑器索引共享解析产物。
+func TestWorkspaceExposesSemanticProject(t *testing.T) {
+	docs := []WSDoc{
+		{URI: "file:///a.gx", Src: "package p\npub func Pub() {}\nfunc priv() {}\n", ImportPath: "app/p"},
+		{URI: "file:///b.gx", Src: "package p\npub type Thing struct{}\n", ImportPath: "app/p"},
+	}
+	before := compiler.ParseCountForTest()
+	w := NewWorkspace(docs)
+	got := compiler.ParseCountForTest() - before
+	// 2 份文档（N=2）+ 1 个包（G=1）= 3 次 Parse。Project 复用 FE，不额外 Parse。
+	if got != 3 {
+		t.Fatalf("P1-1 后期望 N+G=3 次 Parse（Project 复用 FE），得到 %d", got)
+	}
+	proj := w.Project()
+	if proj == nil {
+		t.Fatal("Workspace 应暴露语义权威 Project")
+	}
+	pkg := proj.Package("app/p")
+	if pkg == nil {
+		t.Fatal("Project 应有 app/p 包")
+	}
+	if pkg.Export("Pub") == nil {
+		t.Fatal("Project.Export(Pub) 应命中")
+	}
+	if pkg.Export("priv") != nil {
+		t.Fatal("私有符号不应导出")
+	}
+	if pkg.Lookup("priv") == nil {
+		t.Fatal("Project.Lookup(priv) 应命中（同包可见）")
+	}
+	if proj.Export("app/p", "Thing") == nil {
+		t.Fatal("跨文件类型 Thing 应在 Project 导出表")
+	}
+}
