@@ -32,11 +32,17 @@ func TestObjectLitRoundTrip(t *testing.T) {
 	}
 }
 
-// 裸对象字面量补全对拍（{ field: value, ... } → 匿名 struct / 具名类型）。
-// 对齐 compiler.detectObjectLits + resolveExpectType + buildAnonymousStructType：
-// 覆盖 := / var 声明 / 实参 / 赋值 / return / any·interface{} / 嵌套 / 函数调用返回 /
-// 变量字段 / for 循环变量 / 运行时构造器。
-// 边界（归其它 pass）：函数指针返回类型降级、匿名 struct 字段被 external 大写、箭头展开。
+// 裸对象字面量「已知边界清单」（{ field: value, ... }，无类型前缀）。
+//
+// 历史：此表原为旧 syntax token 管线的对拍用例（注释里的 detectObjectLits /
+// resolveExpectType / buildAnonymousStructType 均为已删除函数）。当前 compiler AST
+// 是唯一生产路径，其中多数形态（裸 {...} 作 any/interface{} 值、嵌套无期望类型等）
+// 的产物仍保留未补全的 {...}——是非 Go 语法，属「裸字面量补全未迁移」的有界欠账，
+// 不能当对拍用例（会失败或误导为已支持）。
+//
+// 当前守护口径：只断言 Print(Parse(src)) == src（建树/打印层字节不退化）。
+// 真正已迁移的形态（具名/嵌套期望类型补全、字段类型降级）由 emitter_lit_expect_test.go
+// 的活跃对拍覆盖。裸 {...} 补全本身若日后迁移，应把这些用例迁到活跃对拍表。
 var objectlitBareCases = []struct {
 	name string
 	src  string
@@ -60,4 +66,17 @@ var objectlitBareCases = []struct {
 	{"bare-var-field", "package main\nfunc main() {\n\tvar age int = 20\n\tp := { a: age }\n\t_ = p\n}\n"},
 	{"bare-short-field", "package main\nfunc main() {\n\ts := \"hi\"\n\tp := { v: s }\n\t_ = p\n}\n"},
 	{"bare-runtime-ctor", "package main\nimport (\n\tapp \"github.com/robertpanvip/gox-core/runtime/app\"\n)\nfunc main() {\n\t_, _ = app.open({ Title: \"Gox\", Width: 800, Height: 600 })\n\t_, _ = app.openWith({ Title: \"Gox\", Width: 800 }, nil)\n}\n"},
+}
+
+// TestObjectLitBareBoundaryRoundTrip 消费 objectlitBareCases（已知未迁移边界清单）：
+// 只守护建树/打印层字节无损，不断言降级正确（多数形态产物保留裸 {...}，属有意
+// 未迁移）。防止死用例重新退化，同时不把它伪装成已支持的对拍。
+func TestObjectLitBareBoundaryRoundTrip(t *testing.T) {
+	for _, c := range objectlitBareCases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Print(Parse(c.src)); got != c.src {
+				t.Errorf("round-trip 有损\n got=%q\nwant=%q", got, c.src)
+			}
+		})
+	}
 }

@@ -1,7 +1,10 @@
 package compiler
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // 字节对拍用例：强类型组件契约（func Card(props CardProps)）下，<Card .../>
@@ -129,5 +132,32 @@ func Card(props CardProps) *scene.Instance { return nil }
 	}
 	if got := snap.SigFields["CardProps"]["n"]; got != "int" {
 		t.Errorf("SigFields[CardProps][n]=%q, want int", got)
+	}
+}
+
+// TestTypedCompContracts 消费 typedCompCases：强类型组件（含跨文件 siblings）下
+// <Card .../> 必须降级为结构化 Card(CardProps{...}) 调用，而非老式 scene.Props
+// getter-map。此前该用例集定义后从未被任何测试消费（死用例），这里接上对拍守护：
+// 断言产物走 scene.Render 且组件调用用 props 字面量，不使用 scene.Props。
+func TestTypedCompContracts(t *testing.T) {
+	for _, c := range typedCompCases {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := CompileWithContracts("main.gx", c.src, syntaxapi.DefaultModule, ScanPackageContracts(c.siblings))
+			if err != nil {
+				t.Fatalf("编译失败: %v", err)
+			}
+			got := nows(res.GoSource)
+			if !strings.Contains(got, "scene.Render") {
+				t.Errorf("产物未走 scene.Render 降级:\n%s", res.GoSource)
+			}
+			// 强类型路径特征：组件调用用 props 字面量；老式 getter-map 才会出现 scene.Props{
+			// （无契约的 untyped-comp-props 用例例外，它本就应走 scene.Props）。
+			if c.name != "untyped-comp-props" && strings.Contains(got, "scene.Props{") {
+				t.Errorf("强类型组件不应产出 scene.Props getter-map:\n%s", res.GoSource)
+			}
+			if !strings.Contains(got, "CardProps{") && !strings.Contains(got, "Props{") {
+				t.Errorf("产物缺少 props 字面量调用:\n%s", res.GoSource)
+			}
+		})
 	}
 }

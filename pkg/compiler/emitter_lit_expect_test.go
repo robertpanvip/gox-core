@@ -157,3 +157,25 @@ func TestNestedObjectLitTreeShape(t *testing.T) {
 		t.Errorf("嵌套生成污染了树：\n got=%q\nwant=%q", got, src)
 	}
 }
+
+// TestAnonLitFieldTypeNameCoercion 验证匿名对象字面量反推的 struct 字段类型也走
+// pub 降级口径：顶层大写类型 Inner 声明降级为 p_Inner，字段类型必须引用 p_Inner，
+// 否则产物出现 struct{ inner Inner } 而声明已改名，Go 编译报 undefined: Inner。
+// 这是 assertGoParity（emitter vs compiler 都走同一 emitter）抓不到的"两边一起错"。
+func TestAnonLitFieldTypeNameCoercion(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{"field-call", "package main\ntype Inner struct { v int }\nfunc makeInner() Inner { return Inner{v: 1} }\nfunc main() {\n\tp := { inner: makeInner(), n: 1 }\n\t_ = p\n}\n"},
+		{"field-call-declared-later", "package main\nfunc main() {\n\tp := { inner: makeInner() }\n\t_ = p\n}\ntype Inner struct { v int }\nfunc makeInner() Inner { return Inner{v: 1} }\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := GenerateGoFromTree(Parse(c.src))
+			if strings.Contains(got, "inner Inner") {
+				t.Errorf("字段类型未随声明降级为 p_Inner（产物含裸 Inner，Go 编译报 undefined）:\n%s", got)
+			}
+			if !strings.Contains(got, "inner p_Inner") {
+				t.Errorf("未找到降级后的字段类型 inner p_Inner:\n%s", got)
+			}
+		})
+	}
+}
