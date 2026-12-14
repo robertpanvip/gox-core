@@ -119,3 +119,53 @@ func TestProjectSingleParsePerFile(t *testing.T) {
 		t.Fatal("UpdateFile 后 FE/Root 未共享")
 	}
 }
+
+// P0-1：跨包类型查询按 import 映射精确解析前缀，不被当前包同名类型截胡。
+func TestResolveFieldQualifierByImport(t *testing.T) {
+	// 当前包 main 自己也声明了 User{Local}，import 的 models 包声明 User{Name}。
+	mainSrc := "package main\nimport \"app/models\"\ntype User struct { Local int }\nfunc f() {}\n"
+	models := "package models\ntype User struct { Name string }\n"
+	proj := NewProject()
+	proj.AddPackage("app/models", "models", models)
+	proj.AddPackage("app/main", "main", mainSrc)
+	proj.Link()
+
+	// 限定名必须走 import → models.User，取 Name 字段，不能返回当前包 User.Local。
+	b, amb := proj.ResolveFieldEx("app/main", "models.User", "Name")
+	if amb || b == nil || b.Kind != BField {
+		t.Fatalf("ResolveFieldEx(models.User, Name) = %v, amb=%v, want models.Name", b, amb)
+	}
+	// 裸名 User 先查当前包自身声明 → Local。
+	if b := proj.ResolveField("app/main", "User", "Local"); b == nil || b.Kind != BField {
+		t.Fatalf("裸名 User 应命中当前包 Local 字段, got %v", b)
+	}
+	// 限定名前缀无法解析到声明该类型的包 → nil，不退化为裸名猜测。
+	if b := proj.ResolveField("app/main", "unknown.User", "Local"); b != nil {
+		t.Fatalf("无法解析的前缀不应返回当前包字段, got %v", b)
+	}
+}
+
+// P0-1：两个包都声明 User，裸名查询无当前包声明时返回歧义而非默认取第一个。
+func TestResolveFieldAmbiguousBareName(t *testing.T) {
+	a := "package a\ntype User struct { A string }\n"
+	b := "package b\ntype User struct { B string }\n"
+	caller := "package main\nfunc f() {}\n"
+	proj := NewProject()
+	proj.AddPackage("app/a", "a", a)
+	proj.AddPackage("app/b", "b", b)
+	proj.AddPackage("app/main", "main", caller)
+	proj.Link()
+
+	// main 未声明 User，裸名全局两包命中 → 歧义。
+	binding, amb := proj.ResolveFieldEx("app/main", "User", "A")
+	if !amb {
+		t.Fatalf("裸名 User 两包声明应返回 ambiguous=true, got binding=%v amb=%v", binding, amb)
+	}
+	if binding != nil {
+		t.Fatalf("歧义时不应返回具体 Binding, got %v", binding)
+	}
+	// 带前缀可精确消歧。
+	if got := proj.ResolveField("app/main", "a.User", "A"); got == nil || got.Kind != BField {
+		t.Fatalf("a.User.A 应精确命中, got %v", got)
+	}
+}

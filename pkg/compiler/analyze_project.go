@@ -86,22 +86,31 @@ type Package struct {
 	methodTable map[string]map[string]*Binding // 合并方法表（类型名 → 方法名 → 绑定）
 }
 
+// TypeKey 是类型的身份：包名（导入路径）+ 类型名。取代裸类型名查询，
+// 用于消歧——两个包都声明 User 时，app/models.User 与 app/other.User 是不同类型。
+type TypeKey struct {
+	Package string // 导入路径（Package.Path），裸名查询时为空
+	Name    string // 类型名
+}
+
 // Project 是跨包 AST 项目：按导入路径索引多个包。
 type Project struct {
-	packages map[string]*Package // 导入路径 → 包
-	order    []*Package          // 保持插入顺序
-	byName   map[string]*Package // package 名 → 包（用于无别名 import 匹配）
-	types    map[string]*Package // 类型名 → 所属包（供裸类型名的成员查询跨包定位）
-	linked   bool
-	reports  []ProjectReport // 项目级语义诊断（重复/歧义），每次 Link 重建
+	packages   map[string]*Package   // 导入路径 → 包
+	order      []*Package            // 保持插入顺序
+	byName     map[string]*Package   // package 名 → 包（用于无别名 import 匹配）
+	types      map[string]*Package   // 类型名 → 首个声明包（兼容入口，单值）
+	typeOwners map[string][]*Package // 类型名 → 全部声明包（按 Link 顺序，供歧义判定）
+	linked     bool
+	reports    []ProjectReport // 项目级语义诊断（重复/歧义），每次 Link 重建
 }
 
 // NewProject 创建一个空项目。
 func NewProject() *Project {
 	return &Project{
-		packages: map[string]*Package{},
-		byName:   map[string]*Package{},
-		types:    map[string]*Package{},
+		packages:   map[string]*Package{},
+		byName:     map[string]*Package{},
+		types:      map[string]*Package{},
+		typeOwners: map[string][]*Package{},
 	}
 }
 
@@ -124,50 +133,112 @@ func (p *Project) typeOwner(typeName string) *Package {
 	return p.types[typeName]
 }
 
-// ResolveField 是跨文件/跨包的字段查询基础 API：先在本包合并表查，未命中再按
-// 全局类型索引定位类型所属包查询。typeName 可带包名前缀（models.User），
-// 查询时自动剥离前缀。找到返回 Binding，否则 nil。
-func (p *Project) ResolveField(pkgPath, typeName, field string) *Binding {
-	if p == nil || typeName == "" || field == "" {
-		return nil
-	}
-	bare := stripPkgQualifier(typeName)
-	if pkg := p.packages[pkgPath]; pkg != nil {
-		if b := pkg.FieldBinding(bare, field); b != nil {
-			return b
+// typeOwnerFor 按「查询上下文包 + 类型名」解析类型身份，取代旧的裸名取第一个。
+// 规则（优先级从高到低）：
+//  1. typeName 带限定名前缀（models.User）：用当前包的 imports 映射把前缀解析为
+//     目标包（别名优先、包名次之、路径末段兜底），只在该目标包查类型——不再丢弃前缀、
+//     不再被当前包同名类型截胡。
+//  2. 裸名（User）：先查当前包自身声明；再由全局类型索引定位。
+//  3. 全局定位唯一命中 → 返回该包；多包声明同名类型 → 返回歧义标记，不静默取第一个。
+//
+// 返回值 ambiguous=true 时 owner 为 nil，调用方应据此产生歧义诊断而非猜测。
+func (p *Project) typeOwnerFor(pkgPath, typeName string) (owner *Package, bare string, ambiguous bool) {
+	bare = typeName
+	qualifier := ""
+	for i := len(typeName) - 1; i >= 0; i-- {
+		if typeName[i] == '.' {
+			qualifier, bare = typeName[:i], typeName[i+1:]
+			break
 		}
 	}
-	if owner := p.typeOwner(bare); owner != nil {
-		return owner.FieldBinding(bare, field)
+	cur := p.packages[pkgPath]
+
+	// 规则 1：限定名前缀按当前包 imports 映射解析到唯一目标包。
+	if qualifier != "" && cur != nil {
+		if target := cur.imports[qualifier]; target != nil && p.pkgDeclares(target, bare) {
+			return target, bare, false
+		}
+		if target := p.byName[qualifier]; target != nil && p.pkgDeclares(target, bare) {
+			return target, bare, false
+		}
+		if target := p.packages[qualifier]; target != nil && p.pkgDeclares(target, bare) {
+			return target, bare, false
+		}
+		// 前缀明确给出但无法解析到声明该类型的包：返回 nil，不退化为裸名猜测。
+		return nil, bare, false
 	}
-	return nil
+
+	// 规则 2：裸名先查当前包自身声明。
+	if qualifier == "" && cur != nil && p.pkgDeclares(cur, bare) {
+		return cur, bare, false
+	}
+
+	// 规则 3：全局类型索引定位；唯一命中返回，多包命中标记歧义。
+	owners := p.typeOwners[bare]
+	if len(owners) == 1 {
+		return owners[0], bare, false
+	}
+	if len(owners) > 1 {
+		return nil, bare, true
+	}
+	return nil, bare, false
+}
+
+// pkgDeclares 判断某包是否声明了名为 name 的类型（基于 typeOwners 索引）。
+func (p *Project) pkgDeclares(pkg *Package, name string) bool {
+	if pkg == nil {
+		return false
+	}
+	for _, owner := range p.typeOwners[name] {
+		if owner == pkg {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveField 是跨文件/跨包的字段查询基础 API。typeName 可带包名前缀（models.User），
+// 按 import 映射精确解析；裸名先查当前包。同名类型多包声明时不猜测，返回 nil。
+// 找到返回 Binding，否则 nil。需要区分「未找到 / 歧义」时用 ResolveFieldEx。
+func (p *Project) ResolveField(pkgPath, typeName, field string) *Binding {
+	b, _ := p.ResolveFieldEx(pkgPath, typeName, field)
+	return b
+}
+
+// ResolveFieldEx 是 ResolveField 的扩展版：额外返回 ambiguous，供上层产生歧义诊断。
+func (p *Project) ResolveFieldEx(pkgPath, typeName, field string) (b *Binding, ambiguous bool) {
+	if p == nil || typeName == "" || field == "" {
+		return nil, false
+	}
+	owner, bare, ambiguous := p.typeOwnerFor(pkgPath, typeName)
+	if ambiguous {
+		return nil, true
+	}
+	if owner != nil {
+		return owner.FieldBinding(bare, field), false
+	}
+	return nil, false
 }
 
 // ResolveMethod 是跨文件/跨包的方法查询基础 API，规则同 ResolveField。
 func (p *Project) ResolveMethod(pkgPath, typeName, method string) *Binding {
-	if p == nil || typeName == "" || method == "" {
-		return nil
-	}
-	bare := stripPkgQualifier(typeName)
-	if pkg := p.packages[pkgPath]; pkg != nil {
-		if b := pkg.MethodBinding(bare, method); b != nil {
-			return b
-		}
-	}
-	if owner := p.typeOwner(bare); owner != nil {
-		return owner.MethodBinding(bare, method)
-	}
-	return nil
+	b, _ := p.ResolveMethodEx(pkgPath, typeName, method)
+	return b
 }
 
-// stripPkgQualifier 剥离类型名的包名前缀（models.User → User）；无前缀原样返回。
-func stripPkgQualifier(typeName string) string {
-	for i := len(typeName) - 1; i >= 0; i-- {
-		if typeName[i] == '.' {
-			return typeName[i+1:]
-		}
+// ResolveMethodEx 是 ResolveMethod 的扩展版：额外返回 ambiguous。
+func (p *Project) ResolveMethodEx(pkgPath, typeName, method string) (b *Binding, ambiguous bool) {
+	if p == nil || typeName == "" || method == "" {
+		return nil, false
 	}
-	return typeName
+	owner, bare, ambiguous := p.typeOwnerFor(pkgPath, typeName)
+	if ambiguous {
+		return nil, true
+	}
+	if owner != nil {
+		return owner.MethodBinding(bare, method), false
+	}
+	return nil, false
 }
 
 // AddFile 把一个源文件加入指定导入路径的包。包不存在则创建。
@@ -398,6 +469,7 @@ func (p *Project) Link() {
 	}
 	// 0) 重置全局类型索引与诊断（Link 幂等，增量 AddFile 后重建）。
 	p.types = map[string]*Package{}
+	p.typeOwners = map[string][]*Package{}
 	p.reports = nil
 
 	// 1) 每包建包级 scope / 合并成员表 / 导出表。
@@ -432,7 +504,7 @@ func (p *Project) Link() {
 			fu.Res.project = p
 			fu.Res.pkg = pkg
 			// 登记该文件的类型声明名到全局索引（供裸类型名跨包定位成员）。
-			collectTypeNames(fu.Root, pkg, p.types, &p.reports)
+			collectTypeNames(fu.Root, pkg, p.types, p.typeOwners, &p.reports)
 		}
 	}
 
@@ -472,10 +544,13 @@ func (p *Project) Link() {
 	p.linked = true
 }
 
-// collectTypeNames 把一棵树里的类型声明名登记到全局索引（类型名 → 所属包）。
-// 同名类型受控取第一个（按 Link 顺序），冲突记入 reports，不再静默——真实冲突需靠
-// import 前缀消歧。reports 可为 nil（不记录）。
-func collectTypeNames(root *Node, pkg *Package, types map[string]*Package, reports *[]ProjectReport) {
+// collectTypeNames 把一棵树里的类型声明名登记到全局索引：
+//   - types：类型名 → 首个声明包（兼容旧单值入口）；
+//   - owners：类型名 → 全部声明包（按 Link 顺序，供歧义判定）。
+//
+// 同名类型跨包冲突记入 reports，不再静默——裸名查询会标记 ambiguous 而非取第一个。
+// reports 可为 nil（不记录）。
+func collectTypeNames(root *Node, pkg *Package, types map[string]*Package, owners map[string][]*Package, reports *[]ProjectReport) {
 	if root == nil || pkg == nil || types == nil {
 		return
 	}
@@ -487,13 +562,23 @@ func collectTypeNames(root *Node, pkg *Package, types map[string]*Package, repor
 			name := tv.Name.Name
 			if existing := types[name]; existing == nil {
 				types[name] = pkg
-			} else if existing != pkg {
+			} else if existing != pkg && reports != nil {
 				// 跨包同名类型：裸名成员查询有歧义，记录供诊断。
-				if reports != nil {
-					*reports = append(*reports, ProjectReport{
-						Kind: ReportDuplicateType, PkgPath: pkg.Path, Name: name,
-						Detail: "also declared in " + existing.Path,
-					})
+				*reports = append(*reports, ProjectReport{
+					Kind: ReportDuplicateType, PkgPath: pkg.Path, Name: name,
+					Detail: "also declared in " + existing.Path,
+				})
+			}
+			if owners != nil {
+				dup := false
+				for _, o := range owners[name] {
+					if o == pkg {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					owners[name] = append(owners[name], pkg)
 				}
 			}
 		}
