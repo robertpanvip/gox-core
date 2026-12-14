@@ -478,8 +478,13 @@ func (g *wsGroup) buildPubDecls(project *compiler.Project) {
 		}
 		// 方法不是包级符号：具名 receiver 的 NFunc 由 FuncView.Recv 从结构上排除。
 		// 不靠名字判断——同名方法属于不同接收者类型，名字无法区分身份。
+		// 【评审第 16 轮 P1·fail-closed】View 约定：ParseContext→parseOnly→annotate
+		// 无条件投影整棵树，projectFunc 对 NFunc 总返回非 nil *FuncView，故正常路径
+		// ok 必为 true。但这里刻意失败关闭：View 缺失/投影异常（!ok）时也不把它当
+		// 普通函数收进包级表，避免未来解析器变更导致方法悄悄混入 pubDecls。
 		if n.Kind == compiler.NFunc {
-			if fv, ok := n.View.(*compiler.FuncView); ok && fv.Recv != nil {
+			fv, ok := n.View.(*compiler.FuncView)
+			if !ok || fv.Recv != nil {
 				continue
 			}
 		}

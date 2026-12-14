@@ -256,13 +256,44 @@ func TestMethodsExcludedFromPackagePubDecls(t *testing.T) {
 		t.Errorf("m. 包补全不应列方法名 Ping（方法应经 receiver 补全）, got %+v", items)
 	}
 
-	// 断言 3：两个同名方法的 Definition 各自落到正确接收者，不串包（防回归）。
+	// 断言 3（评审第 16 轮 P2）：两个同名方法的 Definition / References / Rename
+	// 必须各自落到正确接收者，绝不互相污染。方法四查走 TypeSemantics 类型图，
+	// methodCallRefsTo 以 methodInfo 指针身份精确匹配，同名不同接收者天然隔离。
 	cl := strings.Split(c, "\n")
-	if def := w.Definition(incAppURI, 7, strings.Index(cl[7], "Ping")+1); def == nil || def.Loc.Line != 5 {
-		t.Errorf("u.Ping() Definition 应落 User.Ping(m.gx:5), got %+v", def)
+	uCol, aCol := strings.Index(cl[7], "Ping"), strings.Index(cl[8], "Ping")
+
+	// User.Ping：定义落 m.gx:5，引用仅 line7，Rename 声明+引用均只关联 User。
+	if def := w.Definition(incAppURI, 7, uCol+1); def == nil || def.Loc.Line != 5 {
+		t.Errorf("u.Ping Definition 应落 User.Ping(m.gx:5), got %+v", def)
 	}
-	if def := w.Definition(incAppURI, 8, strings.Index(cl[8], "Ping")+1); def == nil || def.Loc.Line != 6 {
-		t.Errorf("a.Ping() Definition 应落 Admin.Ping(m.gx:6), got %+v", def)
+	uRefs := w.References(incAppURI, 7, uCol+1)
+	if len(uRefs) != 1 || !rangeAt(uRefs, incAppURI, 7, uCol) {
+		t.Errorf("u.Ping References 应仅含调用点 line7, got %+v", uRefs)
+	}
+	if rangeAt(uRefs, incAppURI, 8, aCol) {
+		t.Errorf("u.Ping References 不应串到 a.Ping 调用点 line8, got %+v", uRefs)
+	}
+	uRen := w.RenameTargetAt(incAppURI, 7, uCol+1)
+	if uRen == nil || uRen.DeclRange.Start.Line != 5 || len(uRen.RefRanges) != 1 ||
+		!rangeAt(uRen.RefRanges, incAppURI, 7, uCol) {
+		t.Errorf("u.Ping Rename 应只改 User.Ping 声明(m.gx:5)+line7 引用, got %+v", uRen)
+	}
+
+	// Admin.Ping：定义落 m.gx:6，引用仅 line8，Rename 声明+引用均只关联 Admin。
+	if def := w.Definition(incAppURI, 8, aCol+1); def == nil || def.Loc.Line != 6 {
+		t.Errorf("a.Ping Definition 应落 Admin.Ping(m.gx:6), got %+v", def)
+	}
+	aRefs := w.References(incAppURI, 8, aCol+1)
+	if len(aRefs) != 1 || !rangeAt(aRefs, incAppURI, 8, aCol) {
+		t.Errorf("a.Ping References 应仅含调用点 line8, got %+v", aRefs)
+	}
+	if rangeAt(aRefs, incAppURI, 7, uCol) {
+		t.Errorf("a.Ping References 不应串到 u.Ping 调用点 line7, got %+v", aRefs)
+	}
+	aRen := w.RenameTargetAt(incAppURI, 8, aCol+1)
+	if aRen == nil || aRen.DeclRange.Start.Line != 6 || len(aRen.RefRanges) != 1 ||
+		!rangeAt(aRen.RefRanges, incAppURI, 8, aCol) {
+		t.Errorf("a.Ping Rename 应只改 Admin.Ping 声明(m.gx:6)+line8 引用, got %+v", aRen)
 	}
 }
 
@@ -272,4 +303,25 @@ func pubDeclNames(g *wsGroup) []string {
 		out = append(out, n)
 	}
 	return out
+}
+
+// 评审第 16 轮：pubDecls 只收【包顶层声明】。枚举成员（NEnumMember）、泛型参数
+// （NTypeParams）位于 NEnum/NType 子树内，不是 root.Children 顶层节点，不得混入
+// 包级导出符号表。它们的导航分属枚举成员引用 / 类型参数语义，不走 pubDecls。
+func TestPubDeclsExcludesEnumMembersAndTypeParams(t *testing.T) {
+	const m = "package models\n\npub enum Color { Red, Green, Blue }\n\npub type Box[T any] struct { v T }\n"
+	w := NewWorkspace([]WSDoc{
+		{URI: incModelsURI, Src: m, ImportPath: "models"},
+	})
+	g := w.groups["models"]
+	// 对照：包级类型 Box 应被收集，证明 pubDecls 非空且工作正常（非假阴性）。
+	if g.pubDecls["Box"] == nil {
+		t.Errorf("pubDecls 应含包级符号 Box, got %v", pubDeclNames(g))
+	}
+	// 枚举成员 / 泛型参数位于 NEnum/NType 子树内，不应混入 root.Children 级的 pubDecls。
+	for _, name := range []string{"Red", "Green", "Blue", "T", "any"} {
+		if g.pubDecls[name] != nil {
+			t.Errorf("pubDecls 不应含非包级节点 %q, got %+v（当前 %v）", name, g.pubDecls[name], pubDeclNames(g))
+		}
+	}
 }
