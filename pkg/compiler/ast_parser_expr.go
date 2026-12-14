@@ -96,8 +96,22 @@ func binaryPrec(s string) (int, bool) {
 	return info.prec, true
 }
 
-// parseUnary 解析一元运算与 primary 及后缀（调用、选择器、索引、类型断言）。
+// parseUnary 解析一元运算与 primary 及后缀（调用、选择器、索引、类型断言、++ --）。
+// 后缀 ++/-- 在此层【统一、最外层一次】识别，而非 parsePrimary 内：这样 *p++ 会
+// 建成 NIncDec(操作数=NUnary("*p"))，与 Go「后缀优先于一元前缀」一致，而不是
+// 被误建成 NUnary("*", NIncDec(p++))（AST 第七轮 P2）。
 func (p *parser) parseUnary() *Node {
+	n := p.parseUnaryNoIncDec()
+	if inc, ok := p.tryParseIncDec(n); ok {
+		return inc
+	}
+	return n
+}
+
+// parseUnaryNoIncDec 解析 primary + 前缀一元运算，不处理后缀 ++/--。
+// 递归调用自身而非 parseUnary，确保 ++/-- 只由最外层 parseUnary 消费一次，
+// 不会被内层递归提前挂到前缀操作数上。
+func (p *parser) parseUnaryNoIncDec() *Node {
 	// 前缀一元运算符：- ! + & * <-（<- 是 channel 接收）。独立 NUnary 节点，
 	// 内部叶子沿用原 token：运算符 NPunct + 操作数，顺序/From 不变。
 	if !p.atEnd() {
@@ -108,11 +122,56 @@ func (p *parser) parseUnary() *Node {
 			n.Add(Leaf(NPunct, t, idx))
 			p.pos++
 			p.eatTrivia(n)
-			n.Add(p.parseUnary())
+			n.Add(p.parseUnaryNoIncDec())
 			return n
 		}
 	}
 	return p.parsePrimary()
+}
+
+// tryParseIncDec 尝试把 base 包成 NIncDec（++/--）。
+// 允许跨越行内 trivia（空格、不含换行的块注释），遇换行停止（Go 自动分号插入）；
+// 含换行的块注释同样视为换行边界停止。命中时消费中间 trivia 与运算符叶并全部
+// 挂进 NIncDec（保证 Token 唯一归属、Print 无损）；未命中则不消费任何 token。
+func (p *parser) tryParseIncDec(base *Node) (*Node, bool) {
+	if !isIncDecOperand(base) {
+		return base, false
+	}
+	j := p.pos
+	var between []int
+	for j < len(p.toks) {
+		tk := p.toks[j]
+		if tk.Kind == syntaxapi.Space {
+			between = append(between, j)
+			j++
+			continue
+		}
+		if tk.Kind == syntaxapi.Comment {
+			// 块注释内含换行 → 按换行处理，++/-- 不再属于本语句（分号插入）。
+			if strings.ContainsAny(tk.Text, "\n\r") {
+				return base, false
+			}
+			between = append(between, j)
+			j++
+			continue
+		}
+		break
+	}
+	if j >= len(p.toks) {
+		return base, false
+	}
+	tk := p.toks[j]
+	if tk.Kind != syntaxapi.Operator || (tk.Text != "++" && tk.Text != "--") {
+		return base, false
+	}
+	n := &Node{Kind: NIncDec, Name: tk.Text}
+	n.Add(base)
+	for _, ti := range between {
+		n.Add(Leaf(NTrivia, p.toks[ti], ti))
+	}
+	n.Add(Leaf(NPunct, tk, j))
+	p.pos = j + 1
+	return n, true
 }
 
 func isUnaryOp(s string) bool {
@@ -204,22 +263,13 @@ func (p *parser) parsePrimary() *Node {
 		p.pos++
 	}
 
-	// 后缀：调用 () / 选择器 . / 类型断言 .(T) / 索引 [i] / 切片 [lo:hi] / 自增 ++ / 自减 --
+	// 后缀：调用 () / 选择器 . / 类型断言 .(T) / 索引 [i] / 切片 [lo:hi]。
+	// 自增 ++ / 自减 -- 已上移到最外层 parseUnary 统一识别（见 tryParseIncDec），
+	// 以便 *p++ 正确建成 (*p)++ 而非 *(p++)，并允许跨越行内 trivia。
 	for !p.atEnd() {
 		t2 := p.cur()
 		if t2.Kind == syntaxapi.Space || t2.Kind == syntaxapi.Newline || t2.Kind == syntaxapi.Comment {
 			break
-		}
-		// 后缀 ++/--：把已解析的 base 包成 NIncDec（Name 存运算符，Children=[base, op叶]）。
-		// 普通语句 `i++` 与 ForPost `i++` 走同一路径，emit 直接消费节点，不再扫描相邻散叶。
-		// 仅当 ++/-- 为 operator token 且紧跟左值 base 时成立（前缀 ++i 由 parseUnary 处理为非一元，保持散叶）。
-		if (t2.Text == "++" || t2.Text == "--") && t2.Kind == syntaxapi.Operator && isIncDecOperand(base) {
-			n := &Node{Kind: NIncDec, Name: t2.Text}
-			n.Add(base)
-			n.Add(Leaf(NPunct, t2, p.pos))
-			p.pos++
-			base = n
-			continue
 		}
 		if t2.Text == "(" {
 			var grp *Node
@@ -270,7 +320,8 @@ func (p *parser) parsePrimary() *Node {
 }
 
 // isIncDecOperand 判断表达式节点是否可作为 ++/-- 的左值操作数：
-// 标识符、选择器 a.b、索引 a[i]、括号表达式 (a)。字面量/调用/二元等不可自增。
+// 标识符、选择器 a.b、索引 a[i]、括号表达式 (a)、指针解引用 *p（NUnary Name="*"）。
+// 字面量/调用/普通一元（-p、!p 等）/二元等不可自增。
 func isIncDecOperand(n *Node) bool {
 	if n == nil {
 		return false
@@ -278,6 +329,9 @@ func isIncDecOperand(n *Node) bool {
 	switch n.Kind {
 	case NIdent, NSelector, NIndex, NParen:
 		return true
+	case NUnary:
+		// 仅指针解引用 *p 可寻址；-p / !p / &p 等非地址值不可自增。
+		return n.Name == "*"
 	}
 	return false
 }

@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
@@ -101,5 +102,179 @@ func TestIncDecTokenLex(t *testing.T) {
 		if !found {
 			t.Errorf("%q 未被 lexer 识别为单个 operator token", op)
 		}
+	}
+}
+
+// findIncDec 返回树中第一个 NIncDec 节点（用于结构断言）。
+func findIncDec(root *Node) *Node {
+	var inc *Node
+	walk(root, func(n *Node) bool {
+		if n.Kind == NIncDec {
+			inc = n
+			return false
+		}
+		return true
+	})
+	return inc
+}
+
+// incDecOperand 返回 NIncDec 的操作数（跳过 trivia 与 ++/-- 标点叶）。
+func incDecOperand(inc *Node) *Node {
+	if inc == nil {
+		return nil
+	}
+	for _, c := range inc.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		if c.Kind == NPunct && (c.Text() == "++" || c.Text() == "--") {
+			continue
+		}
+		return c
+	}
+	return nil
+}
+
+// TestIncDecTriviaBoundary 锁定后缀 ++/-- 的 trivia 边界（第七轮 P2）：
+// 行内空格、不含换行的块注释可跨越并保留为 NIncDec 内部 trivia；真换行与
+// 含换行的块注释必须停止（Go 自动分号插入），不得尝试把 ++/-- 挂到前一表达式。
+// 所有用例都必须 round-trip 无损。
+func TestIncDecTriviaBoundary(t *testing.T) {
+	cases := []struct {
+		name    string
+		src     string
+		wantInc bool
+		op      string
+		operand NodeKind
+	}{
+		{"adjacent", "package p\nfunc f(){ i++ }\n", true, "++", NIdent},
+		{"space-before", "package p\nfunc f(){ i ++ }\n", true, "++", NIdent},
+		{"dec-space-before", "package p\nfunc f(){ i -- }\n", true, "--", NIdent},
+		{"inline-block-comment", "package p\nfunc f(){ i /* c */ ++ }\n", true, "++", NIdent},
+		{"paren-operand", "package p\nfunc f(){ (i)++ }\n", true, "++", NParen},
+		{"deref-operand", "package p\nfunc f(){ *p++ }\n", true, "++", NUnary}, // *p++ → (*p)++
+		{"newline-stop", "package p\nfunc f(){ i\n++ }\n", false, "", 0},
+		{"multiline-comment-stop", "package p\nfunc f(){ i /* a\n b */ ++ }\n", false, "", 0},
+		{"literal-illegal", "package p\nfunc f(){ 1++ }\n", false, "", 0},
+		{"call-illegal", "package p\nfunc f(){ f()++ }\n", false, "", 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := Parse(tc.src)
+			if got := Print(root); got != tc.src {
+				t.Fatalf("round-trip 有损：\ngot  %q\nwant %q", got, tc.src)
+			}
+			inc := findIncDec(root)
+			if !tc.wantInc {
+				if inc != nil {
+					t.Fatalf("不应建成 NIncDec，但找到了：%s", dumpOpTree(inc))
+				}
+				return
+			}
+			if inc == nil {
+				t.Fatalf("未建成 NIncDec：\n%s", dumpOpTree(root))
+			}
+			if inc.Name != tc.op {
+				t.Errorf("Name=%q, want %q", inc.Name, tc.op)
+			}
+			opnd := incDecOperand(inc)
+			if opnd == nil || opnd.Kind != tc.operand {
+				t.Errorf("操作数 Kind=%v, want %v", nodeKindOf(opnd), tc.operand)
+			}
+			// 指针解引用须是 (*p)++：操作数整体是 NUnary("*")，而非 NUnary("*", NIncDec(p))。
+			if tc.name == "deref-operand" && opnd != nil {
+				if opnd.Kind != NUnary || opnd.Name != "*" {
+					t.Errorf("*p++ 应为 (*p)++，操作数是 NUnary(\"*\")，got %s", dumpOpTree(opnd))
+				}
+				for _, c := range opnd.Children {
+					if c.Kind == NIncDec {
+						t.Errorf("*p++ 被误建成 *(p++)：NUnary 内出现 NIncDec")
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestIncDecEmitterParity 确认 Emitter 直接消费 NIncDec，不重复、不遗漏（第七轮 P2）：
+// sig 变量/字段的 ++/-- 降级为 x(x() ± 1)，不再靠扫描相邻语句；普通变量与
+// ForPost 保持原样输出，且 ++/-- 只出现一次。
+func TestIncDecEmitterParity(t *testing.T) {
+	cases := []struct {
+		name    string
+		src     string
+		want    []string
+		notWant []string
+	}{
+		{
+			name:    "sig-ident-inc",
+			src:     "package p\nsig count = 0\nfunc f(){ count++ }\n",
+			want:    []string{"count(count() + 1)"},
+			notWant: []string{"count()++", "count++"},
+		},
+		{
+			name:    "sig-ident-dec-space",
+			src:     "package p\nsig count = 0\nfunc f(){ count -- }\n",
+			want:    []string{"count(count() - 1)"},
+			notWant: []string{"count()--", "count --"},
+		},
+		{
+			name:    "sig-ident-comment",
+			src:     "package p\nsig count = 0\nfunc f(){ count /* c */ ++ }\n",
+			want:    []string{"count(count() + 1)"},
+			notWant: []string{"count()++"},
+		},
+		{
+			name:    "sig-field-inc",
+			src:     "package p\ntype S struct{ sig n int }\nfunc f(s S){ s.n++ }\n",
+			want:    []string{"s.n(s.n() + 1)"},
+			notWant: []string{"s.n()++"},
+		},
+		{
+			name:    "plain-ident",
+			src:     "package p\nfunc f(){ i++ }\n",
+			want:    []string{"i++"},
+			notWant: []string{"i()++", "count"},
+		},
+		{
+			name: "forpost-inc",
+			src:  "package p\nfunc f(){ for i := 0; i < 10; i++ {} }\n",
+			want: []string{"i < 10; i++ {}"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := Parse(tc.src)
+			if got := Print(root); got != tc.src {
+				t.Fatalf("round-trip 有损：\ngot  %q\nwant %q", got, tc.src)
+			}
+			got := GenerateGoFromTree(root)
+			for _, w := range tc.want {
+				if !strings.Contains(normWS(got), normWS(w)) {
+					t.Errorf("生成结果不含 %q:\n%s", w, got)
+				}
+			}
+			for _, nw := range tc.notWant {
+				if strings.Contains(normWS(got), normWS(nw)) {
+					t.Errorf("生成结果不应含 %q:\n%s", nw, got)
+				}
+			}
+			// ++/-- 恰好一次：sig 场景降级后无裸运算符，普通/ForPost 场景各一次。
+			sig := tc.name == "sig-ident-inc" || tc.name == "sig-ident-dec-space" ||
+				tc.name == "sig-ident-comment" || tc.name == "sig-field-inc"
+			op := "++"
+			if tc.name == "sig-ident-dec-space" {
+				op = "--"
+			}
+			count := strings.Count(got, op)
+			if sig && count != 0 {
+				t.Errorf("sig 降级后不应残留裸 %q，实际 %d 次：\n%s", op, count, got)
+			}
+			if !sig && count != 1 {
+				t.Errorf("普通/ForPost 场景 %q 应恰好 1 次，实际 %d 次：\n%s", op, count, got)
+			}
+		})
 	}
 }
