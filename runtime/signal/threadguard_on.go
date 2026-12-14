@@ -31,8 +31,56 @@ var (
 )
 
 // BindUIThread 把当前 goroutine 登记为唯一合法的 UI 线程。由宿主在启动
-// 事件循环前调用（app.SetUIExecutor 会自动调用）。重复调用以最后一次为准。
-func BindUIThread() { guardUIGoid.Store(goid()) }
+// 事件循环前调用（app.SetUIExecutor 会自动调用）。
+//
+// 同一 goroutine 重复绑定（同 Host 多窗口各自 SetUIExecutor）是合法的，静默。
+// 不同 goroutine 绑定（多 Host 分别在不同 goroutine 启动，各自持有独立的
+// signal.Runtime）会破坏「一个 UI Loop」的响应式约束：observers/ownerStack
+// 等共享状态被并行读写。此时发一条 ui.bind.multiple 诊断（评审 P2-B）。
+// 为兼容既有语义仍更新 guardUIGoid（以最后为准），但诊断让违规可见。
+func BindUIThread() {
+	g := goid()
+	prev := guardUIGoid.Swap(g)
+	if prev != 0 && prev != g {
+		reportMultiUIThread(prev, g)
+	}
+}
+
+// reportMultiUIThread 报告「检测到多个 UI 线程绑定」诊断（去重、复用 hook）。
+func reportMultiUIThread(prev, cur uint64) {
+	reportedMu.Lock()
+	ops := reported[cur]
+	if ops == nil {
+		ops = map[string]struct{}{}
+		reported[cur] = ops
+	}
+	const op = "ui.bind.multiple"
+	if _, seen := ops[op]; seen {
+		reportedMu.Unlock()
+		return
+	}
+	ops[op] = struct{}{}
+	reportedMu.Unlock()
+
+	v := ThreadViolation{
+		Op:     op,
+		Goid:   cur,
+		UIGoid: prev,
+		Stack:  string(debug.Stack()),
+	}
+	v.Message = fmt.Sprintf(
+		"gx/signal: 检测到多个 UI 线程（%d 与 %d）分别绑定——响应式系统支持一个 UI Loop；多 Host 并行更新会竞争 observers/ownerStack 全局状态",
+		prev, cur,
+	)
+	fmt.Fprintln(os.Stderr, v.Message)
+
+	hookMu.RLock()
+	h := hook
+	hookMu.RUnlock()
+	if h != nil {
+		h(v)
+	}
+}
 
 // SetThreadViolationHook 注册违规回调，返回幂等注销函数。nil 表示注销。
 func SetThreadViolationHook(fn ThreadViolationHook) func() {

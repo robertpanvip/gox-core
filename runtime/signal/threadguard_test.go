@@ -212,3 +212,63 @@ func TestThreadGuardCatchesBackgroundObservedRead(t *testing.T) {
 		t.Fatalf("后台带观察者读取应上报 signalRead 检查点, got %+v", got)
 	}
 }
+
+// TestThreadGuardDetectsMultipleUIThreads 验证 P2-B：gxthreadcheck 构建下，
+// 不同 goroutine 分别绑定 UI 线程会触发 ui.bind.multiple 诊断；默认构建无诊断。
+func TestThreadGuardDetectsMultipleUIThreads(t *testing.T) {
+	var mu sync.Mutex
+	var got []signal.ThreadViolation
+	un := signal.SetThreadViolationHook(func(v signal.ThreadViolation) {
+		mu.Lock()
+		got = append(got, v)
+		mu.Unlock()
+	})
+	defer un()
+
+	if !signal.ThreadGuardEnabled() {
+		// 默认构建：BindUIThread 空操作，钩子不触发。
+		signal.BindUIThread()
+		go signal.BindUIThread()
+		time.Sleep(10 * time.Millisecond)
+		mu.Lock()
+		gotLen := len(got)
+		mu.Unlock()
+		if gotLen != 0 {
+			t.Fatalf("默认构建不应产生线程诊断, got %+v", got)
+		}
+		return
+	}
+
+	// check 构建：当前 goroutine 绑定一次，另一个 goroutine 再绑定 → 诊断。
+	signal.BindUIThread()
+	done := make(chan struct{})
+	go func() { signal.BindUIThread(); close(done) }()
+	<-done
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		mu.Lock()
+		found := false
+		for _, v := range got {
+			if v.Op == "ui.bind.multiple" {
+				found = true
+			}
+		}
+		mu.Unlock()
+		if found || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	found := false
+	for _, v := range got {
+		if v.Op == "ui.bind.multiple" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("不同 goroutine 绑定应上报 ui.bind.multiple, got %+v", got)
+	}
+}
