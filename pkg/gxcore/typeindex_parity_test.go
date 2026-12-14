@@ -270,6 +270,97 @@ func f() {
 	assertTypeIndexParity(t, tiDocs, applyChange(tiDocs, "file:///ti_app.gx", src), "file:///ti_app.gx", src)
 }
 
+// 场景 7：跨包嵌入字段提升。models.Base 定义字段，models.S 嵌入 Base；
+// app 通过 m.S 访问提升字段。改 Base 的字段类型（导出名集合不变 → 走增量），
+// 验证嵌入提升经 resolveTypeRef/Project 刷新后，复用包的 typeIndex 查询一致。
+func TestTypeIndexCrossPkgEmbeddedField(t *testing.T) {
+	docs := []WSDoc{
+		{URI: "file:///tie_m.gx", ImportPath: "models", Src: `package models
+
+pub type Base struct { ID int }
+
+pub type S struct { Base; Name string }
+`},
+		{URI: "file:///tie_a.gx", ImportPath: "app", Src: `package app
+
+import m "models"
+
+func f() {
+    var s m.S
+    _ = s.ID
+    _ = s.Name
+}
+`},
+	}
+	src := `package models
+
+pub type Base struct { ID string }
+
+pub type S struct { Base; Name string }
+`
+	assertTypeIndexParity(t, docs, applyChange(docs, "file:///tie_m.gx", src), "file:///tie_m.gx", src)
+}
+
+// 场景 8：跨包泛型实例化。models.Box[T] 的字段类型随 T 变化；app 用 Box[int]
+// 与 Box[string]。改 Box 内部结构（导出名集合不变 → 走增量），验证泛型类型
+// 身份与字段投影在增量与全量间一致。
+func TestTypeIndexCrossPkgGeneric(t *testing.T) {
+	docs := []WSDoc{
+		{URI: "file:///tig_m.gx", ImportPath: "models", Src: `package models
+
+pub type Box[T any] struct { V T }
+`},
+		{URI: "file:///tig_a.gx", ImportPath: "app", Src: `package app
+
+import m "models"
+
+func f() {
+    var b m.Box[int]
+    _ = b.V
+}
+`},
+	}
+	src := `package models
+
+pub type Box[T any] struct { V T; Extra int }
+`
+	assertTypeIndexParity(t, docs, applyChange(docs, "file:///tig_m.gx", src), "file:///tig_m.gx", src)
+}
+
+// 场景 9：跨包嵌套类型（struct 字段类型指向另一 pub 类型）。models.Inner 定义
+// 方法，models.Outer 以命名字段持有 Inner；app 通过 o.Inner 链式访问。改 Inner
+// 的方法（导出名集合不变 → 走增量），验证链式 receiver 解析与复用缓存一致。
+func TestTypeIndexCrossPkgNestedType(t *testing.T) {
+	docs := []WSDoc{
+		{URI: "file:///tin_m.gx", ImportPath: "models", Src: `package models
+
+pub type Inner struct{}
+
+pub func (i Inner) Ping() int { return 1 }
+
+pub type Outer struct { In Inner }
+`},
+		{URI: "file:///tin_a.gx", ImportPath: "app", Src: `package app
+
+import m "models"
+
+func f() {
+    var o m.Outer
+    _ = o.In.Ping()
+}
+`},
+	}
+	src := `package models
+
+pub type Inner struct{}
+
+pub func (i Inner) Pong() int { return 1 }
+
+pub type Outer struct { In Inner }
+`
+	assertTypeIndexParity(t, docs, applyChange(docs, "file:///tin_m.gx", src), "file:///tin_m.gx", src)
+}
+
 // TestTypeIndexQueriesNonEmpty 是 sanity 断言：确认基线工作区的三类 typeIndex
 // 查询确实产出非空结果，避免对拍沦为"空对空"的假绿。
 func TestTypeIndexQueriesNonEmpty(t *testing.T) {

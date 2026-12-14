@@ -130,32 +130,45 @@ func BenchmarkFullNewWorkspace(b *testing.B) {
 }
 
 // BenchmarkBatchUpdate 固化批量更新（P2）相对逐个更新的收益：一次缓存失效内
-// 三份文档同时变化，批量只 Link 一次 vs 逐个 Link 三次。基准在每轮开头把三份
-// 文档恢复到基线源码，使两种路径每轮都走"真正变化"的完整更新。
+// 三份文档同时变化，批量只 Link 一次 vs 逐个 Link 三次。按工作区规模分档——
+// 小工作区 Link 成本极小、收益被噪声淹没；90 文档档每次 Link ~0.62ms，省两次
+// 约 1.2ms，批量收益才清晰可量化。每轮用递增注释保证每份文档"真正变化"。
 func BenchmarkBatchUpdate(b *testing.B) {
-	docs := benchDocs(3, 1) // 3 包各 1 文档
-	base := make([]string, len(docs))
-	for i := range docs {
-		base[i] = docs[i].Src
+	for _, tc := range []struct {
+		name        string
+		pkgs, files int
+	}{
+		{"3docs", 3, 1},
+		{"90docs", 30, 3},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			docs := benchDocs(tc.pkgs, tc.files)
+			base := make([]string, len(docs))
+			for i := range docs {
+				base[i] = docs[i].Src
+			}
+			// 固定取前三份文档作为本轮变化集（跨档规模不同但变化集大小一致）。
+			changed := []int{0, 1, 2}
+			b.Run("Batch", func(b *testing.B) {
+				w := NewWorkspace(docs)
+				changes := make([]DocChange, len(changed))
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					for k, j := range changed {
+						changes[k] = DocChange{URI: docs[j].URI, Src: fmt.Sprintf("%s\n// r%d\n", base[j], i)}
+					}
+					w.UpdateDocuments(changes)
+				}
+			})
+			b.Run("Sequential", func(b *testing.B) {
+				w := NewWorkspace(docs)
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					for _, j := range changed {
+						w.UpdateDocument(docs[j].URI, fmt.Sprintf("%s\n// r%d\n", base[j], i))
+					}
+				}
+			})
+		})
 	}
-	b.Run("Batch", func(b *testing.B) {
-		w := NewWorkspace(docs)
-		changes := make([]DocChange, 3)
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			for j := range docs {
-				changes[j] = DocChange{URI: docs[j].URI, Src: fmt.Sprintf("%s\n// r%d\n", base[j], i)}
-			}
-			w.UpdateDocuments(changes)
-		}
-	})
-	b.Run("Sequential", func(b *testing.B) {
-		w := NewWorkspace(docs)
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			for j := range docs {
-				w.UpdateDocument(docs[j].URI, fmt.Sprintf("%s\n// r%d\n", base[j], i))
-			}
-		}
-	})
 }

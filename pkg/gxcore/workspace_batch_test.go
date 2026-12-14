@@ -89,6 +89,68 @@ func TestUpdateDocumentsMatchesFull(t *testing.T) {
 	}
 }
 
+// 评审 P1：重复 URI 的"最后一次变更"语义。归一化必须先按 URI 去重取最后一次，
+// 再与当前源码比较；否则 A→B→A 会因第二次 A 等于原始源码被提前跳过，最终错留 B。
+func docSrc(w *Workspace, uri string) string {
+	for _, d := range w.docs {
+		if d.URI == uri {
+			return d.Src
+		}
+	}
+	return ""
+}
+
+func TestUpdateDocumentsLastChangeWins(t *testing.T) {
+	const uri = "file:///b_c.gx"
+	srcA := "package cli\n\nfunc main2() {}\n"
+	srcB := "package cli\n\nfunc main2() { return }\n"
+	srcC := "package cli\n\nfunc main2() { println(1) }\n"
+
+	// A→B→A：最终回到 A，与原始相同 → 不应更新（返回 false，源码保持 A）。
+	t.Run("A-B-A", func(t *testing.T) {
+		w := NewWorkspace(batchDocs())
+		got := w.UpdateDocuments([]DocChange{
+			{URI: uri, Src: srcB},
+			{URI: uri, Src: srcA},
+		})
+		if got {
+			t.Fatal("A→B→A 最终与原始相同，应返回 false（无实际更新）")
+		}
+		if s := docSrc(w, uri); s != srcA {
+			t.Fatalf("A→B→A 最终应为 A, 得到 %q", s)
+		}
+	})
+
+	// A→B→C：最终为 C。
+	t.Run("A-B-C", func(t *testing.T) {
+		w := NewWorkspace(batchDocs())
+		if !w.UpdateDocuments([]DocChange{
+			{URI: uri, Src: srcB},
+			{URI: uri, Src: srcC},
+		}) {
+			t.Fatal("A→B→C 应返回 true")
+		}
+		if s := docSrc(w, uri); s != srcC {
+			t.Fatalf("A→B→C 最终应为 C, 得到 %q", s)
+		}
+	})
+
+	// A→A→B：最终为 B。
+	t.Run("A-A-B", func(t *testing.T) {
+		w := NewWorkspace(batchDocs())
+		if !w.UpdateDocuments([]DocChange{
+			{URI: uri, Src: srcA},
+			{URI: uri, Src: srcA},
+			{URI: uri, Src: srcB},
+		}) {
+			t.Fatal("A→A→B 应返回 true")
+		}
+		if s := docSrc(w, uri); s != srcB {
+			t.Fatalf("A→A→B 最终应为 B, 得到 %q", s)
+		}
+	})
+}
+
 // 场景 3：批量中只要有一份文档轮廓变化（新增导出），整批回退全量，结果仍一致。
 func TestUpdateDocumentsFallbackMatchesFull(t *testing.T) {
 	docs := batchDocs()

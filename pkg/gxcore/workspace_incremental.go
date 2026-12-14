@@ -110,10 +110,18 @@ func (w *Workspace) UpdateDocuments(changes []DocChange) bool {
 	if w == nil || len(changes) == 0 {
 		return false
 	}
-	// 1) 归一化变更：同 URI 取最后一次，跳过不存在与源码未变的文档。
+	// 1) 归一化变更：先按 URI 去重，同一 URI 以【最后一次】变更为准。
+	//    关键顺序：必须先确定最后一次源码，再与当前文档比较是否真的变化。
+	//    否则 A→B→A 会因第二次 A 等于原始源码被提前跳过，错留 B（评审 P1）。
+	//    用 last 记录 URI 在 pend 中的稳定位置（首次出现序），只更新其 src，
+	//    避免 map 遍历顺序抖动影响受影响包的处理顺序。
 	last := map[string]int{}
 	pend := make([]pendingChange, 0, len(changes))
 	for _, c := range changes {
+		if p, ok := last[c.URI]; ok {
+			pend[p].src = c.Src // 同 URI 覆盖为最后一次源码，保持首次出现位置
+			continue
+		}
 		idx, found := -1, false
 		for i := range w.docs {
 			if w.docs[i].URI == c.URI {
@@ -121,16 +129,21 @@ func (w *Workspace) UpdateDocuments(changes []DocChange) bool {
 				break
 			}
 		}
-		if !found || w.docs[idx].Src == c.Src {
-			continue
-		}
-		if p, ok := last[c.URI]; ok {
-			pend[p].src = c.Src // 同 URI 覆盖为最后一份源码
-			continue
+		if !found {
+			continue // 未知 URI 不进入 pend（与旧行为一致）
 		}
 		last[c.URI] = len(pend)
 		pend = append(pend, pendingChange{idx: idx, uri: c.URI, src: c.Src})
 	}
+	// 2) 去重后统一过滤"最终源码与当前相同"的项——此时才做相等判断，
+	//    保证 A→B→A 这类回归到原值的序列不会触发任何更新。
+	kept := pend[:0]
+	for _, p := range pend {
+		if w.docs[p.idx].Src != p.src {
+			kept = append(kept, p)
+		}
+	}
+	pend = kept
 	if len(pend) == 0 {
 		return false
 	}
