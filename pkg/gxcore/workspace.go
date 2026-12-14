@@ -447,40 +447,50 @@ func buildGroupWithMeta(metaByURI map[string]singleFileMeta, docs []WSDoc) *wsGr
 // 这是跨包 selector（pkg.Sym）解析的目标表：被导入方的导出声明才对导入方可见。
 // 名字锚点取声明节点的 NIdentExpr 子节点（安放跳转/rename 区间）。
 //
-// 【评审第 13 轮 P1-①②】导出语义以 compiler.Project 为唯一权威，本方法不再
-// 自行解释"是否导出"：
+// 【评审第 13 轮 P1-①② / 第 14 轮 P1】导出语义以 compiler.Project 为唯一权威，
+// 且只从【AST 结构】界定"包级声明"，不靠名字猜测节点身份：
 //   - 导出判定统一走 compiler.IsExportedName（大写 OR pub），与 Project 同口径，
 //     修复"大写导出（无 pub）无法跨包导航"；
 //   - 同名声明 kept-first（与 Project.Link 一致），不再用后者覆盖前者，保证
 //     Definition/References/Rename 与 Project.Export 指向同一声明；
-//   - 当 Project 已建模该包时，用 Lookup（确认为包级顶层声明，排除局部大写变量
-//     误收）+ Export（权威导出表）双重过滤；无 Project 的手工树回退到统一规则。
+//   - 【第 14 轮 P1 核心】只扫描 root 的直接子层声明节点（顶层 funcs/types/vars/
+//     enums/consts），不再 frontWalk 递归整棵树。函数体内的局部大写变量、类型
+//     内部的字段/方法是子节点，不会被混入包级 pubDecls。这修复了"局部变量恰好
+//     与顶层导出同名，靠 Lookup/Export 名字校验仍会通过并抢占锚点"的漏洞——
+//     节点是不是包级声明，必须由 AST 层级决定，不能由名字在导出表中存在推断。
+//   - Project 已建模该包时仍用 Export 做权威导出校验（结构限定 + 语义权威双保险）；
+//     无 Project 的手工树回退到统一规则。
 func (g *wsGroup) buildPubDecls(project *compiler.Project) {
-	frontWalk(g.q.root, func(n *compiler.Node) bool {
+	if g.q == nil || g.q.root == nil {
+		return
+	}
+	// 只遍历顶层声明节点，绝不递归进函数体 / 类型内部。
+	for _, n := range g.q.root.Children {
+		if !isTopLevelDeclKind(n.Kind) {
+			continue
+		}
 		leaf := frontNameLeaf(n)
 		if leaf == nil || leaf.Name == "" {
-			return true
+			continue
 		}
 		name := leaf.Name
 		// 权威导出判定：统一规则（大写 OR pub）。
 		if !compiler.IsExportedName(name, frontIsPub(n)) {
-			return true
+			continue
 		}
-		// 若 Project 已建模该包，进一步以 Project 为权威校验：必须是包级顶层
-		// 声明（Lookup 命中），且确实在导出表中（Export 命中）。这一步同时
-		// 排除函数体内大写局部变量被 frontWalk 误收为导出声明。
+		// 若 Project 已建模该包，导出语义以 Project 权威导出表为准。
 		if project != nil && g.identity != "" {
-			if project.Lookup(g.identity, name) == nil || project.Export(g.identity, name) == nil {
-				return true
+			if project.Export(g.identity, name) == nil {
+				continue
 			}
 		}
 		// kept-first：同名声明保留第一个，与 Project.Link 的 duplicate kept first 一致。
 		if _, exists := g.pubDecls[name]; exists {
-			return true
+			continue
 		}
 		start, end, ok := frontNameRange(n)
 		if !ok {
-			return true
+			continue
 		}
 		g.pubDecls[name] = &pubDecl{
 			pkg:     g.pkg,
@@ -491,8 +501,17 @@ func (g *wsGroup) buildPubDecls(project *compiler.Project) {
 			endLoc:  g.fileLoc(end),
 			role:    frontDeclRole(n.Kind),
 		}
+	}
+}
+
+// isTopLevelDeclKind 判断节点是否为可出现在包顶层的声明。只用于 buildPubDecls
+// 的结构限定，确保函数体局部变量、类型内部字段/方法不会被当成包级导出声明。
+func isTopLevelDeclKind(k compiler.NodeKind) bool {
+	switch k {
+	case compiler.NFunc, compiler.NVar, compiler.NType, compiler.NEnum, compiler.NConst:
 		return true
-	})
+	}
+	return false
 }
 
 func (w *Workspace) groupFor(uri string) *wsGroup {

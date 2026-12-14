@@ -757,3 +757,30 @@ func TestIsExportedNameAuthorityAndMethodPub(t *testing.T) {
 		t.Fatalf("小写私有方法 hidden.Pub 应为 false, got %+v", m)
 	}
 }
+
+// 评审第 14 轮 P2：ResolveImportTarget 生命周期——增量更新后必须读新索引，
+// 不残留旧 Package；Link 内部调用它时也不得重入（linking 保护）。
+func TestResolveImportTargetIncrementalNoStale(t *testing.T) {
+	p := NewProject()
+	// 初始：example.com/models，package 声明名 models。
+	p.AddPackage("example.com/models", "models", "package models\npub type User struct{}\n")
+	p.AddFile("app", "a.gx", "package app\nimport m \"models\"\n")
+	p.Link()
+
+	pkg, amb := p.ResolveImportTarget("models")
+	if amb || pkg == nil || pkg.Path != "example.com/models" {
+		t.Fatalf("初始末段解析应到 example.com/models, got %v amb=%v", pkg, amb)
+	}
+
+	// 增量：追加第二个同名 package 声明名的包 → 末段变为歧义，不读旧的单值结果。
+	p.AddPackage("other/models", "models", "package models\npub type User struct{}\n")
+	p.Link()
+	if pkg, amb = p.ResolveImportTarget("models"); !amb || pkg != nil {
+		t.Fatalf("增量后末段多候选应歧义（不读旧索引）, got %v amb=%v", pkg, amb)
+	}
+
+	// 完整路径仍精确命中（不受歧义影响）。
+	if pkg, amb = p.ResolveImportTarget("example.com/models"); amb || pkg == nil || pkg.Path != "example.com/models" {
+		t.Fatalf("完整路径应始终精确命中, got %v amb=%v", pkg, amb)
+	}
+}

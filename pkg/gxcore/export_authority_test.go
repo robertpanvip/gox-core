@@ -71,9 +71,20 @@ func TestDuplicateExportKeptFirst(t *testing.T) {
 
 	cl := strings.Split(c, "\n")
 	callTok := strings.Index(cl[5], "User")
+
+	// 完整四查（P2）：不仅 Definition，References/Rename 也必须 kept-first 指向
+	// 第一个声明，不能出现 Definition 跳第一个、Rename 改第二个的分裂。
 	def := w.Definition("file:///c.gx", 5, callTok+1)
-	if def == nil || def.Loc.URI != "file:///m.gx" || def.Loc.Line != 2 {
+	if def == nil || def.Loc.URI != "file:///m.gx" || def.Loc.Line != 2 || def.Name != "User" {
 		t.Fatalf("重复声明 Definition 应 kept-first 落 m.gx:2（第一个 User），got %+v", def)
+	}
+	if refs := w.References("file:///c.gx", 5, callTok+1); !rangeAt(refs, "file:///c.gx", 5, callTok) {
+		t.Fatalf("重复声明 References 应含调用点, got %+v", refs)
+	}
+	rt := w.RenameTargetAt("file:///c.gx", 5, callTok+1)
+	if rt == nil || rt.Name != "User" || rt.DeclRange.Start.URI != "file:///m.gx" ||
+		rt.DeclRange.Start.Line != 2 || !rangeAt(rt.RefRanges, "file:///c.gx", 5, callTok) {
+		t.Fatalf("重复声明 Rename 应 kept-first 落 m.gx:2 且引用精确, got %+v", rt)
 	}
 }
 
@@ -125,3 +136,63 @@ func TestImportFallbackAmbiguousNoGuess(t *testing.T) {
 
 // 保证 compiler 包被引用（ResolveImportTarget 返回 *compiler.Package）。
 var _ *compiler.Package
+
+// S4（第 14 轮 P1）：局部大写变量不得被误收为包级导出声明锚点。
+// models 中函数体内的局部 `User := 123`（Line:3，大写）出现在顶层
+// `pub func User()`（Line:7）之前。旧实现靠名字查 Lookup/Export，局部变量会
+// 通过（名字同名顶层确有导出），又因 kept-first 抢占锚点，导致跨包 Definition
+// 跳到局部变量。修复后只扫 root 直接子层的声明节点，锚点必须落顶层函数。
+func TestLocalUppercaseNotMistakenForExportDecl(t *testing.T) {
+	// 局部变量在前，顶层导出函数在后。
+	const m = "package models\n\nfunc run() {\n    User := 123\n    _ = User\n}\n\npub func User() {}\n"
+	const c = "package app\n\nimport m \"models\"\n\nfunc run() {\n    m.User()\n}\n"
+	w := NewWorkspace([]WSDoc{
+		{URI: incModelsURI, Src: m, ImportPath: "models"},
+		{URI: incAppURI, Src: c, ImportPath: "app"},
+	})
+
+	// 前置：Project 的导出绑定确实指向顶层函数，而非局部变量。
+	if w.Project().Export("models", "User") == nil {
+		t.Fatal("前置：Project.Export(models,User) 应非 nil")
+	}
+
+	// 锚点必须是顶层 pub func User（Line:7），不能是局部 User（Line:3）。
+	pd := w.groups["models"].pubDecls["User"]
+	if pd == nil || pd.fileLoc.Line != 7 {
+		t.Fatalf("pubDecls[User] 锚点应落顶层函数 m.gx:7, got %+v", pd)
+	}
+
+	// 四查都指向顶层函数声明，不跳到局部变量。
+	cl := strings.Split(c, "\n")
+	callTok := strings.Index(cl[5], "User")
+	if def := w.Definition(incAppURI, 5, callTok+1); def == nil || def.Loc.URI != incModelsURI ||
+		def.Loc.Line != 7 || def.Name != "User" {
+		t.Fatalf("局部污染场景 Definition 应落顶层 m.gx:7, got %+v", def)
+	}
+	if rt := w.RenameTargetAt(incAppURI, 5, callTok+1); rt == nil || rt.DeclRange.Start.Line != 7 {
+		t.Fatalf("局部污染场景 Rename 声明应落顶层 m.gx:7, got %+v", rt)
+	}
+}
+
+// 守门：第 14 轮把 pubDecls 扫描限定到 root.Children 后，同 package 多文件的
+// 顶层声明仍须全部被收集（拼接 AST 的 root.Children 覆盖所有文件的顶层声明）。
+func TestPubDeclsAcrossSamePackageFiles(t *testing.T) {
+	f0 := "package models\n\npub type User struct{}\n"
+	f1 := "package models\n\npub func (u User) Ping() {}\n"
+	c := "package app\n\nimport m \"models\"\n\nfunc run() {\n    var u m.User\n    u.Ping()\n}\n"
+	w := NewWorkspace([]WSDoc{
+		{URI: "file:///m0.gx", Src: f0, ImportPath: "models"},
+		{URI: "file:///m1.gx", Src: f1, ImportPath: "models"},
+		{URI: "file:///c.gx", Src: c, ImportPath: "app"},
+	})
+	g := w.groups["models"]
+	u, p := g.pubDecls["User"], g.pubDecls["Ping"]
+	if u == nil || u.fileLoc.URI != "file:///m0.gx" || p == nil || p.fileLoc.URI != "file:///m1.gx" {
+		t.Fatalf("跨文件顶层声明锚点应分属各自文件, User=%+v Ping=%+v", u, p)
+	}
+	cl := strings.Split(c, "\n")
+	callTok := strings.Index(cl[6], "Ping")
+	if def := w.Definition("file:///c.gx", 6, callTok+1); def == nil || def.Loc.URI != "file:///m1.gx" {
+		t.Fatalf("跨文件方法定义应落 m1.gx, got %+v", def)
+	}
+}
