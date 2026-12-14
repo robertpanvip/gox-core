@@ -22,6 +22,7 @@ func TestForInitPostStructured(t *testing.T) {
 			name:      "call-and-binary-init",
 			src:       "package p\nfunc f(){ for i := calculate(1 + 2); i < 10; i++ {} }\n",
 			initKinds: []NodeKind{NCall, NBinary},
+			postKinds: []NodeKind{NIncDec}, // i++ 必须结构化为 NIncDec，不能只靠 round-trip 漏检
 		},
 		{
 			name:      "binary-post-assign",

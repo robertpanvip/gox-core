@@ -211,97 +211,57 @@ func (e *Emitter) emitSigAssign(n *Node, b *strings.Builder) {
 }
 
 // emitSigIncDec 处理 sig 的后缀 ++/--（对齐 syntax.signal.go 的 ExSignalIncDec）。
-// parser 把 `count++` 拆成父块下相邻的两个 NExprStmt：前者仅含 sig 标识符，
-// 后者仅含 ++/-- 标点。这里合并发射 `count(count() + 1)` 并标记后继跳过。
+// parser 已把 `count++` 建成 NExprStmt→NIncDec（Name=++/--, Children=[操作数, op叶]），
+// 这里直接消费该节点发射 `count(count() + 1)`，不再扫描父块相邻散叶（AST 第六轮）。
 func (e *Emitter) emitSigIncDec(n *Node, b *strings.Builder) bool {
-	// 当前 NExprStmt 的唯一有效子节点须是 sig 左值（标识符或 selector 尾字段）。
+	// 找 NExprStmt 下唯一的 NIncDec：或直接子节点，或包在 NExprStmt 里。
+	inc := n
+	if n.Kind == NExprStmt {
+		var found *Node
+		for _, c := range n.Children {
+			if c.Kind == NTrivia {
+				continue
+			}
+			if c.Kind == NIncDec {
+				if found != nil {
+					return false
+				}
+				found = c
+			}
+		}
+		if found == nil {
+			return false
+		}
+		inc = found
+	}
+	if inc.Kind != NIncDec || (inc.Name != "++" && inc.Name != "--") {
+		return false
+	}
+	// NIncDec 的操作数须是 sig 左值（标识符或 selector 尾字段）。
 	var target *Node
-	for _, c := range n.Children {
-		if c.Kind == NTrivia {
+	for _, c := range inc.Children {
+		if c.Kind == NTrivia || c.Kind == NPunct {
 			continue
 		}
-		if target != nil {
-			return false // 多个有效子节点 → 不是裸 `count`
-		}
 		target = c
+		break
 	}
 	if target == nil || !isSigLValue(target, e.ctx) {
 		return false
 	}
-	// 在父的兄弟里找紧随的 ++/-- NExprStmt（跳过 trivia / 空语句）。
-	inc, incIdx := e.findFollowingIncDec(n)
-	if inc == nil {
-		return false
-	}
-	op := incDecOp(inc)
-	if op == "" {
-		return false
-	}
-	if e.skipNodes == nil {
-		e.skipNodes = make(map[*Node]bool)
-	}
-	e.skipNodes[inc] = true
-	_ = incIdx
 
 	// 发射 target(target() ± 1)。
 	e.emitSigCallTarget(target, b)
 	b.WriteString("(")
 	e.emitSigCallTarget(target, b)
 	b.WriteString("() ")
-	if op == "++" {
+	if inc.Name == "++" {
 		b.WriteString("+")
 	} else {
 		b.WriteString("-")
 	}
 	b.WriteString(" 1)")
 	return true
-}
-
-// findFollowingIncDec 在 n 的父块里，从 n 之后找第一个 ++/-- 的 NExprStmt。
-// 中间允许 trivia 与空语句（parser 会在语句间插入 `;` 的 NEmptyStmt）。
-func (e *Emitter) findFollowingIncDec(n *Node) (*Node, int) {
-	if n.Parent == nil {
-		return nil, -1
-	}
-	sibs := n.Parent.Children
-	idx := -1
-	for i, c := range sibs {
-		if c == n {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return nil, -1
-	}
-	for i := idx + 1; i < len(sibs); i++ {
-		c := sibs[i]
-		if c.Kind == NTrivia || (c.Kind == NEmptyStmt) {
-			continue
-		}
-		if c.Kind == NExprStmt && incDecOp(c) != "" {
-			return c, i
-		}
-		return nil, -1 // 遇到的下一个有效语句不是 ++/--
-	}
-	return nil, -1
-}
-
-// incDecOp 返回 NExprStmt 携带的 ++/-- 运算符（其唯一有效子节点是标点），否则空串。
-func incDecOp(n *Node) string {
-	if n == nil || n.Kind != NExprStmt {
-		return ""
-	}
-	for _, c := range n.Children {
-		if c.Kind == NTrivia {
-			continue
-		}
-		if c.Kind == NPunct && (c.Text() == "++" || c.Text() == "--") {
-			return c.Text()
-		}
-		return ""
-	}
-	return ""
 }
 
 // isSigSelectorRead 判断 NSelector 的尾字段是 sig 字段（读调用化）。

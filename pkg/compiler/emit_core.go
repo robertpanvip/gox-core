@@ -300,10 +300,6 @@ type Emitter struct {
 	// nil 时零开销、行为与旧 Emit 完全一致；EmitWithMap 会置为非 nil 并在每个
 	// 叶子输出点登记「输出区间 → 源码 Pos」映射。
 	spans *[]SourceSpan
-
-	// skipNodes 记录被前驱节点合并发射的后继节点（sig 的 ++/-- 被合并进前驱的
-	// NExprStmt 时标记），父级递归遍历到它时直接跳过，避免重复输出裸 `++`。
-	skipNodes map[*Node]bool
 }
 
 // NewEmitter 创建 emitter。
@@ -460,10 +456,6 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 	if n == nil {
 		return
 	}
-	// 被前驱合并发射的后继节点（sig ++/--）直接跳过。
-	if e.skipNodes[n] {
-		return
-	}
 	// 声明处默认值剥离（可命中复合节点，不止叶子）。
 	if e.ctx.defaultDrop[n] {
 		return
@@ -579,8 +571,9 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		e.emitSigAssign(n, b)
 		return
 	case n.Kind == NExprStmt && e.emitSigIncDec(n, b):
-		// sig 后自增/自减：`count++` 被 parser 拆成相邻两个 NExprStmt
-		// （ident count + punct ++），这里合并发射 `count(count() + 1)` 并跳过后继。
+		// sig 后自增/自减：`count++` 由 parser 建成 NExprStmt→NIncDec
+		// （Name=++/--, Children=[操作数, op 叶]），这里直接消费节点发射
+		// `count(count() + 1)`，不再扫描父块相邻散叶（AST 第六轮）。
 		return
 	case n.Kind == NSelector && isSigSelectorRead(n, e.ctx):
 		e.emitSigSelector(n, b)

@@ -204,11 +204,22 @@ func (p *parser) parsePrimary() *Node {
 		p.pos++
 	}
 
-	// 后缀：调用 () / 选择器 . / 类型断言 .(T) / 索引 [i] / 切片 [lo:hi]
+	// 后缀：调用 () / 选择器 . / 类型断言 .(T) / 索引 [i] / 切片 [lo:hi] / 自增 ++ / 自减 --
 	for !p.atEnd() {
 		t2 := p.cur()
 		if t2.Kind == syntaxapi.Space || t2.Kind == syntaxapi.Newline || t2.Kind == syntaxapi.Comment {
 			break
+		}
+		// 后缀 ++/--：把已解析的 base 包成 NIncDec（Name 存运算符，Children=[base, op叶]）。
+		// 普通语句 `i++` 与 ForPost `i++` 走同一路径，emit 直接消费节点，不再扫描相邻散叶。
+		// 仅当 ++/-- 为 operator token 且紧跟左值 base 时成立（前缀 ++i 由 parseUnary 处理为非一元，保持散叶）。
+		if (t2.Text == "++" || t2.Text == "--") && t2.Kind == syntaxapi.Operator && isIncDecOperand(base) {
+			n := &Node{Kind: NIncDec, Name: t2.Text}
+			n.Add(base)
+			n.Add(Leaf(NPunct, t2, p.pos))
+			p.pos++
+			base = n
+			continue
 		}
 		if t2.Text == "(" {
 			var grp *Node
@@ -256,6 +267,19 @@ func (p *parser) parsePrimary() *Node {
 		break
 	}
 	return base
+}
+
+// isIncDecOperand 判断表达式节点是否可作为 ++/-- 的左值操作数：
+// 标识符、选择器 a.b、索引 a[i]、括号表达式 (a)。字面量/调用/二元等不可自增。
+func isIncDecOperand(n *Node) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Kind {
+	case NIdent, NSelector, NIndex, NParen:
+		return true
+	}
+	return false
 }
 
 // parseFuncLit 解析函数签名 `func(params) results`，并按有无 body 分派：

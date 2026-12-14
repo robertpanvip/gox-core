@@ -51,7 +51,7 @@ func wrapSigType(t TypeInfo, isSig bool) TypeInfo {
 func inferExprNodeKind(k NodeKind) bool {
 	switch k {
 	case NIdent, NLit, NBinary, NCall, NSelector, NParen, NCompositeLit,
-		NLambda, NUnary, NIndex, NSliceExpr, NTypeAssert, NFuncLit:
+		NLambda, NUnary, NIndex, NSliceExpr, NTypeAssert, NFuncLit, NIncDec:
 		return true
 	}
 	return false
@@ -414,6 +414,9 @@ func (e *inferEngine) exprTypeRaw(n *Node) TypeInfo {
 		return e.binaryType(n)
 	case NUnary:
 		return e.unaryType(n)
+	case NIncDec:
+		// i++ / i-- 的结果类型即操作数类型（自增不改变类型）。
+		return e.exprType(firstExprNode(n))
 	case NParen:
 		return e.exprType(firstExprNode(n))
 	case NSelector:

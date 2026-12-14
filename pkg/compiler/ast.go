@@ -88,6 +88,10 @@ const (
 	NStructType    // 匿名 struct 类型 struct{ fields }（变量/字段/复合字面量前缀）
 	NInterfaceType // 匿名 interface 类型 interface{ methods }（变量/字段）
 	NJsx           // JSX 元素（当前单 token 薄包装，后续可细化为子树）
+
+	// NIncDec 后缀自增/自减 i++ / i--（Name 存 "++"/"--"，Children=[操作数, ++/-- 叶]）。
+	// 普通语句与 ForPost 统一走此节点；emit 直接消费，不扫描相邻散叶（AST 第六轮）。
+	NIncDec
 )
 
 func (k NodeKind) String() string {
@@ -206,6 +210,8 @@ func (k NodeKind) String() string {
 		return "interfacetype"
 	case NJsx:
 		return "jsx"
+	case NIncDec:
+		return "incdec"
 	}
 	return "?"
 }

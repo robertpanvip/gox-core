@@ -3,6 +3,8 @@ package compiler
 import (
 	"reflect"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // TestViewPointsToChildDescendant 锁定不变量：每个节点的 View 视图里持有的 *Node
@@ -82,9 +84,13 @@ func TestViewPointsToChildDescendant(t *testing.T) {
 	}
 }
 
-// TestTokenUniqueOwnership 锁定不变量：合法源码里每个源码 token 位置只被一个叶子
-// 节点持有（From/To 单 token 的叶子），不重复消费。旁挂 JsxInfo 不在 Children，
-// 不计入本约束。
+// TestTokenUniqueOwnership 锁定完整 token 覆盖不变量（评审第六轮升级）：
+//  1. 每个有效 token 位置恰好被一个叶子持有——不缺失、不重复消费；
+//  2. 每个内部节点的区间覆盖其全部子节点（From<=child.From, To>=child.To）；
+//  3. 每个节点的 Children 按源码位置单调排列；
+//  4. 每个子节点的 Parent 指向直接父节点。
+//
+// 旁挂 JsxInfo 不在 Children，不计入本约束。
 func TestTokenUniqueOwnership(t *testing.T) {
 	sources := []string{
 		"package p\nfunc f(a int) int { b := a + 1; return b }\n",
@@ -92,21 +98,48 @@ func TestTokenUniqueOwnership(t *testing.T) {
 		"package p\nfunc f(){ if x { g() } else { h() }; for i:=0;i<3;i++{} }\n",
 		"package p\nfunc f(xs []int){ for _, v := range []int{1,2,3} { println(v) } }\n",
 		"package p\nfunc f(){ for i, j := 0, 1; i < j; i, j = i+1, j-1 {} }\n",
+		"package p\nfunc f(){ i++; j-- }\n",
+		"package p\nfunc f(){ for i:=0;i<3;i-- {} }\n",
 	}
 	for si, src := range sources {
-		seen := map[int]bool{}
+		toks := syntaxapi.New(src).AllTokens()
+		count := len(toks)
+		seen := map[int]int{} // token 位置 → 持有它的叶子数
 		root := Parse(src)
 		walk(root, func(n *Node) bool {
-			if len(n.Children) == 0 { // 叶：From..To 应恰为单 token
-				if n.To == n.From+1 {
-					if seen[n.From] {
-						t.Fatalf("源码 #%d: token 位置 %d 被重复持有（%s text=%q）",
-							si, n.From, n.Kind, n.Text())
-					}
-					seen[n.From] = true
+			// (2)(3)(4)：内部节点区间覆盖、Children 单调、Parent 指向。
+			prevFrom := -1
+			for _, c := range n.Children {
+				if c.Parent != n {
+					t.Fatalf("源码 #%d: %s 的子节点 Parent 未指向直接父节点", si, n.Kind)
 				}
+				if c.From < prevFrom {
+					t.Fatalf("源码 #%d: %s 的 Children 非源码单调（%d < %d）", si, n.Kind, c.From, prevFrom)
+				}
+				prevFrom = c.From
+				if c.From < n.From || c.To > n.To {
+					t.Fatalf("源码 #%d: %s 区间 [%d,%d) 未覆盖子节点 %s [%d,%d)",
+						si, n.Kind, n.From, n.To, c.Kind, c.From, c.To)
+				}
+			}
+			// (1)：叶必须恰覆盖单 token，登记持有次数。
+			if len(n.Children) == 0 {
+				if n.To != n.From+1 {
+					t.Fatalf("源码 #%d: 叶 %s 区间非单 token [%d,%d)", si, n.Kind, n.From, n.To)
+				}
+				if n.From < 0 || n.From >= count {
+					t.Fatalf("源码 #%d: 叶 token 下标越界 idx=%d (count=%d)", si, n.From, count)
+				}
+				seen[n.From]++
 			}
 			return true
 		})
+		// 完整覆盖：每个 token 位置恰有一个叶子持有。
+		for i := 0; i < count; i++ {
+			if seen[i] != 1 {
+				t.Errorf("源码 #%d: token %d (%q) 被 %d 个叶子持有，want 1",
+					si, i, toks[i].Text, seen[i])
+			}
+		}
 	}
 }
