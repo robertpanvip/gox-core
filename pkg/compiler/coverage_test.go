@@ -56,6 +56,7 @@ func TestNodeKindCoverage(t *testing.T) {
 		{"trivia", "package p // x\n", NTrivia},
 		// --- Go 原生语法（AST 完备性补全）---
 		{"switch", "package p\nfunc f(){ switch x { case 1: a(); default: b() } }\n", NSwitch},
+		{"switch 三段式 init", "package p\nfunc f(){ switch x := g(); x { case 1: a() } }\n", NAssign},
 		{"case 子句", "package p\nfunc f(){ switch x { case 1: a() } }\n", NCase},
 		{"default 子句", "package p\nfunc f(){ switch x { default: b() } }\n", NCase},
 		{"类型开关", "package p\nfunc f(){ switch v := x.(type) { case int: a() } }\n", NSwitch},

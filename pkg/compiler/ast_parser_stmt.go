@@ -180,41 +180,60 @@ func (p *parser) parseStmt() *Node {
 //	switch [init;] [tag] { case e1, e2: stmts; default: stmts }
 //	switch x.(type) { case T: stmts; default: stmts }
 //
-// 头部（到 '{' 前）逐叶透传；body 按 case/default 切成 NCase 子节点。
+// 头部（到 '{' 前）：三段式 `init; tag` 的 init 段建成 NAssign 子树（与 if/for
+// 对齐，供 Resolver 的 collectShortVarDecl 读 AssignView 遮蔽变量，消除旧式散叶
+// 扫描依赖）；tag 段与其余形态仍逐叶透传保序。body 按 case/default 切成 NCase 子节点。
 func (p *parser) parseSwitchStmt() *Node {
 	n := &Node{Kind: NSwitch}
 	p.eatText(n, "switch", NKeyword)
 	p.eatTrivia(n)
-	// 头部：到顶层 '{' 前的所有 token（含 x.(type) 判定），逐叶透传保序。
+
+	// 先确定头部 token 区间 [hFrom, hTo)：到 body '{' 前，按 ()[] depth 跳过嵌套；
+	// depth0 的 '{' 若是复合字面量体（switch x := T{}.K;）则连同配对 '}' 纳入头部。
+	hFrom := p.pos
 	depth := 0
+	hTo := p.pos
 	for !p.atEnd() {
 		t := p.cur()
-		if depth == 0 && t.Text == "{" {
+		if depth == 0 && t.Text == "{" && !isCompositeLitBraceAt(p.toks, hFrom, p.pos) {
 			break
 		}
-		if t.Text == "(" || t.Text == "[" {
+		switch t.Text {
+		case "(", "[", "{":
 			depth++
-		} else if t.Text == ")" || t.Text == "]" {
+		case ")", "]", "}":
 			depth--
 		}
+		// 探测 x.(type) 类型开关标记。
 		if t.Text == "." && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == "(" {
-			// 探测 x.(type) 类型开关标记（叶子仍逐个透传）。
 			for j := p.pos + 1; j < len(p.toks) && j < p.pos+4; j++ {
 				if p.toks[j].Text == "type" {
 					n.IsTypeSwitch = true
 				}
 			}
 		}
-		if isTrivia(t) {
-			n.Add(Leaf(NTrivia, t, p.pos))
-		} else {
-			leaf := Leaf(classifyTok(t), t, p.pos)
+		hTo = p.pos + 1
+		p.pos++
+	}
+
+	// 顶层分号：三段式 `switch init; tag`。init 建成 NAssign，tag 仍散叶透传。
+	// 无分号（tag-only / empty / type switch）：整段散叶透传（与旧行为逐字等价）。
+	if semi := findTopLevelToken(p.toks, hFrom, hTo, ";"); semi >= 0 {
+		init := &Node{Kind: NAssign, From: hFrom, To: semi}
+		p.parseExprSeqInto(init, hFrom, semi)
+		init.Parent = n
+		n.Add(init)
+		// 分号及其后 tag 段逐叶透传（保留 Print 无损与 collectStmtInit 回退口径）。
+		for j := semi; j < hTo; j++ {
+			t := p.toks[j]
+			leaf := Leaf(classifyTok(t), t, j)
 			if leaf.Kind == NIdent {
 				leaf.Name = t.Text
 			}
 			n.Add(leaf)
 		}
-		p.pos++
+	} else {
+		addLeavesInto(n, p.toks, hFrom, hTo)
 	}
 	if !p.atEnd() && p.cur().Text == "{" {
 		n.Add(p.parseCaseBody())

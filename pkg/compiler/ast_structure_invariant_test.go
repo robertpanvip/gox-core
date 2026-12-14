@@ -18,6 +18,8 @@ func TestViewPointsToChildDescendant(t *testing.T) {
 		"package p\nfunc f(){ if x > 0 { g() } else { h() }; for i:=0;i<3;i++{} }\n",
 		"package p\nfunc f(xs []int){ for _, v := range []int{1,2,3} { println(v) } }\n",
 		"package p\nfunc f(){ for i := calculate(1 + 2); i < 10; i = i + 1 {} }\n",
+		"package p\nfunc f(){ switch x := calculate(1 + 2); x { case 1: g() } }\n",
+		"package p\nfunc f(){ switch a, b := getPair(); a { default: } }\n",
 	}
 
 	// descendantSet 收集 n 的整棵 Children 子树中的节点指针（不含 n 自身）。

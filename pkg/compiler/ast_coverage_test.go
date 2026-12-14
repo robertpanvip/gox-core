@@ -25,6 +25,9 @@ func TestTokenCoverage(t *testing.T) {
 		"package p\nfunc f(){ switch x { case 1: a(); default: b() } }\n",
 		"package p\nfunc f(){ m := map[int]int{1:2}; _ = m }\n",
 		"package p\nsig n = 0\nfunc f(){ g(() => { n += 1 }) }\n",
+		"package p\nfunc f(){ switch x := calculate(1 + 2); x { case 1: g() } }\n",
+		"package p\ntype T struct{ K int }\nfunc f(){ switch x := (T{K: 1}).K; x { case 1: } }\n",
+		"package p\nfunc f(x any){ switch v := x.(type) { case int: _ = v } }\n",
 	}
 	for i, src := range sources {
 		if bad := tokenCoverageError(src); bad != "" {
