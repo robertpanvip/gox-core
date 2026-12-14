@@ -54,8 +54,12 @@ var compositeGolden = []struct {
 		"package p\ntype p_T struct{ p_A int; p_B int }\nfunc f(){ _ = p_T{p_A: 1} }\n"},
 	{"external-field", "package p\nimport \"x/y\"\nfunc f(){ _ = y.Box{value: 1, other: g()+1} }\nfunc g() int { return 2 }\n",
 		"package p\nimport \"x/y\"\nfunc f(){ _ = y.Box{Value: 1, Other: g()+1} }\nfunc g() int { return 2 }\n"},
+	// 【4b 确定性改善】重构前内层 y.Inner{x:1} 作为散叶藏在父字面量 token 流中，
+	// emitExternalCompositeLit 的深度扫描只大写最外层字段，内层 x 漏改（与 compiler
+	// 输出 y.Inner{X:1} 不符）。值子树化后内层成为独立 NCompositeLit，被正确识别并
+	// 大写，输出与 compiler 一致（已用 assertGoParity 对拍，3 次编译稳定）。
 	{"external-nested", "package p\nimport \"x/y\"\nfunc f(){ _ = y.Box{inner: y.Inner{x: 1}, width: 2} }\n",
-		"package p\nimport \"x/y\"\nfunc f(){ _ = y.Box{Inner: y.Inner{x: 1}, Width: 2} }\n"},
+		"package p\nimport \"x/y\"\nfunc f(){ _ = y.Box{Inner: y.Inner{X: 1}, Width: 2} }\n"},
 	{"anon-external", "package p\nimport scene \"x/scene\"\ntype P struct{ title string }\nfunc f(p scene.Props){}\nfunc g(){ f({title: \"a\"}) }\n",
 		"package p\nimport scene \"x/scene\"\ntype p_P struct{ title string }\nfunc f(p scene.Props){}\nfunc g(){ f(scene.Props{Title: \"a\"}) }\n"},
 }

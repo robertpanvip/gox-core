@@ -396,7 +396,9 @@ func (e *Emitter) emitLitFieldsWithSigWrap(n *Node, openIdx, closeIdx int, lay *
 func (e *Emitter) emitSigFieldValue(vals []*Node, b *strings.Builder) {
 	var expr strings.Builder
 	for _, v := range vals {
-		expr.WriteString(v.Text())
+		// 【AST 4b】值可能是结构化子树（NBinary/NCall…），Text() 对内部节点为空；
+		// 用 nodeFlatText 递归拼出子树原文，保持与散叶时逐叶 Text 拼接一致。
+		expr.WriteString(nodeFlatText(v))
 	}
 	text := strings.TrimSpace(expr.String())
 	// 透传档：已是 Signal.New / Computed / 裸 sig 标识符调用。

@@ -109,6 +109,9 @@ func TestExternalCompositeFieldParity(t *testing.T) {
 	cases := []string{
 		"package main\nimport \"lib\"\nfunc f(){ _ = lib.Box{value: 9} }\n",
 		"package main\nimport \"lib\"\nfunc f(){ _ = lib.Box{value: 9, inner: 1} }\n",
+		// 【AST 4b】嵌套外部字面量：内层成为独立 NCompositeLit 子树后也被正确大写字段，
+		// 与 compiler.transformCompositeFields 的递归行为一致（重构前内层漏改）。
+		"package main\nimport \"x/y\"\nfunc f(){ _ = y.Box{inner: y.Inner{x: 1}, width: 2} }\n",
 		"package main\ntype point struct{ x int }\nfunc f(){ _ = point{x: 1} }\n",
 		"package main\nimport \"fmt\"\nfunc f(){ fmt.println(\"x\") }\n",
 	}

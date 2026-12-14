@@ -403,31 +403,13 @@ func (p *parser) tryParseCompositeLit() *Node {
 	for t := p.pos; t < k; t++ {
 		n.Add(Leaf(NTrivia, toks[t], t))
 	}
-	// 从 '{' 起加到匹配 '}'。
-	depth := 0
-	for ; k < len(toks); k++ {
-		t := toks[k]
-		if t.Kind == syntaxapi.EOF {
-			break
-		}
-		n.Add(Leaf(classifyLeaf(t), t, k))
-		switch t.Text {
-		case "{":
-			depth++
-		case "}":
-			depth--
-			if depth == 0 {
-				k++
-				goto done
-			}
-		}
-	}
-done:
-	if depth != 0 {
+	// 【AST 4b】花括号体走统一元素结构化主体。
+	next := p.parseCompositeElements(n, k)
+	if next < 0 {
 		p.pos = start
 		return nil
 	}
-	p.pos = k
+	p.pos = next
 	return n
 }
 
@@ -449,29 +431,12 @@ func (p *parser) finishCompositeFromType(typeNode *Node) *Node {
 	for t := start; t < k; t++ {
 		n.Add(Leaf(NTrivia, toks[t], t))
 	}
-	depth := 0
-	for ; k < len(toks); k++ {
-		tk := toks[k]
-		if tk.Kind == syntaxapi.EOF {
-			break
-		}
-		n.Add(Leaf(classifyLeaf(tk), tk, k))
-		switch tk.Text {
-		case "{":
-			depth++
-		case "}":
-			depth--
-			if depth == 0 {
-				k++
-				goto finishDone
-			}
-		}
-	}
-finishDone:
-	if depth != 0 {
+	// 【AST 4b】花括号体走统一元素结构化主体。
+	next := p.parseCompositeElements(n, k)
+	if next < 0 {
 		return nil
 	}
-	p.pos = k
+	p.pos = next
 	return n
 }
 
@@ -539,29 +504,12 @@ func (p *parser) tryParseNamedCompositeLit() *Node {
 	for t := k; t < b; t++ {
 		n.Add(Leaf(NTrivia, toks[t], t))
 	}
-	depth := 0
-	for ; b < len(toks); b++ {
-		tk := toks[b]
-		if tk.Kind == syntaxapi.EOF {
-			break
-		}
-		n.Add(Leaf(classifyLeaf(tk), tk, b))
-		switch tk.Text {
-		case "{":
-			depth++
-		case "}":
-			depth--
-			if depth == 0 {
-				b++
-				goto namedDone
-			}
-		}
-	}
-namedDone:
-	if depth != 0 {
+	// 【AST 第四轮 4b】花括号体走统一元素结构化主体（值建成子树、字段名/逗号/trivia 散叶）。
+	next := p.parseCompositeElements(n, b)
+	if next < 0 {
 		return nil
 	}
-	p.pos = b
+	p.pos = next
 	return n
 }
 
@@ -594,31 +542,13 @@ func (p *parser) tryParseMapCompositeLit() *Node {
 	for t := typeEnd; t < k; t++ {
 		n.Add(Leaf(NTrivia, toks[t], t))
 	}
-	// 从 '{' 到匹配 '}'。
-	depth := 0
-	for ; k < len(toks); k++ {
-		t := toks[k]
-		if t.Kind == syntaxapi.EOF {
-			break
-		}
-		n.Add(Leaf(classifyLeaf(t), t, k))
-		switch t.Text {
-		case "{":
-			depth++
-		case "}":
-			depth--
-			if depth == 0 {
-				k++
-				goto mapDone
-			}
-		}
-	}
-mapDone:
-	if depth != 0 {
+	// 【AST 4b】花括号体走统一元素结构化主体。
+	next := p.parseCompositeElements(n, k)
+	if next < 0 {
 		p.pos = start
 		return nil
 	}
-	p.pos = k
+	p.pos = next
 	return n
 }
 
@@ -633,6 +563,125 @@ func (p *parser) tryParseObjectLit() *Node {
 	}
 	p.pos = end + 1
 	return n
+}
+
+// parseCompositeElements 从 toks[open]=='{' 起扫描到匹配的 '}'，把花括号内的元素
+// 结构化后 Add 进 n，返回闭合 '}' 之后的下标（失败返回 -1）。
+//
+// 【AST 第四轮 4b】元素结构化的统一主体：字段名（Ident/Lit）、':'、顶层逗号、
+// 花括号与 trivia 全部保持散叶（保证各 emit consumer 的 `Ident ':'` 相邻模式不变、
+// 以及 Print 无损）；只有每个元素的"值"用 parseExpr 建成完整子树
+// （getName()→NCall、getAge()+1→NBinary、Inner{X:1}→NCompositeLit）。
+// 这样参与语义的表达式是完整子树，而下游按字段名扫描的逻辑零改动。
+//
+// 六个复合字面量入口（切片/匿名struct/具名T{}/map/匿名对象/嵌套）共享本函数，
+// 只保留各自"类型前缀如何建成 n"的差异。
+func (p *parser) parseCompositeElements(n *Node, open int) int {
+	toks := p.toks
+	close := p.matchDelimAt(open, "{", "}")
+	if close < 0 {
+		return -1
+	}
+	// '{' 散叶。
+	n.Add(Leaf(classifyLeaf(toks[open]), toks[open], open))
+	i := open + 1
+	for i < close {
+		// 元素边界：本层级的下一个顶层 ','，或闭合 '}'。
+		elemEnd := i
+		depth := 0
+		for elemEnd < close {
+			t := toks[elemEnd].Text
+			switch t {
+			case "(", "[", "{":
+				depth++
+			case ")", "]", "}":
+				depth--
+			case ",":
+				if depth == 0 {
+					goto elemFound
+				}
+			}
+			elemEnd++
+		}
+	elemFound:
+		p.parseCompositeElement(n, i, elemEnd)
+		// 顶层逗号散叶。
+		if elemEnd < close && toks[elemEnd].Text == "," {
+			n.Add(Leaf(classifyLeaf(toks[elemEnd]), toks[elemEnd], elemEnd))
+			i = elemEnd + 1
+		} else {
+			i = elemEnd
+		}
+	}
+	// '}' 散叶。
+	n.Add(Leaf(classifyLeaf(toks[close]), toks[close], close))
+	return close + 1
+}
+
+// parseCompositeElement 解析单个元素区间 [from,to)。若区间内存在顶层 ':'，
+// 则 ':' 之前是键（散叶）、之后是值（子树）；否则整段是值（positional 元素）。
+func (p *parser) parseCompositeElement(n *Node, from, to int) {
+	toks := p.toks
+	colon := -1
+	depth := 0
+	for i := from; i < to; i++ {
+		switch toks[i].Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		case ":":
+			if depth == 0 {
+				colon = i
+				goto colonFound
+			}
+		}
+	}
+colonFound:
+	if colon < 0 {
+		// positional 元素：整段作为值。
+		p.parseCompositeValue(n, from, to)
+		return
+	}
+	// key 段（含其中 trivia）散叶原样；':' 散叶。
+	for i := from; i < colon; i++ {
+		n.Add(Leaf(classifyLeaf(toks[i]), toks[i], i))
+	}
+	n.Add(Leaf(classifyLeaf(toks[colon]), toks[colon], colon))
+	// value 段结构化。
+	p.parseCompositeValue(n, colon+1, to)
+}
+
+// parseCompositeValue 把值区间 [from,to) 结构化：前导 trivia 散叶，
+// 首个非 trivia token 起用 parseExpr(0) 建子树；子树未覆盖的尾部 trivia 补散叶。
+// parseExpr 遇到元素边界（顶层 ',' / '}' / ':'）会自然停止，不会越界。
+func (p *parser) parseCompositeValue(n *Node, from, to int) {
+	toks := p.toks
+	i := from
+	for i < to && isTrivia(toks[i]) {
+		n.Add(Leaf(NTrivia, toks[i], i))
+		i++
+	}
+	if i >= to {
+		return
+	}
+	saved := p.pos
+	p.pos = i
+	val := p.parseExpr(0)
+	p.pos = saved
+	if val == nil {
+		// 兜底：parseExpr 未能建树，按散叶原样保留，保证无损。
+		for j := i; j < to; j++ {
+			n.Add(Leaf(classifyLeaf(toks[j]), toks[j], j))
+		}
+		return
+	}
+	val.Parent = n
+	n.Add(val)
+	// 子树覆盖到 val.To；[val.To, to) 的尾部 trivia 补散叶。
+	for j := val.To; j < to && j < len(toks); j++ {
+		n.Add(Leaf(classifyLeaf(toks[j]), toks[j], j))
+	}
 }
 
 // buildObjectLitAt 从 toks[start]=='{' 建一个匿名对象字面量 NCompositeLit，
@@ -651,20 +700,15 @@ func (p *parser) buildObjectLitAt(start int) (*Node, int) {
 	if end < 0 {
 		return nil, -1 // 未闭合，回退给调用方当普通标点
 	}
+	// 【AST 4b】花括号体走统一元素结构化主体。字段值位置的嵌套 `{...}` 由
+	// parseExpr→parsePrimary→tryParseObjectLit 递归建成独立 NCompositeLit 子节点，
+	// 与重构前的内层递归等价（infer 仍可按「父期望类型+字段名」旁挂内层类型）。
 	n := &Node{Kind: NCompositeLit}
-	for k := start; k <= end; k++ {
-		// 除起始括号外，内部的 '{' 必是字段值位置的嵌套对象字面量。
-		// 递归建节点，叶子保序，内层可独立旁挂期望类型。
-		if k > start && toks[k].Text == "{" {
-			if inner, iend := p.buildObjectLitAt(k); inner != nil {
-				n.Add(inner)
-				k = iend // 跳过内层闭合括号，下一轮从其后继续
-				continue
-			}
-		}
-		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
+	next := p.parseCompositeElements(n, start)
+	if next < 0 {
+		return nil, -1
 	}
-	return n, end
+	return n, next - 1 // 保持返回闭合 '}' 下标的既有语义
 }
 
 // parseLambdaTail 在 parseExpr 观察到 '=>' 时构造 NLambda 节点。
