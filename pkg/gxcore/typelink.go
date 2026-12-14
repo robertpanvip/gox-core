@@ -181,21 +181,31 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 	})
 
 	// 第三遍：struct 字段类型文本取 Project 投影（供链式 receiver `b.inner.Method()`）。
+	// 多名字字段（A, B int）逐个投影（评审第 5 轮 P1-3）。
 	frontWalk(g.q.root, func(n *compiler.Node) bool {
 		if n.Kind != compiler.NField {
 			return true
 		}
 		v, ok := n.View.(*compiler.FieldView)
-		if !ok || v.Name == nil || v.Name.Name == "" {
+		if !ok {
 			return true
 		}
 		owner := frontEnclosingTypeName(n)
 		if owner == "" || idx.types[owner] == nil {
 			return true
 		}
+		names := v.Names
+		if len(names) == 0 && v.Name != nil {
+			names = []*compiler.Node{v.Name}
+		}
 		sem := proj.TypeSemanticsOf(compiler.TypeKey{Package: g.identity, Name: owner})
-		if ft := typeSemField(sem, v.Name.Name); ft != "" {
-			idx.types[owner].fields[v.Name.Name] = ft
+		for _, nm := range names {
+			if nm == nil || nm.Name == "" {
+				continue
+			}
+			if ft := typeSemField(sem, nm.Name); ft != "" {
+				idx.types[owner].fields[nm.Name] = ft
+			}
 		}
 		return true
 	})

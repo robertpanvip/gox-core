@@ -116,13 +116,25 @@ func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
 				sem.Kind = kind
 			}
 			// 字段类型：统一 compiler.Print（与 gxcore 结构化投影逐字节同口径）。
+			// 多名字字段（A, B int）由 FieldView.Names 逐个映射到同一类型（评审
+			// 第 5 轮 P1-3）；Names 为空时回退单 Name，兼容手工构造的 AST。
 			for _, f := range tv.Fields {
 				fv, ok := f.View.(*FieldView)
-				if !ok || fv.Name == nil || fv.Name.Name == "" || fv.Type == nil {
+				if !ok || fv.Type == nil {
 					continue
 				}
-				if t := strings.TrimSpace(Print(fv.Type)); t != "" {
-					sem.Fields[fv.Name.Name] = t
+				t := strings.TrimSpace(Print(fv.Type))
+				if t == "" {
+					continue
+				}
+				names := fv.Names
+				if len(names) == 0 && fv.Name != nil {
+					names = []*Node{fv.Name}
+				}
+				for _, nm := range names {
+					if nm != nil && nm.Name != "" {
+						sem.Fields[nm.Name] = t
+					}
 				}
 			}
 			// 别名目标：从 Underlying 子树打印；纯别名（type A = B）时非空。

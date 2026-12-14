@@ -160,3 +160,24 @@ func TestTypeKindStructuredNotSubstring(t *testing.T) {
 		})
 	}
 }
+
+// P1-3(评审第5轮)：多名字字段 A, B int 应把每个名字映射到同一类型。
+func TestMultiNameFieldProjection(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/m", "m", "package m\ntype User struct {\n  Name, Nickname string\n  Age, Score int\n}\nfunc (u User) Get() string { return u.Name }\n")
+	p.Link()
+	sem := p.TypeSemanticsOf(TypeKey{Package: "app/m", Name: "User"})
+	if sem == nil {
+		t.Fatal("User 语义不应为 nil")
+	}
+	for field, want := range map[string]string{
+		"Name": "string", "Nickname": "string", "Age": "int", "Score": "int",
+	} {
+		if got := sem.Fields[field]; got != want {
+			t.Errorf("User.%s = %q, want %q (全部字段: %+v)", field, got, want, sem.Fields)
+		}
+	}
+	if len(sem.Fields) != 4 {
+		t.Fatalf("应有 4 个字段, got %d: %+v", len(sem.Fields), sem.Fields)
+	}
+}
