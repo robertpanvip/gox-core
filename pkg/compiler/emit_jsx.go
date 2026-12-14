@@ -380,8 +380,11 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 	}
 	walk(frag, func(n *Node) bool {
 		if n.Kind == NLambda {
-			// 块体 body 是旁挂子树（不在 Children），emitLambda 走它——必须同样投影 View
-			// 并回填绑定，否则块体内 sig 写因无 View/Bind 而降级成普通赋值 name = s。
+			// frag 是 emit 阶段单独 parse 的临时片段（不经 resolveTree）：其内
+			// lambda body 字段（LambdaBodyBlock/Expr）与 Children 中的子树是同一
+			// 节点。344 行 annotate(frag) 与下方 bindCtx 已覆盖 Children 内所有节点；
+			// 这里对 body 再投影/回填是幂等防御（bindCtx 有 Bind==nil 保护），
+			// 保证 sig 写无论从字段还是 Children 取用都带 View/Bind。
 			for _, sub := range []*Node{n.LambdaBodyBlock, n.LambdaBodyExpr} {
 				if sub != nil {
 					annotate(sub)

@@ -139,9 +139,14 @@ type Resolver struct {
 	// 的 comparable 判定递归查具名别名（对齐 compiler.isComparableType 查 type 声明）。
 	typeUnderlying map[string]string
 	declLeaves     map[*Node]bool // 声明名叶集合：生成期据此跳过「声明位置」的读调用化
-	// lambdaScope 记录每个 NLambda 的参数作用域（collect 时创建），供旁挂
-	// LambdaBodyBlock 的结构化子树解析复用（散叶块本身无结构化节点、无法解析）。
+	// lambdaScope 记录每个 NLambda 的参数作用域（collect 时创建），供
+	// Lambda body 子树解析复用（body 已在 Children 中，与参数同层 adopted）。
 	lambdaScope map[*Node]*Scope
+
+	// collectVisits 记录每个节点在 collect 阶段被收集的次数，供不变量测试断言
+	// 「每个 AST 节点恰好 collect 一次」。第三轮把 body 纳入 Children 后，主树
+	// collect 会递归进入 body；旧的 resolveLambdaBodyBlocks 不得再对同一节点二次收集。
+	collectVisits map[*Node]int
 
 	// ambiguities 记录嵌入字段提升的歧义：key 为 "typeName.member"，value 为
 	// 同层全部候选绑定（>=2）。MemberBinding 在歧义时返回 nil，不随机选一个；
@@ -186,13 +191,16 @@ func resolveTree(root *Node) *Resolver {
 		typeUnderlying: map[string]string{},
 		declLeaves:     map[*Node]bool{},
 		lambdaScope:    map[*Node]*Scope{},
+		collectVisits:  map[*Node]int{},
 		ambiguities:    map[string][]*Binding{},
 	}
 	fs := newScope(nil, root)
 	r.File = fs
 	r.nodeScope[root] = fs
 	r.collect(root, fs, false)
-	r.resolveLambdaBodyBlocks(root)
+	// 【AST 第五轮】Lambda body 子树已在 NLambda.Children 中，collect 主树递归
+	// 会统一进入 body 建作用域与收集声明；旧的 resolveLambdaBodyBlocks 独立
+	// collect + resolveRefsIn 已移除（对同一批节点二次收集，见 lambda_scope_unify_test.go）。
 	r.collectMethods(root)
 	r.collectAnonymousStructs(root)
 	r.resolveRefs(root)
@@ -432,6 +440,9 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 	if n == nil {
 		return
 	}
+	if r.collectVisits != nil {
+		r.collectVisits[n]++
+	}
 	r.collectDecl(n, scope)
 
 	childScope := scope
@@ -466,8 +477,11 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 
 	for _, c := range n.Children {
 		r.nodeScope[c] = childScope
-		// 函数体 block 与参数同层，标记 adopted 避免重复建层。
-		cAdopted := (n.Kind == NFunc || n.Kind == NFuncLit) && c.Kind == NBlock
+		// 函数体 / Lambda body block 与参数同层，标记 adopted 避免重复建层。
+		// 【AST 第五轮】Lambda body 已在 Children：它必须以 adopted=true 进入
+		// 上面 NLambda case 建的参数作用域（childScope），从而与 collectLambdaParams
+		// 登记的参数同层；旧的 resolveLambdaBodyBlocks 因此不再需要。
+		cAdopted := (n.Kind == NFunc || n.Kind == NFuncLit || n.Kind == NLambda) && c.Kind == NBlock
 		r.collect(c, childScope, cAdopted)
 	}
 }
@@ -972,80 +986,10 @@ func (r *Resolver) IsDeclName(n *Node) bool {
 // Pass 2：解析引用（自顶向下）
 // ---------------------------------------------------------------------------
 
-// resolveLambdaBodyBlocks 解析箭头 block body 的旁挂结构化子树 LambdaBodyBlock。
-// 散叶 Children 只供无损打印，其内语句无结构化节点、不在 nodeScope；结构化子树
-// 需要单独 collect（声明/短声明遮蔽）+ resolveRefs（引用绑定），复用 lambda 的
-// 参数作用域（adopted=true，block 与参数同层，对齐函数体口径）。这样 emit 用结构化
-// 子树时，sig 复合赋值/读、external、嵌套箭头都能按既有横切机制工作。
-func (r *Resolver) resolveLambdaBodyBlocks(root *Node) {
-	// 收集所有带 block body 的 lambda：主树里的用 walk，旁挂子树里的嵌套 lambda
-	// 需递归进 LambdaBodyBlock 才能找到（它们不在主树 Children 上）。
-	var pending []*Node
-	seen := map[*Node]bool{}
-	collectLambdas := func(sub *Node) {
-		walk(sub, func(n *Node) bool {
-			if n.Kind == NLambda && n.LambdaBodyBlock != nil && !seen[n] {
-				seen[n] = true
-				pending = append(pending, n)
-			}
-			return true
-		})
-	}
-	collectLambdas(root)
-	// pending 在遍历中增长（嵌套 lambda 的 block 子树里还有 lambda）。
-	for len(pending) > 0 {
-		n := pending[0]
-		pending = pending[1:]
-		ls := r.lambdaScope[n]
-		if ls == nil {
-			continue
-		}
-		blk := n.LambdaBodyBlock
-		blk.Parent = n
-		r.collect(blk, ls, true)
-		walk(blk, func(c *Node) bool {
-			if r.nodeScope[c] == nil {
-				r.nodeScope[c] = ls
-			}
-			return true
-		})
-		r.resolveRefsIn(blk)
-		// 嵌套 lambda 的参数作用域：它们的 collect 尚未跑（在主树 walk 里不覆盖旁挂子树），
-		// 这里补收集参数并把作用域记入 lambdaScope，供下一轮解析其 block。
-		walk(blk, func(c *Node) bool {
-			if c.Kind == NLambda {
-				if r.lambdaScope[c] == nil {
-					cs := newScope(ls, c)
-					r.lambdaScope[c] = cs
-					r.collectLambdaParams(c, cs)
-				}
-				if c.LambdaBodyBlock != nil && !seen[c] {
-					seen[c] = true
-					pending = append(pending, c)
-				}
-			}
-			return true
-		})
-	}
-}
-
-// resolveRefsIn 对一个子树做引用解析（与 resolveRefs 主 walk 同逻辑），供旁挂的
-// LambdaBodyBlock 使用——它不在 Children 上，主 resolveRefs 遍历不到。
-func (r *Resolver) resolveRefsIn(sub *Node) {
-	walk(sub, func(n *Node) bool {
-		if n.Kind != NIdent || n.Name == "" || n.Bind != nil {
-			return true
-		}
-		if sel, ok := n.Parent.View.(*SelectorView); ok && sel.Field == n {
-			n.Bind = r.MemberBinding(r.typeNameOf(sel.Base), n.Name)
-			return true
-		}
-		if s := r.nodeScope[n]; s != nil {
-			n.Bind = s.Lookup(n.Name)
-		}
-		return true
-	})
-}
+// 【AST 第五轮】resolveLambdaBodyBlocks / resolveRefsIn 已移除。
+// Lambda body 子树（block 与 expr）已在 NLambda.Children 中：collect 主树递归
+// 统一进入 body 建作用域 + 收集声明，resolveRefs 主 walk 统一绑定引用。旧的
+// 独立 collect+resolveRefsIn 会对同一批节点二次处理（见 lambda_scope_unify_test.go）。
 
 // compositeKeyBinding 解析具名复合字面量 `T{Field: value}` 里的键标识符到字段绑定。
 // 判据：n 的父是 NCompositeLit、n 位于花括号内（非首个子类型位），且其后紧跟 ':'；
@@ -1136,30 +1080,9 @@ func (r *Resolver) resolveRefs(root *Node) {
 		}
 		return true
 	})
-	// 箭头函数 body 的旁挂表达式树 LambdaBodyExpr 不在 Children 上，未参与上面的
-	// walk，标识符保持无 Bind ⇒ emit 时 sig 读补不到 ()、pub 名也改不了。按 token
-	// 位置（From）从已解析的 Children 叶拷贝 Bind 到旁挂表达式的对应叶，保持推断
-	// 改写后的节点结构不变（如 []int{x} → list.List[int]{x} 仍走 LambdaBodyExpr）。
-	walk(root, func(n *Node) bool {
-		if n.Kind != NLambda || n.LambdaBodyExpr == nil {
-			return true
-		}
-		byPos := map[int]*Node{}
-		for _, c := range n.Children {
-			if c.Kind == NIdent && c.Name != "" {
-				byPos[c.From] = c
-			}
-		}
-		walk(n.LambdaBodyExpr, func(c *Node) bool {
-			if c.Kind == NIdent && c.Name != "" && c.Bind == nil {
-				if src := byPos[c.From]; src != nil && src.Bind != nil {
-					c.Bind = src.Bind
-				}
-			}
-			return true
-		})
-		return true
-	})
+	// 【AST 第五轮】原 LambdaBodyExpr 的 Bind 拷贝段已移除：expr 子树已在
+	// NLambda.Children 中，上面的主 walk 已直接绑定其中标识符（含 sig 读补 ()、
+	// pub 改名所需的 Bind），无需再按 token 位置从 Children 拷贝。
 }
 
 // derefTypeName 逐层去指针/取具名类型名，用于把 *T / **T 归一到 T。

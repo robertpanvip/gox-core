@@ -2,7 +2,8 @@ package compiler
 
 // ast_invariant_test.go —— AST 建树专项第二轮：结构不变量与 Fuzz。
 //
-// 不变量（沿主树 Children 遍历，不含旁挂子树 LambdaBodyExpr/Block、JsxInfo）：
+// 不变量（沿主树 Children 遍历；LambdaBodyExpr/Block 第三轮起已在 Children 中，
+// 共同参与检查；JsxInfo 仍是单 token 旁挂结构化视图，不在 Children）：
 //   I1 每个节点的 Children.Parent == 自己；
 //   I2 Children 按源码顺序（From 单调不减）；
 //   I3 叶节点 From+1 == To 且 Tok 有效（From 在 token 区间内）；

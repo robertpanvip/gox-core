@@ -94,8 +94,9 @@ func inferLambdaSemantics(n *Node, e *inferEngine) {
 	setLambdaResult(result)
 }
 
-// bindLambdaParamRefs 给旁挂 bodyExpr 中与参数同名的标识符叶挂 BParam 绑定。
-// bodyExpr 不进 Children，故此绑定不影响打印、也不污染主树其它节点。
+// bindLambdaParamRefs 给 bodyExpr 中与参数同名的标识符叶挂 BParam 绑定。
+// 写入的是旁挂 Bind 字段（非树结构），不影响无损打印；bodyExpr 已在 Children，
+// 这些叶与主树共享 token，故按名字匹配即可绑定，无需按位置拷贝。
 func bindLambdaParamRefs(body *Node, params []LambdaParamInfo, types []TypeInfo) {
 	if body == nil {
 		return

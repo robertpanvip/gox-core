@@ -796,8 +796,9 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 }
 
 // parseLambdaBodyBlock 从 token 区间 [from,to) 复用 parseBlock 建一棵结构化 NBlock
-// 子树（旁挂，不进 Children）。只在临时 pos 上解析并恢复，叶子引用同批 token，
-// 故不影响无损打印。解析后把子树根 Parent 指向 lambda（由调用方设置）。
+// 子树（已纳入 NLambda.Children，与 LambdaBodyBlock 字段指向同一节点）。只在临时
+// pos 上解析并恢复，叶子引用同批 token，故 Print 无损。解析后由调用方设置 Parent
+// 并 Add 到 Children。
 func (p *parser) parseLambdaBodyBlock(from, to int) *Node {
 	saved := p.pos
 	p.pos = from
@@ -812,9 +813,10 @@ func (p *parser) parseLambdaBodyBlock(from, to int) *Node {
 	return blk
 }
 
-// parseLambdaBodyExpr 从 token 区间 [from,to) 复用 parseExpr 建一棵表达式子树。
-// 只在临时 pos 上解析，解析完恢复调用方的 pos（由调用方置回 bodyEnd）。
-// 子树是新 Node（叶子引用同批 token），旁挂不进 Children，故不影响无损打印。
+// parseLambdaBodyExpr 从 token 区间 [from,to) 复用 parseExpr 建一棵表达式子树
+// （已纳入 NLambda.Children，与 LambdaBodyExpr 字段指向同一节点）。只在临时 pos
+// 上解析，解析完恢复调用方的 pos（由调用方置回 bodyEnd）。子树叶子引用同批 token，
+// 故 Print 无损。
 func (p *parser) parseLambdaBodyExpr(from, to int) *Node {
 	saved := p.pos
 	p.pos = from
@@ -823,7 +825,8 @@ func (p *parser) parseLambdaBodyExpr(from, to int) *Node {
 		expr = p.parseExpr(0)
 	}
 	p.pos = saved
-	// 投影视图，使旁挂子树也带 BinaryView/CallView 等（供推断/emit 使用）。
+	// 投影视图，使 body 子树带 BinaryView/CallView 等（供推断/emit 使用）；
+	// 子树由调用方纳入 Children，这里只负责 View 投影。
 	if expr != nil {
 		annotate(expr)
 	}

@@ -314,15 +314,16 @@ type Node struct {
 	// 往返；零值（Unknown）表示尚未推断，消费方回退到字符串路径，兼容手工构造的树。
 	LambdaParamTypeInfos []TypeInfo
 	LambdaResultType     TypeInfo
-	// LambdaBodyExpr 是 body 的结构化表达式子树（旁挂，不进 Children，故不影响无损打印）。
-	// 由 parseLambdaTail/parseParenLambda 从 body token 区间复用 parseExpr 建出，供
-	// 类型推断与 emit 精确取用；block body 时为 nil。
+	// LambdaBodyExpr 是 body 的结构化表达式子树（已纳入 NLambda.Children，与字段
+	// 指向同一节点；复用同批 token 故 Print 无损）。由 parseLambdaTail/parseParenLambda
+	// 从 body token 区间复用 parseExpr 建出，供类型推断与 emit 精确取用；block body 时为 nil。
 	LambdaBodyExpr *Node
 
-	// LambdaBodyBlock 是 block body `=> { ... }` 的结构化语句块子树（旁挂，不进
-	// Children，故 Print 无损）。由 parseLambdaTail/parseParenLambda 在 body token
-	// 区间复用 parseBlock 建出。散叶 Children 保留原文供打印；emit/resolver 用这棵
-	// 结构化子树，使 sig 复合赋值、external、嵌套箭头等横切自动生效（对齐 compiler）。
+	// LambdaBodyBlock 是 block body `=> { ... }` 的结构化语句块子树（已纳入
+	// NLambda.Children，与字段指向同一节点；复用同批 token 故 Print 无损）。由
+	// parseLambdaTail/parseParenLambda 在 body token 区间复用 parseBlock 建出。
+	// resolver 沿主树 collect 统一建作用域（body 以 adopted=true 与参数同层），
+	// emit 用这棵结构化子树，使 sig 复合赋值、external、嵌套箭头等横切自动生效。
 	LambdaBodyBlock *Node
 
 	// JsxInfo 是 NJsx 单 token 的结构化旁挂（元素/属性/子节点），由 parseJsxTree 从
