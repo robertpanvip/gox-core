@@ -31,6 +31,7 @@ func (s *Server) didRenameFiles(body []byte, w *bufio.Writer) {
 	if json.Unmarshal(body, &p) != nil {
 		return
 	}
+	renamed := false
 	for _, f := range p.Files {
 		if f.OldURI == "" || f.NewURI == "" || f.OldURI == f.NewURI {
 			continue
@@ -42,10 +43,17 @@ func (s *Server) didRenameFiles(body []byte, w *bufio.Writer) {
 		delete(s.docs, f.OldURI)
 		d.SymbolsDirty = true
 		s.docs[f.NewURI] = d
+		renamed = true
 		_ = s.writeMessage(w, NotificationMessage{
 			JSONRPC: "2.0", Method: "textDocument/publishDiagnostics",
 			Params: mustJSON(PublishDiagnosticsParams{URI: f.OldURI, Diagnostics: []Diagnostic{}}),
 		})
 		s.publishDiagnostics(f.NewURI, w)
+	}
+	// 文件改名改变了文档集合（URI），且新 URI 的 importPath 可能不同——必须
+	// 让 gxWorkspace 缓存失效，下一次跨文件查询走全量重建（集合变化路径），
+	// 否则旧 URI 仍命中陈旧 Workspace。批量改名统一递增一次即可。
+	if renamed {
+		s.wsStamp++
 	}
 }

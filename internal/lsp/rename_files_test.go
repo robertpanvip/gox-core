@@ -43,3 +43,38 @@ func TestDidRenameFilesDesktop(t *testing.T) {
 		t.Fatalf("未按新 URI 换发诊断: %.200s", buf.String())
 	}
 }
+
+// TestDidRenameFilesInvalidatesWorkspace 锁定：文件改名改变文档集合（URI），
+// 必须递增 wsStamp 使 gxWorkspace 缓存失效。阶段 3 引入快照复用后，若改名
+// 不失效缓存，gxWorkspace 会因 wsCached==wsStamp 命中旧 Workspace —— 旧 URI
+// 仍可查询、新 URI 查不到。改实现前本测试应失败。
+func TestDidRenameFilesInvalidatesWorkspace(t *testing.T) {
+	s := NewServer(strings.NewReader(""), io.Discard, nil)
+	const oldURI = "file:///rf_old.gx"
+	const newURI = "file:///rf_new.gx"
+	s.docs[oldURI] = &document{Text: "package rf\npub func F(){}\n"}
+
+	// 首建工作区，旧 URI 可查 F 的跳转。
+	w1 := s.gxWorkspace()
+	if w1.Definition(oldURI, 1, 9) == nil {
+		t.Fatal("改名前旧 URI 的 F 应可跳转")
+	}
+	stampBefore := s.wsStamp
+
+	var buf bytes.Buffer
+	bw := bufio.NewWriter(&buf)
+	s.handleNotification(&RequestMessage{Method: "workspace/didRenameFiles"},
+		[]byte(`{"files":[{"oldUri":"file:///rf_old.gx","newUri":"file:///rf_new.gx"}]}`), bw)
+	bw.Flush()
+
+	if s.wsStamp <= stampBefore {
+		t.Fatalf("文件改名应递增 wsStamp 使工作区缓存失效: before=%d after=%d", stampBefore, s.wsStamp)
+	}
+	w2 := s.gxWorkspace()
+	if w2.Definition(oldURI, 1, 9) != nil {
+		t.Fatal("改名后旧 URI 不应再命中工作区")
+	}
+	if w2.Definition(newURI, 1, 9) == nil {
+		t.Fatal("改名后新 URI 应可查询到 F 的跳转")
+	}
+}
