@@ -365,12 +365,14 @@ func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
 			if recv != typeName {
 				return true
 			}
-			// 具名方法签名：结构化投影优先，缺口回退 token 权威实现。
-			sig := MethodSignatureOfFuncView(fv)
-			if sig == "" {
-				s, e := nodeByteRange(n)
-				sig = MethodSignature(src, s, e, fv.Name.Name)
-			}
+			// 具名方法签名：统一走 token 权威实现，与接口方法逐字节同口径。
+			// 废弃旧的结构化投影优先路径 MethodSignatureOfFuncView：它在 variadic、
+			// 方向通道、数组、多返回值、匿名类型体等形态下投影不完整（如
+			// `work() (int,error)` 曾产出 `()->((,int,,,error,))`），导致轻量
+			// implements 判定（go/types 权威层不可用时）因签名不等而误判。
+			// token 版经白盒测试覆盖全部形态，是 method_signature.go 声明的唯一权威。
+			s, e := nodeByteRange(n)
+			sig := MethodSignature(src, s, e, fv.Name.Name)
 			sem.addMethod(&MethodSemantics{
 				Name: fv.Name.Name, Sig: sig, Pub: IsExportedName(fv.Name.Name, nodeIsPub(n)),
 				Recv: sem.Key, Iface: false, NodeOf: n,
@@ -519,54 +521,6 @@ func receiverTypeName(recv *Node, src string) string {
 		typ.WriteString(t.Text)
 	}
 	return CoreTypeText(typ.String())
-}
-
-// MethodSignatureOfFuncView 从结构化 FuncView 投影规范化签名 "(T1,T2)->R"，
-// 与 token 版 MethodSignature 逐字节同口径。结构化信息不全时返回空串，由调用方
-// 回退 token 路径。这是 gxcore.structuredMethodSignature 上移到 compiler 的统一出口。
-func MethodSignatureOfFuncView(v *FuncView) string {
-	if v == nil {
-		return ""
-	}
-	params := make([]string, 0, len(v.ParamsList))
-	for _, pv := range v.ParamsList {
-		if pv.Type == nil {
-			return ""
-		}
-		t := TypeOf(pv.Type).String()
-		if t == "" {
-			return ""
-		}
-		if pv.IsVariadic {
-			t = "..." + t
-		}
-		params = append(params, t)
-	}
-	if v.Params == nil && len(v.ParamsList) == 0 {
-		return ""
-	}
-	return FormatMethodSignature(params, ResultTextOfNode(v.Results))
-}
-
-// ResultTextOfNode 从 NResultList 投影结果类型文本（gxcore.structuredResultText
-// 上移到 compiler 的统一出口）：单结果纯文本、多结果 "(a,b)"、无结果空串。
-func ResultTextOfNode(results *Node) string {
-	if results == nil {
-		return ""
-	}
-	var parts []string
-	for _, c := range results.Children {
-		if t := TypeOf(c).String(); t != "" {
-			parts = append(parts, t)
-		}
-	}
-	if len(parts) == 0 {
-		return TypeOf(results).String()
-	}
-	if len(parts) == 1 {
-		return parts[0]
-	}
-	return "(" + strings.Join(parts, ",") + ")"
 }
 
 // AliasTargetOf 从 `type A = B` 声明源码片段 [start,end) 提取别名目标文本 B；
