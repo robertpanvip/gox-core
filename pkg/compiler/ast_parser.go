@@ -11,6 +11,11 @@ type parser struct {
 	toks []syntaxapi.Token
 	pos  int
 
+	// delimCache 惰性缓存括号匹配位置（AST 第五轮 P3）：matchDelimAt 首次算出
+	// open 处括号对后记入，后续同位置查询 O(1)，避免每次从头 depth 扫描。
+	// 键区分 (open, left, right)，nil 时按需创建；parser 为单文件单次解析，无并发写。
+	delimCache map[delimCacheKey]int
+
 	// noNamedComposite 在 if 条件表达式解析期间置位：if 条件末尾的 '{' 必是
 	// then-block 起始，不是具名复合字面量 `T{...}` 的开头。禁用后 `if true {`
 	// 不会再被误判成 `true{...}` 而吞掉整个 body（body 内的 JSX 因此能走
@@ -142,6 +147,12 @@ func (p *parser) parseTopLevel() *Node {
 	return Leaf(k, t, idx)
 }
 
+// delimCacheKey 是括号匹配缓存的键：起点下标 + 左右括号文本。
+type delimCacheKey struct {
+	open        int
+	left, right string
+}
+
 func isTrivia(t syntaxapi.Token) bool {
 	return t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment
 }
@@ -149,10 +160,13 @@ func isTrivia(t syntaxapi.Token) bool {
 func (p *parser) cur() syntaxapi.Token { return p.toks[p.pos] }
 func (p *parser) atEnd() bool          { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == syntaxapi.EOF }
 
-// hasTopLevelToken 判断 token 区间 [start, end) 内是否在括号深度为 0 处出现
-// target 文本。开括号集合 ( [ { 与闭括号集合 ) ] } 统一计入深度（AST 第四轮 4a：
-// 收敛 parseIndexOrSlice 等处重复的"顶层分隔符检测"扫描）。
-func hasTopLevelToken(toks []syntaxapi.Token, start, end int, target string) bool {
+// findTopLevelToken 返回 token 区间 [start, end) 内括号深度为 0 处首次出现
+// target 文本的下标，未出现返回 -1。开括号 ( [ { 与闭括号 ) ] } 统一计入深度。
+//
+// 这是"顶层分隔符检测"的单一权威实现：hasTopLevelToken 基于它实现，
+// 需要命中位置（如 parseCompositeElement 的冒号切分）的调用方直接复用本函数，
+// 消除各处手写的 depth 扫描（AST 第五轮 P3）。
+func findTopLevelToken(toks []syntaxapi.Token, start, end int, target string) int {
 	depth := 0
 	for i := start; i < end && i < len(toks); i++ {
 		switch toks[i].Text {
@@ -162,11 +176,17 @@ func hasTopLevelToken(toks []syntaxapi.Token, start, end int, target string) boo
 			depth--
 		case target:
 			if depth == 0 {
-				return true
+				return i
 			}
 		}
 	}
-	return false
+	return -1
+}
+
+// hasTopLevelToken 判断 token 区间 [start, end) 内是否在括号深度为 0 处出现 target。
+// 单一定义委托给 findTopLevelToken（AST 第四轮 4a 抽取，第五轮 P3 收敛为同源）。
+func hasTopLevelToken(toks []syntaxapi.Token, start, end int, target string) bool {
+	return findTopLevelToken(toks, start, end, target) >= 0
 }
 
 // peekReceiverParen 判断当前 p.cur()=='(' 是否是方法 receiver 括号。

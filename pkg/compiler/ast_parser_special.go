@@ -622,22 +622,9 @@ func (p *parser) parseCompositeElements(n *Node, open int) int {
 // 则 ':' 之前是键（散叶）、之后是值（子树）；否则整段是值（positional 元素）。
 func (p *parser) parseCompositeElement(n *Node, from, to int) {
 	toks := p.toks
-	colon := -1
-	depth := 0
-	for i := from; i < to; i++ {
-		switch toks[i].Text {
-		case "(", "[", "{":
-			depth++
-		case ")", "]", "}":
-			depth--
-		case ":":
-			if depth == 0 {
-				colon = i
-				goto colonFound
-			}
-		}
-	}
-colonFound:
+	// 顶层冒号切分：原手写 depth 循环与 findTopLevelToken 语义逐字等价，
+	// 收敛到通用能力（AST 第五轮 P3），三类括号统一计入深度。
+	colon := findTopLevelToken(toks, from, to, ":")
 	if colon < 0 {
 		// positional 元素：整段作为值。
 		p.parseCompositeValue(n, from, to)

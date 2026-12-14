@@ -65,3 +65,74 @@ func TestMatchDelimAtReuse(t *testing.T) {
 		}
 	}
 }
+
+// TestFindTopLevelToken 验证通用"找顶层分隔符位置"能力：返回 [start,end) 内
+// 括号深度为 0 处首次出现 target 的下标，无则 -1。用于收敛 parseCompositeElement
+// 等处的手写冒号/分隔符扫描。
+func TestFindTopLevelToken(t *testing.T) {
+	cases := []struct {
+		name      string
+		src       string
+		target    string
+		wantFound bool
+		wantText  string // 命中 token 的文本（wantFound 时校验）
+	}{
+		{"顶层冒号", "Name: getName()", ":", true, ":"},
+		{"嵌套冒号不算", "(lo:hi)", ":", false, ""},
+		{"花括号内冒号不算", "{a:1}", ":", false, ""},
+		{"顶层冒号在嵌套之后", "[x]:hi", ":", true, ":"},
+		{"无目标", "lo", ":", false, ""},
+		{"顶层箭头", "x => y", "=>", true, "=>"},
+		{"嵌套箭头不算", "(x => y)", "=>", false, ""},
+		{"顶层分号", "i:=0; i<3", ";", true, ";"},
+		{"花括号内分号不算", "for { a; b }", ";", false, ""},
+		{"空区间", "", ":", false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			toks := syntaxapi.New(c.src).AllTokens()
+			end := len(toks)
+			if end > 0 && toks[end-1].Kind == syntaxapi.EOF {
+				end--
+			}
+			got := findTopLevelToken(toks, 0, end, c.target)
+			if !c.wantFound {
+				if got != -1 {
+					t.Fatalf("findTopLevelToken(%q, %q) = %d, want -1", c.src, c.target, got)
+				}
+				return
+			}
+			if got < 0 || got >= end {
+				t.Fatalf("findTopLevelToken(%q, %q) = %d, 越界", c.src, c.target, got)
+			}
+			if toks[got].Text != c.wantText {
+				t.Fatalf("findTopLevelToken(%q, %q) 命中 %q, want %q", c.src, c.target, toks[got].Text, c.wantText)
+			}
+			// hasTopLevelToken 必须与 findTopLevelToken>=0 完全一致（单一定义）。
+			if hasTopLevelToken(toks, 0, end, c.target) != true {
+				t.Fatalf("hasTopLevelToken 与 findTopLevelToken 语义不一致: %q", c.src)
+			}
+		})
+	}
+}
+
+// TestMatchDelimAtCacheEquivalence 验证匹配位置缓存：同一 (open,l,r) 多次调用
+// 结果稳定且与纯函数 matchDelim 一致；不同括号对间不串缓存。
+func TestMatchDelimAtCacheEquivalence(t *testing.T) {
+	src := "T{A:{b:g(1)}, B:[x, y]}"
+	toks := syntaxapi.New(src).AllTokens()
+	p := &parser{toks: toks}
+	// 首次调用填充缓存，再次调用必须命中缓存且结果一致。
+	for _, pair := range []struct{ l, r string }{{"{", "}"}, {"(", ")"}, {"[", "]"}} {
+		for open := 0; open < len(toks); open++ {
+			first := p.matchDelimAt(open, pair.l, pair.r)
+			second := p.matchDelimAt(open, pair.l, pair.r)
+			if first != second {
+				t.Fatalf("缓存不稳定: open=%d (%s,%s) first=%d second=%d", open, pair.l, pair.r, first, second)
+			}
+			if want := matchDelim(toks, open, pair.l, pair.r); first != want {
+				t.Fatalf("缓存与纯函数不一致: open=%d (%s,%s) got=%d want=%d", open, pair.l, pair.r, first, want)
+			}
+		}
+	}
+}

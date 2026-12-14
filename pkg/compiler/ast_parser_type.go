@@ -309,14 +309,15 @@ func (p *parser) typeEndAt(start int) int {
 	return end
 }
 
-// matchDelimAt 在 p.toks 上找 open 处 l 的配对 r 下标（考虑嵌套，跳过 trivia 无关）。
-func (p *parser) matchDelimAt(open int, l, r string) int {
+// matchDelim 在 toks 上找 open 处 l 的配对 r 下标（考虑嵌套，跳过 trivia 无关）。
+// 这是"找匹配括号"的单一权威纯函数实现；parser.matchDelimAt 在其上叠加缓存。
+func matchDelim(toks []syntaxapi.Token, open int, l, r string) int {
 	depth := 0
-	for i := open; i < len(p.toks); i++ {
-		if p.toks[i].Text == l {
+	for i := open; i < len(toks); i++ {
+		if toks[i].Text == l {
 			depth++
 		}
-		if p.toks[i].Text == r {
+		if toks[i].Text == r {
 			depth--
 			if depth == 0 {
 				return i
@@ -324,6 +325,23 @@ func (p *parser) matchDelimAt(open int, l, r string) int {
 		}
 	}
 	return -1
+}
+
+// matchDelimAt 在 p.toks 上找 open 处 l 的配对 r 下标。首次计算记入 delimCache，
+// 后续同 (open,l,r) 查询 O(1)（AST 第五轮 P3：避免每次从头 depth 扫描）。
+func (p *parser) matchDelimAt(open int, l, r string) int {
+	key := delimCacheKey{open: open, left: l, right: r}
+	if p.delimCache != nil {
+		if v, ok := p.delimCache[key]; ok {
+			return v
+		}
+	}
+	v := matchDelim(p.toks, open, l, r)
+	if p.delimCache == nil {
+		p.delimCache = make(map[delimCacheKey]int, 8)
+	}
+	p.delimCache[key] = v
+	return v
 }
 
 func maxInt(a, b int) int {
