@@ -204,12 +204,14 @@ func TestMatrixTypeIndexIsProjectMirror(t *testing.T) {
 				}
 			}
 			for mn, ms := range sem.Methods {
+				// 统一取值：接口方法在 td.methods，具名方法在 idx.methods[recvName]。
+				// 评审第 5 轮：旧实现对具名方法只查存在性、未比较 sig/pub，属断言漏洞。
 				mi := td.methods[mn]
+				if mi == nil && idx.methods[name] != nil {
+					mi = idx.methods[name][mn]
+				}
 				if mi == nil {
-					// 具名方法不在 td.methods（只接口方法在），改查 idx.methods。
-					if idx.methods[name] == nil || idx.methods[name][mn] == nil {
-						t.Errorf("%s.%s.%s 方法在 Project 有但索引无", identity, name, mn)
-					}
+					t.Errorf("%s.%s.%s 方法在 Project 有但索引无（接口表与具名表均未命中）", identity, name, mn)
 					continue
 				}
 				if mi.sig != ms.Sig || mi.pub != ms.Pub {
