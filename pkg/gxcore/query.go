@@ -57,6 +57,9 @@ type Query struct {
 	root *compiler.Node // compiler 语法树（Parse 时已完成名字解析）
 	// lineStart[i] 是第 i 行的首字节偏移（0 基行）。
 	lineStart []int
+	// identifiers 是按 Tok.Pos.Offset 排序的标识符叶（NIdent 且有名），供
+	// leafAtOffset 二分定位，避免每次 Hover/Definition/References 都全树遍历（P2-C）。
+	identifiers []*compiler.Node
 }
 
 // NewQuery 对源码建 compiler 语法树并返回查询门面。空源码也返回非 nil（查询全 miss）。
@@ -76,7 +79,33 @@ func NewQuery(src string) *Query {
 	fe := compiler.ParseContext(src)
 	q.root = fe.Root
 	q.Sema = AnalyzeTree(fe)
+	q.buildIdentifierIndex()
 	return q
+}
+
+// buildIdentifierIndex 收集所有标识符叶并按起始偏移排序，供 leafAtOffset 二分定位。
+// 只在 NewQuery 构建时执行一次；索引只读，不改 AST（保持只读铁律）。
+func (q *Query) buildIdentifierIndex() {
+	q.identifiers = nil
+	if q.root == nil {
+		return
+	}
+	var collect func(*compiler.Node)
+	collect = func(n *compiler.Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind == compiler.NIdent && n.Name != "" {
+			q.identifiers = append(q.identifiers, n)
+		}
+		for _, c := range n.Children {
+			collect(c)
+		}
+	}
+	collect(q.root)
+	sort.Slice(q.identifiers, func(i, j int) bool {
+		return q.identifiers[i].Tok.Pos.Offset < q.identifiers[j].Tok.Pos.Offset
+	})
 }
 
 // byteOffset 把 0 基 (line, byteCol) 转成字节偏移；越界返回 -1。
@@ -120,33 +149,37 @@ func (q *Query) lineCol(off int) Loc {
 	return Loc{Line: li, Col: off - q.lineStart[li]}
 }
 
-// leafAtOffset 返回起点恰好为 off 的 compiler 标识符叶（NIdent 且有名）。
-// 光标语义：off 落在 [start, start+len(Name)] 内视为命中，取覆盖它的最内层叶。
+// leafAtOffset 返回覆盖 off 的 compiler 标识符叶（NIdent 且有名）。
+// 光标语义：off 落在 [start, start+len(Name)] 内视为命中，取覆盖它的最短叶。
+//
+// P2-C：标识符叶在建树期已收集到 q.identifiers（按 start 排序），此处二分定位，
+// 复杂度从 O(全树节点数) 降到 O(log N + k)。k 为 start<=off 的回溯窗口——
+// 标识符叶按 token 不重叠，回溯在首个 end<off 处终止，实际 k 极小。
+// 语义与旧的全树 walk 逐点等价（由随机对拍测试锁定）。
 func (q *Query) leafAtOffset(off int) *compiler.Node {
-	if off < 0 || q.root == nil {
+	if off < 0 || q.root == nil || len(q.identifiers) == 0 {
 		return nil
 	}
+	// 找第一个 start > off 的下标；其左边所有标识符 start <= off。
+	i := sort.Search(len(q.identifiers), func(i int) bool {
+		return q.identifiers[i].Tok.Pos.Offset > off
+	})
 	var best *compiler.Node
-	var walk func(*compiler.Node)
-	walk = func(n *compiler.Node) {
-		if n == nil {
-			return
+	// 从右向左回溯：end = start+len(text)。start 递减 ⇒ end 递减，
+	// 一旦 end < off 即可终止（更早的节点覆盖区间必在其左侧，不可能覆盖 off）。
+	for j := i - 1; j >= 0; j-- {
+		n := q.identifiers[j]
+		start := n.Tok.Pos.Offset
+		end := start + len(n.Text())
+		if end < off {
+			break
 		}
-		if n.Kind == compiler.NIdent && n.Name != "" {
-			start := n.Tok.Pos.Offset
-			end := start + len(n.Text())
-			// 光标落在标识符内部或紧邻起点即命中；优先更短（更内层）者。
-			if off >= start && off <= end {
-				if best == nil || len(n.Text()) < len(best.Text()) {
-					best = n
-				}
+		if off >= start && off <= end {
+			if best == nil || len(n.Text()) < len(best.Text()) {
+				best = n
 			}
 		}
-		for _, c := range n.Children {
-			walk(c)
-		}
 	}
-	walk(q.root)
 	return best
 }
 
