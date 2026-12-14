@@ -116,6 +116,45 @@ func TestFindTopLevelToken(t *testing.T) {
 	}
 }
 
+// TestFindAllTopLevelTokens 验证"收集所有顶层分隔符位置"能力：返回 [start,end)
+// 内每个 depth==0 的 target 下标（升序），嵌套内的不算，无则空切片。
+// 用于收敛 parseCaseExprRange/buildForHeader 等处的多分隔符扫描。
+func TestFindAllTopLevelTokens(t *testing.T) {
+	cases := []struct {
+		name      string
+		src       string
+		target    string
+		wantTexts []string // 命中 token 的文本序列（用文本验证顺序与位置）
+	}{
+		{"多个顶层逗号", "a, b, c", ",", []string{",", ","}},
+		{"嵌套逗号不算", "f(a, b), c", ",", []string{","}},
+		{"花括号内逗号不算", "{a:1, b:2}, x", ",", []string{","}},
+		{"三段式分号", "i := 0; i < 3; i++", ";", []string{";", ";"}},
+		{"分号在括号内不算", "f(a; b); c", ";", []string{";"}},
+		{"无目标", "abc", ",", nil},
+		{"空区间", "", ",", nil},
+		{"连续分隔符", "a,,b", ",", []string{",", ","}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			toks := syntaxapi.New(c.src).AllTokens()
+			end := len(toks)
+			if end > 0 && toks[end-1].Kind == syntaxapi.EOF {
+				end--
+			}
+			got := findAllTopLevelTokens(toks, 0, end, c.target)
+			if len(got) != len(c.wantTexts) {
+				t.Fatalf("findAllTopLevelTokens(%q, %q) 命中 %d 处, want %d: %v", c.src, c.target, len(got), len(c.wantTexts), got)
+			}
+			for i, idx := range got {
+				if toks[idx].Text != c.wantTexts[i] {
+					t.Fatalf("第 %d 处命中 %q, want %q", i, toks[idx].Text, c.wantTexts[i])
+				}
+			}
+		})
+	}
+}
+
 // TestMatchDelimAtCacheEquivalence 验证匹配位置缓存：同一 (open,l,r) 多次调用
 // 结果稳定且与纯函数 matchDelim 一致；不同括号对间不串缓存。
 func TestMatchDelimAtCacheEquivalence(t *testing.T) {

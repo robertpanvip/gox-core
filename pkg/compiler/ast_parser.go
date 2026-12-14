@@ -160,13 +160,14 @@ func isTrivia(t syntaxapi.Token) bool {
 func (p *parser) cur() syntaxapi.Token { return p.toks[p.pos] }
 func (p *parser) atEnd() bool          { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == syntaxapi.EOF }
 
-// findTopLevelToken 返回 token 区间 [start, end) 内括号深度为 0 处首次出现
-// target 文本的下标，未出现返回 -1。开括号 ( [ { 与闭括号 ) ] } 统一计入深度。
+// findAllTopLevelTokens 返回 token 区间 [start, end) 内每个括号深度为 0 处出现
+// target 文本的下标（升序），嵌套内的不计。开括号 ( [ { 与闭括号 ) ] } 统一计入深度。
 //
-// 这是"顶层分隔符检测"的单一权威实现：hasTopLevelToken 基于它实现，
-// 需要命中位置（如 parseCompositeElement 的冒号切分）的调用方直接复用本函数，
-// 消除各处手写的 depth 扫描（AST 第五轮 P3）。
-func findTopLevelToken(toks []syntaxapi.Token, start, end int, target string) int {
+// 这是"顶层分隔符扫描"的单一权威实现：findTopLevelToken（首个命中）、
+// hasTopLevelToken（存在性）以及需要收集多个位置（如 case 逗号切分、
+// for 三段式分号）的调用方都复用它，消除各处手写的 depth 扫描（AST 第五轮 P3）。
+func findAllTopLevelTokens(toks []syntaxapi.Token, start, end int, target string) []int {
+	var out []int
 	depth := 0
 	for i := start; i < end && i < len(toks); i++ {
 		switch toks[i].Text {
@@ -176,11 +177,21 @@ func findTopLevelToken(toks []syntaxapi.Token, start, end int, target string) in
 			depth--
 		case target:
 			if depth == 0 {
-				return i
+				out = append(out, i)
 			}
 		}
 	}
-	return -1
+	return out
+}
+
+// findTopLevelToken 返回 token 区间 [start, end) 内括号深度为 0 处首次出现
+// target 文本的下标，未出现返回 -1。委托给 findAllTopLevelTokens 取首个。
+func findTopLevelToken(toks []syntaxapi.Token, start, end int, target string) int {
+	positions := findAllTopLevelTokens(toks, start, end, target)
+	if len(positions) == 0 {
+		return -1
+	}
+	return positions[0]
 }
 
 // hasTopLevelToken 判断 token 区间 [start, end) 内是否在括号深度为 0 处出现 target。

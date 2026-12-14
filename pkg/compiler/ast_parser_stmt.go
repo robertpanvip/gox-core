@@ -281,28 +281,16 @@ func (p *parser) parseCaseExprRange(n *Node, from, to int) {
 			return
 		}
 	}
+	// 顶层逗号位置：原手写 depth 循环与 findAllTopLevelTokens 逐字等价，
+	// 逐个切段并挂逗号散叶，末尾切最后一段（空段/尾逗号边界行为不变）。
+	commas := findAllTopLevelTokens(toks, from, to, ",")
 	seg := from
-	depth := 0
-	for i := from; i <= to; i++ {
-		if i < to {
-			switch toks[i].Text {
-			case "(", "[", "{":
-				depth++
-			case ")", "]", "}":
-				depth--
-			case ",":
-				if depth == 0 {
-					p.parseCaseExprSegment(n, seg, i)
-					n.Add(Leaf(classifyTok(toks[i]), toks[i], i)) // 逗号散叶
-					seg = i + 1
-					continue
-				}
-			}
-		}
-		if i == to {
-			p.parseCaseExprSegment(n, seg, to)
-		}
+	for _, c := range commas {
+		p.parseCaseExprSegment(n, seg, c)
+		n.Add(Leaf(classifyTok(toks[c]), toks[c], c)) // 逗号散叶
+		seg = c + 1
 	}
+	p.parseCaseExprSegment(n, seg, to)
 }
 
 // parseCaseExprSegment 把单个 case 表达式段 [from,to) 建成子树：前导 trivia 散叶，
@@ -671,26 +659,10 @@ func (p *parser) parseForStmt() *Node {
 // 畸形分号数回退：整段散叶透传（Print 无损，消费方回退旧扫描口径）。
 func (p *parser) buildForHeader(h *Node, from, to int) {
 	toks := p.toks
-	// 顶层分号位置（depth 跳过嵌套括号/花括号）。
-	var semis []int
-	depth := 0
-	rangeIdx := -1
-	for i := from; i < to; i++ {
-		switch toks[i].Text {
-		case "(", "[", "{":
-			depth++
-		case ")", "]", "}":
-			depth--
-		case ";":
-			if depth == 0 {
-				semis = append(semis, i)
-			}
-		case "range":
-			if depth == 0 && rangeIdx < 0 {
-				rangeIdx = i
-			}
-		}
-	}
+	// 顶层分号位置与首个顶层 range：原手写 depth 循环与通用 helper 逐字等价
+	// （range 只取首个，对应 findTopLevelToken 的返回首个语义）。
+	semis := findAllTopLevelTokens(toks, from, to, ";")
+	rangeIdx := findTopLevelToken(toks, from, to, "range")
 
 	switch {
 	case len(semis) == 0 && rangeIdx >= 0:

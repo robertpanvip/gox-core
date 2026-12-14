@@ -587,23 +587,11 @@ func (p *parser) parseCompositeElements(n *Node, open int) int {
 	i := open + 1
 	for i < close {
 		// 元素边界：本层级的下一个顶层 ','，或闭合 '}'。
-		elemEnd := i
-		depth := 0
-		for elemEnd < close {
-			t := toks[elemEnd].Text
-			switch t {
-			case "(", "[", "{":
-				depth++
-			case ")", "]", "}":
-				depth--
-			case ",":
-				if depth == 0 {
-					goto elemFound
-				}
-			}
-			elemEnd++
+		// 原手写 depth 循环与 findTopLevelToken 逐字等价（找不到时停在 close）。
+		elemEnd := findTopLevelToken(toks, i, close, ",")
+		if elemEnd < 0 {
+			elemEnd = close
 		}
-	elemFound:
 		p.parseCompositeElement(n, i, elemEnd)
 		// 顶层逗号散叶。
 		if elemEnd < close && toks[elemEnd].Text == "," {
