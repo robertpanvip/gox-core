@@ -28,7 +28,7 @@ import (
 type MethodSemantics struct {
 	Name   string   // 方法名
 	Sig    string   // 规范化签名 "(T1,T2)->R"（唯一出口 MethodSignature）
-	Pub    bool     // 是否 pub（跨包可见）
+	Pub    bool     // 跨包可见（首字母大写或显式 pub，与 IsExportedName 同口径）
 	Recv   TypeKey  // 接收者类型身份
 	Iface  bool     // 是否为接口内声明的方法
 	NodeOf *Node    // 声明节点（供上层定位锚点；语义不依赖它）
@@ -349,10 +349,12 @@ func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
 				}
 				s, e := nodeByteRange(m)
 				sig := MethodSignature(src, s, e, m.Name)
-				sem.addMethod(&MethodSemantics{
-					Name: m.Name, Sig: sig, Pub: nodeIsPub(m),
-					Recv: sem.Key, Iface: true, NodeOf: m,
-				})
+			// 【评审第 13 轮 P1-①】跨包可见性统一走 IsExportedName（大写 OR pub），
+			// 不再只看 pub 修饰符——否则大写方法在 IDE 侧无法跨包导航。
+			sem.addMethod(&MethodSemantics{
+				Name: m.Name, Sig: sig, Pub: IsExportedName(m.Name, nodeIsPub(m)),
+				Recv: sem.Key, Iface: true, NodeOf: m,
+			})
 			}
 		case NFunc:
 			fv, ok := n.View.(*FuncView)
@@ -370,7 +372,7 @@ func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
 				sig = MethodSignature(src, s, e, fv.Name.Name)
 			}
 			sem.addMethod(&MethodSemantics{
-				Name: fv.Name.Name, Sig: sig, Pub: nodeIsPub(n),
+				Name: fv.Name.Name, Sig: sig, Pub: IsExportedName(fv.Name.Name, nodeIsPub(n)),
 				Recv: sem.Key, Iface: false, NodeOf: n,
 			})
 		}

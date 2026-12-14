@@ -730,6 +730,34 @@ func (p *Project) Package(path string) *Package {
 	return p.packages[path]
 }
 
+// ResolveImportTarget 按导入路径解析目标包，返回 (pkg, ambiguous)。这是 import
+// 路径解析的【唯一权威】，与 Link 阶段同一规则，供上层（Workspace）消费，避免
+// 各自实现兜底造成语义分裂：
+//
+//  1. 完整路径精确命中 p.packages[path] → 返回该包（最高优先级）；
+//  2. 未命中时取路径末段，按【package 声明名】唯一匹配（兼容上层用包名作包 id、
+//     却写完整路径的旧调用）；
+//  3. 末段命中多个同名包 → ambiguous=true、pkg=nil，绝不静默取第一个。
+//
+// 【评审第 13 轮 P1-③】Workspace.groupForImportPath 原先自行用 w.groups[末段]
+// 兜底，既不判歧义也不确认 package 声明名，可能与本权威不一致。收敛到此方法后，
+// Workspace 只负责把返回的 *Package 映射回 wsGroup（位置索引），不再解释 import 语义。
+func (p *Project) ResolveImportTarget(path string) (pkg *Package, ambiguous bool) {
+	if p == nil || path == "" {
+		return nil, false
+	}
+	p.ensureLinked()
+	if target := p.packages[path]; target != nil {
+		return target, false
+	}
+	seg := lastPathSegment(path)
+	bySeg, amb := p.PackageByNameEx(seg)
+	if amb {
+		return nil, true
+	}
+	return bySeg, false
+}
+
 // FileUnit 按「导入路径 + 文件路径」取该文件的 FileUnit。供带文件上下文的
 // 上层（Workspace）把光标所在文件映射到 Project 的文件级 import 作用域。
 func (p *Project) FileUnit(pkgPath, filePath string) *FileUnit {
@@ -852,15 +880,26 @@ func packageNameOf(root *Node) string {
 	return name
 }
 
-// isExportedName 判定名字是否导出：首字母大写（Go 惯例）或声明带 pub。
-func isExportedName(name string, decl *Node) bool {
+// IsExportedName 是导出语义的【唯一权威】：首字母大写（Go 惯例）或显式 pub。
+//
+// 【评审第 13 轮 P1-①】此前该规则只在 compiler 内部以 isExportedName 私有存在，
+// 上层 Workspace 却用 frontIsPub（仅 pub）自行建跨包声明锚点，导致大写导出符号
+// 在 IDE 侧无法跨包导航。现提升为公开 API，Workspace 必须调用本方法，不得再
+// 复制一份大小写判断。参数 isPub 表示声明是否显式写了 pub（由调用方按其 AST
+// 形态判定：compiler 侧读 decl.IsPub，Workspace 侧读 frontIsPub）。
+func IsExportedName(name string, isPub bool) bool {
 	if name == "" {
 		return false
 	}
 	if r := []rune(name); len(r) > 0 && unicode.IsUpper(r[0]) {
 		return true
 	}
-	return decl != nil && decl.IsPub
+	return isPub
+}
+
+// isExportedName 是 IsExportedName 的内部适配：从声明节点读取 IsPub 标注。
+func isExportedName(name string, decl *Node) bool {
+	return IsExportedName(name, decl != nil && decl.IsPub)
 }
 
 // ---------------------------------------------------------------------------
@@ -940,24 +979,16 @@ func (p *Project) Link() {
 			for _, spec := range importSpecs(fu.Root) {
 				// 完整 ImportPath 永远最高优先级：精确命中即采纳，不参与任何
 				// 末段猜测（评审第 7 轮 P1-④）。
-				target := p.packages[spec.path]
-				if target == nil {
-					// 末段兜底是【明确的兼容模式】：仅当某包的 package 声明名恰好
-					// 等于路径末段时才采纳（兼容上层用 package 名作包 id、import
-					// 却写完整路径的旧调用，与 Workspace.groupForImportPath 同口径）。
-					// 绝不按「包的导入路径恰好等于末段」匹配——那会让一个恰好同名
-					// 的 Package 路径静默覆盖真实 import 语义；末段命中多个声明名
-					// 相同的包时视为歧义，记录诊断、不静默取第一个。
-					seg := lastPathSegment(spec.path)
-					bySeg, ambiguousSeg := p.PackageByNameEx(seg)
-					if ambiguousSeg {
-						p.reports = append(p.reports, ProjectReport{
-							Kind: ReportAmbiguousImport, PkgPath: spec.path, Name: seg,
-							Detail: "import path 末段匹配多个 package 声明名，不静默选择",
-						})
-					} else {
-						target = bySeg
-					}
+				// 【评审第 13 轮 P1-③】import 路径解析走唯一权威 ResolveImportTarget：
+				// 完整路径精确命中优先；否则按路径末段的 package 声明名唯一匹配；
+				// 多包同名判歧义。Link 与公开 API 共用同一规则，杜绝两套兜底。
+				target, ambiguousImport := p.ResolveImportTarget(spec.path)
+				if ambiguousImport {
+					p.reports = append(p.reports, ProjectReport{
+						Kind: ReportAmbiguousImport, PkgPath: spec.path,
+						Name: lastPathSegment(spec.path),
+						Detail: "import path 末段匹配多个 package 声明名，不静默选择",
+					})
 				}
 				// 【评审第 7 轮 P2】不再用 spec.alias 推断目标包。显式 import alias
 				// 是本地作用域名字，不是目标包身份——`import m "unregistered/models"`

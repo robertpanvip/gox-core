@@ -298,6 +298,9 @@ func (w *Workspace) rebuild(docs []WSDoc) {
 		g := buildGroupWithMeta(metaByURI, pkgDocs[id])
 		g.identity = id
 		g.w = w
+		// 【评审第 13 轮】导出锚点依赖 identity + 已 Link 的 Project 权威，
+		// 故在 identity 赋值之后、以 Project 为准构建。
+		g.buildPubDecls(w.project)
 		for _, d := range g.pubDecls {
 			d.identity = id
 		}
@@ -347,13 +350,24 @@ func (w *Workspace) UpdateDocument(uri, src string) bool {
 	return true
 }
 
-// groupForImportPath 把 import 路径解析到 group：优先完整路径精确匹配，
-// 未登记时回退路径末段（兼容未传 ImportPath 的旧调用 / std 包）。
+// groupForImportPath 把 import 路径解析到 group。
+//
+// 【评审第 13 轮 P1-③】解析规则不再由 Workspace 自行实现（旧实现直接用
+// w.groups[路径末段] 猜包，既不判歧义也不确认 package 声明名），改为消费
+// compiler.Project.ResolveImportTarget 的权威结果：完整路径精确 + 末段按
+// package 声明名唯一匹配 + 多包同名判歧义。Workspace 只负责把返回的 *Package
+// 按 Path 映射回 wsGroup（纯位置索引），不再解释 import 语义。
+//
+// 对未建模到 Project 的路径（如 std/外部包）返回 nil——它们本就没有对应 group。
 func (w *Workspace) groupForImportPath(path string) *wsGroup {
-	if g := w.byImportPath[path]; g != nil {
-		return g
+	if w == nil || w.project == nil || path == "" {
+		return nil
 	}
-	return w.groups[pkgFromImportPath(path)]
+	pkg, ambiguous := w.project.ResolveImportTarget(path)
+	if ambiguous || pkg == nil {
+		return nil
+	}
+	return w.groups[pkg.Path]
 }
 
 // singleFileMeta 是单份源码一次 Parse 提取的元数据（P2-D）。
@@ -426,29 +440,51 @@ func buildGroupWithMeta(metaByURI map[string]singleFileMeta, docs []WSDoc) *wsGr
 	g.src = string(joined)
 	g.q = NewQuery(g.src)
 	g.globalStart = g.q.lineStart
-	g.buildPubDecls()
 	return g
 }
 
-// buildPubDecls 扫描联合 AST，收集所有带 NPubModifier 的声明，建立"导出原名 →
-// 声明锚点"索引。这是跨包 selector（pkg.Sym）解析的目标表：被导入方的 pub 声明
-// 才对导入方可见。名字锚点取声明节点的 NIdentExpr 子节点（安放跳转/rename 区间）。
-func (g *wsGroup) buildPubDecls() {
+// buildPubDecls 扫描联合 AST，收集导出声明，建立"导出原名 → 声明锚点"索引。
+// 这是跨包 selector（pkg.Sym）解析的目标表：被导入方的导出声明才对导入方可见。
+// 名字锚点取声明节点的 NIdentExpr 子节点（安放跳转/rename 区间）。
+//
+// 【评审第 13 轮 P1-①②】导出语义以 compiler.Project 为唯一权威，本方法不再
+// 自行解释"是否导出"：
+//   - 导出判定统一走 compiler.IsExportedName（大写 OR pub），与 Project 同口径，
+//     修复"大写导出（无 pub）无法跨包导航"；
+//   - 同名声明 kept-first（与 Project.Link 一致），不再用后者覆盖前者，保证
+//     Definition/References/Rename 与 Project.Export 指向同一声明；
+//   - 当 Project 已建模该包时，用 Lookup（确认为包级顶层声明，排除局部大写变量
+//     误收）+ Export（权威导出表）双重过滤；无 Project 的手工树回退到统一规则。
+func (g *wsGroup) buildPubDecls(project *compiler.Project) {
 	frontWalk(g.q.root, func(n *compiler.Node) bool {
-		if !frontIsPub(n) {
-			return true
-		}
 		leaf := frontNameLeaf(n)
 		if leaf == nil || leaf.Name == "" {
+			return true
+		}
+		name := leaf.Name
+		// 权威导出判定：统一规则（大写 OR pub）。
+		if !compiler.IsExportedName(name, frontIsPub(n)) {
+			return true
+		}
+		// 若 Project 已建模该包，进一步以 Project 为权威校验：必须是包级顶层
+		// 声明（Lookup 命中），且确实在导出表中（Export 命中）。这一步同时
+		// 排除函数体内大写局部变量被 frontWalk 误收为导出声明。
+		if project != nil && g.identity != "" {
+			if project.Lookup(g.identity, name) == nil || project.Export(g.identity, name) == nil {
+				return true
+			}
+		}
+		// kept-first：同名声明保留第一个，与 Project.Link 的 duplicate kept first 一致。
+		if _, exists := g.pubDecls[name]; exists {
 			return true
 		}
 		start, end, ok := frontNameRange(n)
 		if !ok {
 			return true
 		}
-		g.pubDecls[leaf.Name] = &pubDecl{
+		g.pubDecls[name] = &pubDecl{
 			pkg:     g.pkg,
-			name:    leaf.Name,
+			name:    name,
 			anchor:  start,
 			nameEnd: end,
 			fileLoc: g.fileLoc(start),

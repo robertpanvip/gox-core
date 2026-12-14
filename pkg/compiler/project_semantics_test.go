@@ -719,3 +719,41 @@ func TestExportedTypeRejectsForeignPackageOwnership(t *testing.T) {
 		t.Fatal("同路径但未登记进 packages 的 Package 实例应返回 false")
 	}
 }
+
+// 评审第 13 轮 P1-①：IsExportedName 是导出语义唯一权威（大写 OR pub），
+// 且方法跨包可见性（MethodSemantics.Pub）必须与它同口径——大写方法即便没有
+// pub 也应跨包可见，否则 Workspace 四查无法导航到大写方法。
+func TestIsExportedNameAuthorityAndMethodPub(t *testing.T) {
+	// 纯规则：大写 OR pub，空名 false。
+	cases := []struct {
+		name  string
+		isPub bool
+		want  bool
+	}{
+		{"User", false, true},  // 大写即导出
+		{"Ping", false, true},  // 大写方法即导出
+		{"user", false, false}, // 小写无 pub：私有
+		{"user", true, true},   // 小写 pub：导出
+		{"", true, false},      // 空名：不导出
+	}
+	for _, c := range cases {
+		if got := IsExportedName(c.name, c.isPub); got != c.want {
+			t.Errorf("IsExportedName(%q,%v)=%v, want %v", c.name, c.isPub, got, c.want)
+		}
+	}
+
+	// 方法语义：大写方法（无 pub）Pub 必须为 true，与 IsExportedName 同口径。
+	p := NewProject()
+	p.AddPackage("models", "models", "package models\n\ntype User struct{}\n\nfunc (u User) Ping() {}\nfunc (u User) hidden() {}\n")
+	p.Link()
+	sem := p.TypeSemanticsOf(TypeKey{Package: "models", Name: "User"})
+	if sem == nil {
+		t.Fatal("models.User 语义投影应存在")
+	}
+	if m := sem.Methods["Ping"]; m == nil || !m.Pub {
+		t.Fatalf("大写方法 Ping.Pub 应为 true（与 IsExportedName 同口径）, got %+v", m)
+	}
+	if m := sem.Methods["hidden"]; m == nil || m.Pub {
+		t.Fatalf("小写私有方法 hidden.Pub 应为 false, got %+v", m)
+	}
+}

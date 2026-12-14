@@ -55,7 +55,12 @@ func isFrontModifier(s string) bool {
 	return false
 }
 
-// frontIsPub 判断声明是否带 pub 修饰符：优先读节点 IsPub 标注，退化查子树修饰符叶。
+// frontIsPub 只判断声明是否【显式写了 pub】修饰符：优先读节点 IsPub 标注，
+// 退化查子树修饰符叶。它不代表"是否导出"——完整导出规则（大写 OR pub）的唯一
+// 权威是 compiler.IsExportedName，调用方应传本函数结果作为其 isPub 参数。
+//
+// 【评审第 13 轮 P1-①】明确区分"显式 pub"与"完整导出"：buildPubDecls 曾用本
+// 函数直接当导出判定，漏掉大写导出声明；现统一改走 compiler.IsExportedName。
 func frontIsPub(n *compiler.Node) bool {
 	if n == nil {
 		return false
