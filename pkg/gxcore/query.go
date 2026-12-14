@@ -183,78 +183,11 @@ func (q *Query) leafAtOffset(off int) *compiler.Node {
 	return best
 }
 
-// declLeafOf 从 Binding 找到声明名叶。
-//
-// Binding.Decl 指向声明节点（NFunc/NVar/NField/NEnumMember/...），声明锚点是它
-// 子树里第一个同名的标识符叶。这里不要求叶的 Bind 指针与 b 相等：compiler 对方法
-// 引用（f.open）会经 methodTable 生成一个同信息的新 Binding 实例，指针与声明侧不同，
-// 但二者的 Decl 指向同一个 func 节点——按 Decl 子树 + 名字定位才是稳定的声明锚点。
+// declLeafOf 从 Binding 找到声明名叶。统一走 compiler.FindDeclIdent
+// （声明定位规则在 compiler 层只有一份，三层逻辑与原实现一致：
+// Bind 指针 → Decl 子树同名 → 全树 Bind 指针兜底）。
 func (q *Query) declLeafOf(b *compiler.Binding) *compiler.Node {
-	if b == nil {
-		return nil
-	}
-	if b.Decl != nil {
-		// 先找 Bind 指针相等的叶（普通声明/引用共享 Binding 的常见情形）。
-		var found *compiler.Node
-		var walkBind func(*compiler.Node) bool
-		walkBind = func(n *compiler.Node) bool {
-			if found != nil || n == nil {
-				return false
-			}
-			if n.Kind == compiler.NIdent && n.Name == b.Name && n.Bind == b {
-				found = n
-				return false
-			}
-			for _, c := range n.Children {
-				if !walkBind(c) {
-					return false
-				}
-			}
-			return true
-		}
-		walkBind(b.Decl)
-		if found != nil {
-			return found
-		}
-		// 退化：按名字在 Decl 子树里定位（方法引用的新 Binding 实例）。
-		var walkName func(*compiler.Node) bool
-		walkName = func(n *compiler.Node) bool {
-			if found != nil || n == nil {
-				return false
-			}
-			if n.Kind == compiler.NIdent && n.Name == b.Name {
-				found = n
-				return false
-			}
-			for _, c := range n.Children {
-				if !walkName(c) {
-					return false
-				}
-			}
-			return true
-		}
-		walkName(b.Decl)
-		if found != nil {
-			return found
-		}
-	}
-	// 兜底：binding 未带 Decl 时，从整棵树按 Bind 指针相等找声明锚点。
-	var found *compiler.Node
-	var walkAll func(*compiler.Node)
-	walkAll = func(n *compiler.Node) {
-		if found != nil || n == nil {
-			return
-		}
-		if n.Kind == compiler.NIdent && n.Name == b.Name && n.Bind == b {
-			found = n
-			return
-		}
-		for _, c := range n.Children {
-			walkAll(c)
-		}
-	}
-	walkAll(q.root)
-	return found
+	return compiler.FindDeclIdent(b, q.root)
 }
 
 // roleOfFrontBinding 把 compiler 的 BindKind 映射到对外 SymbolRole。

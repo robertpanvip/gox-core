@@ -298,26 +298,13 @@ func (a *AstAnalysis) collectSymbols(root *Node) {
 }
 
 // declLeafOffset 在声明节点子树里找第一个名为 name 的标识符叶偏移。
+// 统一走 ast_query.findNamedIdentIn（声明叶子定位规则在 compiler 层只有一份）。
 func declLeafOffset(decl *Node, name string) int {
-	if decl == nil {
+	leaf := findNamedIdentIn(decl, name)
+	if leaf == nil {
 		return -1
 	}
-	var found int = -1
-	var walk func(*Node)
-	walk = func(n *Node) {
-		if n == nil || found >= 0 {
-			return
-		}
-		if n.Kind == NIdent && n.Name == name {
-			found = n.Tok.Pos.Offset
-			return
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	walk(decl)
-	return found
+	return leaf.Tok.Pos.Offset
 }
 
 // ---- 函数签名 ----

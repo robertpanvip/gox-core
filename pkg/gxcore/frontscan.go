@@ -28,43 +28,9 @@ func frontWalk(n *compiler.Node, fn func(*compiler.Node) bool) {
 }
 
 // frontNameLeaf 返回声明节点的名字标识符叶（供名字锚点）。
-// 覆盖 func/type/field/var/enum/method，优先用 View 的名字指针，
-// 退化时在子树里找第一个"非关键字"的同名或首个标识符叶。
+// 统一走 compiler.DeclNameLeaf（名字锚点规则在 compiler 层只有一份）。
 func frontNameLeaf(n *compiler.Node) *compiler.Node {
-	if n == nil {
-		return nil
-	}
-	switch v := n.View.(type) {
-	case *compiler.FuncView:
-		if v.Name != nil {
-			return v.Name
-		}
-	case *compiler.TypeView:
-		if v.Name != nil {
-			return v.Name
-		}
-	case *compiler.FieldView:
-		if v.Name != nil {
-			return v.Name
-		}
-	case *compiler.VarView:
-		if len(v.Names) > 0 {
-			return v.Names[0]
-		}
-	}
-	// 退化：子树首个合法标识符叶（跳过 pub/sig 等修饰符关键字）。
-	var found *compiler.Node
-	frontWalk(n, func(c *compiler.Node) bool {
-		if found != nil || c == nil {
-			return false
-		}
-		if c.Kind == compiler.NIdent && c.Name != "" && !isFrontModifier(c.Name) {
-			found = c
-			return false
-		}
-		return true
-	})
-	return found
+	return compiler.DeclNameLeaf(n)
 }
 
 // frontModifiers 返回声明节点上的修饰符名集合（pub/sig 等）。
@@ -124,13 +90,9 @@ func frontByteRange(n *compiler.Node) (int, int) {
 }
 
 // frontNameRange 返回声明名叶的 [start,end) 字节区间（权威编辑锚点）。
+// 统一走 compiler.FindNodeRange（名字锚点规则在 compiler 层只有一份）。
 func frontNameRange(n *compiler.Node) (int, int, bool) {
-	leaf := frontNameLeaf(n)
-	if leaf == nil {
-		return 0, 0, false
-	}
-	start := leaf.Tok.Pos.Offset
-	return start, start + len(leaf.Text()), true
+	return compiler.FindNodeRange(n)
 }
 
 // frontDotImportPaths 从 compiler 树提取所有点导入 `import . "path"` 的路径。

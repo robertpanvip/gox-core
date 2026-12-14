@@ -106,30 +106,11 @@ func newFrontBindings(root *compiler.Node) *frontBindings {
 	return f
 }
 
-// declOffset 返回绑定声明锚点的字节偏移。声明名叶才是带 Tok 的标识符，
-// Binding.Decl 指向声明节点（NFunc/NVar/...）通常 Tok 为零值，须下探子树找
-// 同名标识符叶（与 Query.declLeafOf 同口径）。
+// declOffset 返回绑定声明锚点的字节偏移。统一走 compiler.DeclIdentOffset
+// （声明定位规则在 compiler 层只有一份）；未找到时返回大哨兵值以保持排序语义。
 func declOffset(b *compiler.Binding) int {
-	if b == nil || b.Decl == nil {
-		return 1 << 30
-	}
-	var found int = -1
-	var walk func(*compiler.Node)
-	walk = func(n *compiler.Node) {
-		if n == nil || found >= 0 {
-			return
-		}
-		if n.Kind == compiler.NIdent && n.Name == b.Name {
-			found = n.Tok.Pos.Offset
-			return
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	walk(b.Decl)
-	if found >= 0 {
-		return found
+	if off := compiler.DeclIdentOffset(b, nil); off >= 0 {
+		return off
 	}
 	return 1 << 30
 }
@@ -148,32 +129,10 @@ func newFrontBindingsWithSrc(src string) *frontBindings {
 	return newFrontBindings(compiler.ParseContext(src).Root)
 }
 
-// frontLeafAt 返回覆盖 off 的最内层标识符叶。与 Query.leafAtOffset 同规则。
+// frontLeafAt 返回覆盖 off 的最内层标识符叶。统一走 compiler.FindIdentAt
+// （标识符定位规则在 compiler 层只有一份）；有索引的 Query 仍用二分版 leafAtOffset。
 func frontLeafAt(root *compiler.Node, off int) *compiler.Node {
-	if off < 0 || root == nil {
-		return nil
-	}
-	var best *compiler.Node
-	var walk func(*compiler.Node)
-	walk = func(n *compiler.Node) {
-		if n == nil {
-			return
-		}
-		if n.Kind == compiler.NIdent && n.Name != "" {
-			start := n.Tok.Pos.Offset
-			end := start + len(n.Text())
-			if off >= start && off <= end {
-				if best == nil || len(n.Text()) < len(best.Text()) {
-					best = n
-				}
-			}
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	walk(root)
-	return best
+	return compiler.FindIdentAt(root, off)
 }
 
 // collectFuncSig 从 NFunc 的 FuncView 收集原始文本签名。

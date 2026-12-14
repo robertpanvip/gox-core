@@ -181,29 +181,11 @@ func isFrontDeclModifier(n *compiler.Node) bool {
 	return false
 }
 
-// frontDeclLeaf 返回绑定对应的声明名叶：Binding.Decl 子树里第一个与 b.Name 同名
-// 的标识符叶。必须按名字匹配——参数的 Decl 指向整个 NFunc，子树首个标识符是函数名，
-// 按名字才能定位到参数名本身。与 Query.declLeafOf 同口径。
+// frontDeclLeaf 返回绑定对应的声明名叶。统一走 compiler.FindDeclIdent
+// （声明定位规则在 compiler 层只有一份，内部已含 Bind 指针优先 + 子树同名 +
+// 全树兜底三层；对参数/方法引用等边界与旧按名字实现同口径）。
 func frontDeclLeaf(b *compiler.Binding) *compiler.Node {
-	if b == nil || b.Decl == nil {
-		return nil
-	}
-	var found *compiler.Node
-	var walk func(*compiler.Node)
-	walk = func(n *compiler.Node) {
-		if n == nil || found != nil {
-			return
-		}
-		if n.Kind == compiler.NIdent && n.Name == b.Name {
-			found = n
-			return
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	walk(b.Decl)
-	return found
+	return compiler.FindDeclIdent(b, nil)
 }
 
 // buildControlFlowLinks 物化控制流符号关联：把每个 for/break/continue 锚点归到
