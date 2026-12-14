@@ -23,7 +23,10 @@ jobs:
           go-version: '1.27.4'
           cache: true
 
-      # pkg/compiler 的 golden 快照当前有 3 项历史失败（TestFormatRealPlaygroundFiles /
-      # TestGoldenExamples / TestGoldenSceneJSX），与编辑器 LSP 无关；此处只跑编辑器链路。
-      - name: 运行验收套件
+      - name: 运行编辑器链路验收
         run: go test ./internal/lsp/... ./internal/typecheck/... ./internal/buildcheck/... -count=1
+
+      # 核心语义包独立回归：compiler / gxcore / goxlsp 是本轮 Project 重构的
+      # 主改动面，必须与编辑器链路分开显式覆盖，避免 CI 通过却被误读为「核心包已验证」。
+      - name: 运行核心语义包回归
+        run: go test ./pkg/compiler/... ./pkg/gxcore/... ./pkg/goxlsp/... -count=1
