@@ -58,6 +58,11 @@ type Server struct {
 	wsCache  *gxcore.Workspace
 	wsStamp  uint64
 	wsCached uint64
+	// wsDocSrcs 是 wsCache 构建时的文档快照：uri → 源码。gxWorkspace 失效时
+	// 用它判断"文档集合是否变化"——集合不变仅内容变化则对变化文档走
+	// Workspace.UpdateDocument 增量；集合变化（增/删/改名）才全量重建。
+	// 仅主循环访问，与 wsCache 同生命周期。
+	wsDocSrcs map[string]string
 
 	// 项目级检查的 checker 配置记录（仅诊断 worker 访问）：与上次相同时
 	// 跳过重配，避免每轮清空 checker 缓存。
@@ -607,6 +612,12 @@ func importPathOf(uri string) string {
 
 // gxWorkspace 惰性构建跨文件 gxcore.Workspace。任何文档集合/内容变化都会
 // 递增 wsStamp 使缓存失效。查询期间 docs 不变（主循环串行），无需持锁。
+//
+// 【性能调研阶段 3】缓存失效时优先走增量：若文档集合（URI 集合）与上次构建
+// 时一致，仅内容变化，则复用现有 Workspace 并对变化文档逐个 UpdateDocument
+// ——其内部已有严格前提判定（package/import/导出轮廓不变才增量，否则回退
+// 全量 rebuild），语义权威仍收敛到 Project。集合变化（新增/删除/改名）则
+// 只能整体 NewWorkspace，因为 UpdateDocument 不管理文档生命周期。
 func (s *Server) gxWorkspace() *gxcore.Workspace {
 	if s.wsCache != nil && s.wsCached == s.wsStamp {
 		return s.wsCache
@@ -618,9 +629,48 @@ func (s *Server) gxWorkspace() *gxcore.Workspace {
 	// map 迭代序随机：同包多文档在 Workspace 里按给定顺序拼接成联合源码，
 	// 不排序则同名声明的解析结果会随进程漂移。按 URI 排序保证确定性。
 	sort.Slice(docs, func(i, j int) bool { return docs[i].URI < docs[j].URI })
+
+	// 集合不变时走增量：逐文档比对快照，仅对源码变化的文档 UpdateDocument。
+	if s.wsCache != nil && sameDocSet(s.wsDocSrcs, docs) {
+		for _, d := range docs {
+			if src, ok := s.wsDocSrcs[d.URI]; !ok || src != d.Src {
+				s.wsCache.UpdateDocument(d.URI, d.Src)
+			}
+		}
+		// 即便某文档的增量被 Workspace 内部回退，UpdateDocument 也会同实例
+		// 全量 rebuild，故 wsCache 依然正确；只需刷新快照。
+		s.wsDocSrcs = snapshotDocSrcs(docs)
+		s.wsCached = s.wsStamp
+		return s.wsCache
+	}
+
+	// 集合变化或首次构建：全量重建。
 	s.wsCache = gxcore.NewWorkspace(docs)
+	s.wsDocSrcs = snapshotDocSrcs(docs)
 	s.wsCached = s.wsStamp
 	return s.wsCache
+}
+
+// sameDocSet 判断当前文档集合的 URI 是否与快照完全一致（忽略源码）。
+func sameDocSet(snapshot map[string]string, docs []gxcore.WSDoc) bool {
+	if len(snapshot) != len(docs) {
+		return false
+	}
+	for _, d := range docs {
+		if _, ok := snapshot[d.URI]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// snapshotDocSrcs 生成 uri → 源码 快照。
+func snapshotDocSrcs(docs []gxcore.WSDoc) map[string]string {
+	m := make(map[string]string, len(docs))
+	for _, d := range docs {
+		m[d.URI] = d.Src
+	}
+	return m
 }
 
 func (s *Server) definition(body []byte) (any, *RPCError) {
