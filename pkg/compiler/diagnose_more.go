@@ -220,6 +220,13 @@ func walkBodySigWrites(fn *Node, r *Resolver, out *[]Diag) {
 		if n.Kind != NAssign {
 			return true
 		}
+		// 【AST 第三轮】lambda body 现在纳入真实 Children，walk 能遍历到原本
+		// 旁挂树里看不见的写。被响应式包装调用（Signal.safe/batch/computed/
+		// effect、app.dispatch 等）的 lambda 参数包裹的写是合法的线程投递，
+		// 必须显式排除——改前靠"旁挂树遍历不到"的隐式性质，合并后需显式判定。
+		if insideProtectedLambda(n, fn) {
+			return true
+		}
 		v, _ := n.View.(*AssignView)
 		if v == nil || v.Op == nil || !isWriteOpText(v.Op.Text()) {
 			return true
@@ -239,6 +246,43 @@ func walkBodySigWrites(fn *Node, r *Resolver, out *[]Diag) {
 		}
 		return true
 	})
+}
+
+// insideProtectedLambda 判断写节点 n 是否位于一个"响应式保护调用"的 lambda 参数内。
+// 沿 Parent 链向上，遇到 NLambda 时检查其是否为某个 NCall 的参数，且该调用是
+// Signal.safe/batch/computed/effect 或 *.dispatch 等线程投递/响应式包装器。
+// stop 是遍历边界（go func 的 fn），超出即停。
+func insideProtectedLambda(n, stop *Node) bool {
+	for p := n.Parent; p != nil && p != stop; p = p.Parent {
+		if p.Kind != NLambda {
+			continue
+		}
+		// lambda 的父链上找最近的 NCall（参数调用）。
+		for a := p.Parent; a != nil && a != stop; a = a.Parent {
+			if a.Kind != NCall {
+				continue
+			}
+			v, _ := a.View.(*CallView)
+			if v == nil || v.Callee == nil {
+				continue
+			}
+			name := ""
+			if v.Callee.Kind == NSelector {
+				if sv, ok := v.Callee.View.(*SelectorView); ok && sv.Field != nil {
+					name = sv.Field.Text()
+				}
+			} else if v.Callee.Kind == NIdent {
+				name = v.Callee.Name
+			}
+			switch name {
+			case "safe", "Safe", "batch", "Batch", "computed", "Computed",
+				"effect", "Effect", "dispatch", "Dispatch", "createRoot", "CreateRoot":
+				return true
+			}
+			break // 最近的一层 NCall 已判定，不再往上找
+		}
+	}
+	return false
 }
 
 func isWriteOpText(op string) bool {

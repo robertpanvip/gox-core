@@ -718,7 +718,10 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 	for k := triviaFrom; k < arrowIdx; k++ {
 		n.Add(Leaf(NTrivia, toks[k], k))
 	}
-	for k := arrowIdx; k < bodyEnd && k < len(toks); k++ {
+	// 【AST 第三轮】body 只有一份权威表示：不再逐叶 Add body 散叶，而是把结构化
+	// 子树作为真实子节点纳入 Children（其叶引用同一批 token，Print 仍无损）。
+	// 保留 '=>' 及其后 trivia（[arrowIdx, bodyFrom)），body 由下方子树覆盖。
+	for k := arrowIdx; k < bodyFrom && k < len(toks); k++ {
 		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
 	}
 	n.LambdaParams = params
@@ -736,13 +739,31 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 	// block body：body 首 token 是 '{' 且非对象字面量（{ x: a } 形态保留为返回值）。
 	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
 		n.LambdaBlock = true
-		// 旁挂结构化语句块：Children 散叶原文照旧（Print 无损），另用 parseBlock
-		// 在 body 区间建 NBlock 子树供 resolver/emit 精确取用。这样 block 内的
-		// sig 复合赋值、external selector、嵌套箭头都能走既有横切机制，无需 emit 打补丁。
-		n.LambdaBodyBlock = p.parseLambdaBodyBlock(bodyFrom, bodyEnd)
+		// 结构化语句块子树纳入 Children（Parent 正确、File()/Source() 可用），
+		// 字段仅作为指向该子节点的别名（同一对象，非第二棵树）。
+		blk := p.parseLambdaBodyBlock(bodyFrom, bodyEnd)
+		if blk != nil {
+			blk.Parent = n
+			n.Add(blk)
+			// 补子树未覆盖的尾部 trivia（如 `{ } ` 后的空格），保证 Print 无损。
+			for k := blk.To; k < bodyEnd && k < len(toks); k++ {
+				n.Add(Leaf(NTrivia, toks[k], k))
+			}
+		}
+		n.LambdaBodyBlock = blk
 	} else {
-		// 表达式体：复用 parseExpr 从 bodyFrom 建结构化子树（旁挂，不动 Children）。
-		n.LambdaBodyExpr = p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
+		// 表达式体：结构化表达式子树纳入 Children（同一份权威表示）。
+		expr := p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
+		if expr != nil {
+			expr.Parent = n
+			n.Add(expr)
+			// parseExpr 在表达式末尾停止，尾部 trivia（如 `x+1 ` 后的空格）未被
+			// 子树消费；补进 Children 保证 Print(Parse(src))==src。
+			for k := expr.To; k < bodyEnd && k < len(toks); k++ {
+				n.Add(Leaf(NTrivia, toks[k], k))
+			}
+		}
+		n.LambdaBodyExpr = expr
 	}
 	p.pos = bodyEnd
 	return n
@@ -979,7 +1000,9 @@ func (p *parser) parseParenLambda() *Node {
 	bodyEnd := lambdaBodyEndIdx(toks, bodyFrom)
 
 	n := &Node{Kind: NLambda, From: start, To: bodyEnd}
-	for k := start; k < bodyEnd && k < len(toks); k++ {
+	// 【AST 第三轮】body 结构化子树纳入 Children（一份权威），此处只 Add 参数到 body
+	// 起点（含 '=>' 及 trivia）；body 区间由下方子树覆盖，Print 仍无损。
+	for k := start; k < bodyFrom && k < len(toks); k++ {
 		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
 	}
 	n.LambdaParams = params
@@ -993,9 +1016,25 @@ func (p *parser) parseParenLambda() *Node {
 	n.LambdaBody = bodyText.String()
 	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
 		n.LambdaBlock = true
-		n.LambdaBodyBlock = p.parseLambdaBodyBlock(bodyFrom, bodyEnd)
+		blk := p.parseLambdaBodyBlock(bodyFrom, bodyEnd)
+		if blk != nil {
+			blk.Parent = n
+			n.Add(blk)
+			for k := blk.To; k < bodyEnd && k < len(toks); k++ {
+				n.Add(Leaf(NTrivia, toks[k], k))
+			}
+		}
+		n.LambdaBodyBlock = blk
 	} else {
-		n.LambdaBodyExpr = p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
+		expr := p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
+		if expr != nil {
+			expr.Parent = n
+			n.Add(expr)
+			for k := expr.To; k < bodyEnd && k < len(toks); k++ {
+				n.Add(Leaf(NTrivia, toks[k], k))
+			}
+		}
+		n.LambdaBodyExpr = expr
 	}
 	p.pos = bodyEnd
 	return n
