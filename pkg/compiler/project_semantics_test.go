@@ -84,10 +84,15 @@ func TestTypeSemanticsCacheInvalidation(t *testing.T) {
 	if sem1 == nil || sem1.Fields["A"] != "int" {
 		t.Fatalf("初始 T.A 应为 int, got %+v", sem1)
 	}
-	// 同一 key 重复查询应命中缓存（同一指针）。
+	// 同一 key 重复查询内容一致；返回的是独立快照（深拷贝），互不共享 map。
 	sem1b := p.TypeSemanticsOf(TypeKey{Package: "app/p", Name: "T"})
-	if sem1b != sem1 {
-		t.Fatal("未修改时 TypeSemanticsOf 应返回缓存中的同一投影对象")
+	if sem1b == sem1 || sem1b.Fields["A"] != "int" {
+		t.Fatal("TypeSemanticsOf 应返回内容一致的独立快照（深拷贝）")
+	}
+	// 外部修改快照不得污染缓存。
+	sem1.Fields["A"] = "POLLUTED"
+	if got := p.FieldType(TypeKey{Package: "app/p", Name: "T"}, "A"); got != "int" {
+		t.Fatalf("外部修改快照污染了 Project 缓存: FieldType=%q", got)
 	}
 
 	// 更新文件：字段类型 int -> string。UpdateFile 置 linked=false，
@@ -206,5 +211,32 @@ func TestDuplicateMethodKeptFirst(t *testing.T) {
 	// 方法语义的 Recv 身份应与类型一致。
 	if get.Recv != (TypeKey{Package: "app/p", Name: "User"}) {
 		t.Fatalf("Get.Recv = %+v", get.Recv)
+	}
+}
+
+// P1(评审第6轮)：只读 query API 返回标量/值拷贝，不暴露内部 map。
+func TestReadOnlySemanticQueries(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/p", "p", "package p\ntype T struct { A string }\npub func (t T) Get() string { return t.A }\ntype Alias = int\n")
+	p.Link()
+	key := TypeKey{Package: "app/p", Name: "T"}
+	if got := p.KindOf(key); got != "struct" {
+		t.Errorf("KindOf = %q", got)
+	}
+	if got := p.FieldType(key, "A"); got != "string" {
+		t.Errorf("FieldType = %q", got)
+	}
+	if m, ok := p.MethodOf(key, "Get"); !ok || m.Sig != "()->string" || !m.Pub {
+		t.Errorf("MethodOf = %+v ok=%v", m, ok)
+	}
+	if _, ok := p.MethodOf(key, "Missing"); ok {
+		t.Error("Missing 方法不应存在")
+	}
+	aliasKey := TypeKey{Package: "app/p", Name: "Alias"}
+	if got := p.AliasTargetOf(aliasKey); got != "int" {
+		t.Errorf("AliasTargetOf = %q", got)
+	}
+	if got := p.FieldType(TypeKey{Package: "app/p", Name: "Missing"}, "A"); got != "" {
+		t.Errorf("不存在类型的字段应为空, got %q", got)
 	}
 }

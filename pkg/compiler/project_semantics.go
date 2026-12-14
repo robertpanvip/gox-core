@@ -12,9 +12,11 @@ package compiler
 //     别名展开目标——都是纯语义事实，不含任何文件坐标。
 //   - Workspace 保留：声明锚点、方法位置、调用点索引、引用位置、文件坐标映射。
 //
-// 投影结果按 (TypeKey) 语义派生，直接读包内已解析的 FrontendContext.Root（每份
-// 源码只 Parse 一次，见 analyze_project.go），不产生新的解析，也不缓存跨 Link 的
-// 陈旧状态——调用方每次拿到的是当前 Project 状态的快照。
+// 投影结果按 (TypeKey) 语义派生，读包内已解析的 FrontendContext.Root（每份源码
+// 只 Parse 一次，见 analyze_project.go），不产生新的解析。语义在 Link 阶段一次性
+// 构建到 Project.typeSemantics 缓存（评审第 5 轮 P1-1），增量修改后随 Link 重建；
+// TypeSemanticsOf 返回深拷贝快照，外部修改不污染缓存（评审第 6 轮 P1-1）。
+// MethodSemantics.NodeOf 仅为声明锚点引用（供编辑器定位），语义判定不依赖它。
 
 import (
 	"strings"
@@ -41,16 +43,98 @@ type TypeSemantics struct {
 	AliasTo string                      // kind=alias 且纯别名时为目标类型文本；否则空
 }
 
-// TypeSemanticsOf 返回 key 对应类型的语义投影。类型不存在返回 nil。
+// TypeSemanticsOf 返回 key 对应类型的语义投影【只读快照】。类型不存在返回 nil。
 // 语义在 Link 阶段一次性构建到 p.typeSemantics（评审第 5 轮 P1-1：消除每次查询
-// 重新遍历 Package 全部 AST 的性能问题），此处 O(1) 读取；ensureLinked 保证
-// 增量修改后读到的是重建后的快照，不会残留旧投影。
+// 重新遍历 Package 全部 AST 的性能问题），ensureLinked 保证增量修改后读到的是
+// 重建后的快照，不会残留旧投影。
+//
+// 【评审第 6 轮 P1-1】返回的是深拷贝快照，调用方对 Fields/Methods 的修改不会
+// 污染 Project 内部缓存。若只需读单个事实，优先用 FieldType/MethodOf/KindOf 等
+// 只读 query API，避免整份投影的复制开销。
 func (p *Project) TypeSemanticsOf(key TypeKey) *TypeSemantics {
 	if p == nil || key.Name == "" {
 		return nil
 	}
 	p.ensureLinked()
-	return p.typeSemantics[key]
+	sem := p.typeSemantics[key]
+	if sem == nil {
+		return nil
+	}
+	return sem.clone()
+}
+
+// clone 深拷贝语义投影，隔离内部缓存不受外部修改污染。
+func (s *TypeSemantics) clone() *TypeSemantics {
+	if s == nil {
+		return nil
+	}
+	out := &TypeSemantics{
+		Key:     s.Key,
+		Kind:    s.Kind,
+		AliasTo: s.AliasTo,
+		Fields:  make(map[string]string, len(s.Fields)),
+		Methods: make(map[string]*MethodSemantics, len(s.Methods)),
+	}
+	for k, v := range s.Fields {
+		out.Fields[k] = v
+	}
+	for k, m := range s.Methods {
+		cm := *m // MethodSemantics 为值语义（NodeOf 是指针，锚点引用，语义不依赖）
+		out.Methods[k] = &cm
+	}
+	return out
+}
+
+// ---- 只读语义 query API（评审第 6 轮 P1-1：长期公共出口，不暴露内部 map）----
+
+// KindOf 返回类型的类别（struct/interface/alias/other）。
+func (p *Project) KindOf(key TypeKey) string {
+	if p == nil {
+		return ""
+	}
+	p.ensureLinked()
+	if sem := p.typeSemantics[key]; sem != nil {
+		return sem.Kind
+	}
+	return ""
+}
+
+// FieldType 返回类型某字段的规范化类型文本；不存在返回空串。
+func (p *Project) FieldType(key TypeKey, field string) string {
+	if p == nil || field == "" {
+		return ""
+	}
+	p.ensureLinked()
+	if sem := p.typeSemantics[key]; sem != nil {
+		return sem.Fields[field]
+	}
+	return ""
+}
+
+// AliasTargetOf 返回类型的别名目标文本；非别名或不存在返回空串。
+func (p *Project) AliasTargetOf(key TypeKey) string {
+	if p == nil {
+		return ""
+	}
+	p.ensureLinked()
+	if sem := p.typeSemantics[key]; sem != nil {
+		return sem.AliasTo
+	}
+	return ""
+}
+
+// MethodOf 返回类型某方法的语义【值拷贝】；不存在返回 ok=false。
+func (p *Project) MethodOf(key TypeKey, method string) (m MethodSemantics, ok bool) {
+	if p == nil || method == "" {
+		return MethodSemantics{}, false
+	}
+	p.ensureLinked()
+	if sem := p.typeSemantics[key]; sem != nil {
+		if got := sem.Methods[method]; got != nil {
+			return *got, true
+		}
+	}
+	return MethodSemantics{}, false
 }
 
 // rebuildTypeSemantics 在 Link 阶段一次性重建全项目类型语义缓存。
