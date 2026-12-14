@@ -175,24 +175,101 @@ func TestLocalUppercaseNotMistakenForExportDecl(t *testing.T) {
 }
 
 // 守门：第 14 轮把 pubDecls 扫描限定到 root.Children 后，同 package 多文件的
-// 顶层声明仍须全部被收集（拼接 AST 的 root.Children 覆盖所有文件的顶层声明）。
+// 顶层【包级符号】仍须全部被收集（拼接 AST 的 root.Children 覆盖所有文件的顶层声明）。
+// 第 15 轮修正：原测试用方法 Ping 当 pubDecl 是不当用法——方法是类型成员，不属于
+// 包级 pubDecls。改用真正的包级函数 Greet 守跨文件收集；方法导航另由下方断言覆盖。
 func TestPubDeclsAcrossSamePackageFiles(t *testing.T) {
 	f0 := "package models\n\npub type User struct{}\n"
-	f1 := "package models\n\npub func (u User) Ping() {}\n"
-	c := "package app\n\nimport m \"models\"\n\nfunc run() {\n    var u m.User\n    u.Ping()\n}\n"
+	f1 := "package models\n\npub func Greet() {}\n\npub func (u User) Ping() {}\n"
+	c := "package app\n\nimport m \"models\"\n\nfunc run() {\n    var u m.User\n    u.Ping()\n    m.Greet()\n}\n"
 	w := NewWorkspace([]WSDoc{
 		{URI: "file:///m0.gx", Src: f0, ImportPath: "models"},
 		{URI: "file:///m1.gx", Src: f1, ImportPath: "models"},
 		{URI: "file:///c.gx", Src: c, ImportPath: "app"},
 	})
 	g := w.groups["models"]
-	u, p := g.pubDecls["User"], g.pubDecls["Ping"]
-	if u == nil || u.fileLoc.URI != "file:///m0.gx" || p == nil || p.fileLoc.URI != "file:///m1.gx" {
-		t.Fatalf("跨文件顶层声明锚点应分属各自文件, User=%+v Ping=%+v", u, p)
+	u, greet := g.pubDecls["User"], g.pubDecls["Greet"]
+	if u == nil || u.fileLoc.URI != "file:///m0.gx" || greet == nil || greet.fileLoc.URI != "file:///m1.gx" {
+		t.Fatalf("跨文件顶层包级符号锚点应分属各自文件, User=%+v Greet=%+v", u, greet)
 	}
+	if g.pubDecls["Ping"] != nil {
+		t.Fatalf("方法 Ping 不应进 pubDecls, got %+v", g.pubDecls["Ping"])
+	}
+	// 方法定义仍走类型图，跨文件落到声明所在 m1.gx。
 	cl := strings.Split(c, "\n")
 	callTok := strings.Index(cl[6], "Ping")
 	if def := w.Definition("file:///c.gx", 6, callTok+1); def == nil || def.Loc.URI != "file:///m1.gx" {
 		t.Fatalf("跨文件方法定义应落 m1.gx, got %+v", def)
 	}
+}
+
+// ===== 评审第 15 轮：方法不得混入包级 pubDecls =====
+//
+// pubDecls 是「包级导出符号名 → 声明锚点」表，服务跨包 selector（pkg.Sym）与
+// 包别名补全。方法（具名 receiver 的 NFunc、接口内 NMethod）属于类型成员语义，
+// 归属 TypeSemantics/typeIndex，不是包级符号：
+//   - 两个不同类型可有同名方法（User.Ping / Admin.Ping），用方法名做 pubDecls
+//     的 key 无法区分，且 kept-first 只会保留一个，制造第二个"语义双重来源"；
+//   - 把方法名塞进包级补全（m. 后列出 Ping）也在语义上错误——方法应经 receiver
+//     补全（u.），不能通过包名直接访问。
+//
+// 方法身份由 AST 结构判定：FuncView.Recv != nil（具名 receiver）或 NMethod
+// （接口方法），绝不靠名字在导出表存在来推断。
+
+func TestMethodsExcludedFromPackagePubDecls(t *testing.T) {
+	// 两个不同类型各有同名方法 Ping；Greet 是真正的包级导出函数。
+	const m = "package models\n\npub type User struct{}\npub type Admin struct{}\n\npub func (u User) Ping() {}\npub func (a Admin) Ping() {}\n\npub func Greet() {}\n"
+	const c = "package app\n\nimport m \"models\"\n\nfunc run() {\n    var u m.User\n    var a m.Admin\n    u.Ping()\n    a.Ping()\n    m.Greet()\n}\n"
+	w := NewWorkspace([]WSDoc{
+		{URI: incModelsURI, Src: m, ImportPath: "models"},
+		{URI: incAppURI, Src: c, ImportPath: "app"},
+	})
+	g := w.groups["models"]
+
+	// 断言 1：pubDecls 只含包级符号，方法名 Ping 不得入表。
+	for _, name := range []string{"User", "Admin", "Greet"} {
+		if g.pubDecls[name] == nil {
+			t.Errorf("pubDecls 应含包级符号 %q, 当前 pubDecls=%v", name, pubDeclNames(g))
+		}
+	}
+	if g.pubDecls["Ping"] != nil {
+		t.Errorf("方法名 Ping 不应进包级 pubDecls, got %+v（当前 pubDecls=%v）", g.pubDecls["Ping"], pubDeclNames(g))
+	}
+
+	// 断言 2：包别名补全 m. 只列包级符号，不列方法名 Ping。
+	const cComp = "package app\n\nimport m \"models\"\n\nfunc run() {\n    m.\n}\n"
+	w2 := NewWorkspace([]WSDoc{
+		{URI: incModelsURI, Src: m, ImportPath: "models"},
+		{URI: "file:///comp.gx", Src: cComp, ImportPath: "app"},
+	})
+	l2 := strings.Split(cComp, "\n")
+	col := strings.Index(l2[5], "m.") + 2
+	items := w2.Completion("file:///comp.gx", 5, col)
+	names := map[string]bool{}
+	for _, it := range items {
+		names[it.Name] = true
+	}
+	if !names["Greet"] {
+		t.Errorf("m. 补全应含包级函数 Greet, got pubDecls=%v", pubDeclNames(w2.groups["models"]))
+	}
+	if names["Ping"] {
+		t.Errorf("m. 包补全不应列方法名 Ping（方法应经 receiver 补全）, got %+v", items)
+	}
+
+	// 断言 3：两个同名方法的 Definition 各自落到正确接收者，不串包（防回归）。
+	cl := strings.Split(c, "\n")
+	if def := w.Definition(incAppURI, 7, strings.Index(cl[7], "Ping")+1); def == nil || def.Loc.Line != 5 {
+		t.Errorf("u.Ping() Definition 应落 User.Ping(m.gx:5), got %+v", def)
+	}
+	if def := w.Definition(incAppURI, 8, strings.Index(cl[8], "Ping")+1); def == nil || def.Loc.Line != 6 {
+		t.Errorf("a.Ping() Definition 应落 Admin.Ping(m.gx:6), got %+v", def)
+	}
+}
+
+func pubDeclNames(g *wsGroup) []string {
+	out := make([]string, 0, len(g.pubDecls))
+	for n := range g.pubDecls {
+		out = append(out, n)
+	}
+	return out
 }

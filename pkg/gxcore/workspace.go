@@ -460,6 +460,13 @@ func buildGroupWithMeta(metaByURI map[string]singleFileMeta, docs []WSDoc) *wsGr
 //     节点是不是包级声明，必须由 AST 层级决定，不能由名字在导出表中存在推断。
 //   - Project 已建模该包时仍用 Export 做权威导出校验（结构限定 + 语义权威双保险）；
 //     无 Project 的手工树回退到统一规则。
+//
+// 【评审第 15 轮】pubDecls 只存【包级导出符号】。方法（具名 receiver 的 NFunc、
+// 接口内 NMethod）是类型成员语义，归属 TypeSemantics/typeIndex，不属于包级符号：
+// 两个不同类型可有同名方法（User.Ping / Admin.Ping），用方法名做 pubDecls 的 key
+// 无法区分、kept-first 只会保留一个，且包别名补全 m. 会错误列出方法名。方法身份
+// 由 AST 结构判定——NFunc 的 FuncView.Recv != nil 即具名 receiver 方法；NMethod
+// 已被 isTopLevelDeclKind 白名单排除。方法的四查继续走 resolveMethodCall 的类型图。
 func (g *wsGroup) buildPubDecls(project *compiler.Project) {
 	if g.q == nil || g.q.root == nil {
 		return
@@ -468,6 +475,13 @@ func (g *wsGroup) buildPubDecls(project *compiler.Project) {
 	for _, n := range g.q.root.Children {
 		if !isTopLevelDeclKind(n.Kind) {
 			continue
+		}
+		// 方法不是包级符号：具名 receiver 的 NFunc 由 FuncView.Recv 从结构上排除。
+		// 不靠名字判断——同名方法属于不同接收者类型，名字无法区分身份。
+		if n.Kind == compiler.NFunc {
+			if fv, ok := n.View.(*compiler.FuncView); ok && fv.Recv != nil {
+				continue
+			}
 		}
 		leaf := frontNameLeaf(n)
 		if leaf == nil || leaf.Name == "" {
