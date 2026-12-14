@@ -93,7 +93,7 @@ func (p *parser) parseParenGroup() *Node {
 			}
 		}
 		if depth == 1 && t.Kind == syntaxapi.Ident {
-			n.Add(p.parseType())
+			n.Add(p.parseTypeSafe())
 			continue
 		}
 		// 切片类型 []T 在括号内（如参数 xs []int）：'[' 后紧跟 ']' 时按类型解析。
@@ -103,18 +103,38 @@ func (p *parser) parseParenGroup() *Node {
 				j++
 			}
 			if j < len(p.toks) && p.toks[j].Text == "]" {
-				n.Add(p.parseType())
+				n.Add(p.parseTypeSafe())
 				continue
 			}
 		}
 		// 指针类型 *T 在括号内（如参数 v *int | *string）：按类型解析（含联合）。
 		if depth == 1 && t.Text == "*" {
-			n.Add(p.parseType())
+			n.Add(p.parseTypeSafe())
 			continue
 		}
 		// 逗号/其他标点作为叶
 		n.Add(Leaf(NPunct, t, idx))
 		p.pos++
+	}
+	return n
+}
+
+// parseTypeSafe 是 parseType 的防御包装：畸形输入（如未闭合的 func(A|func(A|...）
+// 可能让 parseType↔parseParenGroup 相互递归而 pos 不推进，导致栈溢出。
+// 若一次 parseType 调用未消费任何 token，则强制消费当前 token 作为叶子返回，
+// 保证递归单调推进（Print 无损）。合法输入每轮必推进，故不受影响。
+func (p *parser) parseTypeSafe() *Node {
+	before := p.pos
+	n := p.parseType()
+	if p.pos <= before && !p.atEnd() {
+		// 未推进：吃一个 token 当叶子，打破递归环。
+		t := p.cur()
+		p.pos++
+		if n == nil {
+			n = Leaf(classifyTok(t), t, before)
+		} else {
+			n.Add(Leaf(classifyTok(t), t, before))
+		}
 	}
 	return n
 }
@@ -264,7 +284,10 @@ func (p *parser) typeEndAt(start int) int {
 		if j < len(p.toks) && p.toks[j].Text == "(" {
 			close := p.matchDelimAt(j, "(", ")")
 			if close <= j {
-				return close + 1
+				// 未闭合 '('：matchDelimAt 返回 -1，close+1 会是 0 导致 pos 倒退，
+				// 进而 parseType↔parseParenGroup 死循环/栈溢出。只消费 func 与 '('，
+				// 保证位置单调前进（畸形输入不求语义正确，只求不倒退、不崩溃）。
+				return j + 1
 			}
 			r := close + 1
 			for r < len(p.toks) && isTrivia(p.toks[r]) {
@@ -274,7 +297,11 @@ func (p *parser) typeEndAt(start int) int {
 				return close + 1 // 函数类型无结果，body 是字面量
 			}
 			if r < len(p.toks) && p.toks[r].Text == "(" {
-				return p.matchDelimAt(r, "(", ")") + 1
+				res := p.matchDelimAt(r, "(", ")")
+				if res <= r { // 未闭合：防止 -1+1=0 倒退
+					return r + 1
+				}
+				return res + 1
 			}
 			return p.typeEndAt(r)
 		}
