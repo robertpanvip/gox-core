@@ -181,47 +181,88 @@ func TestE2EDotImportTypeAmbiguityNoFallback(t *testing.T) {
 	}
 }
 
-// 评审第 10 轮 ③④：修改 pub 后的跨包四查一致性回归。
-// 同一份消费代码，被导入类型 pub 可见时四查应全部指向该类型声明；去掉 pub
-// 后（模拟增量修改源码并重建工作区）四查应一致地不再跨包跳转——Definition /
-// Hover / TypeDefinition 必须一致，不能出现某个查询仍解析到私有类型。
+// 评审第 11 轮：修改 pub 后的跨包【四查】一致性回归（同一 Workspace 真增量）。
+//
+// 第 10 轮版本有两个缺陷，本轮修正：
+//  1. 名为"四查"却只调 Definition/TypeDefinition，注释写 Hover 但代码没调用，
+//     References/Rename 完全缺失——本版在【方法调用】锚点真正跑满四个查询
+//     （该锚点四查均有真实结果；类型名锚点 Hover=nil 是既有 API 行为，另测）；
+//  2. 用两个独立 NewWorkspace 冒充增量——本版在【同一个】Workspace 上用
+//     UpdateDocument 去 pub / 加回 pub，验证 Project 语义与 Workspace 锚点同步，
+//     且无旧引用/旧类型缓存残留。
+//
+// GX 可见性：小写类型需 pub 才对外可见，故用 `pub type thing` ↔ `type thing`
+// 做 pub 切换，消费侧 m.thing 不变，隔离出"可见性"单一变量。
 func TestE2EPubChangeCrossPackageQueriesConsistent(t *testing.T) {
-	const consumer = "package app\n\nimport m \"models\"\n\nfunc run() {\n    var v m.Thing\n    _ = v\n}\n"
-	consLines := strings.Split(consumer, "\n")
-	thingCol := strings.Index(consLines[5], "Thing")
+	const cURI = "file:///c.gx"
+	const mURI = "file:///m.gx"
+	const consumer = "package app\n\nimport m \"models\"\n\nfunc run() {\n    var v m.thing\n    v.DoWork()\n}\n"
+	const modelPub = "package models\n\npub type thing int\n\npub func (t thing) DoWork() {}\n"
+	const modelPriv = "package models\n\ntype thing int\n\npub func (t thing) DoWork() {}\n"
 
-	build := func(modelSrc string) *Workspace {
-		return NewWorkspace([]WSDoc{
-			{URI: "file:///m.gx", Src: modelSrc, ImportPath: "models"},
-			{URI: "file:///c.gx", Src: consumer, ImportPath: "app"},
-		})
-	}
+	cl := strings.Split(consumer, "\n")
+	typeCol := strings.Index(cl[5], "thing")        // 类型引用锚点
+	callTok := strings.Index(cl[6], "DoWork")       // 方法调用锚点（token 起点）
+	ml := strings.Split(modelPub, "\n")
+	thingDeclCol := strings.Index(ml[2], "thing")   // 类型声明 token
+	doDeclCol := strings.Index(ml[4], "DoWork")     // 方法声明 token
 
-	// pub 可见：TypeDefinition / Definition 都指向 models.Thing 声明。
-	wPub := build("package models\n\npub type Thing int\n")
-	thingDeclLine, thingDeclCol := 2, strings.Index("pub type Thing int", "Thing")
-	if def := wPub.TypeDefinition("file:///c.gx", 5, thingCol); def == nil ||
-		def.Loc.URI != "file:///m.gx" || def.Loc.Line != thingDeclLine || def.Loc.Col != thingDeclCol {
-		t.Fatalf("pub 场景 TypeDefinition 应落 m.gx:2 Thing, got %+v", def)
-	}
-	// Definition 在类型名位置也应落到同一 m.gx:2 Thing 声明（与 TypeDefinition 一致）。
-	if def := wPub.Definition("file:///c.gx", 5, thingCol); def == nil ||
-		def.Loc.URI != "file:///m.gx" || def.Loc.Line != thingDeclLine || def.Loc.Col != thingDeclCol {
-		t.Fatalf("pub 场景 Definition 应落 m.gx:2 Thing（与 TypeDefinition 一致）, got %+v", def)
-	}
-
-	// 去掉 pub（小写私有）：重建工作区后，查询应一致地不再跨包解析到该类型。
-	const privateConsumer = "package app\n\nimport m \"models\"\n\nfunc run() {\n    var v m.thing\n    _ = v\n}\n"
-	privLines := strings.Split(privateConsumer, "\n")
-	privThingCol := strings.Index(privLines[5], "thing")
-	wPriv := NewWorkspace([]WSDoc{
-		{URI: "file:///m.gx", Src: "package models\n\ntype thing int\n", ImportPath: "models"},
-		{URI: "file:///c.gx", Src: privateConsumer, ImportPath: "app"},
+	w := NewWorkspace([]WSDoc{
+		{URI: mURI, Src: modelPub, ImportPath: "models"},
+		{URI: cURI, Src: consumer, ImportPath: "app"},
 	})
-	if def := wPriv.TypeDefinition("file:///c.gx", 5, privThingCol); def != nil {
-		t.Fatalf("私有小写类型跨包 m.thing 不应有 TypeDefinition, got %+v", def)
+
+	// --- pub 可见：方法调用处四查全部落到 models 的声明与调用点 ---
+	if def := w.Definition(cURI, 6, callTok+1); def == nil || def.Name != "DoWork" ||
+		def.Loc.URI != mURI || def.Loc.Line != 4 || def.Loc.Col != doDeclCol {
+		t.Fatalf("pub Definition(DoWork) 应落 m.gx:4:%d, got %+v", doDeclCol, def)
 	}
-	if def := wPriv.Definition("file:///c.gx", 5, privThingCol); def != nil {
-		t.Fatalf("私有小写类型跨包 m.thing 不应有 Definition, got %+v", def)
+	if h := w.Hover(cURI, 6, callTok+1); h == nil || h.Name != "DoWork" ||
+		!strings.Contains(h.TypeText, "models.thing") {
+		t.Fatalf("pub Hover 应显示 models.thing 接收者身份, got %+v", h)
+	}
+	if refs := w.References(cURI, 6, callTok+1); !rangeAt(refs, cURI, 6, callTok) {
+		t.Fatalf("pub References 应精确含调用点 c.gx:6:%d, got %+v", callTok, refs)
+	}
+	if rt := w.RenameTargetAt(cURI, 6, callTok+1); rt == nil || rt.Name != "DoWork" ||
+		rt.DeclRange.Start.URI != mURI || rt.DeclRange.Start.Line != 4 ||
+		!rangeAt(rt.RefRanges, cURI, 6, callTok) {
+		t.Fatalf("pub Rename 声明+引用应精确, got %+v", rt)
+	}
+	// 类型引用锚点：Definition/References/Rename 同样锁定 models 类型声明。
+	if def := w.Definition(cURI, 5, typeCol); def == nil || def.Loc.URI != mURI ||
+		def.Loc.Line != 2 || def.Loc.Col != thingDeclCol {
+		t.Fatalf("pub 类型 Definition 应落 m.gx:2:%d, got %+v", thingDeclCol, def)
+	}
+
+	// --- 同一 Workspace 去 pub：四查一致不再跨包，旧声明/引用/类型缓存无残留 ---
+	if !w.UpdateDocument(mURI, modelPriv) {
+		t.Fatal("UpdateDocument 应成功更新 models 文档")
+	}
+	if def := w.Definition(cURI, 6, callTok+1); def != nil {
+		t.Fatalf("去 pub 后 Definition 不应跨包跳转, got %+v", def)
+	}
+	if h := w.Hover(cURI, 6, callTok+1); h != nil {
+		t.Fatalf("去 pub 后 Hover 不应显示错误类型信息, got %+v", h)
+	}
+	if refs := w.References(cURI, 6, callTok+1); len(refs) != 0 {
+		t.Fatalf("去 pub 后 References 不应关联私有声明, got %+v", refs)
+	}
+	if rt := w.RenameTargetAt(cURI, 6, callTok+1); rt != nil {
+		t.Fatalf("去 pub 后 Rename 不应命中旧目标, got %+v", rt)
+	}
+	if def := w.Definition(cURI, 5, typeCol); def != nil {
+		t.Fatalf("去 pub 后类型 Definition 不应残留旧声明, got %+v", def)
+	}
+
+	// --- 再加回 pub：四查恢复，证明重建无陈旧缓存（增量双向一致） ---
+	if !w.UpdateDocument(mURI, modelPub) {
+		t.Fatal("UpdateDocument 应成功恢复 models 文档")
+	}
+	if def := w.Definition(cURI, 6, callTok+1); def == nil || def.Loc.URI != mURI || def.Loc.Line != 4 {
+		t.Fatalf("恢复 pub 后 Definition 应重新落 m.gx:4, got %+v", def)
+	}
+	if refs := w.References(cURI, 6, callTok+1); !rangeAt(refs, cURI, 6, callTok) {
+		t.Fatalf("恢复 pub 后 References 应重新含调用点, got %+v", refs)
 	}
 }

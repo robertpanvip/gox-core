@@ -219,6 +219,11 @@ type Workspace struct {
 	// 与编辑器索引（pubDecls/wsTypeIndex）共享解析产物。跨包符号的"是否导出"
 	// 等语义判定以 Project 为准；编辑器锚点/坐标映射仍由 Workspace 持有。
 	project *compiler.Project
+
+	// docs 保存当前工作区的文档集合（同 URI 以最后一份为准，保持插入顺序）。
+	// UpdateDocument 就地更新某文档源码后调用 rebuild 重建全部派生状态，保证
+	// Project 语义权威与编辑器索引严格同源、无旧锚点/旧类型缓存残留。
+	docs []WSDoc
 }
 
 // Project 返回本工作区的项目级语义权威（跨文件/跨包符号、导入、类型成员）。
@@ -233,6 +238,17 @@ func (w *Workspace) Project() *compiler.Project {
 // NewWorkspace 按 package 声明分组、组内按给定顺序拼接文档建工作区。
 // 同 URI 以最后一份为准；空输入返回非 nil（查询全 miss）。
 func NewWorkspace(docs []WSDoc) *Workspace {
+	w := &Workspace{}
+	w.rebuild(docs)
+	return w
+}
+
+// rebuild 从 docs 重新构建工作区的全部派生状态：Project 语义权威、按包分组的
+// Query、pubDecls 锚点、wsTypeIndex 镜像与 authority 类型图。NewWorkspace 与
+// UpdateDocument 共用此单一构建路径，确保初始化与增量更新结果逐字段同源，
+// 不会出现两套语义解释。调用方持有的旧 *wsGroup / *typeDeclInfo / *pubDecl
+// 指针在 rebuild 后应视为失效（原地新建，旧对象随 GC 释放，无残留缓存）。
+func (w *Workspace) rebuild(docs []WSDoc) {
 	byURI := map[string]int{}
 	ordered := make([]WSDoc, 0, len(docs))
 	for _, d := range docs {
@@ -243,8 +259,13 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 			ordered = append(ordered, d)
 		}
 	}
-	w := &Workspace{groups: map[string]*wsGroup{}, byURI: map[string]string{},
-		types: map[string]*wsTypeIndex{}, byImportPath: map[string]*wsGroup{}}
+	w.docs = ordered
+	w.groups = map[string]*wsGroup{}
+	w.byURI = map[string]string{}
+	w.types = map[string]*wsTypeIndex{}
+	w.byImportPath = map[string]*wsGroup{}
+	// authority 是绑定 w 的 go/types 类型图缓存；重建时一并换新，清理旧类型图，
+	// 避免 implements / MethodSignature 命中更新前的陈旧结果。
 	w.authority = newTypeAuthority(w)
 	// P1-1：同一批文档构建项目级语义权威。复用下面 scanSingleFileMeta 的单次
 	// 解析产物（FE），不额外 Parse——Workspace 与 Project 共享 AST/Resolver。
@@ -287,7 +308,36 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 			w.byImportPath[ip] = g
 		}
 	}
-	return w
+}
+
+// UpdateDocument 就地更新 uri 对应文档的源码，并同步重建 Project 语义权威与
+// Workspace 编辑器索引。这是编辑器运行期的真实增量入口（对应 LSP didChange），
+// 与"构造一个新 Workspace"的区别在于：workspace 实例身份不变，外部持有的
+// *Workspace 引用继续有效，而内部派生状态全部刷新。
+//
+// 语义一致性保证：复用与 NewWorkspace 相同的 rebuild 路径，因此四查
+// （Definition/Hover/References/Rename）在更新后必然读取同一份 Project 类型身份
+// 与同一批锚点；pub 变化、import 目标变化、类型删除、同名类型歧义均即时反映，
+// 旧 pubDecl 锚点/旧 wsTypeIndex 项/旧 go/types 类型图随重建一起释放。
+//
+// 返回值：uri 不存在返回 false；否则返回 true（源码相同也会重建，但语义等价）。
+func (w *Workspace) UpdateDocument(uri, src string) bool {
+	if w == nil {
+		return false
+	}
+	idx, found := -1, false
+	for i := range w.docs {
+		if w.docs[i].URI == uri {
+			idx, found = i, true
+			break
+		}
+	}
+	if !found {
+		return false
+	}
+	w.docs[idx].Src = src
+	w.rebuild(w.docs)
+	return true
 }
 
 // groupForImportPath 把 import 路径解析到 group：优先完整路径精确匹配，

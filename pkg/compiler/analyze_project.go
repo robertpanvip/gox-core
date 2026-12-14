@@ -395,16 +395,17 @@ func (p *Project) pkgDeclares(pkg *Package, name string) bool {
 // 与 Package.Export(name) 的关键区别：Export 返回任意种类的导出符号（函数/变量/
 // 类型），无法保证符号种类；且顶层符号表"先声明者胜"会让类型被同名函数/变量遮蔽
 // （如 pub func User + pub type User 时 Export("User") 是函数 Binding）。跨包类型
-// 可见性必须同时满足两个独立条件：
+// 可见性必须同时满足两个独立条件（现均由 Link 阶段的 pkg.exportedTypes 索引编码）：
 //
-//  1. name 确实是【类型声明】——基于 typeOwners（只由 NType 收集），不受同名
-//     func/var 干扰，排除"只有公开函数/变量"被误当类型的情形；
+//  1. name 确实是【类型声明】——索引只在 NType 时写入，不受同名 func/var 干扰，
+//     排除"只有公开函数/变量"被误当类型的情形；
 //  2. 该类型【对外可见】——首字母大写或带 pub，与 isExportedName 同口径。
 //
 // 这样普通 import 限定名与点导入裸名共用同一可见性规则，语义一致。
 //
 // 【评审第 10 轮 P2 性能】可见性在 Link 阶段由 collectTypeNames 顺带写入
 // pkg.exportedTypes，本方法查询期 O(1)，不再遍历 AST；增量更新随 Link 重建。
+// 【评审第 11 轮 P2 清理】索引已含类型存在性，删除冗余的 pkgDeclares 遍历。
 // 【评审第 10 轮 P2 API 一致性】作为公开 API，入口先 ensureLinked()，保证未
 // Link 时也能读到正确索引（与 TypeKeyOf/TypeKeyByPath/ResolveTypeExprStrictEx 一致）。
 func (p *Project) ExportedType(pkg *Package, name string) bool {
@@ -412,11 +413,10 @@ func (p *Project) ExportedType(pkg *Package, name string) bool {
 		return false
 	}
 	p.ensureLinked()
-	// 条件 1：必须先是类型声明——排除同名公开函数/变量被误当类型。
-	if !p.pkgDeclares(pkg, name) {
-		return false
-	}
-	// 条件 2：对外可见性——Link 阶段已按 pub/大写规则构建，O(1) 查表。
+	// exportedTypes 索引在 Link 阶段由 collectTypeNames 仅在 NType 时写入：
+	// key 存在 ⇔ 该包确有此类型声明，value ⇔ 对外可见（pub/大写，同名多文件 OR）。
+	// 因此索引本身已同时表达「类型存在性 + 可见性」，无需再遍历 typeOwners 做
+	// pkgDeclares 检查——那是重复判断。O(1) 查表即可。
 	return pkg.exportedTypes[name]
 }
 

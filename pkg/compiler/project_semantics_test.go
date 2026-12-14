@@ -649,3 +649,29 @@ func TestExportedTypeIncrementalPubChange(t *testing.T) {
 		t.Fatal("去掉 pub 后小写类型应不可见（索引应随增量重建）")
 	}
 }
+
+// 评审第 11 轮 P2：删除 ExportedType 中冗余 pkgDeclares 后，索引须仍是
+// 「类型存在性 + 可见性」的唯一权威。同名类型跨文件 OR 合并：只要任一文件
+// 用 pub/大写声明即对外可见；删除该 pub 文件后重新 Link 应即时降级为不可见。
+func TestExportedTypeIndexEncodesExistenceAndVisibility(t *testing.T) {
+	p := NewProject()
+	// f0 私有小写、f1 pub 小写同名 item：OR 合并后应可见。
+	p.AddFile("models", "models#0", "package models\ntype item int\n")
+	p.AddFile("models", "models#1", "package models\npub type item int\n")
+	p.Link()
+	if !p.ExportedType(p.packages["models"], "item") {
+		t.Fatal("同名多文件任一 pub 即应可见（OR 合并）")
+	}
+	// 删除 pub 所在文件，只剩私有小写：索引重建后应不可见。
+	p.UpdateFile("models", "models#1", "package models\nvar item = 1\n")
+	p.Link()
+	if p.ExportedType(p.packages["models"], "item") {
+		t.Fatal("pub 类型声明删除后索引应降级为不可见")
+	}
+	// 仅有公开函数、没有类型声明时不得误报为类型。
+	p.UpdateFile("models", "models#0", "package models\npub func item() {}\n")
+	p.Link()
+	if p.ExportedType(p.packages["models"], "item") {
+		t.Fatal("仅公开函数不应被索引当成可见类型")
+	}
+}
