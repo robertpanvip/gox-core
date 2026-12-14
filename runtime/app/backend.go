@@ -186,6 +186,8 @@ var registry = struct {
 //
 // Deprecated: 注册表是遗留的窗口级装配便利层。新后端请实现 Backend 接口，
 // 经 Use(backend) 直接注入，无需字符串名字与工厂注册。
+// 移除计划：本注册表入口（Register/OpenBackend/BackendFactory）将在下一个主版本
+// 移除；新代码不得引用，不在其上扩展新能力。
 func Register(name string, factory BackendFactory) error {
 	if name == "" {
 		return fmt.Errorf("app: Backend 名不能为空")

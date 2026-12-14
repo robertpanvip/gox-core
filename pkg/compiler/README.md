@@ -1,17 +1,26 @@
-# compiler：GX 前端语法树（垂直切片验证）
+# compiler：GX 生产编译器（AST 前端）
 
-本包是「重建完整前端 AST」方向的**最小垂直切片**，目的是验证一条新管线可行、且产物与现有编译器字节一致：
+> **当前定位（2026-12）**：本包**已是 gox-core 的唯一生产编译链路**，不再是「垂直切片 / 平行验证实现」。
+> `compile_api.go` 的 `Compile*` 入口走 `ParseContext`（一次建树 + 唯一 Resolver），
+> AstAnalysis / Emitter / Diagnose / gxcore 共享同一棵只读 AST 与同一批 Binding。
+> 想快速了解当前架构，请看仓库根的 [`ARCHITECTURE.md`](../../ARCHITECTURE.md)。
+> 本文件后半部分是**开发史**（从垂直切片到生产链路的逐 pass 迁移与对拍记录，46+ 条），
+> 保留供追溯，不代表当前包边界。
+
+生产编译链路：
 
 ```
-GX 源码 → Parse（递归下降 + Pratt 表达式）→ 只读语法树（+ 视图 + 作用域绑定）
-        → 旁路生成（GenPlan / Emitter / GenerateWithMap）→ Go 源码
+GX 源码 → Lexer + 递归下降/Pratt Parser → 只读 AST（Node + View + Parent + Pos + Binding）
+        → Resolver + InferTypes（作用域/类型/成员）→ AstAnalysis（诊断）
+        → Emitter（代码生成 + SourceMap）
+GXCore（IDE 语义查询）与 LSP 复用同一棵 AST 与同一 Resolver
 ```
 
-**AST 只读铁律**：Parse 产出的树从头到尾不可变，`Print(Parse(src)) == src`；所有降级/生成都在旁路上进行，绝不回写输入树。旧的 `lower.go`（原地改树的对拍管线）已删除（见第51条）。
-
-它与 `pkg/compiler` **平行存在、不改动后者任何行为**，当前不是替换实现。
+**AST 只读铁律**：Parse 产出的树从头到尾不可变，`Print(Parse(src)) == src`；所有语义旁挂（View/Bind/InferredType/JsxInfo）一次投影、生成不回写输入树。
 
 ## 为什么要做这个切片
+
+> 以下「切片 / 对拍」叙述是历史背景；当前该管线已是生产实现，对拍记录见文末各条。
 
 `pkg/compiler` 的现状是：扁平 token 流 + 约 30 个按序 transform + side table（`Bindings`/`Analysis`）。transform 靠 token 下标和区间补丁（`replaceRange`）改写，带来了三类已知问题（见 `CODE_QA_REPORT.md`）：sourcemap 坐标错位、作用域反复打补丁、代码膨胀（核心 3.8 万行）。
 

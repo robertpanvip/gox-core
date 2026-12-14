@@ -808,6 +808,14 @@ type Instance struct {
 // Computation 是响应式计算的可销毁句柄。用类型别名统一到 signal 包的定义，
 // 使 signal.Effect（func(func()) signal.Computation）能直接作为 BindReactive
 // 的实参——Go 函数类型要求返回类型 identical，别名保证二者是同一类型。
+//
+// 抽象边界说明（评审 P3-C）：ReactiveAdapter 因此**不是**完全独立的响应式引擎抽象——
+// Effect 的生命周期句柄仍是 signal.Computation 的别名。当前定位：
+//   - 支持测试/替代运行时注入 Effect/Root/NewSignal/CurrentOwner/RunWithOwner 跑通 scene；
+//   - 不支持接入生命周期语义不同的第三方响应式引擎（需先抽象 dispose 句柄）。
+//
+// 若未来要接入此类引擎，应先把 Computation 改为 scene 自有接口（含 Dispose），
+// 而非保留这个看似通用、实则依赖默认实现的别名。
 type Computation = signal.Computation
 
 // Render 取（或编译）模板骨架，clone 成常驻树并绑定 getters。
@@ -1346,6 +1354,7 @@ var handlerWarned sync.Map
 // 只能靠"事件没反应"反查。这里用反射识别两种常见误写并尽量正确调用：
 //   - func(SyntheticEvent) / func(*SyntheticEvent)：补合成事件后传值/传指针；
 //   - func() 的具名别名等 NumIn==0 的可调用值。
+//
 // 其余签名返回 false 并按类型去重告警一次，不再完全静默。
 func dispatchLocal(n *Node, name string, ctx EventContext) bool {
 	if n == nil {
