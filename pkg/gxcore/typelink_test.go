@@ -127,6 +127,31 @@ func TestMethodReferencesAndRenameCrossPackage(t *testing.T) {
 	}
 }
 
+// TestAnonymousBlankReceiverCrossPackage 匿名 (T) / blank (_ T) receiver 的方法
+// 必须进入跨包类型索引。回归：旧 frontReceiverTypeName 靠 token 提取，对这两种
+// 形态返回空串，方法被跳过，导入方 t.DoWork() 无法解析定义。
+func TestAnonymousBlankReceiverCrossPackage(t *testing.T) {
+	for _, recv := range []string{"Thing", "_ Thing"} {
+		name := "anon"
+		if recv[0] == '_' {
+			name = "blank"
+		}
+		t.Run(name, func(t *testing.T) {
+			producer := "package foo\n\npub type Thing int\n\npub func (" + recv + ") DoWork() {}\n"
+			srcApp := tlConsumer("app", "t.DoWork()")
+			w := NewWorkspace([]WSDoc{
+				{URI: "file:///tl_foo.gx", Src: producer},
+				{URI: "file:///tl_app.gx", Src: srcApp},
+			})
+			line := strings.Split(srcApp, "\n")[6]
+			def := w.Definition("file:///tl_app.gx", 6, strings.Index(line, "DoWork"))
+			if def == nil || def.Name != "DoWork" || def.Loc.URI != "file:///tl_foo.gx" {
+				t.Fatalf("receiver=%q 的方法跨包定义 = %+v, want foo.gx DoWork", recv, def)
+			}
+		})
+	}
+}
+
 // TestMethodReferencesAndRenameFromDecl 从方法声明侧查引用/rename 也覆盖导入方。
 func TestMethodReferencesAndRenameFromDecl(t *testing.T) {
 	srcA := tlConsumer("app", "t.DoWork()")

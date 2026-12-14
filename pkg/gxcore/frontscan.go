@@ -6,7 +6,6 @@ package gxcore
 // IsDeclaration/Children 遍历。本文件提供等价的 compiler 版 helper：
 //   - frontWalk：遍历整棵树
 //   - frontNameLeaf：取声明节点的名字叶（提供权威字节锚点）
-//   - frontByteRange：取节点覆盖的字节区间
 //   - frontDeclRole：compiler NodeKind → SymbolRole
 // 字节偏移与 gxcore AST 同源（都取 Tok.Pos.Offset），保证索引锚点不变。
 
@@ -69,29 +68,6 @@ func frontIsPub(n *compiler.Node) bool {
 		return true
 	}
 	return frontModifiers(n)["pub"]
-}
-
-// frontByteRange 返回节点覆盖的 [start,end) 字节区间：取子树所有带 Tok 叶的最小
-// Offset 与最大 Offset+len(Text)。声明节点的 Tok 常为零值，故必须下探叶。
-func frontByteRange(n *compiler.Node) (int, int) {
-	start, end := -1, -1
-	frontWalk(n, func(c *compiler.Node) bool {
-		if c == nil {
-			return true
-		}
-		if c.Tok.Pos.Offset >= 0 && c.Text() != "" {
-			s := c.Tok.Pos.Offset
-			e := s + len(c.Text())
-			if start < 0 || s < start {
-				start = s
-			}
-			if e > end {
-				end = e
-			}
-		}
-		return true
-	})
-	return start, end
 }
 
 // frontNameRange 返回声明名叶的 [start,end) 字节区间（权威编辑锚点）。

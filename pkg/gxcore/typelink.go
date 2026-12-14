@@ -149,7 +149,7 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 				return true
 			}
 			name := v.Name.Name
-			recvName := frontReceiverTypeName(g.src, v.Recv)
+			recvName := compiler.ReceiverTypeNameOf(v.Recv)
 			if recvName == "" {
 				return true
 			}
@@ -272,47 +272,6 @@ func frontEnclosingTypeName(n *compiler.Node) string {
 		}
 	}
 	return ""
-}
-
-// frontReceiverTypeName 从 receiver 括号节点的字节范围文本提取接收者类型名，
-// 复用与 receiverTypeName 相同的 token 规则（剥变量名、剥泛型、coreTypeText 归一）。
-//
-// 缺口说明（P2-B）：receiver 括号由 parseParenGroup 建为散叶透传（NParen），无
-// 结构化类型子树可投影（FieldView.Type / FuncView.ParamsList 那样的命名别名不
-// 存在），因此这里保留 token 提取；待建树期为 receiver 括号补结构化子树后，
-// 可改为 TypeOf(recvTypeNode).String() 并删除本函数的 token 逻辑（单独评估）。
-func frontReceiverTypeName(src string, recv *compiler.Node) string {
-	start, end := frontByteRange(recv)
-	if start < 0 || end > len(src) || start >= end {
-		return ""
-	}
-	toks := syntaxapi.New(src[start:end]).AllTokens()
-	meaningful := make([]syntaxapi.Token, 0, len(toks))
-	for _, t := range toks {
-		if t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
-			continue
-		}
-		meaningful = append(meaningful, t)
-	}
-	// 形态：`(` ident(var) type-expr `)`。变量名为 '(' 后首个非 _ 的 Ident。
-	varName := -1
-	for i, t := range meaningful {
-		if t.Kind == syntaxapi.Ident && t.Text != "_" {
-			varName = i
-			break
-		}
-	}
-	if varName < 0 || varName+1 >= len(meaningful) {
-		return ""
-	}
-	var typ strings.Builder
-	for _, t := range meaningful[varName+1:] {
-		if t.Text == ")" || t.Text == "{" {
-			break
-		}
-		typ.WriteString(t.Text)
-	}
-	return coreTypeText(typ.String())
 }
 
 func (idx *wsTypeIndex) addMethod(mi *methodInfo) {

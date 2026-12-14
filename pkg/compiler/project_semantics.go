@@ -26,12 +26,12 @@ import (
 
 // MethodSemantics 是方法语义事实（不含坐标/锚点，锚点仍由 gxcore 持有）。
 type MethodSemantics struct {
-	Name   string   // 方法名
-	Sig    string   // 规范化签名 "(T1,T2)->R"（唯一出口 MethodSignature）
-	Pub    bool     // 跨包可见（首字母大写或显式 pub，与 IsExportedName 同口径）
-	Recv   TypeKey  // 接收者类型身份
-	Iface  bool     // 是否为接口内声明的方法
-	NodeOf *Node    // 声明节点（供上层定位锚点；语义不依赖它）
+	Name   string  // 方法名
+	Sig    string  // 规范化签名 "(T1,T2)->R"（唯一出口 MethodSignature）
+	Pub    bool    // 跨包可见（首字母大写或显式 pub，与 IsExportedName 同口径）
+	Recv   TypeKey // 接收者类型身份
+	Iface  bool    // 是否为接口内声明的方法
+	NodeOf *Node   // 声明节点（供上层定位锚点；语义不依赖它）
 }
 
 // TypeSemantics 是某类型身份的语义投影（类型身份 + 成员，纯语义无坐标）。
@@ -349,12 +349,12 @@ func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
 				}
 				s, e := nodeByteRange(m)
 				sig := MethodSignature(src, s, e, m.Name)
-			// 【评审第 13 轮 P1-①】跨包可见性统一走 IsExportedName（大写 OR pub），
-			// 不再只看 pub 修饰符——否则大写方法在 IDE 侧无法跨包导航。
-			sem.addMethod(&MethodSemantics{
-				Name: m.Name, Sig: sig, Pub: IsExportedName(m.Name, nodeIsPub(m)),
-				Recv: sem.Key, Iface: true, NodeOf: m,
-			})
+				// 【评审第 13 轮 P1-①】跨包可见性统一走 IsExportedName（大写 OR pub），
+				// 不再只看 pub 修饰符——否则大写方法在 IDE 侧无法跨包导航。
+				sem.addMethod(&MethodSemantics{
+					Name: m.Name, Sig: sig, Pub: IsExportedName(m.Name, nodeIsPub(m)),
+					Recv: sem.Key, Iface: true, NodeOf: m,
+				})
 			}
 		case NFunc:
 			fv, ok := n.View.(*FuncView)
@@ -435,9 +435,59 @@ func nodeIsPub(n *Node) bool {
 	return false
 }
 
-// receiverTypeName 从 receiver 括号节点提取接收者类型名（去变量名/指针/泛型）。
-// 与 gxcore.frontReceiverTypeName 同口径（token 提取；AST 结构化缺口待补）。
+// ReceiverTypeNameOf 从 receiver 括号的结构化子树投影接收者核心类型名
+// （去变量名/指针/泛型）。这是接收者类型名提取的唯一权威出口，供 compiler
+// 语义投影与 gxcore 索引共用，消除两处重复的 token 重扫逻辑。
+//
+// receiver 括号由 parseParenGroup 建成 NParen，内部已含类型子树
+// （parseTypeSafe 产出 NIdent/NPtrType/NSelector）：
+//   - 具名/blank：`(t T)` / `(_ T)` / `(t *T)` —— 首个显著节点是变量名，取其后第一个类型节点
+//   - 匿名：`(T)` / `(*T)` —— 唯一显著节点即类型
+//
+// 取到类型节点后用 TypeOf().String() + CoreTypeText 归一，得到可查表的核心类型名。
+// 结构不完整（手工构造/降级树）时返回空串，由 receiverTypeName 回退 token 路径。
+func ReceiverTypeNameOf(recv *Node) string {
+	if recv == nil || recv.Kind != NParen {
+		return ""
+	}
+	var sig []*Node
+	for _, c := range recv.Children {
+		if c.Kind == NTrivia {
+			continue
+		}
+		if c.Kind == NPunct && (c.Tok.Text == "(" || c.Tok.Text == ")") {
+			continue
+		}
+		sig = append(sig, c)
+	}
+	var typeNode *Node
+	if len(sig) == 1 {
+		// 匿名 receiver：(T) / (*T)，唯一显著节点即类型。
+		if isTypeKind(sig[0].Kind) {
+			typeNode = sig[0]
+		}
+	} else if len(sig) >= 2 {
+		// 具名/blank receiver：(t T) / (_ T) / (t *T)，首个是变量名，
+		// 取其后第一个类型节点（跳过可能的多余标点）。
+		for i := 1; i < len(sig); i++ {
+			if isTypeKind(sig[i].Kind) {
+				typeNode = sig[i]
+				break
+			}
+		}
+	}
+	if typeNode == nil {
+		return ""
+	}
+	return CoreTypeText(TypeOf(typeNode).String())
+}
+
+// receiverTypeName 从 receiver 括号节点提取接收者类型名。
+// 结构化投影优先；仅当 AST 结构不完整时回退 token 路径（兼容手工构造树）。
 func receiverTypeName(recv *Node, src string) string {
+	if name := ReceiverTypeNameOf(recv); name != "" {
+		return name
+	}
 	s, e := nodeByteRange(recv)
 	if s < 0 || e > len(src) || s >= e {
 		return ""
