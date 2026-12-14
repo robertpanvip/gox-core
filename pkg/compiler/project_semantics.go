@@ -179,11 +179,19 @@ func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
 	})
 }
 
+// addMethod 收集方法语义。规则与 Project.Link 的重复声明处理严格一致（kept
+// first，评审第 5 轮 P1-4）：同名方法只保留首次遇到的声明，后来的重复声明不
+// 覆盖——杜绝「Lookup 返回首个 Binding、TypeSemanticsOf 却返回后者」的分裂。
+// 接口方法与具名方法若有同名（异常形态）同样按首次遇到的保留，不因 Sig 非空
+// 而悄悄覆盖。
 func (sem *TypeSemantics) addMethod(m *MethodSemantics) {
-	if existing := sem.Methods[m.Name]; existing == nil || m.Sig != "" {
-		// 具名方法（结构化、签名更完整）覆盖接口散叶同名的空壳；否则保留首个。
-		sem.Methods[m.Name] = m
+	if m == nil || m.Name == "" {
+		return
 	}
+	if _, exists := sem.Methods[m.Name]; exists {
+		return
+	}
+	sem.Methods[m.Name] = m
 }
 
 // nodeByteRange 返回节点覆盖的 [start,end) 字节区间（下探带 Tok 的叶）。

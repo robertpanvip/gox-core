@@ -181,3 +181,30 @@ func TestMultiNameFieldProjection(t *testing.T) {
 		t.Fatalf("应有 4 个字段, got %d: %+v", len(sem.Fields), sem.Fields)
 	}
 }
+
+// P1-4(评审第5轮)：重复方法声明 kept-first——语义投影保留首个，不被后到的
+// 非空签名覆盖；与 Link 成员表"kept first"一致。
+func TestDuplicateMethodKeptFirst(t *testing.T) {
+	p := NewProject()
+	// 同一包两个文件，各声明一次 User.Get，签名不同（string vs int）。
+	p.AddFile("app/p", "app/p#0", "package p\ntype User struct{}\nfunc (u User) Get() string { return \"\" }\n")
+	p.AddFile("app/p", "app/p#1", "package p\nfunc (u User) Get(x int) int { return x }\n")
+	p.Link()
+	sem := p.TypeSemanticsOf(TypeKey{Package: "app/p", Name: "User"})
+	if sem == nil {
+		t.Fatal("User 语义不应为 nil")
+	}
+	get := sem.Methods["Get"]
+	if get == nil {
+		t.Fatal("Get 方法应存在")
+	}
+	// 首个声明是无参 string 返回；kept-first 下签名应保持 "()->string"，
+	// 而非被第二个 "(int)->int" 覆盖。
+	if get.Sig != "()->string" {
+		t.Fatalf("Get 应保留首个声明签名 ()->string, got %q", get.Sig)
+	}
+	// 方法语义的 Recv 身份应与类型一致。
+	if get.Recv != (TypeKey{Package: "app/p", Name: "User"}) {
+		t.Fatalf("Get.Recv = %+v", get.Recv)
+	}
+}
