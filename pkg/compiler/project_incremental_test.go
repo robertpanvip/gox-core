@@ -169,3 +169,32 @@ func TestResolveFieldAmbiguousBareName(t *testing.T) {
 		t.Fatalf("a.User.A 应精确命中, got %v", got)
 	}
 }
+
+// P0-2：重复声明时 Lookup 与 Export 必须返回同一份 Binding（首个），不得被后续覆盖截胡。
+func TestLookupExportConsistentOnDuplicate(t *testing.T) {
+	publicDup := "package p\npub type User struct { A int }\n"
+	// 第二个文件声明同名 pub User——重复声明，应保留首个。
+	publicDup2 := "package p\npub type User struct { B string }\n"
+	proj := NewProject()
+	proj.AddPackage("app/p", "p", publicDup, publicDup2)
+	proj.Link()
+
+	lookup := proj.Lookup("app/p", "User")
+	export := proj.Export("app/p", "User")
+	if lookup == nil || export == nil {
+		t.Fatalf("Lookup/Export 不应为 nil: lookup=%v export=%v", lookup, export)
+	}
+	if lookup != export {
+		t.Fatalf("重复声明后 Lookup 与 Export 应返回同一 Binding, lookup=%p export=%p", lookup, export)
+	}
+	// 应有重复声明诊断。
+	found := false
+	for _, r := range proj.Reports() {
+		if r.Kind == ReportDuplicateDecl && r.Name == "User" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("重复声明 User 应产生 ReportDuplicateDecl 诊断")
+	}
+}

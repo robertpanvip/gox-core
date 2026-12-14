@@ -484,17 +484,20 @@ func (p *Project) Link() {
 			if fu.Res != nil && fu.Res.File != nil {
 				for name, b := range fu.Res.File.Names {
 					if existing := pkg.scope.Names[name]; existing == nil {
+						// 唯一声明：同一份 Binding 同时写入 scope 与 exports，
+						// 保证 Lookup/Export 对同一符号永远返回一致结果。
 						pkg.scope.Names[name] = b
+						if isExportedName(name, b.Decl) {
+							pkg.exports[name] = b
+							b.Pkg = pkg
+						}
 					} else if existing != b {
-						// 跨文件同名顶层声明：记录而非静默选择，仍保留先声明者。
+						// 重复声明：记录诊断；不覆盖 scope，也不覆盖 exports
+						// （避免 Export 被后一个声明截胡、与 Lookup 返回不同 Binding）。
 						p.reports = append(p.reports, ProjectReport{
 							Kind: ReportDuplicateDecl, PkgPath: pkg.Path, Name: name,
-							Detail: "duplicate top-level declaration",
+							Detail: "duplicate top-level declaration, kept first",
 						})
-					}
-					if isExportedName(name, b.Decl) {
-						pkg.exports[name] = b
-						b.Pkg = pkg
 					}
 				}
 			}
