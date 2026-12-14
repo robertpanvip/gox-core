@@ -16,8 +16,8 @@ func TestProjectIncrementalUpdate(t *testing.T) {
 	}
 
 	// UpdateFile：把 Old 改成返回 string，只重建该文件。
-	nf := proj.UpdateFile("app/p", "app/p", "package p\ntype T struct { V int }\nfunc Old() string { return \"x\" }\n")
-	// AddPackage 用相同路径作文件名，UpdateFile 命中首个。
+	// AddPackage 用「app/p#0」「app/p#1」作唯一文件名，UpdateFile 精确命中首个。
+	nf := proj.UpdateFile("app/p", "app/p#0", "package p\ntype T struct { V int }\nfunc Old() string { return \"x\" }\n")
 	if nf == nil {
 		t.Fatal("UpdateFile 未命中")
 	}
@@ -30,7 +30,7 @@ func TestProjectIncrementalUpdate(t *testing.T) {
 	}
 
 	// RemoveFile：移除首个文件（含类型 T），RemoveFile 应成功并标记未链接。
-	if !proj.RemoveFile("app/p", "app/p") {
+	if !proj.RemoveFile("app/p", "app/p#0") {
 		t.Fatal("RemoveFile 未命中")
 	}
 	if len(proj.Package("app/p").Files) != 1 {
@@ -196,5 +196,70 @@ func TestLookupExportConsistentOnDuplicate(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("重复声明 User 应产生 ReportDuplicateDecl 诊断")
+	}
+}
+
+// P1-3：RemoveFile 删掉包内最后一个文件后应清理空包（packages/byName/order）。
+func TestRemoveFileDropsEmptyPackage(t *testing.T) {
+	proj := NewProject()
+	proj.AddPackage("app/only", "only", "package only\nfunc F() {}\n")
+	proj.Link()
+	if proj.Package("app/only") == nil {
+		t.Fatal("初始应有 app/only 包")
+	}
+	if !proj.RemoveFile("app/only", "app/only#0") {
+		t.Fatal("RemoveFile 未命中")
+	}
+	if proj.Package("app/only") != nil {
+		t.Fatal("删除最后一个文件后应清理空包")
+	}
+	if proj.PackageByName("only") != nil {
+		t.Fatal("空包应从 byName 清理")
+	}
+	if proj.Export("app/only", "F") != nil {
+		t.Fatal("空包不应再命中导出符号")
+	}
+}
+
+// P1-3：UpdateFile 改 package 声明时同步 Package.Name 与 byName。
+func TestUpdateFileRenamesPackage(t *testing.T) {
+	proj := NewProject()
+	proj.AddPackage("app/p", "oldname", "package oldname\nfunc F() {}\n")
+	proj.Link()
+	if proj.PackageByName("oldname") == nil {
+		t.Fatal("初始 byName 应有 oldname")
+	}
+	proj.UpdateFile("app/p", "app/p#0", "package newname\nfunc F() {}\n")
+	proj.Link()
+	if proj.PackageByName("oldname") != nil {
+		t.Fatal("改名后 byName 不应残留 oldname")
+	}
+	if proj.PackageByName("newname") == nil {
+		t.Fatal("改名后 byName 应有 newname")
+	}
+	pkg := proj.Package("app/p")
+	if pkg == nil || pkg.Name != "newname" {
+		t.Fatalf("Package.Name 应更新为 newname, got %v", pkg)
+	}
+}
+
+// P1-3：未 Link 状态下顶层查询自动重链，不返回过期语义。
+func TestQueryAutoRelinksAfterUpdate(t *testing.T) {
+	proj := NewProject()
+	proj.AddPackage("app/p", "p", "package p\nfunc F() int { return 1 }\n")
+	proj.Link()
+	if got := proj.Lookup("app/p", "F").Type.String(); got != "int" {
+		t.Fatalf("初始 F 类型 = %q", got)
+	}
+	// 更新但不手动 Link——顶层查询应自动重链后返回新语义。
+	proj.UpdateFile("app/p", "app/p#0", "package p\nfunc F() string { return \"x\" }\n")
+	if proj.IsLinked() {
+		t.Fatal("UpdateFile 后应未链接")
+	}
+	if got := proj.Lookup("app/p", "F").Type.String(); got != "string" {
+		t.Fatalf("自动重链后 F 类型应为 string, got %q", got)
+	}
+	if !proj.IsLinked() {
+		t.Fatal("自动重链后 IsLinked 应为 true")
 	}
 }

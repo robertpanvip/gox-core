@@ -18,7 +18,10 @@
 // 单文件 Parse 行为完全不变：project/pkg 字段为 nil 时所有既有逻辑走原路径。
 package compiler
 
-import "unicode"
+import (
+	"strconv"
+	"unicode"
+)
 
 // ---------------------------------------------------------------------------
 // 容器结构
@@ -101,6 +104,7 @@ type Project struct {
 	types      map[string]*Package   // 类型名 → 首个声明包（兼容入口，单值）
 	typeOwners map[string][]*Package // 类型名 → 全部声明包（按 Link 顺序，供歧义判定）
 	linked     bool
+	linking    bool            // Link 重入保护：Link 内部查询不得再次触发 Link
 	reports    []ProjectReport // 项目级语义诊断（重复/歧义），每次 Link 重建
 }
 
@@ -111,6 +115,20 @@ func NewProject() *Project {
 		byName:     map[string]*Package{},
 		types:      map[string]*Package{},
 		typeOwners: map[string][]*Package{},
+	}
+}
+
+// IsLinked 报告当前项目语义是否已 Link。增量修改（Add/Remove/UpdateFile）会置为
+// false；顶层查询入口会自动重新 Link，调用方也可用本方法显式检查。
+func (p *Project) IsLinked() bool {
+	return p != nil && p.linked
+}
+
+// ensureLinked 在顶层语义查询前调用：若处于未链接状态则幂等重链，确保调用方
+// 永不读到过期语义。Link 执行期间（linking=true）跳过，避免重入。
+func (p *Project) ensureLinked() {
+	if p != nil && !p.linked && !p.linking {
+		p.Link()
 	}
 }
 
@@ -125,11 +143,13 @@ func (p *Project) Reports() []ProjectReport {
 	return out
 }
 
-// typeOwner 按类型名查所属包（同名类型取第一个 Link 到的包，受控模型）。
+// typeOwner 按类型名查所属包（同名类型取第一个 Link 到的包，兼容单值入口）。
+// Link 内部调用时 linking=true，ensureLinked 会跳过，不会递归。
 func (p *Project) typeOwner(typeName string) *Package {
 	if p == nil || typeName == "" {
 		return nil
 	}
+	p.ensureLinked()
 	return p.types[typeName]
 }
 
@@ -210,6 +230,7 @@ func (p *Project) ResolveFieldEx(pkgPath, typeName, field string) (b *Binding, a
 	if p == nil || typeName == "" || field == "" {
 		return nil, false
 	}
+	p.ensureLinked()
 	owner, bare, ambiguous := p.typeOwnerFor(pkgPath, typeName)
 	if ambiguous {
 		return nil, true
@@ -231,6 +252,7 @@ func (p *Project) ResolveMethodEx(pkgPath, typeName, method string) (b *Binding,
 	if p == nil || typeName == "" || method == "" {
 		return nil, false
 	}
+	p.ensureLinked()
 	owner, bare, ambiguous := p.typeOwnerFor(pkgPath, typeName)
 	if ambiguous {
 		return nil, true
@@ -306,10 +328,12 @@ func (p *Project) AddParsedFile(pkgPath, fileName string, fe *FrontendContext) *
 
 // AddPackage 一次性加入一个包的多个源文件（同 package 名）。
 // name 显式给出 package 名（可与路径末段不同）。
+// 每个文件用「pkgPath#序号」作唯一 FileUnit.Path，确保 RemoveFile/UpdateFile
+// 能精确定位单个文件（旧实现全用 pkgPath，多个文件互相无法区分）。
 func (p *Project) AddPackage(pkgPath, name string, sources ...string) *Package {
 	names := make([]string, len(sources))
 	for i := range sources {
-		names[i] = pkgPath // 同路径，文件名用序号区分
+		names[i] = pkgPath + "#" + strconv.Itoa(i)
 	}
 	for i, src := range sources {
 		p.AddFile(pkgPath, names[i], src)
@@ -323,7 +347,8 @@ func (p *Project) AddPackage(pkgPath, name string, sources ...string) *Package {
 }
 
 // RemoveFile 从指定包移除一个文件（按 FileUnit.Path 精确匹配，移除首个）。
-// 返回是否命中。移除后项目标记为未链接，需重新 Link 才使语义生效。
+// 返回是否命中。移除后项目标记为未链接，需重新 Link 才使语义生效；
+// 若移除后该包已无文件，一并清理 packages/byName/order，避免空包仍被导入解析命中。
 func (p *Project) RemoveFile(pkgPath, fileName string) bool {
 	if p == nil {
 		return false
@@ -336,14 +361,33 @@ func (p *Project) RemoveFile(pkgPath, fileName string) bool {
 		if fu.Path == fileName {
 			pkg.Files = append(pkg.Files[:i], pkg.Files[i+1:]...)
 			p.linked = false
+			if len(pkg.Files) == 0 {
+				p.dropEmptyPackage(pkg)
+			}
 			return true
 		}
 	}
 	return false
 }
 
+// dropEmptyPackage 从各索引移除一个已无文件的包。types/typeOwners 的清理在
+// 下一次 Link 时统一重建；这里处理 packages/byName/order，使删除立即生效。
+func (p *Project) dropEmptyPackage(pkg *Package) {
+	delete(p.packages, pkg.Path)
+	if p.byName[pkg.Name] == pkg {
+		delete(p.byName, pkg.Name)
+	}
+	for i, o := range p.order {
+		if o == pkg {
+			p.order = append(p.order[:i], p.order[i+1:]...)
+			break
+		}
+	}
+}
+
 // UpdateFile 把指定文件替换为新的源码（按 FileUnit.Path 精确匹配首个）。
 // 只重新 Parse 该文件、不触碰其它 FileUnit；返回新 FileUnit，未命中返回 nil。
+// 若新源码的 package 声明变化，同步更新 Package.Name 与 byName 映射。
 // 更新后项目标记为未链接，需重新 Link 才使跨文件/跨包语义生效。
 func (p *Project) UpdateFile(pkgPath, fileName, src string) *FileUnit {
 	if p == nil {
@@ -358,6 +402,14 @@ func (p *Project) UpdateFile(pkgPath, fileName, src string) *FileUnit {
 			fe := ParseContext(src)
 			nf := &FileUnit{Path: fileName, Src: src, FE: fe, Root: fe.Root, Res: fe.Resolver}
 			pkg.Files[i] = nf
+			// package 声明变化：同步包名与 byName 索引。
+			if newName := packageNameOf(fe.Root); newName != "" && newName != pkg.Name {
+				if p.byName[pkg.Name] == pkg {
+					delete(p.byName, pkg.Name)
+				}
+				pkg.Name = newName
+				p.byName[newName] = pkg
+			}
 			p.linked = false
 			return nf
 		}
@@ -377,6 +429,7 @@ func (p *Project) PackageByName(name string) *Package {
 
 // Lookup 查询某包的顶层符号（含非导出，便于同包工具查询）。
 func (p *Project) Lookup(pkgPath, name string) *Binding {
+	p.ensureLinked()
 	pkg := p.packages[pkgPath]
 	if pkg == nil {
 		return nil
@@ -386,6 +439,7 @@ func (p *Project) Lookup(pkgPath, name string) *Binding {
 
 // Export 查询某包的导出符号。
 func (p *Project) Export(pkgPath, name string) *Binding {
+	p.ensureLinked()
 	pkg := p.packages[pkgPath]
 	if pkg == nil {
 		return nil
@@ -464,9 +518,11 @@ func isExportedName(name string, decl *Node) bool {
 // Link 建立所有包之间的符号关联，并让跨文件/跨包引用在此后可读。
 // 可重复调用（幂等）；AddFile 后需重新 Link。
 func (p *Project) Link() {
-	if p == nil {
+	if p == nil || p.linking {
 		return
 	}
+	p.linking = true
+	defer func() { p.linking = false }()
 	// 0) 重置全局类型索引与诊断（Link 幂等，增量 AddFile 后重建）。
 	p.types = map[string]*Package{}
 	p.typeOwners = map[string][]*Package{}
