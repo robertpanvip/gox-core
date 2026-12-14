@@ -342,6 +342,15 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 	if t == "" {
 		return nil
 	}
+
+	// 【评审第 6 轮 P1-2 委托】类型身份与别名展开由 compiler.Project 权威处理：
+	// 当前文件 → 文件级 import 解析限定名 → TypeKey → 别名链展开到最终身份。
+	// Workspace 只保留「表达式→当前文件」的上下文与锚点查询。Project 解析失败
+	// （复杂类型 / dot import / 未建模）时静默回退到下方既有逻辑，保证零回归。
+	if k := w.projectTypeKey(g, t, off, seen); k != nil {
+		return k
+	}
+
 	var key *typeKey
 	if i := strings.LastIndex(t, "."); i >= 0 {
 		alias := strings.TrimSpace(t[:i])
@@ -392,6 +401,38 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 		return w.resolveTypeRefDepth(dg, td.aliasTo, td.anchor, seen)
 	}
 	return key
+}
+
+// projectTypeKey 把「当前文件 + 类型表达式」委托给 compiler.Project 解析为最终
+// 类型身份（评审第 6 轮 P1-2）。Project 负责文件级 import、TypeKey 身份、别名链
+// 展开；本函数只把身份映射回 Workspace 的类型索引键（锚点仍由 Workspace 持有）。
+// 任一步失败返回 nil，由调用方回退既有逻辑，保证编辑器行为零回归。
+func (w *Workspace) projectTypeKey(g *wsGroup, typeText string, off int, seen map[typeKey]bool) *typeKey {
+	if w == nil || w.project == nil || g == nil {
+		return nil
+	}
+	fu := g.fileUnitAt(off)
+	if fu == nil {
+		return nil
+	}
+	key, ok := w.project.ResolveTypeExprStrict(fu, typeText)
+	if !ok || key == (compiler.TypeKey{}) {
+		return nil
+	}
+	// Project 权威展开别名链（带环检测在其内部）。
+	final := w.project.ResolveAliasFinal(key)
+	fk := typeKey{pkg: final.Package, name: final.Name}
+	if seen[fk] {
+		return nil
+	}
+	// 只有 Workspace 索引里确实有该类型锚点时才采纳——保证后续字段/方法位置
+	// 查询可定位；否则回退既有逻辑。
+	idx := w.types[final.Package]
+	if idx == nil || idx.types[final.Name] == nil {
+		return nil
+	}
+	seen[fk] = true
+	return &fk
 }
 
 // receiverBeforeDot 取 selector 左侧接收者标识符及其偏移。

@@ -137,6 +137,43 @@ func (p *Project) MethodOf(key TypeKey, method string) (m MethodSemantics, ok bo
 	return MethodSemantics{}, false
 }
 
+// ResolveAliasFinal 把类型身份沿别名链展开到最终身份（评审第 6 轮 P1-2）。
+// 别名目标文本在【别名声明所在文件】的 import 作用域里解析（如 type A = f.B
+// 的 f 来自声明 A 的文件）；带 seen 访问集合处理循环别名。非别名返回自身。
+// 无法继续解析（目标文本不认识/循环）时返回当前可达的最终身份。
+func (p *Project) ResolveAliasFinal(key TypeKey) TypeKey {
+	if p == nil {
+		return key
+	}
+	p.ensureLinked()
+	seen := map[TypeKey]bool{}
+	cur := key
+	for {
+		if seen[cur] {
+			return cur // 循环别名：停在已访问节点，避免无限展开
+		}
+		seen[cur] = true
+		sem := p.typeSemantics[cur]
+		if sem == nil || sem.Kind != "alias" || sem.AliasTo == "" {
+			return cur
+		}
+		// 用声明该别名的文件的 import 上下文解析目标文本。
+		fu := p.typeDeclFile[cur]
+		var next TypeKey
+		var ambiguous bool
+		if fu != nil {
+			next, ambiguous = p.TypeKeyOfFile(fu, sem.AliasTo)
+		} else {
+			// 兜底：无声明文件时按包级视图解析。
+			next, ambiguous = p.TypeKeyOf(cur.Package, sem.AliasTo)
+		}
+		if ambiguous || next == (TypeKey{}) {
+			return cur // 目标无法解析为类型身份，停在别名节点
+		}
+		cur = next
+	}
+}
+
 // rebuildTypeSemantics 在 Link 阶段一次性重建全项目类型语义缓存。
 // 遍历 typeOwners（类型名 → 全部声明包），为每个 (pkg, type) 身份构建投影。
 // 只调用内部 collectTypeSemantics，不走公开 API，避免与 Link 互相重入。
@@ -145,6 +182,7 @@ func (p *Project) rebuildTypeSemantics() {
 		return
 	}
 	p.typeSemantics = map[TypeKey]*TypeSemantics{}
+	p.typeDeclFile = map[TypeKey]*FileUnit{}
 	for typeName, owners := range p.typeOwners {
 		for _, pkg := range owners {
 			if pkg == nil {
@@ -152,8 +190,38 @@ func (p *Project) rebuildTypeSemantics() {
 			}
 			key := TypeKey{Package: pkg.Path, Name: typeName}
 			p.typeSemantics[key] = buildTypeSemantics(pkg, key)
+			// 记录声明文件（同名类型被多文件声明时取首个，确定性）。
+			if p.typeDeclFile[key] == nil {
+				p.typeDeclFile[key] = declaringFileOf(pkg, typeName)
+			}
 		}
 	}
+}
+
+// declaringFileOf 返回 pkg 中首个声明 typeName 的 FileUnit。
+func declaringFileOf(pkg *Package, typeName string) *FileUnit {
+	if pkg == nil {
+		return nil
+	}
+	for _, fu := range pkg.Files {
+		if fu == nil || fu.Root == nil {
+			continue
+		}
+		found := false
+		frontWalk(fu.Root, func(n *Node) bool {
+			if n.Kind == NType {
+				if tv, ok := n.View.(*TypeView); ok && tv.Name != nil && tv.Name.Name == typeName {
+					found = true
+					return false
+				}
+			}
+			return true
+		})
+		if found {
+			return fu
+		}
+	}
+	return nil
 }
 
 // buildTypeSemantics 从 owner 包的 FrontendContext AST 构建单个类型的语义投影

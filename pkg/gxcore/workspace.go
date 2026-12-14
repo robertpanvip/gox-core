@@ -132,6 +132,20 @@ func (g *wsGroup) fileLoc(off int) FileLoc {
 	return FileLoc{URI: f.uri, Line: li, Col: local - f.srcLines[li], UTF16: utf16}
 }
 
+// fileUnitAt 把拼接 AST 中的全局偏移 off 映射到 Project 的 FileUnit，供
+// 带文件上下文的语义委托（评审第 6 轮 P1-2）使用。g.identity == Project 包路径，
+// 文件的 URI 即 AddParsedFile 时的 FileUnit.Path。
+func (g *wsGroup) fileUnitAt(off int) *compiler.FileUnit {
+	if g == nil || g.w == nil || g.w.project == nil {
+		return nil
+	}
+	loc := g.fileLoc(off)
+	if loc.URI == "" {
+		return nil
+	}
+	return g.w.project.FileUnit(g.identity, loc.URI)
+}
+
 func (g *wsGroup) fileLocByte(l Loc) FileLoc {
 	if l.Line < 0 || l.Line >= len(g.globalStart) {
 		return FileLoc{}

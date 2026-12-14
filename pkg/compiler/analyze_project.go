@@ -117,6 +117,7 @@ type Project struct {
 	linking    bool                          // Link 重入保护：Link 内部查询不得再次触发 Link
 	reports    []ProjectReport               // 项目级语义诊断（重复/歧义），每次 Link 重建
 	typeSemantics map[TypeKey]*TypeSemantics // 类型语义投影缓存：Link 阶段一次性构建，查询 O(1)
+	typeDeclFile  map[TypeKey]*FileUnit      // 类型身份 → 声明所在文件（别名目标解析的文件上下文）
 }
 
 // NewProject 创建一个空项目。
@@ -127,6 +128,7 @@ func NewProject() *Project {
 		types:         map[string]*Package{},
 		typeOwners:    map[string][]*Package{},
 		typeSemantics: map[TypeKey]*TypeSemantics{},
+		typeDeclFile:  map[TypeKey]*FileUnit{},
 	}
 }
 
@@ -208,7 +210,7 @@ func (p *Project) typeOwnerFor(pkgPath, typeName string) (owner *Package, bare s
 	if cur != nil {
 		imports = cur.imports // 包级合并视图（旧 API 兼容，无文件上下文时兜底）
 	}
-	return p.typeOwnerIn(cur, imports, typeName)
+	return p.typeOwnerIn(cur, imports, typeName, true)
 }
 
 // typeOwnerForFile 是带【文件级 import 作用域】的类型身份解析（评审第 6 轮 P0-2）。
@@ -217,16 +219,26 @@ func (p *Project) typeOwnerForFile(fu *FileUnit, typeName string) (owner *Packag
 	if fu == nil {
 		return nil, typeName, false
 	}
-	return p.typeOwnerIn(fu.pkg, fu.Imports, typeName)
+	return p.typeOwnerIn(fu.pkg, fu.Imports, typeName, true)
+}
+
+// typeOwnerForFileStrict 是 Workspace 委托用的严格版：只做「文件 import 限定名 +
+// 当前包裸名」，不做全局唯一兜底。Workspace 的 dot import 裸名由它自己回退处理，
+// 避免 Project 的全局兜底改变编辑器既有解析行为（零回归）。
+func (p *Project) typeOwnerForFileStrict(fu *FileUnit, typeName string) (owner *Package, bare string, ambiguous bool) {
+	if fu == nil {
+		return nil, typeName, false
+	}
+	return p.typeOwnerIn(fu.pkg, fu.Imports, typeName, false)
 }
 
 // typeOwnerIn 是类型身份解析的统一核心，参数化为「当前包 + 该上下文的 import 映射」。
 // 规则（优先级从高到低）：
 //  1. 限定名前缀（m.User）：只在给定 imports 里按 alias 解析；未导入则失败，
 //     不用 byName/packages 兜底、不退化裸名猜测。
-//  2. 裸名（User）：先查当前包自身声明。
-//  3. 全局类型索引：唯一命中返回，多包同名标记歧义。
-func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, typeName string) (owner *Package, bare string, ambiguous bool) {
+//  2. 裸名（User）：查当前包自身声明。
+//  3. 全局类型索引（allowGlobal=true 时）：唯一命中返回，多包同名标记歧义。
+func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, typeName string, allowGlobal bool) (owner *Package, bare string, ambiguous bool) {
 	bare = typeName
 	qualifier := ""
 	for i := len(typeName) - 1; i >= 0; i-- {
@@ -247,6 +259,9 @@ func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, typeNam
 		return cur, bare, false
 	}
 
+	if !allowGlobal {
+		return nil, bare, false
+	}
 	owners := p.typeOwners[bare]
 	if len(owners) == 1 {
 		return owners[0], bare, false
@@ -348,6 +363,21 @@ func (p *Project) TypeKeyOfFile(fu *FileUnit, typeName string) (key TypeKey, amb
 // 稳定身份 TypeKey。供 Workspace 的表达式→类型身份委托使用（评审第 6 轮 P1）。
 func (p *Project) ResolveTypeExpr(fu *FileUnit, expr string) (TypeKey, bool) {
 	return p.TypeKeyOfFile(fu, expr)
+}
+
+// ResolveTypeExprStrict 是 Workspace 委托专用的严格版：只做「文件 import 限定名
+// + 当前包裸名」，不做全局唯一兜底。这样 Workspace 的 dot import 裸名与既有解析
+// 行为保持不变，Project 只负责它权威的 import/类型身份部分（零回归）。
+func (p *Project) ResolveTypeExprStrict(fu *FileUnit, expr string) (TypeKey, bool) {
+	if p == nil || fu == nil || expr == "" {
+		return TypeKey{}, false
+	}
+	p.ensureLinked()
+	owner, bare, ambiguous := p.typeOwnerForFileStrict(fu, expr)
+	if ambiguous || owner == nil || bare == "" {
+		return TypeKey{}, false
+	}
+	return TypeKey{Package: owner.Path, Name: bare}, true
 }
 
 // ResolveFieldForFileEx 按当前文件的 import 作用域解析类型字段，并返回歧义标记。
@@ -599,6 +629,24 @@ func (p *Project) Package(path string) *Package {
 	return p.packages[path]
 }
 
+// FileUnit 按「导入路径 + 文件路径」取该文件的 FileUnit。供带文件上下文的
+// 上层（Workspace）把光标所在文件映射到 Project 的文件级 import 作用域。
+func (p *Project) FileUnit(pkgPath, filePath string) *FileUnit {
+	if p == nil {
+		return nil
+	}
+	pkg := p.packages[pkgPath]
+	if pkg == nil {
+		return nil
+	}
+	for _, fu := range pkg.Files {
+		if fu != nil && fu.Path == filePath {
+			return fu
+		}
+	}
+	return nil
+}
+
 // PackageByName 按 package 子句名取包。多个不同路径的包声明同名时返回 nil（歧义），
 // 调用方若需精确区分应使用完整导入路径 Package(path)。
 func (p *Project) PackageByName(name string) *Package {
@@ -786,9 +834,19 @@ func (p *Project) Link() {
 				}
 			}
 			for _, spec := range importSpecs(fu.Root) {
-				// 完整 ImportPath 始终优先精确匹配；仅当未登记该路径时才按
-				// package 名兜底，且多包同名视为歧义不取第一个。
+				// 完整 ImportPath 始终优先精确匹配。未登记该路径时按路径末段
+				// 兜底（兼容上层用 package 名作包 id、import 却写完整路径的旧
+				// 调用，与 Workspace.groupForImportPath 的末段兜底同口径），
+				// 再退 alias 对应的 package 名；多包同名视为歧义不取第一个。
 				target := p.packages[spec.path]
+				if target == nil {
+					seg := lastPathSegment(spec.path)
+					if bySeg := p.packages[seg]; bySeg != nil {
+						target = bySeg
+					} else if bySeg := p.packageByNameUnique(seg); bySeg != nil {
+						target = bySeg
+					}
+				}
 				if target == nil {
 					target = p.packageByNameUnique(spec.alias)
 				}

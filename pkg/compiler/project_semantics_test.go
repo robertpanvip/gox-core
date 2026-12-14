@@ -240,3 +240,33 @@ func TestReadOnlySemanticQueries(t *testing.T) {
 		t.Errorf("不存在类型的字段应为空, got %q", got)
 	}
 }
+
+// P1(评审第6轮)：ResolveAliasFinal 沿别名链展开，目标在声明文件的 import 上下文解析。
+func TestResolveAliasFinal(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/models", "models", "package models\ntype User struct { Name string }\n")
+	// A 在 a.gx 声明，用 f 别名导入 app/models；B = A；C = f.User。
+	p.AddFile("app/alias", "a.gx", "package alias\nimport f \"app/models\"\ntype A = f.User\ntype B = A\n")
+	p.Link()
+
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app/alias", Name: "A"}); got != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Errorf("展开 A = %+v, want app/models.User", got)
+	}
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app/alias", Name: "B"}); got != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Errorf("展开 B = %+v, want app/models.User", got)
+	}
+	// 非别名返回自身。
+	nonAlias := TypeKey{Package: "app/models", Name: "User"}
+	if got := p.ResolveAliasFinal(nonAlias); got != nonAlias {
+		t.Errorf("非别名应返回自身, got %+v", got)
+	}
+
+	// 循环别名：不死循环，停在已访问节点。
+	p2 := NewProject()
+	p2.AddPackage("app/cyc", "cyc", "package cyc\ntype X = Y\ntype Y = X\n")
+	p2.Link()
+	got := p2.ResolveAliasFinal(TypeKey{Package: "app/cyc", Name: "X"})
+	if got.Name != "X" && got.Name != "Y" {
+		t.Errorf("循环别名应停在 X 或 Y, got %+v", got)
+	}
+}
