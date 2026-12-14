@@ -257,7 +257,8 @@ func (p *Project) typeOwnerForPkgStrict(pkgPath, typeName string) (owner *Packag
 // + 该文件的点导入包列表」。
 // 规则（优先级从高到低）：
 //  1. 限定名前缀（m.User）：只在给定 imports 里按 alias 解析；未导入则失败，
-//     不用 byName/packages 兜底、不退化裸名猜测。
+//     不用 byName/packages 兜底、不退化裸名猜测。跨包访问必须是对外可见的类型
+//     （ExportedType：类型存在 + pub/大写一致规则），私有小写类型不可跨包访问。
 //  2. 裸名（User）：先查当前包自身声明（包内可见，不受 pub 限制）；再查点导入
 //     包中【导出】该名的包——只有 pub/大写类型进入候选，唯一命中返回，多包命中
 //     标记歧义（点导入是显式跨包语义，歧义不可静默取第一个，私有类型不可绕过）。
@@ -276,7 +277,9 @@ func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, dotImpo
 	}
 
 	if qualifier != "" {
-		if target := imports[qualifier]; target != nil && p.pkgDeclares(target, bare) {
+		// 限定名 m.User 是跨包访问：必须是目标包对外可见的类型（类型存在 +
+		// pub/大写），与点导入可见性一致。排除同名函数/变量及私有小写类型。
+		if target := imports[qualifier]; target != nil && p.ExportedType(target, bare) {
 			return target, bare, false
 		}
 		return nil, bare, false
@@ -288,13 +291,14 @@ func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, dotImpo
 
 	// 点导入裸名：扫所有点导入包，收集【导出】了该名的不同包。唯一命中采纳；
 	// 多包命中视为歧义，不静默取第一个（评审第 7 轮 P1）。
-	// 【评审第 8 轮 P1-①】点导入是跨包访问，必须遵守 pub 可见性：只有目标包
-	// 的导出符号（首字母大写 或 pub，见 isExportedName/Export）才能进入候选。
-	// 私有类型（小写且无 pub）不得借点导入绕过访问控制；用 Export 而非
-	// pkgDeclares——后者只查 typeOwners，不查可见性。
+	// 【评审第 8 轮 P1-① + 第 9 轮 P1】点导入是跨包访问，必须遵守 pub 可见性：
+	// 只有目标包对外可见的类型（ExportedType：类型存在 + pub/大写）才能进入候选。
+	// 私有类型（小写且无 pub）不得借点导入绕过访问控制；同名公开函数/变量也
+	// 不得被误当类型。用 ExportedType 而非 Export——后者只查任意导出符号，
+	// 无法保证符号种类（函数/变量会遮蔽同名类型）。
 	var dotHit *Package
 	for _, dp := range dotImports {
-		if dp == nil || dp.Export(bare) == nil {
+		if !p.ExportedType(dp, bare) {
 			continue
 		}
 		if dotHit != nil && dotHit != dp {
@@ -379,6 +383,55 @@ func (p *Project) pkgDeclares(pkg *Package, name string) bool {
 	}
 	for _, owner := range p.typeOwners[name] {
 		if owner == pkg {
+			return true
+		}
+	}
+	return false
+}
+
+// ExportedType 判断 pkg 是否【对外导出】了名为 name 的类型（评审第 9 轮 P1）。
+//
+// 与 Package.Export(name) 的关键区别：Export 返回任意种类的导出符号（函数/变量/
+// 类型），无法保证符号种类；且顶层符号表"先声明者胜"会让类型被同名函数/变量遮蔽
+// （如 pub func User + pub type User 时 Export("User") 是函数 Binding）。跨包类型
+// 可见性必须同时满足两个独立条件：
+//
+//  1. name 确实是【类型声明】——基于 typeOwners（只由 NType 收集），不受同名
+//     func/var 干扰，排除"只有公开函数/变量"被误当类型的情形；
+//  2. 该类型【对外可见】——首字母大写或带 pub，与 isExportedName 同口径。
+//
+// 这样普通 import 限定名与点导入裸名共用同一可见性规则，语义一致。
+func (p *Project) ExportedType(pkg *Package, name string) bool {
+	if p == nil || pkg == nil || name == "" {
+		return false
+	}
+	// 条件 1：必须先是类型声明——排除同名公开函数/变量被误当类型。
+	if !p.pkgDeclares(pkg, name) {
+		return false
+	}
+	// 条件 2a：首字母大写直接可见（Go/GX 惯例，绝大多数场景，零 AST 遍历）。
+	if isExportedName(name, nil) {
+		return true
+	}
+	// 条件 2b：小写名——必须找到带 pub 的 NType 声明节点才可见。
+	for _, fu := range pkg.Files {
+		if fu == nil || fu.Root == nil {
+			continue
+		}
+		found := false
+		frontWalk(fu.Root, func(n *Node) bool {
+			if found {
+				return false
+			}
+			if n.Kind == NType {
+				if tv, ok := n.View.(*TypeView); ok && tv.Name != nil && tv.Name.Name == name {
+					found = isExportedName(name, n)
+					return false
+				}
+			}
+			return true
+		})
+		if found {
 			return true
 		}
 	}

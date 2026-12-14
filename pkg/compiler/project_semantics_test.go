@@ -514,3 +514,85 @@ func TestDotImportIncrementalRemoval(t *testing.T) {
 		t.Fatalf("无点导入时裸名 User 不应解析, got %+v", k)
 	}
 }
+
+// 评审第 9 轮 P1：点导入的 Export 判断不校验符号种类——公开函数/变量不得被
+// 误当成类型。以下三组覆盖：仅函数、仅变量、公开类型与同名非类型符号共存。
+func TestTypeResolutionRejectsNonTypeSymbols(t *testing.T) {
+	// A：只有公开函数 User，没有同名类型。
+	t.Run("func only", func(t *testing.T) {
+		p := NewProject()
+		p.AddPackage("models", "models", "package models\npub func User() {}\n")
+		p.AddFile("app", "a.gx", "package app\nimport . \"models\"\ntype A = User\n")
+		p.Link()
+		fu := p.FileUnit("app", "a.gx")
+		if p.ExportedType(p.packages["models"], "User") {
+			t.Fatal("公开函数 User 不是类型，ExportedType 应为 false")
+		}
+		if k, amb := p.ResolveAliasTarget(fu, "User"); amb || k != (TypeKey{}) {
+			t.Fatalf("仅公开函数 User 不应解析为类型, got %+v amb=%v", k, amb)
+		}
+	})
+
+	// B：只有公开变量 User，没有同名类型。
+	t.Run("var only", func(t *testing.T) {
+		p := NewProject()
+		p.AddPackage("models", "models", "package models\npub var User int\n")
+		p.AddFile("app", "a.gx", "package app\nimport . \"models\"\ntype A = User\n")
+		p.Link()
+		fu := p.FileUnit("app", "a.gx")
+		if p.ExportedType(p.packages["models"], "User") {
+			t.Fatal("公开变量 User 不是类型，ExportedType 应为 false")
+		}
+		if k, amb := p.ResolveAliasTarget(fu, "User"); amb || k != (TypeKey{}) {
+			t.Fatalf("仅公开变量 User 不应解析为类型, got %+v amb=%v", k, amb)
+		}
+	})
+
+	// C：公开类型 User 与同名公开函数共存。GX 允许不同种类顶层符号同名（顶层
+	// 符号表先声明者胜，函数在前会遮蔽类型的 Export Binding）；类型解析必须
+	// 基于 typeOwners + 类型声明节点可见性，不受遮蔽影响，仍解析为类型。
+	t.Run("type with same-name func", func(t *testing.T) {
+		p := NewProject()
+		p.AddPackage("models", "models", "package models\npub func User() {}\npub type User struct{}\n")
+		p.AddFile("app", "a.gx", "package app\nimport . \"models\"\ntype A = User\n")
+		p.Link()
+		fu := p.FileUnit("app", "a.gx")
+		if exp := p.Export("models", "User"); exp == nil || exp.Kind != BFunc {
+			t.Fatalf("前置条件：同名函数应遮蔽 Export, got kind=%v", exp)
+		}
+		if !p.ExportedType(p.packages["models"], "User") {
+			t.Fatal("typeOwners 中确有 User 类型，ExportedType 应为 true（不被同名函数遮蔽）")
+		}
+		if k, amb := p.ResolveAliasTarget(fu, "User"); amb || k != (TypeKey{Package: "models", Name: "User"}) {
+			t.Fatalf("同名函数共存时 User 仍应解析为类型, got %+v amb=%v", k, amb)
+		}
+	})
+}
+
+// 评审第 9 轮 P1：普通 import 限定名（m.X）与点导入可见性必须一致——私有小写
+// 类型不可跨包访问；同名公开函数/变量不得被当作类型。
+func TestQualifiedImportVisibilityConsistency(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("models", "models",
+		"package models\ntype internal struct{}\npub type User struct{}\npub func Helper() {}\n")
+	p.AddFile("app", "a.gx",
+		"package app\nimport m \"models\"\ntype A = m.internal\ntype B = m.User\ntype C = m.Helper\n")
+	p.Link()
+	fu := p.FileUnit("app", "a.gx")
+
+	// 私有小写类型 m.internal 不可跨包访问——别名 A 停在自身。
+	if k, amb := p.ResolveAliasTarget(fu, "m.internal"); amb || k != (TypeKey{}) {
+		t.Fatalf("普通 import 私有类型 m.internal 不应解析, got %+v amb=%v", k, amb)
+	}
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "A"}); got != (TypeKey{Package: "app", Name: "A"}) {
+		t.Fatalf("私有类型别名 A 应停在自身, got %+v", got)
+	}
+	// 公开函数 m.Helper 不得被当作类型。
+	if k, amb := p.ResolveAliasTarget(fu, "m.Helper"); amb || k != (TypeKey{}) {
+		t.Fatalf("公开函数 m.Helper 不应解析为类型, got %+v amb=%v", k, amb)
+	}
+	// 公开类型 m.User 正常解析。
+	if k, amb := p.ResolveAliasTarget(fu, "m.User"); amb || k != (TypeKey{Package: "models", Name: "User"}) {
+		t.Fatalf("公开类型 m.User 应正常解析, got %+v amb=%v", k, amb)
+	}
+}
