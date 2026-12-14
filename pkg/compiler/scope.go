@@ -18,7 +18,10 @@
 // 与 View 一样是只读旁挂：resolve 在 Parse 后跑一次，不参与打印，round-trip 无损。
 package compiler
 
-import "sync/atomic"
+import (
+	"sort"
+	"sync/atomic"
+)
 
 // BindKind 是名字绑定类别。
 type BindKind int
@@ -140,6 +143,11 @@ type Resolver struct {
 	// LambdaBodyBlock 的结构化子树解析复用（散叶块本身无结构化节点、无法解析）。
 	lambdaScope map[*Node]*Scope
 
+	// ambiguities 记录嵌入字段提升的歧义：key 为 "typeName.member"，value 为
+	// 同层全部候选绑定（>=2）。MemberBinding 在歧义时返回 nil，不随机选一个；
+	// 诊断与 IDE 查询据此报「ambiguous selector」（评审 P1-B）。
+	ambiguities map[string][]*Binding
+
 	// project 是跨包语义入口（见 analyze_project.go）。单文件 Parse 时为 nil；
 	// 被 Project.Link 接管后指向所属项目，使本文件查不到的符号/成员能跨包解析。
 	project *Project
@@ -178,6 +186,7 @@ func resolveTree(root *Node) *Resolver {
 		typeUnderlying: map[string]string{},
 		declLeaves:     map[*Node]bool{},
 		lambdaScope:    map[*Node]*Scope{},
+		ambiguities:    map[string][]*Binding{},
 	}
 	fs := newScope(nil, root)
 	r.File = fs
@@ -281,12 +290,16 @@ func (r *Resolver) memberBinding(typeName, name string, seen map[string]bool) *B
 	if typeName == "" {
 		return nil
 	}
-	if b := memberBindingInTables(r.fieldTable, r.methodTable, typeName, name, seen); b != nil {
+	var ambig map[string][]*Binding
+	if r.ambiguities != nil {
+		ambig = r.ambiguities
+	}
+	if b := memberBindingInTablesDetailed(r.fieldTable, r.methodTable, typeName, name, seen, ambig); b != nil {
 		return b
 	}
 	// 包级合并表兜底（同包跨文件定义的字段/方法）。
 	if r.pkg != nil {
-		if b := memberBindingInTables(r.pkg.fieldTable, r.pkg.methodTable, typeName, name, seen); b != nil {
+		if b := memberBindingInTablesDetailed(r.pkg.fieldTable, r.pkg.methodTable, typeName, name, seen, ambig); b != nil {
 			return b
 		}
 	}
@@ -294,7 +307,7 @@ func (r *Resolver) memberBinding(typeName, name string, seen map[string]bool) *B
 	// 用项目的全局类型索引定位所属包，再查该包的成员表。
 	if r.project != nil {
 		if owner := r.project.typeOwner(typeName); owner != nil && owner != r.pkg {
-			if b := memberBindingInTables(owner.fieldTable, owner.methodTable, typeName, name, seen); b != nil {
+			if b := memberBindingInTablesDetailed(owner.fieldTable, owner.methodTable, typeName, name, seen, ambig); b != nil {
 				return b
 			}
 		}
@@ -302,9 +315,32 @@ func (r *Resolver) memberBinding(typeName, name string, seen map[string]bool) *B
 	return nil
 }
 
+// AmbiguousMember 返回类型 typeName 的成员 name 是否存在嵌入提升歧义，
+// 以及同层全部候选绑定（供诊断与 IDE 查询消费）。无歧义返回 nil。
+func (r *Resolver) AmbiguousMember(typeName, name string) []*Binding {
+	if r == nil || r.ambiguities == nil {
+		return nil
+	}
+	return r.ambiguities[typeName+"."+name]
+}
+
 // memberBindingInTables 在给定的字段/方法表里按类型名查成员，含嵌入字段提升递归。
 // 抽出为通用函数，供单文件 Resolver 与跨包 Package 共用同一套语义。
+// 歧义语义（评审 P1-B）：同一嵌入层级有多个候选时按 Go 规则判为歧义，返回 nil，
+// 不依赖 map 遍历顺序随机选一个；歧义候选可通过 Detailed 变体收集供诊断使用。
 func memberBindingInTables(fieldTable, methodTable map[string]map[string]*Binding, typeName, name string, seen map[string]bool) *Binding {
+	return memberBindingInTablesDetailed(fieldTable, methodTable, typeName, name, seen, nil)
+}
+
+// memberBindingInTablesDetailed 是带歧义收集的查询实现。
+// ambig 非 nil 时，每个歧义 key（"typeName.name"）记录全部候选绑定。
+//
+// Go 提升成员规则：
+//   - 直接字段/方法优先，命中即返回（最浅层）。
+//   - 同层嵌入字段里若多个都能提升出 name → 歧义，返回 nil（而非任选）。
+//   - 递归深度自然由层级保证：本层所有嵌入字段都是同一深度，逐个递归后再汇总。
+//   - seen 防环；用副本传递，避免不同嵌入分支互相污染可达性。
+func memberBindingInTablesDetailed(fieldTable, methodTable map[string]map[string]*Binding, typeName, name string, seen map[string]bool, ambig map[string][]*Binding) *Binding {
 	if typeName == "" {
 		return nil
 	}
@@ -320,8 +356,22 @@ func memberBindingInTables(fieldTable, methodTable map[string]map[string]*Bindin
 	if seen[typeName] {
 		return nil
 	}
-	seen[typeName] = true
+
+	// 收集嵌入字段候选（同层）。按 key 排序保证处理顺序确定（结果不依赖 map 迭代序）。
+	embKeys := make([]string, 0, len(fieldTable[typeName]))
 	for emb := range fieldTable[typeName] {
+		embKeys = append(embKeys, emb)
+	}
+	sort.Strings(embKeys)
+
+	branchSeen := make(map[string]bool, len(seen)+1)
+	for k, v := range seen {
+		branchSeen[k] = v
+	}
+	branchSeen[typeName] = true
+
+	var candidates []*Binding
+	for _, emb := range embKeys {
 		if emb == name {
 			continue
 		}
@@ -334,11 +384,42 @@ func memberBindingInTables(fieldTable, methodTable map[string]map[string]*Bindin
 		if fb == nil || fb.Kind != BField {
 			continue
 		}
-		if b := memberBindingInTables(fieldTable, methodTable, emb, name, seen); b != nil {
-			return b
+		// 每个嵌入分支用独立 seen 副本，避免分支间互相遮蔽可达性。
+		bs := make(map[string]bool, len(branchSeen))
+		for k, v := range branchSeen {
+			bs[k] = v
+		}
+		if b := memberBindingInTablesDetailed(fieldTable, methodTable, emb, name, bs, ambig); b != nil {
+			candidates = append(candidates, b)
 		}
 	}
-	return nil
+	switch len(candidates) {
+	case 0:
+		return nil
+	case 1:
+		return candidates[0]
+	default:
+		// 同层多个候选：歧义。去重后记录，返回 nil。
+		uniq := dedupBindings(candidates)
+		if ambig != nil && len(uniq) > 1 {
+			ambig[typeName+"."+name] = uniq
+		}
+		return nil
+	}
+}
+
+// dedupBindings 按 Binding 指针去重，保持首次出现顺序。
+func dedupBindings(bs []*Binding) []*Binding {
+	seen := map[*Binding]bool{}
+	out := make([]*Binding, 0, len(bs))
+	for _, b := range bs {
+		if b == nil || seen[b] {
+			continue
+		}
+		seen[b] = true
+		out = append(out, b)
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------
