@@ -669,11 +669,8 @@ func (p *parser) attachQuestion(n *Node) {
 }
 
 func isAssignOp(s string) bool {
-	switch s {
-	case "=", ":=", "+=", "-=", "*=", "/=", "%=":
-		return true
-	}
-	return false
+	info, ok := operatorTable[s]
+	return ok && info.assign
 }
 
 // parseExpr 是 Pratt 解析，处理优先级（受控子集：|| && == != < > + - * / 与调用/选择器）。

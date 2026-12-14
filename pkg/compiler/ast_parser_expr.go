@@ -53,21 +53,47 @@ func (p *parser) parseExpr(minPrec int) *Node {
 	return left
 }
 
+// operatorInfo 是运算符的单一定义。一个运算符可同时属于多类（如 & 既是一元取地址
+// 又是二元按位与，- + * ^ 同理），故用布尔标记而非互斥枚举。
+// binaryPrec/isUnaryOp/isAssignOp 全部查此表，避免三处规则漂移（AST 第一轮整改）。
+type operatorInfo struct {
+	prec   int  // 二元优先级，0 表示非二元
+	unary  bool // 可作一元运算符
+	binary bool // 可作二元运算符
+	assign bool // 可作赋值运算符
+}
+
+// operatorTable 覆盖 Go 全部一元/二元/复合赋值运算符。优先级与 Go 规范一致：
+// 5 = * / % << >> & &^；4 = + - | ^；3 = 比较；2 = &&；1 = ||。
+var operatorTable = map[string]operatorInfo{
+	// 逻辑 / 比较（仅二元）
+	"||": {1, false, true, false}, "&&": {2, false, true, false},
+	"==": {3, false, true, false}, "!=": {3, false, true, false},
+	"<": {3, false, true, false}, ">": {3, false, true, false},
+	"<=": {3, false, true, false}, ">=": {3, false, true, false},
+	// 加减与位或/异或（二元，优先级 4）；+ - ^ 同时是一元
+	"+": {4, true, true, false}, "-": {4, true, true, false},
+	"|": {4, false, true, false}, "^": {4, true, true, false},
+	// 乘除与位移/位与（二元，优先级 5）；* & 同时是一元
+	"*": {5, true, true, false}, "/": {5, false, true, false}, "%": {5, false, true, false},
+	"<<": {5, false, true, false}, ">>": {5, false, true, false},
+	"&": {5, true, true, false}, "&^": {5, false, true, false},
+	// 仅一元
+	"!": {0, true, false, false}, "<-": {0, true, false, false},
+	// 赋值
+	"=": {0, false, false, true}, ":=": {0, false, false, true},
+	"+=": {0, false, false, true}, "-=": {0, false, false, true},
+	"*=": {0, false, false, true}, "/=": {0, false, false, true}, "%=": {0, false, false, true},
+	"&=": {0, false, false, true}, "|=": {0, false, false, true}, "^=": {0, false, false, true},
+	"<<=": {0, false, false, true}, ">>=": {0, false, false, true}, "&^=": {0, false, false, true},
+}
+
 func binaryPrec(s string) (int, bool) {
-	switch s {
-	case "||":
-		return 1, true
-	case "&&":
-		return 2, true
-	case "==", "!=", "<", ">", "<=", ">=":
-		return 3, true
-	case "+", "-":
-		return 4, true
-	case "*", "/", "%":
-		return 5, true
-	default:
+	info, ok := operatorTable[s]
+	if !ok || !info.binary || info.prec == 0 {
 		return 0, false
 	}
+	return info.prec, true
 }
 
 // parseUnary 解析一元运算与 primary 及后缀（调用、选择器、索引、类型断言）。
@@ -90,11 +116,8 @@ func (p *parser) parseUnary() *Node {
 }
 
 func isUnaryOp(s string) bool {
-	switch s {
-	case "-", "!", "+", "&", "*", "<-":
-		return true
-	}
-	return false
+	info, ok := operatorTable[s]
+	return ok && info.unary
 }
 
 // parsePrimary 解析字面量、标识符、括号，并挂接后缀调用/选择器。
