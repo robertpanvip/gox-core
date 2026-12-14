@@ -265,7 +265,8 @@ func structuredMethodSignature(v *compiler.FuncView) string {
 	if v.Params == nil && len(v.ParamsList) == 0 {
 		return "" // 参数括号缺失（非方法形态），交回 token 路径
 	}
-	return "(" + strings.Join(params, ",") + ")->" + structuredResultText(v.Results)
+	// 签名拼装走 compiler 共享出口，与 token 路径统一格式规则。
+	return compiler.FormatMethodSignature(params, structuredResultText(v.Results))
 }
 
 // structuredResultText 从 NResultList 投影结果类型文本：单结果为纯类型文本，

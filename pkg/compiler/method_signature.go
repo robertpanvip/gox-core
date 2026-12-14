@@ -97,6 +97,14 @@ func MethodSignature(src string, start, end int, name string) string {
 		resultToks = append(resultToks, ts[i])
 	}
 	result := typeTokensText(resultToks)
+	return FormatMethodSignature(params, result)
+}
+
+// FormatMethodSignature 是签名文本拼装的共享出口：把已提取的参数类型列表与返回
+// 类型文本拼成统一的 "(T1,T2)->R"。token 路径（MethodSignature）与 AST 结构化
+// 路径（gxcore.structuredMethodSignature）都经此函数，避免两条路径各自演化格式
+// 规则导致 implements 跨路径比对漂移。params 应已去参数名、去空白、规范化类型文本。
+func FormatMethodSignature(params []string, result string) string {
 	return "(" + strings.Join(params, ",") + ")->" + result
 }
 

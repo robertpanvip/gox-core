@@ -29,3 +29,22 @@ func TestMethodSignature(t *testing.T) {
 		}
 	}
 }
+
+// TestFormatMethodSignature 锁定签名拼装共享出口的格式，与 token 路径 MethodSignature 输出口径一致。
+func TestFormatMethodSignature(t *testing.T) {
+	cases := []struct {
+		params []string
+		result string
+		want   string
+	}{
+		{[]string{"int", "string"}, "bool", "(int,string)->bool"},
+		{[]string{}, "", "()->"},
+		{[]string{"[]int"}, "map[string]int", "([]int)->map[string]int"},
+		{[]string{"...string"}, "(int,error)", "(...string)->(int,error)"},
+	}
+	for _, c := range cases {
+		if got := FormatMethodSignature(c.params, c.result); got != c.want {
+			t.Errorf("FormatMethodSignature(%v, %q) = %q, want %q", c.params, c.result, got, c.want)
+		}
+	}
+}
