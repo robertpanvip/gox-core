@@ -12,8 +12,6 @@ package compiler
 import (
 	"strconv"
 	"strings"
-
-	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // jsxCompCall 为一个复合组件节点生成完整组件调用表达式。
@@ -241,9 +239,14 @@ func (e *Emitter) jsxPropValue(cc *CompContract, a JsxAttr, ctxNode *Node) strin
 }
 
 // jsxSigFieldValue 按 compiler 档位表生成 sig 字段的 Signal[T] 值：
-//   - 档1 透传：表达式本身是 sig 源（item getter / sig 变量读 / sig 字段链）→ getter 本身；
-//   - 档2 派生：表达式含 sig 读→ Signal.Computed(func() T { return <改写 expr> })；
-//   - 档3 独立值：字面量/普通变量/其它→ Signal.New(<改写 expr>)。
+//   - 档1 透传：表达式本身就是单个 sig getter（裸 sig 变量 / for item / sig 字段链读）→ getter 本身；
+//   - 档2 派生：表达式内部含任意 sig 读，但整体不是单个 getter → Signal.Computed(func() T { return <改写 expr> })；
+//   - 档3 独立值：表达式内完全没有 sig 读 → Signal.New(<改写 expr>)。
+//
+// 判定唯一依据是 AST Binding（评审 P1-A）：把插值文本 parseExpr 成子树、投影 View、
+// 用主树 Resolver 回填标识符绑定，再遍历节点读 Bind.IsSig()。不再用 Token 文本扫描
+// 或字符串规则猜测 sig 来源——后者会把 u.getTitle() 这类普通方法误判成透传，也会
+// 因 selector 字段不在词法作用域而漏判 u.title + "!" 的响应式依赖。
 func (e *Emitter) jsxSigFieldValue(T string, a JsxAttr, ctxNode *Node) string {
 	// 静态字面量属性（string/bool）恒为独立值档。
 	if a.Kind == JsxAttrString {
@@ -258,99 +261,154 @@ func (e *Emitter) jsxSigFieldValue(T string, a JsxAttr, ctxNode *Node) string {
 	}
 	expr := a.Value
 	trim := strings.TrimSpace(expr)
-	// 改写后的表达式（sig 读补 ()、item 补 ()、pub 改名）。
+	// 改写后的表达式（sig 读补 ()、item 补 ()、pub 改名）——仅用于档2/档3 的生成。
 	rewritten := e.jsxExprText(expr, ctxNode)
 
-	// 档1 透传：裸 item getter（forItemParam 单标识符）。
-	if isGoIdentText(trim) && e.forItemParam != "" && trim == e.forItemParam {
-		return trim
-	}
-	// 档1 透传：裸 sig 变量 `title`（GX 源码里 sig 读不写 ()）——传 getter 本身。
-	if isGoIdentText(trim) {
-		if b := e.ctx.resolver.LookupFrom(ctxNode, trim); b != nil && b.IsSig() {
-			return trim
-		}
-	}
-	// 档1 透传：单个 sig 变量读 `sigvar()` → 剥 ()，传 getter 本身。
-	if m := sigCallIdent(trim); m != "" {
-		if b := e.ctx.resolver.LookupFrom(ctxNode, m); b != nil && b.IsSig() {
-			return m
-		}
-	}
-	// 档1 透传：sig 字段链 `a.b()` / `u().name()`（改写后以 () 结尾且含 sig 段）
-	// ——保守交给 Computed 也能保鲜，但若它恰好是单个 sig 链读则直通。
-	if e.transparentSigChain(trim) {
-		return rewritten
+	info := e.jsxSigExprInfo(trim, ctxNode)
+
+	// 档1 透传：表达式整体就是单个 sig getter。透传值须与 sig 字段的 Signal[T] 类型
+	// 一致；改写后文本即 getter 调用（裸 sig 变量已补 ()、for item 已补 ()）。
+	if info.pureGetter != "" {
+		return info.pureGetter
 	}
 
-	// 判断是否含 sig 读（决定档2 vs 档3）。
-	if e.exprHasSigRead(expr, ctxNode) {
+	// 档2 派生：表达式内部存在 sig 读取（含混合表达式、多 sig 字段、嵌套 selector）。
+	if info.hasSigRead {
 		e.ctx.needSignalImport()
 		return e.ctx.signalPrefix() + ".Computed(func() " + T + " {return " + rewritten + "})"
 	}
-	// 档3：纯字面量/普通表达式。
+	// 档3：纯字面量/普通表达式（含普通方法调用 u.getTitle()，它不是 sig getter）。
 	e.ctx.needSignalImport()
 	return e.ctx.signalPrefix() + ".New(" + rewritten + ")"
 }
 
-// sigCallIdent 识别 `name()` 形态，返回 name；否则返回空。
-func sigCallIdent(s string) string {
-	if !strings.HasSuffix(s, "()") {
-		return ""
-	}
-	inner := strings.TrimSpace(strings.TrimSuffix(s, "()"))
-	if isGoIdentText(inner) {
-		return inner
-	}
-	return ""
+// jsxSigExprInfo 是 sig 属性表达式的 AST 判定结果：
+//   - hasSigRead：表达式子树里是否存在任意 sig 读取（决定档2 vs 档3）。
+//   - pureGetter：表达式整体恰为单个 sig getter 时的 getter 文本（档1 透传）；空串表示不是纯 getter。
+//
+// 判定全程走 AST + Binding：
+//  1. parseExprFragmentForJsx 把插值文本解析成表达式子树（与整文件同口径）；
+//  2. annotate 投影 SelectorView / CallView 等强类型视图；
+//  3. 用主树 Resolver.LookupFrom(ctxNode, name) 为每个标识符回填绑定（遮蔽/跨包同口径）；
+//  4. 遍历节点：selector 尾段查 FieldBinding(typeNameOf(base), field).IsSig()，
+//     裸标识符读 node.Bind.IsSig()，for item 参数按 e.forItemParam 识别。
+type jsxSigInfo struct {
+	hasSigRead bool
+	pureGetter string
 }
 
-// transparentSigChain 判断表达式是否为单个 sig 字段链读（档1 透传）。
-// 形态：ident.ident(...) 或 ident().ident()，且中间/末尾含 sig 段。保守起见
-// 只认"整段是一条 selector 链、末尾带 ()"，含运算符/逗号的一律不算。
-func (e *Emitter) transparentSigChain(s string) bool {
-	if strings.ContainsAny(s, "+-*/%,!<>=&|?: ") {
-		return false
+func (e *Emitter) jsxSigExprInfo(expr string, ctxNode *Node) jsxSigInfo {
+	var out jsxSigInfo
+	if strings.TrimSpace(expr) == "" {
+		return out
 	}
-	toks := syntaxapi.New(s).AllTokens()
-	var ids []string
-	sawCall, sawDot := false, false
-	for _, t := range toks {
-		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
-			continue
+	frag := parseExprFragmentForJsx(expr)
+	if frag == nil {
+		return out
+	}
+	annotate(frag)
+	// 回填绑定：与 jsxFuncViaAst 的 bindCtx 同口径——用主树作用域解析标识符。
+	// selector 尾段字段名不应按词法名回填（字段不在作用域里），留给下面的
+	// FieldBinding 按类型精确判定；这里只回填"作为基/裸读"的标识符。
+	r := e.ctx.resolver
+	walk(frag, func(n *Node) bool {
+		if n.Kind != NIdent || n.Name == "" || n.Bind != nil {
+			return true
 		}
-		if t.Kind == syntaxapi.Ident {
-			ids = append(ids, t.Text)
-			continue
+		if n.Parent != nil {
+			if sel, ok := n.Parent.View.(*SelectorView); ok && sel.Field == n {
+				return true // 字段尾段：跳过词法回填，走类型绑定
+			}
 		}
-		if t.Text == "." {
-			sawDot = true
-		} else if t.Text == "(" || t.Text == ")" {
-			sawCall = true
-		} else {
-			return false // 含运算符/其它符号，不是纯链读
+		if b := r.LookupFrom(ctxNode, n.Name); b != nil {
+			n.Bind = b
+		}
+		return true
+	})
+
+	// 收集 sig 读取事实。
+	root := stripParenJsx(frag)
+	// 统计有效读取节点数量：整个表达式若只有一个 sig 读且根节点就是它，才是纯 getter。
+	// pureGetter 保存的是 getter 本身（Signal 对象），不带取值 ()——透传给 sig prop 的
+	// 是 getter，交由组件内部订阅；这与档2 Computed 内部"读值要补 ()"是两回事。
+	sigReads := 0
+	var sigRootText string
+	walk(frag, func(n *Node) bool {
+		if n.Kind == NIdent && n.Name != "" {
+			if e.forItemParam != "" && n.Name == e.forItemParam {
+				sigReads++
+				if n == root {
+					sigRootText = n.Name // for item getter 本身
+				}
+				return true
+			}
+			if n.Bind != nil && n.Bind.IsSig() {
+				sigReads++
+				if n == root {
+					sigRootText = n.Name // 裸 sig 变量 getter 本身（不补 ()）
+				}
+			}
+			return true
+		}
+		if n.Kind == NSelector {
+			if v, ok := n.View.(*SelectorView); ok && v.Field != nil {
+				tn := r.typeNameOf(v.Base)
+				if fb := r.FieldBinding(tn, v.Field.Name); fb != nil && fb.IsSig() {
+					sigReads++
+					if n == root {
+						// 尾段字段名不在词法作用域，jsxExprText 不会给它补 ()；
+						// 得到的是 getter 文本 u.title（pub/大小写改写仍生效）。
+						sigRootText = e.jsxExprText(nodeFlatText(n), ctxNode)
+					}
+				}
+			}
+		}
+		return true
+	})
+	out.hasSigRead = sigReads > 0
+	// 纯 getter：根节点本身是 sig 读，且整棵树只有这一个 sig 读、无运算包裹。
+	// root 为 NCall 且唯一 sig 读是其 callee（sigvar() / u.title() 形态）时也视作纯 getter，
+	// 此时透传的是剥掉 () 的 getter 本身。
+	if sigRootText == "" && root.Kind == NCall {
+		if v, ok := root.View.(*CallView); ok && v.Callee != nil {
+			if v.Callee.Kind == NIdent && v.Callee.Bind != nil && v.Callee.Bind.IsSig() {
+				sigReads = 1
+				sigRootText = v.Callee.Name
+			} else if v.Callee.Kind == NSelector {
+				if sv, ok := v.Callee.View.(*SelectorView); ok && sv.Field != nil {
+					tn := r.typeNameOf(sv.Base)
+					if fb := r.FieldBinding(tn, sv.Field.Name); fb != nil && fb.IsSig() {
+						sigReads = 1
+						sigRootText = e.jsxExprText(nodeFlatText(sv.Base)+"."+sv.Field.Name, ctxNode)
+					}
+				}
+			}
 		}
 	}
-	return sawDot && sawCall && len(ids) >= 2
+	if sigRootText != "" && sigReads == 1 {
+		out.pureGetter = sigRootText
+	}
+	return out
 }
 
-// exprHasSigRead 判断表达式源码里是否含 sig 读（sig 变量读、item 读、或 sig 字段链）。
-func (e *Emitter) exprHasSigRead(expr string, ctxNode *Node) bool {
-	toks := syntaxapi.New(expr).AllTokens()
-	for i, t := range toks {
-		if t.Kind != syntaxapi.Ident {
-			continue
+// stripParenJsx 剥掉表达式最外层的括号节点（NParen），返回实际根节点。
+// NParen 的 Children 形如 '(' + 内容 + ')'（含 trivia），取第一个表达式子节点即内容根。
+func stripParenJsx(n *Node) *Node {
+	for n != nil && n.Kind == NParen {
+		var inner *Node
+		for _, c := range n.Children {
+			if c.Kind == NTrivia || c.Kind == NPunct {
+				continue
+			}
+			inner = c
+			break
 		}
-		if e.forItemParam != "" && t.Text == e.forItemParam {
-			return true
+		if inner == nil {
+			return n
 		}
-		if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil && b.IsSig() {
-			// sig 变量：读它的值（后面通常跟 ()）；即便裸名也视为 sig 源。
-			_ = i
-			return true
-		}
+		n = inner
 	}
-	return false
+	return n
 }
 
 // matchCompField 把 JSX 属性名映射到 props struct 的书写字段名（kebab/snake 容错）。
