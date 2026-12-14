@@ -398,83 +398,10 @@ func (idx *wsTypeIndex) addMethod(mi *methodInfo) {
 	idx.methods[mi.recv.name][mi.name] = mi
 }
 
-// coreTypeText 把复杂类型文本归一为可查类型表的构造子名，使 resolveTypeRefDepth
-// 能解析泛型实例/容器类型。规则可叠加、递归：
-//
-//	*T / []T / [N]T               → T
-//	chan T / <-chan T / chan<- T  → T
-//	map[K]V                       → V（成员导航按值类型语义）
-//	Box[int] / f.Box[int]         → Box / f.Box（去类型实参，保留限定名）
-//	func(...)                     → ""（不可解析）
-//
-// 普通类型名（Thing、f.Thing、内置类型）原样返回，由调用方查表决定是否存在。
-// 泛型实参本身若也是复杂类型（如 map[K][]T、Box[map[K]V]）由递归处理。
+// coreTypeText 把复杂类型文本归一为可查类型表的构造子名。统一走
+// compiler.CoreTypeText（类型文本规范化入口在 compiler 层只有一份）。
 func coreTypeText(typeText string) string {
-	t := strings.TrimSpace(typeText)
-	if t == "" {
-		return ""
-	}
-	for {
-		switch {
-		case strings.HasPrefix(t, "func("):
-			return ""
-		case strings.HasPrefix(t, "*"):
-			t = strings.TrimSpace(t[1:])
-		case strings.HasPrefix(t, "[]"):
-			t = strings.TrimSpace(t[2:])
-		case strings.HasPrefix(t, "<-chan"):
-			t = strings.TrimSpace(strings.TrimPrefix(t, "<-chan"))
-		case strings.HasPrefix(t, "chan<-"):
-			t = strings.TrimSpace(strings.TrimPrefix(t, "chan<-"))
-		case strings.HasPrefix(t, "chan ") || strings.HasPrefix(t, "chan\t"):
-			t = strings.TrimSpace(t[4:])
-		case strings.HasPrefix(t, "map") && len(t) > 3 && t[3] == '[':
-			close := matchingBracket(t, 3)
-			if close < 0 {
-				return ""
-			}
-			t = strings.TrimSpace(t[close+1:])
-		case t[0] == '[':
-			// 定长数组 [N]T：去 [N] 取 T。
-			close := matchingBracket(t, 0)
-			if close < 0 {
-				return ""
-			}
-			t = strings.TrimSpace(t[close+1:])
-		default:
-			// 去类型实参后缀：Box[int]、f.Box[map[K]V]（保留限定名）。
-			if i := strings.Index(t, "["); i >= 0 {
-				close := matchingBracket(t, i)
-				if close >= 0 && strings.TrimSpace(t[close+1:]) == "" {
-					t = strings.TrimSpace(t[:i])
-				}
-			}
-			return t
-		}
-		if t == "" {
-			return ""
-		}
-	}
-}
-
-// matchingBracket 返回 s[open] 的 '[' 所配对的 ']' 下标（支持嵌套），无配对返回 -1。
-func matchingBracket(s string, open int) int {
-	if open < 0 || open >= len(s) || s[open] != '[' {
-		return -1
-	}
-	depth := 0
-	for i := open; i < len(s); i++ {
-		switch s[i] {
-		case '[':
-			depth++
-		case ']':
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
+	return compiler.CoreTypeText(typeText)
 }
 
 // resolveTypeRef 把绑定里的类型文本解析为 (package, typeName)。
