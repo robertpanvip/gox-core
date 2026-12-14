@@ -88,11 +88,28 @@ func MethodSignature(src string, start, end int, name string) string {
 		segs = append(segs, ts[segStart:close])
 	}
 	params := paramTypesFromSegs(segs)
-	// 返回类型：')' 之后到 '{' 之前的类型 token。
+	// 返回类型：')' 之后到【函数体】'{' 之前的类型 token。
+	// 用深度跟踪跨越匿名 struct/interface 类型体与函数类型里的 '('/'['/'{'：
+	// `struct{ A int }` / `interface{ M() }` / `map[K]V` 的括号属于返回类型本身，
+	// 不能在浅层误把类型体的 '{' 当函数体起始而截断（旧实现把 `()->struct{A int}`
+	// 截成 `()->struct`）。仅在 depth==0 遇到 '{' 才视作函数体并停止。
+	// 接口方法（NMethod）无函数体，取到片段末尾即完整返回类型。
 	resultToks := []syntaxapi.Token{}
+	resultDepth := 0
 	for i := close + 1; i < len(ts); i++ {
-		if ts[i].Text == "{" {
+		// 浅层 '{' 通常是函数体起始；但若紧跟 struct/interface，则是匿名类型体，
+		// 属于返回类型本身（make() struct{ A int }），不能截断。
+		isTypeBody := i > close+1 && (ts[i-1].Text == "struct" || ts[i-1].Text == "interface")
+		if resultDepth == 0 && ts[i].Text == "{" && !isTypeBody {
 			break
+		}
+		switch ts[i].Text {
+		case "(", "[", "{":
+			resultDepth++
+		case ")", "]", "}":
+			if resultDepth > 0 {
+				resultDepth--
+			}
 		}
 		resultToks = append(resultToks, ts[i])
 	}

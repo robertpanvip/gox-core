@@ -162,13 +162,27 @@ func (p *parser) parseInterfaceMethod() *Node {
 		m.Name = p.toks[mi].Text
 		p.pos++
 	}
-	// 余下签名 tokens（参数括号/结果类型/空白），到换行、';' 或 '}' 为止，逐个叶子透传。
-	// 分号是 interface 内相邻方法的分隔符：`Foo() int; Bar()` 必须拆成两个 NMethod，
-	// ';' 本身由 parseInterfaceBody 作为 NPunct 透传，保证 round-trip 无损。
+	// 余下签名 tokens（参数括号/结果类型/空白），到【浅层】换行、';' 或 '}' 为止，
+	// 逐个叶子透传。分号是 interface 内相邻方法的分隔符：`Foo() int; Bar()` 必须拆成
+	// 两个 NMethod；';' 本身由 parseInterfaceBody 作为 NPunct 透传，round-trip 无损。
+	//
+	// 【边界】用深度跟踪跨越嵌套的 ()/[]/{}：匿名 struct/interface 类型、map[K]V、
+	// 函数类型等签名成分内部含 '}'/')'/'换行'，若见 '}' 就 break 会把这些 token
+	// 拆到 NMethod 之外，导致 nodeByteRange 截断、MethodSignature 提取为空/半截。
+	// 仅在 depth==0 的浅层边界停止，与 ForHeader/switch 复合字面量边界同口径。
+	depth := 0
 	for !p.atEnd() {
 		t := p.cur()
-		if t.Kind == syntaxapi.Newline || t.Text == "}" || t.Text == ";" {
+		if depth == 0 && (t.Kind == syntaxapi.Newline || t.Text == "}" || t.Text == ";") {
 			break
+		}
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			if depth > 0 {
+				depth--
+			}
 		}
 		idx := p.pos
 		m.Add(Leaf(classifyTok(t), t, idx))
