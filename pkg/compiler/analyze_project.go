@@ -42,6 +42,10 @@ type FileUnit struct {
 	// b.gx 的 m→thirdparty/models），因此必须按 FileUnit 存储，不能放 Package 级。
 	// 由 Link 阶段填充；带文件上下文的类型解析 API 走这里。
 	Imports map[string]*Package
+
+	// pkg 是所属包的反向指针（Link 阶段设置，内部用），便于带文件上下文的
+	// API 直接拿到当前包做裸名解析，避免反查。
+	pkg *Package
 }
 
 // ProjectReportKind 是项目级诊断的类别。
@@ -199,6 +203,30 @@ func (p *Project) typeOwner(typeName string) *Package {
 //
 // 返回值 ambiguous=true 时 owner 为 nil，调用方应据此产生歧义诊断而非猜测。
 func (p *Project) typeOwnerFor(pkgPath, typeName string) (owner *Package, bare string, ambiguous bool) {
+	cur := p.packages[pkgPath]
+	var imports map[string]*Package
+	if cur != nil {
+		imports = cur.imports // 包级合并视图（旧 API 兼容，无文件上下文时兜底）
+	}
+	return p.typeOwnerIn(cur, imports, typeName)
+}
+
+// typeOwnerForFile 是带【文件级 import 作用域】的类型身份解析（评审第 6 轮 P0-2）。
+// 限定名前缀严格按该文件 fu.Imports 解析——这是源码级语义的正确作用域。
+func (p *Project) typeOwnerForFile(fu *FileUnit, typeName string) (owner *Package, bare string, ambiguous bool) {
+	if fu == nil {
+		return nil, typeName, false
+	}
+	return p.typeOwnerIn(fu.pkg, fu.Imports, typeName)
+}
+
+// typeOwnerIn 是类型身份解析的统一核心，参数化为「当前包 + 该上下文的 import 映射」。
+// 规则（优先级从高到低）：
+//  1. 限定名前缀（m.User）：只在给定 imports 里按 alias 解析；未导入则失败，
+//     不用 byName/packages 兜底、不退化裸名猜测。
+//  2. 裸名（User）：先查当前包自身声明。
+//  3. 全局类型索引：唯一命中返回，多包同名标记歧义。
+func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, typeName string) (owner *Package, bare string, ambiguous bool) {
 	bare = typeName
 	qualifier := ""
 	for i := len(typeName) - 1; i >= 0; i-- {
@@ -207,28 +235,18 @@ func (p *Project) typeOwnerFor(pkgPath, typeName string) (owner *Package, bare s
 			break
 		}
 	}
-	cur := p.packages[pkgPath]
 
-	// 规则 1：限定名前缀严格按当前包 imports 映射解析（源码级语义）。
-	// 不使用 byName / packages 兜底：那会让未导入的包名可用，混淆源码表达式与
-	// 内部类型身份查询两条路径。
 	if qualifier != "" {
-		if cur != nil {
-			if target := cur.imports[qualifier]; target != nil && p.pkgDeclares(target, bare) {
-				return target, bare, false
-			}
+		if target := imports[qualifier]; target != nil && p.pkgDeclares(target, bare) {
+			return target, bare, false
 		}
-		// 前缀明确给出但未以该别名导入声明此类型的包：nil，不退化裸名猜测，
-		// 也不按完整名字做全局查找。
 		return nil, bare, false
 	}
 
-	// 规则 2：裸名先查当前包自身声明。
-	if qualifier == "" && cur != nil && p.pkgDeclares(cur, bare) {
+	if cur != nil && p.pkgDeclares(cur, bare) {
 		return cur, bare, false
 	}
 
-	// 规则 3：全局类型索引定位；唯一命中返回，多包命中标记歧义。
 	owners := p.typeOwners[bare]
 	if len(owners) == 1 {
 		return owners[0], bare, false
@@ -303,6 +321,77 @@ func (p *Project) pkgDeclares(pkg *Package, name string) bool {
 		}
 	}
 	return false
+}
+
+// ---- 带【文件上下文】的源码级类型解析 API（评审第 6 轮 P0-2）----------------
+//
+// import 是文件级作用域，因此从源码表达式（如 m.User）解析类型身份时必须携带
+// 当前 FileUnit。这组 API 用 fu.Imports（文件级权威映射）而非包级合并视图，
+// 保证同包多文件相同 alias 指向不同包时各解析正确。Workspace 等上层在数据流
+// 「光标位置 → 当前文件 → 类型表达式」时应使用本组 API。
+
+// TypeKeyOfFile 把「当前文件 + 源码类型名」解析为类型身份。限定名按 fu.Imports
+// 解析；裸名按「当前包 → 全局唯一」解析。歧义时返回零值与 ambiguous=true。
+func (p *Project) TypeKeyOfFile(fu *FileUnit, typeName string) (key TypeKey, ambiguous bool) {
+	if p == nil || fu == nil || typeName == "" {
+		return TypeKey{}, false
+	}
+	p.ensureLinked()
+	owner, bare, ambiguous := p.typeOwnerForFile(fu, typeName)
+	if ambiguous || owner == nil || bare == "" {
+		return TypeKey{}, ambiguous
+	}
+	return TypeKey{Package: owner.Path, Name: bare}, false
+}
+
+// ResolveTypeExpr 是 TypeKeyOfFile 的语义别名：把当前文件里的类型表达式解析为
+// 稳定身份 TypeKey。供 Workspace 的表达式→类型身份委托使用（评审第 6 轮 P1）。
+func (p *Project) ResolveTypeExpr(fu *FileUnit, expr string) (TypeKey, bool) {
+	return p.TypeKeyOfFile(fu, expr)
+}
+
+// ResolveFieldForFileEx 按当前文件的 import 作用域解析类型字段，并返回歧义标记。
+func (p *Project) ResolveFieldForFileEx(fu *FileUnit, typeName, field string) (b *Binding, ambiguous bool) {
+	if p == nil || fu == nil || typeName == "" || field == "" {
+		return nil, false
+	}
+	p.ensureLinked()
+	owner, bare, ambiguous := p.typeOwnerForFile(fu, typeName)
+	if ambiguous {
+		return nil, true
+	}
+	if owner != nil {
+		return owner.FieldBinding(bare, field), false
+	}
+	return nil, false
+}
+
+// ResolveFieldForFile 是 ResolveFieldForFileEx 的无歧义标记版。
+func (p *Project) ResolveFieldForFile(fu *FileUnit, typeName, field string) *Binding {
+	b, _ := p.ResolveFieldForFileEx(fu, typeName, field)
+	return b
+}
+
+// ResolveMethodForFileEx 按当前文件的 import 作用域解析类型方法，并返回歧义标记。
+func (p *Project) ResolveMethodForFileEx(fu *FileUnit, typeName, method string) (b *Binding, ambiguous bool) {
+	if p == nil || fu == nil || typeName == "" || method == "" {
+		return nil, false
+	}
+	p.ensureLinked()
+	owner, bare, ambiguous := p.typeOwnerForFile(fu, typeName)
+	if ambiguous {
+		return nil, true
+	}
+	if owner != nil {
+		return owner.MethodBinding(bare, method), false
+	}
+	return nil, false
+}
+
+// ResolveMethodForFile 是 ResolveMethodForFileEx 的无歧义标记版。
+func (p *Project) ResolveMethodForFile(fu *FileUnit, typeName, method string) *Binding {
+	b, _ := p.ResolveMethodForFileEx(fu, typeName, method)
+	return b
 }
 
 // ResolveField 是跨文件/跨包的字段查询基础 API。typeName 可带包名前缀（models.User），
@@ -649,6 +738,7 @@ func (p *Project) Link() {
 		pkg.fieldTable = map[string]map[string]*Binding{}
 		pkg.methodTable = map[string]map[string]*Binding{}
 		for _, fu := range pkg.Files {
+			fu.pkg = pkg // 设置所属包反向指针，供带文件上下文的解析 API 使用。
 			// 顶层声明（文件 File scope 的 Names）合并到包级 scope。
 			if fu.Res != nil && fu.Res.File != nil {
 				for name, b := range fu.Res.File.Names {

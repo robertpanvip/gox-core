@@ -398,3 +398,37 @@ func TestImportAliasFileScope(t *testing.T) {
 	checkAliasBind(fa, "app/models")
 	checkAliasBind(fb, "thirdparty/models")
 }
+
+// P0(评审第6轮)：带文件上下文的 API 按各自文件 import 作用域解析类型身份与字段。
+func TestFileScopedResolutionAPI(t *testing.T) {
+	proj := NewProject()
+	proj.AddPackage("app/models", "models", "package models\ntype User struct { FromModels string }\n")
+	proj.AddPackage("thirdparty/models", "models", "package models\ntype User struct { FromThirdParty string }\n")
+	fa := proj.AddFile("app", "a.gx", "package app\nimport m \"app/models\"\nfunc a() {}\n")
+	fb := proj.AddFile("app", "b.gx", "package app\nimport m \"thirdparty/models\"\nfunc b() {}\n")
+	proj.Link()
+
+	ka, amb := proj.TypeKeyOfFile(fa, "m.User")
+	if amb || ka != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("a.gx m.User = %+v amb=%v, want app/models.User", ka, amb)
+	}
+	kb, amb := proj.TypeKeyOfFile(fb, "m.User")
+	if amb || kb != (TypeKey{Package: "thirdparty/models", Name: "User"}) {
+		t.Fatalf("b.gx m.User = %+v amb=%v, want thirdparty/models.User", kb, amb)
+	}
+	// ResolveTypeExpr 与 TypeKeyOfFile 同义。
+	if ke, _ := proj.ResolveTypeExpr(fa, "m.User"); ke != ka {
+		t.Fatalf("ResolveTypeExpr = %+v, want %+v", ke, ka)
+	}
+	// 字段解析按文件隔离：a 的 m.User.FromModels、b 的 m.User.FromThirdParty。
+	if got := proj.ResolveFieldForFile(fa, "m.User", "FromModels"); got == nil {
+		t.Fatal("a.gx 应解析 m.User.FromModels")
+	}
+	if got := proj.ResolveFieldForFile(fb, "m.User", "FromThirdParty"); got == nil {
+		t.Fatal("b.gx 应解析 m.User.FromThirdParty")
+	}
+	// 交叉字段不应命中（证明没有串包）。
+	if got := proj.ResolveFieldForFile(fa, "m.User", "FromThirdParty"); got != nil {
+		t.Fatalf("a.gx 不应解析到 thirdparty 的字段, got %v", got)
+	}
+}
