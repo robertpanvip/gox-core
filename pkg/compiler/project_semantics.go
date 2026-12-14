@@ -42,14 +42,41 @@ type TypeSemantics struct {
 }
 
 // TypeSemanticsOf 返回 key 对应类型的语义投影。类型不存在返回 nil。
-// 语义从 owner 包的 FrontendContext AST 派生，是类型语义的唯一实现。
+// 语义在 Link 阶段一次性构建到 p.typeSemantics（评审第 5 轮 P1-1：消除每次查询
+// 重新遍历 Package 全部 AST 的性能问题），此处 O(1) 读取；ensureLinked 保证
+// 增量修改后读到的是重建后的快照，不会残留旧投影。
 func (p *Project) TypeSemanticsOf(key TypeKey) *TypeSemantics {
 	if p == nil || key.Name == "" {
 		return nil
 	}
 	p.ensureLinked()
-	pkg := p.packages[key.Package]
-	if pkg == nil || !p.pkgDeclares(pkg, key.Name) {
+	return p.typeSemantics[key]
+}
+
+// rebuildTypeSemantics 在 Link 阶段一次性重建全项目类型语义缓存。
+// 遍历 typeOwners（类型名 → 全部声明包），为每个 (pkg, type) 身份构建投影。
+// 只调用内部 collectTypeSemantics，不走公开 API，避免与 Link 互相重入。
+func (p *Project) rebuildTypeSemantics() {
+	if p == nil {
+		return
+	}
+	p.typeSemantics = map[TypeKey]*TypeSemantics{}
+	for typeName, owners := range p.typeOwners {
+		for _, pkg := range owners {
+			if pkg == nil {
+				continue
+			}
+			key := TypeKey{Package: pkg.Path, Name: typeName}
+			p.typeSemantics[key] = buildTypeSemantics(pkg, key)
+		}
+	}
+}
+
+// buildTypeSemantics 从 owner 包的 FrontendContext AST 构建单个类型的语义投影
+// （TypeSemanticsOf 的原遍历实现，下沉为 Link 阶段的内部构建函数）。
+// 调用方 rebuildTypeSemantics 已从 typeOwners 枚举 (pkg,type)，pkg 必然声明该类型。
+func buildTypeSemantics(pkg *Package, key TypeKey) *TypeSemantics {
+	if pkg == nil {
 		return nil
 	}
 	sem := &TypeSemantics{

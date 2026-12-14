@@ -104,17 +104,19 @@ type Project struct {
 	types      map[string]*Package   // 类型名 → 首个声明包（兼容入口，单值）
 	typeOwners map[string][]*Package // 类型名 → 全部声明包（按 Link 顺序，供歧义判定）
 	linked     bool
-	linking    bool            // Link 重入保护：Link 内部查询不得再次触发 Link
-	reports    []ProjectReport // 项目级语义诊断（重复/歧义），每次 Link 重建
+	linking    bool                          // Link 重入保护：Link 内部查询不得再次触发 Link
+	reports    []ProjectReport               // 项目级语义诊断（重复/歧义），每次 Link 重建
+	typeSemantics map[TypeKey]*TypeSemantics // 类型语义投影缓存：Link 阶段一次性构建，查询 O(1)
 }
 
 // NewProject 创建一个空项目。
 func NewProject() *Project {
 	return &Project{
-		packages:   map[string]*Package{},
-		byName:     map[string][]*Package{},
-		types:      map[string]*Package{},
-		typeOwners: map[string][]*Package{},
+		packages:      map[string]*Package{},
+		byName:        map[string][]*Package{},
+		types:         map[string]*Package{},
+		typeOwners:    map[string][]*Package{},
+		typeSemantics: map[TypeKey]*TypeSemantics{},
 	}
 }
 
@@ -704,6 +706,10 @@ func (p *Project) Link() {
 			}
 		}
 	}
+
+	// 5) 一次性重建类型语义投影缓存（评审第 5 轮 P1-1）：之后
+	// TypeSemanticsOf 走 O(1) 查表，不再每次重新遍历 Package AST。
+	p.rebuildTypeSemantics()
 	p.linked = true
 }
 

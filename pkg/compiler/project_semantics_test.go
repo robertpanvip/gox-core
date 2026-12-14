@@ -74,3 +74,52 @@ func TestProjectTypeSemantics(t *testing.T) {
 		t.Fatal("不存在类型应返回 nil")
 	}
 }
+
+// P1-1(评审第5轮)：TypeSemantics 缓存随增量修改失效并重建——改文件后旧投影不残留。
+func TestTypeSemanticsCacheInvalidation(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/p", "p", "package p\ntype T struct { A int }\n")
+	// 第一次查询触发 Link 并建缓存。
+	sem1 := p.TypeSemanticsOf(TypeKey{Package: "app/p", Name: "T"})
+	if sem1 == nil || sem1.Fields["A"] != "int" {
+		t.Fatalf("初始 T.A 应为 int, got %+v", sem1)
+	}
+	// 同一 key 重复查询应命中缓存（同一指针）。
+	sem1b := p.TypeSemanticsOf(TypeKey{Package: "app/p", Name: "T"})
+	if sem1b != sem1 {
+		t.Fatal("未修改时 TypeSemanticsOf 应返回缓存中的同一投影对象")
+	}
+
+	// 更新文件：字段类型 int -> string。UpdateFile 置 linked=false，
+	// 下一次查询经 ensureLinked 重链并重建缓存。
+	p.UpdateFile("app/p", "app/p#0", "package p\ntype T struct { A string }\n")
+	sem2 := p.TypeSemanticsOf(TypeKey{Package: "app/p", Name: "T"})
+	if sem2 == nil || sem2.Fields["A"] != "string" {
+		t.Fatalf("更新后 T.A 应为 string, got %+v", sem2)
+	}
+	if sem2 == sem1 {
+		t.Fatal("增量更新后 TypeSemanticsOf 不应返回旧投影对象（缓存未失效）")
+	}
+
+	// 删除类型后查询返回 nil，旧投影不再残留。
+	p.UpdateFile("app/p", "app/p#0", "package p\ntype Other struct{}\n")
+	if sem := p.TypeSemanticsOf(TypeKey{Package: "app/p", Name: "T"}); sem != nil {
+		t.Fatalf("删除类型后 T 投影应消失, got %+v", sem)
+	}
+}
+
+// P1-1：缓存对同一类型名的多包身份分别建键，互不串味。
+func TestTypeSemanticsCachePerPackageKey(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/a", "a", "package a\ntype T struct { X int }\n")
+	p.AddPackage("app/b", "b", "package b\ntype T struct { Y string }\n")
+	p.Link()
+	sa := p.TypeSemanticsOf(TypeKey{Package: "app/a", Name: "T"})
+	sb := p.TypeSemanticsOf(TypeKey{Package: "app/b", Name: "T"})
+	if sa == nil || sb == nil || sa == sb {
+		t.Fatalf("两个包的同名类型应有各自独立投影, sa=%+v sb=%+v", sa, sb)
+	}
+	if sa.Fields["X"] != "int" || sb.Fields["Y"] != "string" {
+		t.Fatalf("按包隔离失败: a=%+v b=%+v", sa.Fields, sb.Fields)
+	}
+}
