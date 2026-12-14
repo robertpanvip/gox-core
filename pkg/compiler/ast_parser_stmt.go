@@ -267,21 +267,107 @@ func (p *parser) parseCaseBody() *Node {
 
 // parseCaseClause 解析单个 `case expr: stmts` / `default: stmts` 子句到下一个顶层
 // case/default 或 '}' 为止。冒号前的表达式逐叶透传，冒号后按语句解析。
+// parseCaseExprRange 把 case 冒号前的 token 区间 [from,to) 结构化：按顶层逗号
+// 切成多段，每段用 parseExpr(0) 建子树；逗号与 trivia 保持散叶。若区间含 ':='，
+// 整段散叶透传（保留 collectStmtInit 的散叶扫描口径）。叶子引用同批 token，Print 无损。
+func (p *parser) parseCaseExprRange(n *Node, from, to int) {
+	toks := p.toks
+	// 保护：含 ':=' 时整段散叶（罕见 case init 形态）。
+	for i := from; i < to; i++ {
+		if toks[i].Text == ":=" {
+			for j := from; j < to; j++ {
+				n.Add(Leaf(classifyTok(toks[j]), toks[j], j))
+			}
+			return
+		}
+	}
+	seg := from
+	depth := 0
+	for i := from; i <= to; i++ {
+		if i < to {
+			switch toks[i].Text {
+			case "(", "[", "{":
+				depth++
+			case ")", "]", "}":
+				depth--
+			case ",":
+				if depth == 0 {
+					p.parseCaseExprSegment(n, seg, i)
+					n.Add(Leaf(classifyTok(toks[i]), toks[i], i)) // 逗号散叶
+					seg = i + 1
+					continue
+				}
+			}
+		}
+		if i == to {
+			p.parseCaseExprSegment(n, seg, to)
+		}
+	}
+}
+
+// parseCaseExprSegment 把单个 case 表达式段 [from,to) 建成子树：前导 trivia 散叶，
+// 首个非 trivia token 起 parseExpr(0)，尾部未覆盖部分补散叶。parseExpr 遇边界自然停止。
+func (p *parser) parseCaseExprSegment(n *Node, from, to int) {
+	toks := p.toks
+	i := from
+	for i < to && isTrivia(toks[i]) {
+		n.Add(Leaf(NTrivia, toks[i], i))
+		i++
+	}
+	if i >= to {
+		return
+	}
+	saved := p.pos
+	p.pos = i
+	expr := p.parseExpr(0)
+	p.pos = saved
+	if expr == nil {
+		for j := i; j < to; j++ {
+			n.Add(Leaf(classifyTok(toks[j]), toks[j], j))
+		}
+		return
+	}
+	expr.Parent = n
+	n.Add(expr)
+	for j := expr.To; j < to && j < len(toks); j++ {
+		n.Add(Leaf(classifyTok(toks[j]), toks[j], j))
+	}
+}
+
 func (p *parser) parseCaseClause() *Node {
 	n := &Node{Kind: NCase}
 	isDef := p.isIdentText("default")
 	n.IsDefault = isDef
 	p.eatText(n, p.cur().Text, NKeyword) // case / default
 	p.eatTrivia(n)
-	// 冒号前的 case 表达式（default 无）：逐叶透传。
-	for !p.atEnd() && p.cur().Text != ":" && p.cur().Text != "{" && p.cur().Kind != syntaxapi.EOF {
-		if isTrivia(p.cur()) {
-			n.Add(Leaf(NTrivia, p.cur(), p.pos))
-		} else {
-			n.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
+	// 【AST P1-2】冒号前的 case 表达式（default 无）：按顶层逗号切成多段，
+	// 每段用 parseExpr 建结构化子树（case a+b: → NBinary），逗号/trivia 散叶。
+	// 保护：区间含 ':='（罕见 case init）时整段散叶透传，避免破坏 collectStmtInit。
+	exprFrom := p.pos
+	exprTo := exprFrom
+	caseDepth := 0
+	for exprTo < len(p.toks) {
+		t := p.toks[exprTo]
+		if t.Kind == syntaxapi.EOF {
+			break
 		}
-		p.pos++
+		// 复合字面量 case 表达式（case T{}: / case map[K]V{k:v}:）的 '{' 与内部 ':'
+		// 属于表达式，需用 depth 跳过，只在顶层冒号停（真正的 case 边界）。
+		switch t.Text {
+		case "(", "[", "{":
+			caseDepth++
+		case ")", "]", "}":
+			caseDepth--
+		case ":":
+			if caseDepth == 0 {
+				goto caseExprEnd
+			}
+		}
+		exprTo++
 	}
+caseExprEnd:
+	p.parseCaseExprRange(n, exprFrom, exprTo)
+	p.pos = exprTo
 	if !p.atEnd() && p.cur().Text == ":" {
 		p.eatText(n, ":", NPunct)
 	}
