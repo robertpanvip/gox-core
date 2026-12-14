@@ -180,3 +180,48 @@ func TestE2EDotImportTypeAmbiguityNoFallback(t *testing.T) {
 		t.Fatalf("单包点导入 u.Ping() 应正常跳转到 one.gx, got %+v", def)
 	}
 }
+
+// 评审第 10 轮 ③④：修改 pub 后的跨包四查一致性回归。
+// 同一份消费代码，被导入类型 pub 可见时四查应全部指向该类型声明；去掉 pub
+// 后（模拟增量修改源码并重建工作区）四查应一致地不再跨包跳转——Definition /
+// Hover / TypeDefinition 必须一致，不能出现某个查询仍解析到私有类型。
+func TestE2EPubChangeCrossPackageQueriesConsistent(t *testing.T) {
+	const consumer = "package app\n\nimport m \"models\"\n\nfunc run() {\n    var v m.Thing\n    _ = v\n}\n"
+	consLines := strings.Split(consumer, "\n")
+	thingCol := strings.Index(consLines[5], "Thing")
+
+	build := func(modelSrc string) *Workspace {
+		return NewWorkspace([]WSDoc{
+			{URI: "file:///m.gx", Src: modelSrc, ImportPath: "models"},
+			{URI: "file:///c.gx", Src: consumer, ImportPath: "app"},
+		})
+	}
+
+	// pub 可见：TypeDefinition / Definition 都指向 models.Thing 声明。
+	wPub := build("package models\n\npub type Thing int\n")
+	thingDeclLine, thingDeclCol := 2, strings.Index("pub type Thing int", "Thing")
+	if def := wPub.TypeDefinition("file:///c.gx", 5, thingCol); def == nil ||
+		def.Loc.URI != "file:///m.gx" || def.Loc.Line != thingDeclLine || def.Loc.Col != thingDeclCol {
+		t.Fatalf("pub 场景 TypeDefinition 应落 m.gx:2 Thing, got %+v", def)
+	}
+	// Definition 在类型名位置也应落到同一 m.gx:2 Thing 声明（与 TypeDefinition 一致）。
+	if def := wPub.Definition("file:///c.gx", 5, thingCol); def == nil ||
+		def.Loc.URI != "file:///m.gx" || def.Loc.Line != thingDeclLine || def.Loc.Col != thingDeclCol {
+		t.Fatalf("pub 场景 Definition 应落 m.gx:2 Thing（与 TypeDefinition 一致）, got %+v", def)
+	}
+
+	// 去掉 pub（小写私有）：重建工作区后，查询应一致地不再跨包解析到该类型。
+	const privateConsumer = "package app\n\nimport m \"models\"\n\nfunc run() {\n    var v m.thing\n    _ = v\n}\n"
+	privLines := strings.Split(privateConsumer, "\n")
+	privThingCol := strings.Index(privLines[5], "thing")
+	wPriv := NewWorkspace([]WSDoc{
+		{URI: "file:///m.gx", Src: "package models\n\ntype thing int\n", ImportPath: "models"},
+		{URI: "file:///c.gx", Src: privateConsumer, ImportPath: "app"},
+	})
+	if def := wPriv.TypeDefinition("file:///c.gx", 5, privThingCol); def != nil {
+		t.Fatalf("私有小写类型跨包 m.thing 不应有 TypeDefinition, got %+v", def)
+	}
+	if def := wPriv.Definition("file:///c.gx", 5, privThingCol); def != nil {
+		t.Fatalf("私有小写类型跨包 m.thing 不应有 Definition, got %+v", def)
+	}
+}

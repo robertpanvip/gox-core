@@ -596,3 +596,56 @@ func TestQualifiedImportVisibilityConsistency(t *testing.T) {
 		t.Fatalf("公开类型 m.User 应正常解析, got %+v amb=%v", k, amb)
 	}
 }
+
+// 评审第 10 轮：小写 pub type 是 GX 的合法导出形式（首字母大写或 pub 均可导出）。
+// pub type internal 必须能通过点导入解析成功，防止索引重构时退化。
+func TestLowercasePubTypeIsExported(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("models", "models", "package models\npub type internal struct{}\n")
+	p.AddFile("app", "a.gx", "package app\nimport . \"models\"\ntype A = internal\n")
+	p.Link()
+	fu := p.FileUnit("app", "a.gx")
+
+	if !p.ExportedType(p.packages["models"], "internal") {
+		t.Fatal("pub 小写类型 internal 应对外可见")
+	}
+	if k, amb := p.ResolveAliasTarget(fu, "internal"); amb || k != (TypeKey{Package: "models", Name: "internal"}) {
+		t.Fatalf("小写 pub type 应能点导入解析, got %+v amb=%v", k, amb)
+	}
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "A"}); got != (TypeKey{Package: "models", Name: "internal"}) {
+		t.Fatalf("别名 A 应展开到 models.internal, got %+v", got)
+	}
+}
+
+// 评审第 10 轮 P2 API 一致性：ExportedType 是公开 API，未显式 Link 时也应
+// 通过 ensureLinked() 读到正确可见性（与 TypeKeyOf 等公开 API 一致）。
+func TestExportedTypeEnsuresLinked(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("models", "models", "package models\npub type internal struct{}\ntype User struct{}\n")
+	// 不调用 Link——ExportedType 应自行 ensureLinked。
+	if !p.ExportedType(p.packages["models"], "internal") {
+		t.Fatal("未 Link 时 ExportedType 应 ensureLinked 并返回 pub 小写类型可见")
+	}
+	if !p.ExportedType(p.packages["models"], "User") {
+		t.Fatal("未 Link 时 ExportedType 应 ensureLinked 并返回大写类型可见")
+	}
+	if p.ExportedType(p.packages["models"], "NonExist") {
+		t.Fatal("不存在的类型应返回 false")
+	}
+}
+
+// 评审第 10 轮：增量修改 pub 后可见性随 Link 重建——去掉 pub 后小写类型不再可见。
+func TestExportedTypeIncrementalPubChange(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("models", "models", "package models\npub type internal struct{}\n")
+	p.Link()
+	if !p.ExportedType(p.packages["models"], "internal") {
+		t.Fatal("初始 pub 小写类型应可见")
+	}
+	// 去掉 pub 后重新 Link：小写类型不再对外可见。
+	p.UpdateFile("models", "models#0", "package models\ntype internal struct{}\n")
+	p.Link()
+	if p.ExportedType(p.packages["models"], "internal") {
+		t.Fatal("去掉 pub 后小写类型应不可见（索引应随增量重建）")
+	}
+}

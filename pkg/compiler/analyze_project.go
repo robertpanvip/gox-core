@@ -101,11 +101,12 @@ type Package struct {
 	Files   []*FileUnit // 该包的源文件
 	project *Project
 
-	scope       *Scope                         // 包级作用域：合并所有文件顶层声明
-	imports     map[string]*Package            // 别名 → 被导入包
-	exports     map[string]*Binding            // 导出符号（首字母大写 或 pub）
-	fieldTable  map[string]map[string]*Binding // 合并字段表（类型名 → 字段名 → 绑定）
-	methodTable map[string]map[string]*Binding // 合并方法表（类型名 → 方法名 → 绑定）
+	scope         *Scope                         // 包级作用域：合并所有文件顶层声明
+	imports       map[string]*Package            // 别名 → 被导入包
+	exports       map[string]*Binding            // 导出符号（首字母大写 或 pub）
+	exportedTypes map[string]bool                // 类型名 → 是否对外可见（pub/大写），Link 阶段构建，查询 O(1)
+	fieldTable    map[string]map[string]*Binding // 合并字段表（类型名 → 字段名 → 绑定）
+	methodTable   map[string]map[string]*Binding // 合并方法表（类型名 → 方法名 → 绑定）
 }
 
 // TypeKey 是类型的身份：包名（导入路径）+ 类型名。取代裸类型名查询，
@@ -401,41 +402,22 @@ func (p *Project) pkgDeclares(pkg *Package, name string) bool {
 //  2. 该类型【对外可见】——首字母大写或带 pub，与 isExportedName 同口径。
 //
 // 这样普通 import 限定名与点导入裸名共用同一可见性规则，语义一致。
+//
+// 【评审第 10 轮 P2 性能】可见性在 Link 阶段由 collectTypeNames 顺带写入
+// pkg.exportedTypes，本方法查询期 O(1)，不再遍历 AST；增量更新随 Link 重建。
+// 【评审第 10 轮 P2 API 一致性】作为公开 API，入口先 ensureLinked()，保证未
+// Link 时也能读到正确索引（与 TypeKeyOf/TypeKeyByPath/ResolveTypeExprStrictEx 一致）。
 func (p *Project) ExportedType(pkg *Package, name string) bool {
 	if p == nil || pkg == nil || name == "" {
 		return false
 	}
+	p.ensureLinked()
 	// 条件 1：必须先是类型声明——排除同名公开函数/变量被误当类型。
 	if !p.pkgDeclares(pkg, name) {
 		return false
 	}
-	// 条件 2a：首字母大写直接可见（Go/GX 惯例，绝大多数场景，零 AST 遍历）。
-	if isExportedName(name, nil) {
-		return true
-	}
-	// 条件 2b：小写名——必须找到带 pub 的 NType 声明节点才可见。
-	for _, fu := range pkg.Files {
-		if fu == nil || fu.Root == nil {
-			continue
-		}
-		found := false
-		frontWalk(fu.Root, func(n *Node) bool {
-			if found {
-				return false
-			}
-			if n.Kind == NType {
-				if tv, ok := n.View.(*TypeView); ok && tv.Name != nil && tv.Name.Name == name {
-					found = isExportedName(name, n)
-					return false
-				}
-			}
-			return true
-		})
-		if found {
-			return true
-		}
-	}
-	return false
+	// 条件 2：对外可见性——Link 阶段已按 pub/大写规则构建，O(1) 查表。
+	return pkg.exportedTypes[name]
 }
 
 // ---- 带【文件上下文】的源码级类型解析 API（评审第 6 轮 P0-2）----------------
@@ -895,6 +877,7 @@ func (p *Project) Link() {
 		pkg.scope = newScope(nil, nil)
 		pkg.imports = map[string]*Package{}
 		pkg.exports = map[string]*Binding{}
+		pkg.exportedTypes = map[string]bool{}
 		pkg.fieldTable = map[string]map[string]*Binding{}
 		pkg.methodTable = map[string]map[string]*Binding{}
 		for _, fu := range pkg.Files {
@@ -1046,6 +1029,12 @@ func collectTypeNames(root *Node, pkg *Package, types map[string]*Package, owner
 		}
 		if tv, ok := n.View.(*TypeView); ok && tv.Name != nil && tv.Name.Name != "" {
 			name := tv.Name.Name
+			// 【评审第 10 轮 P2】Link 阶段顺带构建类型可见性索引：类型对外可见
+			// （pub/大写）记入 pkg.exportedTypes，查询期 O(1) 命中，不再遍历 AST。
+			// 同名类型多文件声明时任一 pub 即导出（OR 合并，与原遍历语义一致）。
+			if pkg.exportedTypes != nil {
+				pkg.exportedTypes[name] = pkg.exportedTypes[name] || isExportedName(name, n)
+			}
 			if existing := types[name]; existing == nil {
 				types[name] = pkg
 			} else if existing != pkg && reports != nil {
