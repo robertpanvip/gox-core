@@ -343,18 +343,20 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 		return nil
 	}
 
-	// 【评审第 6 轮 P1-2 委托】类型身份与别名展开由 compiler.Project 权威处理：
-	// 当前文件 → 文件级 import 解析限定名 → TypeKey → 别名链展开到最终身份。
-	// Workspace 只保留「表达式→当前文件」的上下文与锚点查询。Project 解析失败
-	// （复杂类型 / dot import / 未建模）时静默回退到下方既有逻辑，保证零回归。
+	// 【评审第 7 轮 P1-③】语义权威在 compiler.Project：文件级 import 身份解析 +
+	// 别名链展开（含环检测）全部由 projectTypeKey 完成。Workspace 只保留编辑器
+	// 职责：表达式→当前文件上下文、dot import 位置、类型身份→声明锚点映射。
 	if k := w.projectTypeKey(g, t, off, seen); k != nil {
 		return k
 	}
 
+	// 回退只处理 Project 严格规则【刻意不覆盖】的场景：dot import 裸名、以及
+	// 无法定位 FileUnit 的编辑器上下文（手工构造树 / 未建模文件）。身份来源用
+	// 编辑器绑定（Project strict 已先行尝试过、此处不再重复）；别名展开统一
+	// 委托 Project——Workspace 不再维护第二套 alias 语义规则与环检测。
 	var key *typeKey
 	if i := strings.LastIndex(t, "."); i >= 0 {
-		alias := strings.TrimSpace(t[:i])
-		name := strings.TrimSpace(t[i+1:])
+		alias, name := strings.TrimSpace(t[:i]), strings.TrimSpace(t[i+1:])
 		pkg := ""
 		if bd := g.q.Sema.bindings.ResolveAt(alias, syntaxapi.Pos{Offset: off}); bd != nil && bd.ImportPath != "" {
 			if tg := w.groupForImportPath(bd.ImportPath); tg != nil {
@@ -364,15 +366,18 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 		if pkg == "" {
 			pkg = alias
 		}
+		// 锚点映射：Workspace 索引必须含该类型才能继续定位（编辑器职责，保留）。
 		if w.types[pkg] == nil || w.types[pkg].types[name] == nil {
 			return nil
 		}
 		key = &typeKey{pkg: pkg, name: name}
 	} else {
 		name := strings.Trim(t, "[] ")
+		// 当前包裸名：锚点映射保留。
 		if w.types[g.identity] != nil && w.types[g.identity].types[name] != nil {
 			key = &typeKey{pkg: g.identity, name: name}
 		} else {
+			// dot import 裸名：Project 严格版刻意不覆盖，Workspace 保留位置上下文。
 			for _, path := range g.dotImports {
 				if tg := w.groupForImportPath(path); tg != nil {
 					if w.types[tg.identity] != nil && w.types[tg.identity].types[name] != nil {
@@ -386,19 +391,30 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 	if key == nil {
 		return nil
 	}
-	// 展开纯别名（type A = B）：解析到目标类型，带访问集合防环。别名目标文本
-	// 在别名声明所在 package 的上下文里解析（f.T 的 import 绑定来自该 group）。
+
+	// 别名链展开统一委托 Project（消除 Workspace 第二套 alias 语义 / 环检测）。
+	if w.project != nil {
+		final := w.project.ResolveAliasFinal(compiler.TypeKey{Package: key.pkg, Name: key.name})
+		fk := typeKey{pkg: final.Package, name: final.Name}
+		if seen[fk] {
+			return nil
+		}
+		if idx := w.types[fk.pkg]; idx != nil && idx.types[fk.name] != nil {
+			seen[fk] = true
+			return &fk
+		}
+		// Project 无锚点：保留原身份，不退化到旧的 aliasTo 递归（避免第二套语义）。
+		return key
+	}
+
+	// Project 未建模（手工构造树）：仅为兼容保留旧的索引 aliasTo 递归。
 	if seen[*key] {
 		return nil
 	}
 	td := w.types[key.pkg].types[key.name]
 	if td != nil && td.aliasTo != "" {
 		seen[*key] = true
-		dg := w.groups[key.pkg]
-		if dg == nil {
-			dg = g
-		}
-		return w.resolveTypeRefDepth(dg, td.aliasTo, td.anchor, seen)
+		return w.resolveTypeRefDepth(w.groupsOr(key.pkg, g), td.aliasTo, td.anchor, seen)
 	}
 	return key
 }

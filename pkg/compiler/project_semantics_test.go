@@ -270,3 +270,96 @@ func TestResolveAliasFinal(t *testing.T) {
 		t.Errorf("循环别名应停在 X 或 Y, got %+v", got)
 	}
 }
+
+// 评审第 7 轮 P1-①：别名目标的裸名不得走全局唯一类型索引兜底。
+// app 包写 `type A = User`，但 app 既未声明也未导入 User，全项目只有
+// other/models.User —— A 不应自动指向它。
+func TestResolveAliasTargetNoGlobalFallback(t *testing.T) {
+	p := NewProject()
+	// 全项目唯一一个 User 声明在 other/models。
+	p.AddPackage("other/models", "models", "package models\ntype User struct { Name string }\n")
+	// app 声明裸名别名 A = User，未声明/导入 User。
+	p.AddPackage("app", "app", "package app\ntype A = User\n")
+	p.Link()
+
+	// 直接调用严格 API：裸名 User 在 app 作用域不可见 → 解析失败。
+	fu := p.FileUnit("app", "app#0")
+	if fu == nil {
+		t.Fatal("应能取到 app 声明文件")
+	}
+	if key, amb := p.ResolveAliasTarget(fu, "User"); amb || key != (TypeKey{}) {
+		t.Fatalf("别名目标裸名 User 不应靠全局索引解析, got key=%+v amb=%v", key, amb)
+	}
+	// 别名链停在 A 自身，不跳到 other/models.User。
+	aKey := TypeKey{Package: "app", Name: "A"}
+	if got := p.ResolveAliasFinal(aKey); got != aKey {
+		t.Fatalf("全局兜底别名应停在 A 自身, got %+v", got)
+	}
+
+	// 对比：普通源码表达式入口 TypeKeyOfFile 仍保留全局兜底（不受本次整改影响）。
+	if key, amb := p.TypeKeyOfFile(fu, "User"); amb || key != (TypeKey{Package: "other/models", Name: "User"}) {
+		t.Fatalf("普通表达式应仍可全局兜底到 other/models.User, got %+v amb=%v", key, amb)
+	}
+}
+
+// 评审第 7 轮 P1-①：别名目标的限定名严格按声明文件 import alias 解析；
+// 未导入的 alias 不得用包名/全局索引猜测。
+func TestResolveAliasTargetQualifiedStrict(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/models", "models", "package models\ntype User struct{}\n")
+	p.AddPackage("thirdparty/models", "models", "package models\ntype User struct{}\n")
+	// a.gx 只导入 app/models，别名 A = m.User 必须落到 app/models。
+	p.AddFile("app", "a.gx", "package app\nimport m \"app/models\"\ntype A = m.User\n")
+	// c.gx 未导入 m，别名 C = m.User 不应解析（即使项目里有多个 models 包）。
+	p.AddFile("app", "c.gx", "package app\ntype C = m.User\n")
+	p.Link()
+
+	fc := p.FileUnit("app", "c.gx")
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "A"}); got != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("A = m.User 应落到 app/models.User, got %+v", got)
+	}
+	if key, amb := p.ResolveAliasTarget(fc, "m.User"); amb || key != (TypeKey{}) {
+		t.Fatalf("未导入 m 的别名目标不应解析, got %+v amb=%v", key, amb)
+	}
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "C"}); got != (TypeKey{Package: "app", Name: "C"}) {
+		t.Fatalf("未导入 alias 的别名应停在自身, got %+v", got)
+	}
+}
+
+// 评审第 7 轮 P1-②：同包两个文件用【相同 import alias】m 指向不同包，各自声明
+// 别名类型 A、B。typeDeclFile 必须让 A/B 用【各自声明文件】的 import 上下文展开，
+// 验证 ResolveAliasFinal(app.A)=app/models.User、ResolveAliasFinal(app.B)=
+// thirdparty/models.User。这是 typeDeclFile 设计的核心用途，比普通 m.User 表达式
+// 更能暴露「按包合并 import 视图」的错误。
+func TestResolveAliasFinalCrossFileImportContext(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/models", "models", "package models\ntype User struct { Src string }\n")
+	p.AddPackage("thirdparty/models", "models", "package models\ntype User struct { Src string }\n")
+	p.AddFile("app", "a.gx", "package app\nimport m \"app/models\"\ntype A = m.User\n")
+	p.AddFile("app", "b.gx", "package app\nimport m \"thirdparty/models\"\ntype B = m.User\n")
+	p.Link()
+
+	// typeDeclFile 应把 A/B 分别定位到各自声明文件。
+	fa := p.FileUnit("app", "a.gx")
+	fb := p.FileUnit("app", "b.gx")
+	if got := p.typeDeclFile[TypeKey{Package: "app", Name: "A"}]; got != fa {
+		t.Fatalf("A 的声明文件应为 a.gx, got %v", got != nil)
+	}
+	if got := p.typeDeclFile[TypeKey{Package: "app", Name: "B"}]; got != fb {
+		t.Fatalf("B 的声明文件应为 b.gx, got %v", got != nil)
+	}
+
+	aKey := TypeKey{Package: "app", Name: "A"}
+	bKey := TypeKey{Package: "app", Name: "B"}
+	if got := p.ResolveAliasFinal(aKey); got != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("A 应展开到 app/models.User, got %+v", got)
+	}
+	if got := p.ResolveAliasFinal(bKey); got != (TypeKey{Package: "thirdparty/models", Name: "User"}) {
+		t.Fatalf("B 应展开到 thirdparty/models.User, got %+v", got)
+	}
+
+	// 别名链保持隔离：A、B 的 AliasTo 文本相同（m.User），但最终身份不同。
+	if p.AliasTargetOf(aKey) != "m.User" || p.AliasTargetOf(bKey) != "m.User" {
+		t.Fatalf("A/B 别名目标文本都应为 m.User")
+	}
+}

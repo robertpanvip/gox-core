@@ -56,6 +56,7 @@ const (
 	ReportDuplicateType                          // 跨包类型名冲突（裸名成员查询有歧义）
 	ReportAmbiguousField                         // 合并字段表同名冲突
 	ReportAmbiguousMethod                        // 合并方法表同名冲突
+	ReportAmbiguousImport                        // import 路径末段兜底命中多个候选包（不静默选择）
 )
 
 // ProjectReport 是一条项目级语义诊断（重复声明 / 导入冲突 / 成员歧义）。
@@ -77,6 +78,8 @@ func (r ProjectReport) String() string {
 		kind = "ambiguous field"
 	case ReportAmbiguousMethod:
 		kind = "ambiguous method"
+	case ReportAmbiguousImport:
+		kind = "ambiguous import"
 	}
 	msg := kind + " " + r.Name + " in " + r.PkgPath
 	if r.Detail != "" {
@@ -230,6 +233,18 @@ func (p *Project) typeOwnerForFileStrict(fu *FileUnit, typeName string) (owner *
 		return nil, typeName, false
 	}
 	return p.typeOwnerIn(fu.pkg, fu.Imports, typeName, false)
+}
+
+// typeOwnerForPkgStrict 是「无声明文件」退化场景下的包级严格解析：只做「包 import
+// 合并视图的限定名 + 当前包裸名」，同样不做全局唯一兜底。供别名目标解析在拿不到
+// 声明 FileUnit 时使用（评审第 7 轮 P1-①：别名目标绝不靠全局索引猜测）。
+func (p *Project) typeOwnerForPkgStrict(pkgPath, typeName string) (owner *Package, bare string, ambiguous bool) {
+	cur := p.packages[pkgPath]
+	var imports map[string]*Package
+	if cur != nil {
+		imports = cur.imports
+	}
+	return p.typeOwnerIn(cur, imports, typeName, false)
 }
 
 // typeOwnerIn 是类型身份解析的统一核心，参数化为「当前包 + 该上下文的 import 映射」。
@@ -834,16 +849,24 @@ func (p *Project) Link() {
 				}
 			}
 			for _, spec := range importSpecs(fu.Root) {
-				// 完整 ImportPath 始终优先精确匹配。未登记该路径时按路径末段
-				// 兜底（兼容上层用 package 名作包 id、import 却写完整路径的旧
-				// 调用，与 Workspace.groupForImportPath 的末段兜底同口径），
-				// 再退 alias 对应的 package 名；多包同名视为歧义不取第一个。
+				// 完整 ImportPath 永远最高优先级：精确命中即采纳，不参与任何
+				// 末段猜测（评审第 7 轮 P1-④）。
 				target := p.packages[spec.path]
 				if target == nil {
+					// 末段兜底是【明确的兼容模式】：仅当某包的 package 声明名恰好
+					// 等于路径末段时才采纳（兼容上层用 package 名作包 id、import
+					// 却写完整路径的旧调用，与 Workspace.groupForImportPath 同口径）。
+					// 绝不按「包的导入路径恰好等于末段」匹配——那会让一个恰好同名
+					// 的 Package 路径静默覆盖真实 import 语义；末段命中多个声明名
+					// 相同的包时视为歧义，记录诊断、不静默取第一个。
 					seg := lastPathSegment(spec.path)
-					if bySeg := p.packages[seg]; bySeg != nil {
-						target = bySeg
-					} else if bySeg := p.packageByNameUnique(seg); bySeg != nil {
+					bySeg, ambiguousSeg := p.PackageByNameEx(seg)
+					if ambiguousSeg {
+						p.reports = append(p.reports, ProjectReport{
+							Kind: ReportAmbiguousImport, PkgPath: spec.path, Name: seg,
+							Detail: "import path 末段匹配多个 package 声明名，不静默选择",
+						})
+					} else {
 						target = bySeg
 					}
 				}

@@ -432,3 +432,68 @@ func TestFileScopedResolutionAPI(t *testing.T) {
 		t.Fatalf("a.gx 不应解析到 thirdparty 的字段, got %v", got)
 	}
 }
+
+// 评审第 7 轮 P1-④：完整 ImportPath 永远最高优先级；路径末段兜底只按 package
+// 声明名匹配，多候选歧义；绝不因「路径恰好等于末段」而静默覆盖真实 import 语义。
+func TestImportPathFallbackTightened(t *testing.T) {
+	// 场景 1：完整路径 app/models 与「路径恰为 models」的包同时存在，import
+	// 写完整路径必须精确命中 app/models，不能被路径恰为 models 的包截胡。
+	{
+		p := NewProject()
+		p.AddPackage("app/models", "models", "package models\ntype User struct { FromApp string }\n")
+		// 路径恰好是 "models"，但 package 声明名也是 models —— 旧逻辑 p.packages["models"]
+		// 会在完整路径不存在时命中它；完整路径存在时本就精确，这里验证精确优先。
+		p.AddPackage("models", "models", "package models\ntype User struct { FromBare string }\n")
+		fu := p.AddFile("app", "a.gx", "package app\nimport m \"app/models\"\nfunc a() { _ = m.User{} }\n")
+		p.Link()
+		if got := fu.Imports["m"]; got == nil || got.Path != "app/models" {
+			t.Fatalf("完整路径应精确命中 app/models, got %v", got)
+		}
+	}
+
+	// 场景 2：完整路径未登记，末段 "models" 命中【多个 package 声明名为 models 的
+	// 包】→ 歧义，记录 ReportAmbiguousImport，不静默取第一个（fu.Imports 不命中）。
+	{
+		p := NewProject()
+		p.AddPackage("app/models", "models", "package models\ntype User struct{}\n")
+		p.AddPackage("thirdparty/models", "models", "package models\ntype User struct{}\n")
+		fu := p.AddFile("app", "a.gx", "package app\nimport m \"unregistered/models\"\nfunc a() { _ = m.User{} }\n")
+		p.Link()
+		if got := fu.Imports["m"]; got != nil {
+			t.Fatalf("末段多候选应判歧义、不静默选择, got %v", got)
+		}
+		found := false
+		for _, r := range p.Reports() {
+			if r.Kind == ReportAmbiguousImport && r.Name == "models" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("末段多候选应记录 ReportAmbiguousImport, reports=%v", p.Reports())
+		}
+	}
+
+	// 场景 3：完整路径未登记，只存在路径恰为 "models" 但 package 声明名不同
+	// （package x）的包 —— 末段按声明名匹配不应命中它，避免同名路径静默覆盖。
+	{
+		p := NewProject()
+		p.AddPackage("models", "x", "package x\ntype User struct{}\n")
+		fu := p.AddFile("app", "a.gx", "package app\nimport m \"other/models\"\nfunc a() { _ = m.User{} }\n")
+		p.Link()
+		if got := fu.Imports["m"]; got != nil {
+			t.Fatalf("路径恰为末段但声明名不同的包不应被末段兜底命中, got %v", got)
+		}
+	}
+
+	// 场景 4：合法兼容——完整路径未登记，唯一一个 package 声明名为 models 的包
+	// 存在 → 末段兜底命中（保留旧调用兼容）。
+	{
+		p := NewProject()
+		p.AddPackage("some/path", "models", "package models\ntype User struct{}\n")
+		fu := p.AddFile("app", "a.gx", "package app\nimport m \"some/models\"\nfunc a() { _ = m.User{} }\n")
+		p.Link()
+		if got := fu.Imports["m"]; got == nil || got.Path != "some/path" {
+			t.Fatalf("末段唯一命中应兼容解析到 some/path, got %v", got)
+		}
+	}
+}

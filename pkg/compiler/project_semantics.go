@@ -137,10 +137,43 @@ func (p *Project) MethodOf(key TypeKey, method string) (m MethodSemantics, ok bo
 	return MethodSemantics{}, false
 }
 
+// ResolveAliasTarget 是【别名目标】专用的严格解析（评审第 7 轮 P1-①）。
+//
+// 别名声明里的裸类型名必须是「声明文件作用域内可见」的名字，绝不允许靠全局
+// 唯一类型索引猜到别的包——例如 app 包写 `type A = User`，即使全项目只有
+// other/models.User，A 也不应自动指向它（app 既未声明也未导入 User）。
+//
+// 规则（优先级从高到低，均不启用全局兜底）：
+//   - 限定名 m.User：仅按声明文件的 import alias 解析（fu.Imports）；
+//   - 裸名 User：仅当前包自身声明；
+//   - 点导入裸名：由 fu.pkg 的点导入包提供（若已建模则命中，否则停在别名节点）；
+//   - 全局唯一索引：绝不参与。
+//
+// 这与 TypeKeyOfFile（普通源码表达式入口，保留全局兜底作兼容）刻意分离：别名
+// 语义必须严格，普通表达式解析不受影响。ambiguous=true 表示多候选，调用方应
+// 停在别名节点而非猜测。
+func (p *Project) ResolveAliasTarget(fu *FileUnit, expr string) (key TypeKey, ambiguous bool) {
+	if p == nil || expr == "" {
+		return TypeKey{}, false
+	}
+	p.ensureLinked()
+	if fu == nil {
+		// 无声明文件无法确定作用域：交给调用方按包级视图退化，不在此猜测。
+		return TypeKey{}, false
+	}
+	owner, bare, ambiguous := p.typeOwnerForFileStrict(fu, expr)
+	if ambiguous || owner == nil || bare == "" {
+		return TypeKey{}, ambiguous
+	}
+	return TypeKey{Package: owner.Path, Name: bare}, false
+}
+
 // ResolveAliasFinal 把类型身份沿别名链展开到最终身份（评审第 6 轮 P1-2）。
-// 别名目标文本在【别名声明所在文件】的 import 作用域里解析（如 type A = f.B
-// 的 f 来自声明 A 的文件）；带 seen 访问集合处理循环别名。非别名返回自身。
-// 无法继续解析（目标文本不认识/循环）时返回当前可达的最终身份。
+// 别名目标文本在【别名声明所在文件】的 import 作用域里【严格】解析（如 type
+// A = f.B 的 f 来自声明 A 的文件）；带 seen 访问集合处理循环别名。非别名返回
+// 自身。无法继续解析（目标文本不认识/循环）时返回当前可达的最终身份。
+//
+// 评审第 7 轮 P1-①：目标解析改用 ResolveAliasTarget，裸名不再走全局唯一兜底。
 func (p *Project) ResolveAliasFinal(key TypeKey) TypeKey {
 	if p == nil {
 		return key
@@ -157,21 +190,35 @@ func (p *Project) ResolveAliasFinal(key TypeKey) TypeKey {
 		if sem == nil || sem.Kind != "alias" || sem.AliasTo == "" {
 			return cur
 		}
-		// 用声明该别名的文件的 import 上下文解析目标文本。
+		// 用声明该别名的文件的 import 上下文【严格】解析目标文本。
 		fu := p.typeDeclFile[cur]
 		var next TypeKey
 		var ambiguous bool
 		if fu != nil {
-			next, ambiguous = p.TypeKeyOfFile(fu, sem.AliasTo)
+			next, ambiguous = p.ResolveAliasTarget(fu, sem.AliasTo)
 		} else {
-			// 兜底：无声明文件时按包级视图解析。
-			next, ambiguous = p.TypeKeyOf(cur.Package, sem.AliasTo)
+			// 兜底：无声明文件时按当前别名所属包的包级视图严格解析。
+			next, ambiguous = p.resolveAliasTargetInPackage(cur.Package, sem.AliasTo)
 		}
 		if ambiguous || next == (TypeKey{}) {
-			return cur // 目标无法解析为类型身份，停在别名节点
+			return cur // 目标无法严格解析为类型身份，停在别名节点
 		}
 		cur = next
 	}
+}
+
+// resolveAliasTargetInPackage 在指定包级视图下严格解析别名目标（无 FileUnit 时的
+// 退化路径）。限定名走包 import 合并视图；裸名仅当前包自身声明；不启用全局兜底。
+func (p *Project) resolveAliasTargetInPackage(pkgPath, expr string) (key TypeKey, ambiguous bool) {
+	if p == nil || expr == "" {
+		return TypeKey{}, false
+	}
+	p.ensureLinked()
+	owner, bare, ambiguous := p.typeOwnerForPkgStrict(pkgPath, expr)
+	if ambiguous || owner == nil || bare == "" {
+		return TypeKey{}, ambiguous
+	}
+	return TypeKey{Package: owner.Path, Name: bare}, false
 }
 
 // rebuildTypeSemantics 在 Link 阶段一次性重建全项目类型语义缓存。
