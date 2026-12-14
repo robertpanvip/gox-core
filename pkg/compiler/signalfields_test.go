@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -80,4 +81,29 @@ var signalCompoundCases = []struct {
 	{"compound-and-incdec", "package main\nsig count = 0\nfunc main() {\n    count += 3\n    count++\n    count--\n}\n"},
 	{"sigfield-compound-incdec", "package main\ntype Counter struct { sig n int }\nfunc main() { c := Counter{n: 1}; c.n += 2; c.n++ }\n"},
 	{"sigfield-compound-rhs-read", "package main\ntype S struct{ sig x int; sig y int }\nfunc main(){ s := S{x:1,y:2}; s.x += s.y; _ = s }"},
+}
+
+// TestSignalCompoundParity 消费 signalCompoundCases：sig 复合赋值/自增自减降级
+// 的 emitter 产物与 syntax.Compile 逐 token 对拍。此前该用例集定义后从未接线，
+// 等于没有对拍守护；这里补上，防止 flatCompoundOps→isFlatCompoundOp 收敛回归。
+func TestSignalCompoundParity(t *testing.T) {
+	for _, c := range signalCompoundCases {
+		t.Run(c.name, func(t *testing.T) { assertGoParity(t, c.src) })
+	}
+}
+
+// TestFlatCompoundOpDerivedFromAuthority 锁定口径派生关系：isFlatCompoundOp 必须
+// 恰为 isWriteOpText 剔除 '='/'++'/'--' 的子集。这样复合赋值运算符清单只有
+// isWriteOpText 一个权威来源，杜绝两套口径漂移。
+func TestFlatCompoundOpDerivedFromAuthority(t *testing.T) {
+	excluded := map[string]bool{"=": true, "++": true, "--": true}
+	for _, op := range []string{
+		"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "&^=",
+		"++", "--", "==", "!=", "<", ">", " := ", "",
+	} {
+		want := isWriteOpText(op) && !excluded[strings.TrimSpace(op)]
+		if got := isFlatCompoundOp(op); got != want {
+			t.Errorf("isFlatCompoundOp(%q)=%v, want %v (isWriteOpText=%v)", op, got, want, isWriteOpText(op))
+		}
+	}
 }

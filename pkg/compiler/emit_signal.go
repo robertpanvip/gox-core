@@ -179,7 +179,7 @@ func isSigAssignNode(n *Node, ctx *EmitCtx) bool {
 		return false
 	}
 	op := v.Op.Text()
-	if op != "=" && !flatCompoundOps[op] {
+	if op != "=" && !isFlatCompoundOp(op) {
 		return false
 	}
 	return isSigLValue(v.LHS[0], ctx)
