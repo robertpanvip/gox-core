@@ -220,12 +220,17 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 	w.authority = newTypeAuthority(w)
 	// 按 identity 收集文档：有 ImportPath 用完整路径（区分 a/util 与 b/util），
 	// 否则回退 package 声明名（兼容旧调用与单包场景）。保持插入顺序。
+	// P2-D：每份源码只 Parse 一次，一次提取 package 名与 dot imports——
+	// 旧实现在 packageNameOf 与 buildGroup 里各 Parse 一次（2N 次），现合并为 N 次。
 	pkgOrder := []string{}
 	pkgDocs := map[string][]WSDoc{}
+	metaByURI := make(map[string]singleFileMeta, len(ordered))
 	for _, d := range ordered {
+		meta := scanSingleFileMeta(d.Src)
+		metaByURI[d.URI] = meta
 		id := d.ImportPath
 		if id == "" {
-			id = packageNameOf(d.Src)
+			id = meta.pkg
 		}
 		if _, ok := pkgDocs[id]; !ok {
 			pkgOrder = append(pkgOrder, id)
@@ -234,7 +239,7 @@ func NewWorkspace(docs []WSDoc) *Workspace {
 		w.byURI[d.URI] = id
 	}
 	for _, id := range pkgOrder {
-		g := buildGroup(packageNameOf(pkgDocs[id][0].Src), pkgDocs[id])
+		g := buildGroupWithMeta(metaByURI, pkgDocs[id])
 		g.identity = id
 		g.w = w
 		for _, d := range g.pubDecls {
@@ -259,16 +264,22 @@ func (w *Workspace) groupForImportPath(path string) *wsGroup {
 	return w.groups[pkgFromImportPath(path)]
 }
 
-// packageNameOf 从源码提取 package 声明名；取不到返回空串（归为同组）。
-func packageNameOf(src string) string {
+// singleFileMeta 是单份源码一次 Parse 提取的元数据（P2-D）。
+type singleFileMeta struct {
+	pkg        string   // package 声明名；取不到为空
+	dotImports []string // . 导入路径列表
+}
+
+// scanSingleFileMeta 对单份源码 Parse 一次，一次提取 package 名与 dot imports。
+// 旧实现 packageNameOf 与 buildGroup 各 Parse 一次，这里合并为一次（2N → N）。
+func scanSingleFileMeta(src string) singleFileMeta {
 	root := compiler.Parse(src)
-	name := ""
+	var m singleFileMeta
 	frontWalk(root, func(n *compiler.Node) bool {
-		if n.Kind == compiler.NPackage && name == "" {
-			// package 子句的名字叶。
+		if n.Kind == compiler.NPackage && m.pkg == "" {
 			frontWalk(n, func(c *compiler.Node) bool {
 				if c.Kind == compiler.NIdent && c.Name != "" {
-					name = c.Name
+					m.pkg = c.Name
 					return false
 				}
 				return true
@@ -277,16 +288,28 @@ func packageNameOf(src string) string {
 		}
 		return true
 	})
-	return name
+	m.dotImports = frontDotImportPaths(root)
+	return m
 }
 
-// buildGroup 把同包文档拼接成一个联合 Query，并建立偏移映射。
-func buildGroup(pkg string, docs []WSDoc) *wsGroup {
+// packageNameOf 从源码提取 package 声明名；取不到返回空串（归为同组）。
+// 保留为独立工具（其它包/测试可能调用）；NewWorkspace 已改用 scanSingleFileMeta 一次提取。
+func packageNameOf(src string) string {
+	return scanSingleFileMeta(src).pkg
+}
+
+// buildGroupWithMeta 把同包文档拼接成一个联合 Query，并建立偏移映射。
+// metaByURI 含每份文档预先一次 Parse 得到的元数据，避免重复 Parse。
+func buildGroupWithMeta(metaByURI map[string]singleFileMeta, docs []WSDoc) *wsGroup {
+	pkg := ""
+	if len(docs) > 0 {
+		pkg = metaByURI[docs[0].URI].pkg
+	}
 	g := &wsGroup{pkg: pkg, docs: docs, files: make([]wsFile, 0, len(docs)), fileIndex: map[string]int{}, pubDecls: map[string]*pubDecl{}}
 	var joined []byte
 	line := 0
 	for _, d := range docs {
-		g.dotImports = append(g.dotImports, frontDotImportPaths(compiler.Parse(d.Src))...)
+		g.dotImports = append(g.dotImports, metaByURI[d.URI].dotImports...)
 		fl := wsFile{uri: d.URI, srcLines: []int{0}}
 		for i := 0; i < len(d.Src); i++ {
 			if d.Src[i] == '\n' {
