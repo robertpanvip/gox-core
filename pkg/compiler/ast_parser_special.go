@@ -646,26 +646,8 @@ func (p *parser) buildObjectLitAt(start int) (*Node, int) {
 	if start >= len(toks) || toks[start].Text != "{" {
 		return nil, -1
 	}
-	// 先用独立的深度扫描确认花括号闭合，避免半途失败污染调用方位置。
-	depth := 0
-	end := -1
-	for k := start; k < len(toks); k++ {
-		tk := toks[k]
-		if tk.Kind == syntaxapi.EOF {
-			break
-		}
-		switch tk.Text {
-		case "{":
-			depth++
-		case "}":
-			depth--
-			if depth == 0 {
-				end = k
-				goto found
-			}
-		}
-	}
-found:
+	// 复用统一的括号匹配确认花括号闭合，避免半途失败污染调用方位置。
+	end := p.matchDelimAt(start, "{", "}")
 	if end < 0 {
 		return nil, -1 // 未闭合，回退给调用方当普通标点
 	}

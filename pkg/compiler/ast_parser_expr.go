@@ -319,22 +319,8 @@ func (p *parser) parseIndexOrSlice(base *Node) *Node {
 		return nil
 	}
 	// 判断括号内是否有顶层 ':' → 切片；否则索引。
-	hasColon := false
-	depth := 0
-	for i := p.pos + 1; i < close; i++ {
-		switch p.toks[i].Text {
-		case "(", "[", "{":
-			depth++
-		case ")", "]", "}":
-			depth--
-		case ":":
-			if depth == 0 {
-				hasColon = true
-			}
-		}
-	}
 	kind := NIndex
-	if hasColon {
+	if hasTopLevelToken(p.toks, p.pos+1, close, ":") {
 		kind = NSliceExpr
 	}
 	n := &Node{Kind: kind}

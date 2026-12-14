@@ -149,27 +149,35 @@ func isTrivia(t syntaxapi.Token) bool {
 func (p *parser) cur() syntaxapi.Token { return p.toks[p.pos] }
 func (p *parser) atEnd() bool          { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == syntaxapi.EOF }
 
+// hasTopLevelToken 判断 token 区间 [start, end) 内是否在括号深度为 0 处出现
+// target 文本。开括号集合 ( [ { 与闭括号集合 ) ] } 统一计入深度（AST 第四轮 4a：
+// 收敛 parseIndexOrSlice 等处重复的"顶层分隔符检测"扫描）。
+func hasTopLevelToken(toks []syntaxapi.Token, start, end int, target string) bool {
+	depth := 0
+	for i := start; i < end && i < len(toks); i++ {
+		switch toks[i].Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		case target:
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // peekReceiverParen 判断当前 p.cur()=='(' 是否是方法 receiver 括号。
 // 判据：跳过括号内 trivia 找到 ')'，其后（跳过 trivia）应是一个 Ident（方法名），
 // 且该 Ident 之后（跳过 trivia）紧跟 '('（参数列表）。满足即为 receiver。
 func (p *parser) peekReceiverParen() bool {
-	depth := 0
-	j := p.pos
-	for ; j < len(p.toks) && p.toks[j].Kind != syntaxapi.EOF; j++ {
-		t := p.toks[j]
-		if t.Text == "(" {
-			depth++
-		} else if t.Text == ")" {
-			depth--
-			if depth == 0 {
-				break
-			}
-		}
-	}
-	if j >= len(p.toks) || p.toks[j].Text != ")" {
+	match := p.matchDelimAt(p.pos, "(", ")")
+	if match < 0 {
 		return false
 	}
-	j++ // 越过 ')'
+	j := match + 1 // 越过 ')'
 	for j < len(p.toks) && isTrivia(p.toks[j]) {
 		j++
 	}
