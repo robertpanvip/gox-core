@@ -36,6 +36,12 @@ type FileUnit struct {
 	FE   *FrontendContext // 唯一前端上下文（Root + Resolver + Source）
 	Root *Node            // = FE.Root，NFile 根
 	Res  *Resolver        // = FE.Resolver，该文件的语义解析结果
+
+	// Imports 是该文件的 import 别名 → 目标包映射。import 是【文件级作用域】：
+	// 同一包的不同文件可用相同 alias 指向不同路径（a.gx 的 m→app/models，
+	// b.gx 的 m→thirdparty/models），因此必须按 FileUnit 存储，不能放 Package 级。
+	// 由 Link 阶段填充；带文件上下文的类型解析 API 走这里。
+	Imports map[string]*Package
 }
 
 // ProjectReportKind 是项目级诊断的类别。
@@ -363,7 +369,8 @@ func (p *Project) AddFile(pkgPath, fileName, src string) *FileUnit {
 		p.order = append(p.order, pkg)
 	}
 	fe := ParseContext(src)
-	fu := &FileUnit{Path: fileName, Src: src, FE: fe, Root: fe.Root, Res: fe.Resolver}
+	fu := &FileUnit{Path: fileName, Src: src, FE: fe, Root: fe.Root, Res: fe.Resolver,
+		Imports: map[string]*Package{}}
 	pkg.Files = append(pkg.Files, fu)
 	if pkg.Name == "" {
 		pkg.Name = packageNameOf(fe.Root)
@@ -394,7 +401,8 @@ func (p *Project) AddParsedFile(pkgPath, fileName string, fe *FrontendContext) *
 		p.packages[pkgPath] = pkg
 		p.order = append(p.order, pkg)
 	}
-	fu := &FileUnit{Path: fileName, Src: fe.Source, FE: fe, Root: fe.Root, Res: fe.Resolver}
+	fu := &FileUnit{Path: fileName, Src: fe.Source, FE: fe, Root: fe.Root, Res: fe.Resolver,
+		Imports: map[string]*Package{}}
 	pkg.Files = append(pkg.Files, fu)
 	if pkg.Name == "" {
 		pkg.Name = packageNameOf(fe.Root)
@@ -481,7 +489,8 @@ func (p *Project) UpdateFile(pkgPath, fileName, src string) *FileUnit {
 	for i, fu := range pkg.Files {
 		if fu.Path == fileName {
 			fe := ParseContext(src)
-			nf := &FileUnit{Path: fileName, Src: src, FE: fe, Root: fe.Root, Res: fe.Resolver}
+			nf := &FileUnit{Path: fileName, Src: src, FE: fe, Root: fe.Root, Res: fe.Resolver,
+				Imports: map[string]*Package{}}
 			pkg.Files[i] = nf
 			// package 声明变化：同步包名与 byName 索引。
 			if newName := packageNameOf(fe.Root); newName != "" && newName != pkg.Name {
@@ -673,8 +682,19 @@ func (p *Project) Link() {
 
 	// 2) 解析 import：别名（或路径末段）→ 目标 Package，并给别名叶的 BImport
 	// 绑定补上 Pkg（Parse/collectDecl 已挂 BImport 但无 Pkg，此处补跨包事实）。
+	// import 是【文件级作用域】：fu.Imports 是权威映射，同一包不同文件的相同
+	// alias 可指向不同包，互不覆盖。pkg.imports 仅作包级合并视图（首个写入，
+	// 确定性），供无文件上下文的旧 API 兜底，不代表任一文件的真实语义。
 	for _, pkg := range p.order {
 		for _, fu := range pkg.Files {
+			if fu.Imports == nil {
+				fu.Imports = map[string]*Package{}
+			} else {
+				// 增量重链：清空后重建，避免残留已删除的 import。
+				for k := range fu.Imports {
+					delete(fu.Imports, k)
+				}
+			}
 			for _, spec := range importSpecs(fu.Root) {
 				// 完整 ImportPath 始终优先精确匹配；仅当未登记该路径时才按
 				// package 名兜底，且多包同名视为歧义不取第一个。
@@ -685,7 +705,15 @@ func (p *Project) Link() {
 				if target == nil {
 					continue
 				}
-				pkg.imports[spec.alias] = target
+				// 文件级权威映射：同 alias 在本文件内若重复，取首个（源码里
+				// 同文件重复 import 同一 alias 本身是错误，取首个保证确定）。
+				if _, exists := fu.Imports[spec.alias]; !exists {
+					fu.Imports[spec.alias] = target
+				}
+				// 包级合并视图：首个写入者胜，确定性；仅供旧 API 兜底。
+				if _, exists := pkg.imports[spec.alias]; !exists {
+					pkg.imports[spec.alias] = target
+				}
 				bindImportAlias(fu.Root, spec.alias, target)
 			}
 		}
@@ -861,9 +889,11 @@ func (p *Project) rebindFile(pkg *Package, fu *FileUnit) {
 			return true
 		}
 		// import 别名引用叶：Parse 时已被 resolveRefs 绑成 BImport（Pkg=nil），
-		// 这里按包名统一补全 Pkg，使 selectorMember 能查目标包导出。
+		// 这里按【本文件】的 import 作用域补全 Pkg（评审第 6 轮 P0：import 是
+		// 文件级作用域，绝不能用包级合并视图——否则同包多文件相同 alias 指向
+		// 不同包时会被覆盖，a.gx/b.gx 的 m.User 解析到同一目标）。
 		if n.Bind != nil && n.Bind.Kind == BImport && n.Bind.Pkg == nil {
-			if target := pkg.imports[n.Name]; target != nil {
+			if target := fu.Imports[n.Name]; target != nil {
 				n.Bind.Pkg = target
 			}
 		}
@@ -884,7 +914,8 @@ func (p *Project) rebindFile(pkg *Package, fu *FileUnit) {
 			b = pkg.scope.Lookup(n.Name) // 同包跨文件顶层声明
 		}
 		if b == nil {
-			if target := pkg.imports[n.Name]; target != nil {
+			// 同样按本文件 import 作用域解析（非包级），见上方说明。
+			if target := fu.Imports[n.Name]; target != nil {
 				b = &Binding{Name: n.Name, Kind: BImport, Pkg: target, Scope: fu.Res.File}
 			}
 		}

@@ -357,3 +357,44 @@ func TestTypeKeyIdentityAPI(t *testing.T) {
 		t.Fatal("不存在的类型 exists 应为 false")
 	}
 }
+
+// P0(评审第6轮)：import 是文件级作用域。同包两个文件用相同 alias m 指向不同
+// 路径，必须各自隔离——不能因包级映射覆盖而让 a.gx/b.gx 都解析到同一包。
+func TestImportAliasFileScope(t *testing.T) {
+	proj := NewProject()
+	// 两个被导入包都声明 User，但字段不同，便于判别解析到哪个。
+	proj.AddPackage("app/models", "models", "package models\ntype User struct { FromModels string }\n")
+	proj.AddPackage("thirdparty/models", "models", "package models\ntype User struct { FromThirdParty string }\n")
+	// 同包 app 的两个文件，都用 alias m，但指向不同包。
+	fa := proj.AddFile("app", "a.gx", "package app\nimport m \"app/models\"\nfunc a() { _ = m.User{} }\n")
+	fb := proj.AddFile("app", "b.gx", "package app\nimport m \"thirdparty/models\"\nfunc b() { _ = m.User{} }\n")
+	proj.Link()
+
+	// 文件级 Imports 必须各自指向正确目标，互不覆盖。
+	if got := fa.Imports["m"]; got == nil || got.Path != "app/models" {
+		t.Fatalf("a.gx 的 m 应指向 app/models, got %v", got)
+	}
+	if got := fb.Imports["m"]; got == nil || got.Path != "thirdparty/models" {
+		t.Fatalf("b.gx 的 m 应指向 thirdparty/models, got %v", got)
+	}
+
+	// resolver 里别名引用叶的绑定也应按文件隔离。
+	checkAliasBind := func(fu *FileUnit, wantPath string) {
+		t.Helper()
+		found := false
+		walk(fu.Root, func(n *Node) bool {
+			if n.Kind == NIdent && n.Name == "m" && n.Bind != nil && n.Bind.Kind == BImport {
+				if n.Bind.Pkg == nil || n.Bind.Pkg.Path != wantPath {
+					t.Errorf("别名叶 m 应绑定 %s, got %v", wantPath, n.Bind.Pkg)
+				}
+				found = true
+			}
+			return true
+		})
+		if !found {
+			t.Errorf("未找到别名 m 的 BImport 绑定 (%s)", wantPath)
+		}
+	}
+	checkAliasBind(fa, "app/models")
+	checkAliasBind(fb, "thirdparty/models")
+}
