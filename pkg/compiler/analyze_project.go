@@ -100,7 +100,7 @@ type TypeKey struct {
 type Project struct {
 	packages   map[string]*Package   // 导入路径 → 包
 	order      []*Package            // 保持插入顺序
-	byName     map[string]*Package   // package 名 → 包（用于无别名 import 匹配）
+	byName     map[string][]*Package // package 名 → 全部同名包（不同路径可同名；单值会互相覆盖）
 	types      map[string]*Package   // 类型名 → 首个声明包（兼容入口，单值）
 	typeOwners map[string][]*Package // 类型名 → 全部声明包（按 Link 顺序，供歧义判定）
 	linked     bool
@@ -112,9 +112,36 @@ type Project struct {
 func NewProject() *Project {
 	return &Project{
 		packages:   map[string]*Package{},
-		byName:     map[string]*Package{},
+		byName:     map[string][]*Package{},
 		types:      map[string]*Package{},
 		typeOwners: map[string][]*Package{},
+	}
+}
+
+// addByName 把 pkg 登记到 package 名的同名包列表（去重，保持插入序）。
+func (p *Project) addByName(name string, pkg *Package) {
+	if name == "" || pkg == nil {
+		return
+	}
+	for _, existing := range p.byName[name] {
+		if existing == pkg {
+			return
+		}
+	}
+	p.byName[name] = append(p.byName[name], pkg)
+}
+
+// removeByName 从 package 名的同名包列表移除 pkg；列表空则删键。
+func (p *Project) removeByName(name string, pkg *Package) {
+	list := p.byName[name]
+	for i, existing := range list {
+		if existing == pkg {
+			p.byName[name] = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(p.byName[name]) == 0 {
+		delete(p.byName, name)
 	}
 }
 
@@ -155,9 +182,10 @@ func (p *Project) typeOwner(typeName string) *Package {
 
 // typeOwnerFor 按「查询上下文包 + 类型名」解析类型身份，取代旧的裸名取第一个。
 // 规则（优先级从高到低）：
-//  1. typeName 带限定名前缀（models.User）：用当前包的 imports 映射把前缀解析为
-//     目标包（别名优先、包名次之、路径末段兜底），只在该目标包查类型——不再丢弃前缀、
-//     不再被当前包同名类型截胡。
+//  1. typeName 带限定名前缀（m.User）：这是源码级限定表达式，前缀必须严格按
+//     当前包的 import 别名解析（cur.imports，含默认路径末段别名）。未导入的包名
+//     不得解析——不允许用未 import 的 package 名访问类型。需要按完整导入路径查询
+//     时请用 Package(path) + TypeByKey 等显式 API，二者不得混用。
 //  2. 裸名（User）：先查当前包自身声明；再由全局类型索引定位。
 //  3. 全局定位唯一命中 → 返回该包；多包声明同名类型 → 返回歧义标记，不静默取第一个。
 //
@@ -173,18 +201,17 @@ func (p *Project) typeOwnerFor(pkgPath, typeName string) (owner *Package, bare s
 	}
 	cur := p.packages[pkgPath]
 
-	// 规则 1：限定名前缀按当前包 imports 映射解析到唯一目标包。
-	if qualifier != "" && cur != nil {
-		if target := cur.imports[qualifier]; target != nil && p.pkgDeclares(target, bare) {
-			return target, bare, false
+	// 规则 1：限定名前缀严格按当前包 imports 映射解析（源码级语义）。
+	// 不使用 byName / packages 兜底：那会让未导入的包名可用，混淆源码表达式与
+	// 内部类型身份查询两条路径。
+	if qualifier != "" {
+		if cur != nil {
+			if target := cur.imports[qualifier]; target != nil && p.pkgDeclares(target, bare) {
+				return target, bare, false
+			}
 		}
-		if target := p.byName[qualifier]; target != nil && p.pkgDeclares(target, bare) {
-			return target, bare, false
-		}
-		if target := p.packages[qualifier]; target != nil && p.pkgDeclares(target, bare) {
-			return target, bare, false
-		}
-		// 前缀明确给出但无法解析到声明该类型的包：返回 nil，不退化为裸名猜测。
+		// 前缀明确给出但未以该别名导入声明此类型的包：nil，不退化裸名猜测，
+		// 也不按完整名字做全局查找。
 		return nil, bare, false
 	}
 
@@ -202,6 +229,59 @@ func (p *Project) typeOwnerFor(pkgPath, typeName string) (owner *Package, bare s
 		return nil, bare, true
 	}
 	return nil, bare, false
+}
+
+// TypeKeyOf 把「查询上下文包 + 源码类型名」解析为稳定的类型身份。
+// 这是源码级入口：限定名严格按当前包 import alias 解析（见 typeOwnerFor），
+// 裸名按「当前包 → 全局唯一」解析。歧义时 ambiguous=true、key 为零值。
+// 调用方拿到 key 后可用 ResolveFieldByKey/ResolveMethodByKey 做身份级查询。
+func (p *Project) TypeKeyOf(pkgPath, typeName string) (key TypeKey, ambiguous bool) {
+	p.ensureLinked()
+	owner, bare, ambiguous := p.typeOwnerFor(pkgPath, typeName)
+	if ambiguous || owner == nil || bare == "" {
+		return TypeKey{}, ambiguous
+	}
+	return TypeKey{Package: owner.Path, Name: bare}, false
+}
+
+// TypeKeyByPath 用完整导入路径直接构造类型身份（显式身份路径，无需 import alias）。
+// exists=false 表示该路径的包未声明此类型。这是内部语义查询的入口，与源码级
+// TypeKeyOf 严格分离——绝不用于解析源码里的限定表达式。
+func (p *Project) TypeKeyByPath(packagePath, typeName string) (key TypeKey, exists bool) {
+	p.ensureLinked()
+	pkg := p.packages[packagePath]
+	if pkg == nil || typeName == "" || !p.pkgDeclares(pkg, typeName) {
+		return TypeKey{}, false
+	}
+	return TypeKey{Package: packagePath, Name: typeName}, true
+}
+
+// ResolveFieldByKey 按类型身份查字段（显式身份路径，不做源码 alias 解析）。
+// 与 ResolveField 的区别：key.Package 是完整导入路径，属于内部类型身份查询，
+// 而非源码表达式解析。
+func (p *Project) ResolveFieldByKey(key TypeKey, field string) *Binding {
+	if p == nil || key.Name == "" || field == "" {
+		return nil
+	}
+	p.ensureLinked()
+	pkg := p.packages[key.Package]
+	if pkg == nil || !p.pkgDeclares(pkg, key.Name) {
+		return nil
+	}
+	return pkg.FieldBinding(key.Name, field)
+}
+
+// ResolveMethodByKey 按类型身份查方法（显式身份路径，与 ResolveFieldByKey 同构）。
+func (p *Project) ResolveMethodByKey(key TypeKey, method string) *Binding {
+	if p == nil || key.Name == "" || method == "" {
+		return nil
+	}
+	p.ensureLinked()
+	pkg := p.packages[key.Package]
+	if pkg == nil || !p.pkgDeclares(pkg, key.Name) {
+		return nil
+	}
+	return pkg.MethodBinding(key.Name, method)
 }
 
 // pkgDeclares 判断某包是否声明了名为 name 的类型（基于 typeOwners 索引）。
@@ -286,9 +366,7 @@ func (p *Project) AddFile(pkgPath, fileName, src string) *FileUnit {
 	if pkg.Name == "" {
 		pkg.Name = packageNameOf(fe.Root)
 	}
-	if pkg.Name != "" {
-		p.byName[pkg.Name] = pkg
-	}
+	p.addByName(pkg.Name, pkg)
 	p.linked = false
 	return fu
 }
@@ -319,9 +397,7 @@ func (p *Project) AddParsedFile(pkgPath, fileName string, fe *FrontendContext) *
 	if pkg.Name == "" {
 		pkg.Name = packageNameOf(fe.Root)
 	}
-	if pkg.Name != "" {
-		p.byName[pkg.Name] = pkg
-	}
+	p.addByName(pkg.Name, pkg)
 	p.linked = false
 	return fu
 }
@@ -340,8 +416,13 @@ func (p *Project) AddPackage(pkgPath, name string, sources ...string) *Package {
 	}
 	pkg := p.packages[pkgPath]
 	if pkg != nil && name != "" {
+		// 显式 package 名覆盖 AddFile 从源码推导的名字：先清旧 byName 项，
+		// 避免同一包同时挂在旧名与新名下（评审 P0-2 关联问题）。
+		if pkg.Name != "" && pkg.Name != name {
+			p.removeByName(pkg.Name, pkg)
+		}
 		pkg.Name = name
-		p.byName[name] = pkg
+		p.addByName(name, pkg)
 	}
 	return pkg
 }
@@ -374,9 +455,7 @@ func (p *Project) RemoveFile(pkgPath, fileName string) bool {
 // 下一次 Link 时统一重建；这里处理 packages/byName/order，使删除立即生效。
 func (p *Project) dropEmptyPackage(pkg *Package) {
 	delete(p.packages, pkg.Path)
-	if p.byName[pkg.Name] == pkg {
-		delete(p.byName, pkg.Name)
-	}
+	p.removeByName(pkg.Name, pkg)
 	for i, o := range p.order {
 		if o == pkg {
 			p.order = append(p.order[:i], p.order[i+1:]...)
@@ -404,11 +483,9 @@ func (p *Project) UpdateFile(pkgPath, fileName, src string) *FileUnit {
 			pkg.Files[i] = nf
 			// package 声明变化：同步包名与 byName 索引。
 			if newName := packageNameOf(fe.Root); newName != "" && newName != pkg.Name {
-				if p.byName[pkg.Name] == pkg {
-					delete(p.byName, pkg.Name)
-				}
+				p.removeByName(pkg.Name, pkg)
 				pkg.Name = newName
-				p.byName[newName] = pkg
+				p.addByName(newName, pkg)
 			}
 			p.linked = false
 			return nf
@@ -422,9 +499,34 @@ func (p *Project) Package(path string) *Package {
 	return p.packages[path]
 }
 
-// PackageByName 按 package 子句名取包。
+// PackageByName 按 package 子句名取包。多个不同路径的包声明同名时返回 nil（歧义），
+// 调用方若需精确区分应使用完整导入路径 Package(path)。
 func (p *Project) PackageByName(name string) *Package {
-	return p.byName[name]
+	pkg, _ := p.PackageByNameEx(name)
+	return pkg
+}
+
+// PackageByNameEx 按 package 子句名取包，并报告同名包歧义。
+// 唯一命中返回该包；多包同名返回 (nil, true)；未命中返回 (nil, false)。
+func (p *Project) PackageByNameEx(name string) (pkg *Package, ambiguous bool) {
+	list := p.byName[name]
+	if len(list) == 1 {
+		return list[0], false
+	}
+	if len(list) > 1 {
+		return nil, true
+	}
+	return nil, false
+}
+
+// packageByNameUnique 供 import 解析兜底：仅当 package 名唯一命中时返回包，
+// 多包同名视为歧义，不静默取第一个。完整 ImportPath 优先由调用方精确匹配。
+func (p *Project) packageByNameUnique(name string) *Package {
+	pkg, ambiguous := p.PackageByNameEx(name)
+	if ambiguous {
+		return nil
+	}
+	return pkg
 }
 
 // Lookup 查询某包的顶层符号（含非导出，便于同包工具查询）。
@@ -572,9 +674,11 @@ func (p *Project) Link() {
 	for _, pkg := range p.order {
 		for _, fu := range pkg.Files {
 			for _, spec := range importSpecs(fu.Root) {
+				// 完整 ImportPath 始终优先精确匹配；仅当未登记该路径时才按
+				// package 名兜底，且多包同名视为歧义不取第一个。
 				target := p.packages[spec.path]
 				if target == nil {
-					target = p.byName[spec.alias]
+					target = p.packageByNameUnique(spec.alias)
 				}
 				if target == nil {
 					continue

@@ -164,9 +164,17 @@ func TestResolveFieldAmbiguousBareName(t *testing.T) {
 	if binding != nil {
 		t.Fatalf("歧义时不应返回具体 Binding, got %v", binding)
 	}
-	// 带前缀可精确消歧。
-	if got := proj.ResolveField("app/main", "a.User", "A"); got == nil || got.Kind != BField {
-		t.Fatalf("a.User.A 应精确命中, got %v", got)
+	// 源码级限定名必须严格按 import alias：main 未 import a，故 a.User 不得命中。
+	if got := proj.ResolveField("app/main", "a.User", "A"); got != nil {
+		t.Fatalf("未 import 的包名 a 不应解析到字段, got %v", got)
+	}
+	// 内部身份查询走 TypeKey 显式路径（完整导入路径），不受 import 约束。
+	key, exists := proj.TypeKeyByPath("app/a", "User")
+	if !exists || key.Package != "app/a" || key.Name != "User" {
+		t.Fatalf("TypeKeyByPath(app/a, User) = %+v exists=%v, want app/a.User", key, exists)
+	}
+	if got := proj.ResolveFieldByKey(key, "A"); got == nil || got.Kind != BField {
+		t.Fatalf("ResolveFieldByKey(app/a.User, A) 应精确命中, got %v", got)
 	}
 }
 
@@ -261,5 +269,91 @@ func TestQueryAutoRelinksAfterUpdate(t *testing.T) {
 	}
 	if !proj.IsLinked() {
 		t.Fatal("自动重链后 IsLinked 应为 true")
+	}
+}
+
+// P0(评审第4轮)：同一 package 名由不同路径声明时 byName 必须表达歧义，
+// PackageByName 返回 nil，PackageByNameEx 报告 ambiguous；完整路径仍可精确取包。
+func TestPackageByNameAmbiguous(t *testing.T) {
+	proj := NewProject()
+	proj.AddPackage("app/models", "models", "package models\ntype A struct{}\n")
+	proj.AddPackage("thirdparty/models", "models", "package models\ntype B struct{}\n")
+	proj.Link()
+
+	if got := proj.PackageByName("models"); got != nil {
+		t.Fatalf("两包同名 models，PackageByName 应返回 nil（歧义）, got %v", got.Path)
+	}
+	pkg, amb := proj.PackageByNameEx("models")
+	if !amb || pkg != nil {
+		t.Fatalf("PackageByNameEx(models) 应 ambiguous=true pkg=nil, got pkg=%v amb=%v", pkg, amb)
+	}
+	// 完整路径始终精确。
+	if proj.Package("app/models") == nil || proj.Package("thirdparty/models") == nil {
+		t.Fatal("完整导入路径应能精确取到两个包")
+	}
+	if got, amb := proj.PackageByNameEx("absent"); got != nil || amb {
+		t.Fatalf("未命中应 (nil,false), got %v %v", got, amb)
+	}
+}
+
+// P0(评审第4轮)：AddPackage 显式 package 名覆盖源码推导名时，必须清除旧 byName 项。
+func TestAddPackageClearsOldByName(t *testing.T) {
+	proj := NewProject()
+	// 源码包名为 srcname，显式指定 name=publicname。
+	proj.AddPackage("app/p", "publicname", "package srcname\nfunc F() {}\n")
+	proj.Link()
+	if proj.PackageByName("srcname") != nil {
+		t.Fatal("AddPackage 改名后不应残留旧包名 srcname")
+	}
+	if proj.PackageByName("publicname") == nil {
+		t.Fatal("AddPackage 改名后应有新包名 publicname")
+	}
+}
+
+// P0(评审第4轮)：未 import 的包名不能通过限定名解析类型；import alias（含默认别名）可。
+func TestQualifiedNameRequiresImport(t *testing.T) {
+	models := "package models\ntype User struct { Name string }\n"
+	mainSrc := "package main\nimport m \"app/models\"\nfunc f() {}\n"
+	proj := NewProject()
+	proj.AddPackage("app/models", "models", models)
+	proj.AddPackage("app/main", "main", mainSrc)
+	proj.Link()
+
+	// 显式别名 m 可用。
+	if b := proj.ResolveField("app/main", "m.User", "Name"); b == nil {
+		t.Fatal("import 别名 m 应解析 m.User.Name")
+	}
+	// 包名 models 未以该别名导入 → 不可用（旧实现会经 byName 兜底错误放行）。
+	if b := proj.ResolveField("app/main", "models.User", "Name"); b != nil {
+		t.Fatalf("未 import 的包名 models 不应解析, got %v", b)
+	}
+}
+
+// P0(评审第4轮)：TypeKey 身份查询与源码级查询分离。
+func TestTypeKeyIdentityAPI(t *testing.T) {
+	proj := NewProject()
+	proj.AddPackage("app/models", "models", "package models\ntype User struct { Name string }\nfunc (u User) Greet() {}\n")
+	proj.AddPackage("app/main", "main", "package main\nimport m \"app/models\"\nfunc f() {}\n")
+	proj.Link()
+
+	// 源码级：TypeKeyOf 走 import alias。
+	key, amb := proj.TypeKeyOf("app/main", "m.User")
+	if amb || key != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("TypeKeyOf(m.User) = %+v amb=%v", key, amb)
+	}
+	// 裸名全局唯一命中（规则3）：语义上仍可解析到唯一 owner。
+	if k, amb := proj.TypeKeyOf("app/main", "User"); amb || k != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("TypeKeyOf(裸名 User) = %+v amb=%v, want app/models.User", k, amb)
+	}
+	// 身份级：TypeKeyByPath 不受 import 约束。
+	byPath, exists := proj.TypeKeyByPath("app/models", "User")
+	if !exists || byPath != key {
+		t.Fatalf("TypeKeyByPath = %+v exists=%v, want %+v", byPath, exists, key)
+	}
+	if b := proj.ResolveMethodByKey(byPath, "Greet"); b == nil || b.Kind != BFunc {
+		t.Fatalf("ResolveMethodByKey(Greet) = %v", b)
+	}
+	if _, exists := proj.TypeKeyByPath("app/models", "Missing"); exists {
+		t.Fatal("不存在的类型 exists 应为 false")
 	}
 }
