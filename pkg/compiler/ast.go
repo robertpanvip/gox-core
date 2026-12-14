@@ -246,6 +246,13 @@ type Node struct {
 	IsPub   bool
 	IsUnion bool
 
+	// TypeKind 是 NType 节点在 Parser 阶段按语法结构打下的类型类别标记：
+	// "struct" / "interface" / "alias" / "other"。供 projectType 结构化判定
+	// TypeView.Kind，取代对整段源码做 strings.Contains("struct"/"interface")
+	// 的误判（类型名如 interfaceConfig 会被旧逻辑错认成接口）。空串表示节点
+	// 未经 Parser 打标（手工构造的 AST），此时 projectType 回退旧启发式。
+	TypeKind string
+
 	// CallConverted 标记标识符已被 sig 读调用化（name → name()），避免二次包裹。
 	// 用独立布尔字段而非复用 Name，防止干扰 pub/sig 按名字判定。
 	CallConverted bool

@@ -41,8 +41,9 @@ func (p *parser) parseTypeDecl() *Node {
 			p.eatTrivia(n)
 		}
 	}
-	// struct 关键字
+	// struct 关键字（结构化打标 Kind，供 projectType 用，取代源码字符串匹配）。
 	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident && p.cur().Text == "struct" {
+		n.TypeKind = "struct"
 		p.eatText(n, "struct", NKeyword)
 		p.eatTrivia(n)
 		if !p.atEnd() && p.cur().Text == "{" {
@@ -53,6 +54,7 @@ func (p *parser) parseTypeDecl() *Node {
 	// interface 关键字：`type R interface { [pub] m(params) results ... }`。
 	// 方法建成 NMethod 声明节点，使 lowerPub 用统一规则降级（pub 提升/大写私有 p_）。
 	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident && p.cur().Text == "interface" {
+		n.TypeKind = "interface"
 		p.eatText(n, "interface", NKeyword)
 		p.eatTrivia(n)
 		if !p.atEnd() && p.cur().Text == "{" {
@@ -63,8 +65,14 @@ func (p *parser) parseTypeDecl() *Node {
 	// 类型别名 `type T = A|B|C` 或底层类型 `type T A|B|C`：
 	// '=' 原样纳入，之后按类型解析（含联合），联合建成 NUnion 节点供旁路生成读取。
 	if !p.atEnd() && p.cur().Text == "=" {
+		n.TypeKind = "alias"
 		p.eatText(n, "=", NPunct)
 		p.eatTrivia(n)
+	}
+	// 其余为底层类型定义（type T Base / type interfaceConfig int），结构化标记
+	// 为 other；此时 TypeKind 尚未被 struct/interface/alias 分支设置。
+	if n.TypeKind == "" {
+		n.TypeKind = "other"
 	}
 	if !p.atEnd() && p.isTypeStart(p.cur()) {
 		n.Add(p.parseType())

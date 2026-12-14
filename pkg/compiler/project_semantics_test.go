@@ -123,3 +123,40 @@ func TestTypeSemanticsCachePerPackageKey(t *testing.T) {
 		t.Fatalf("按包隔离失败: a=%+v b=%+v", sa.Fields, sb.Fields)
 	}
 }
+
+// P1-2(评审第5轮)：Kind 由 Parser 按语法结构判定，类型名含 struct/interface
+// 子串不再误判。手工构造的 NType（无 TypeKind 标记）仍回退旧启发式。
+func TestTypeKindStructuredNotSubstring(t *testing.T) {
+	cases := []struct {
+		name  string
+		src   string
+		wantK string
+	}{
+		{"interface 名含 struct", "type interfaceConfig int", "other"},
+		{"struct 名含 interface", "type structuralData int", "other"},
+		{"真 struct", "type User struct { Name string }", "struct"},
+		{"真 interface", "type Runner interface { Run() }", "interface"},
+		{"纯别名", "type ID = int", "alias"},
+		{"底层类型定义", "type MyInt int", "other"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := Parse(c.src)
+			var got *TypeView
+			frontWalk(root, func(n *Node) bool {
+				if n.Kind == NType {
+					if tv, ok := n.View.(*TypeView); ok {
+						got = tv
+					}
+				}
+				return true
+			})
+			if got == nil {
+				t.Fatalf("未找到 TypeView: %s", c.src)
+			}
+			if got.Kind != c.wantK {
+				t.Fatalf("%q => Kind=%q, want %q", c.src, got.Kind, c.wantK)
+			}
+		})
+	}
+}

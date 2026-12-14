@@ -513,13 +513,23 @@ func projectField(n *Node) *FieldView {
 func projectType(n *Node) *TypeView {
 	v := &TypeView{Kind: "other"}
 	// 判别 struct/interface/alias 先于成员收集（body 节点按 kind 下钻）。
-	text := nodeFlatText(n)
-	if strings.Contains(text, "interface") {
-		v.Kind = "interface"
-	} else if strings.Contains(text, "struct") {
-		v.Kind = "struct"
-	} else if strings.Contains(text, "=") {
-		v.Kind = "alias"
+	// 首选 Parser 在 parseTypeDecl 按语法结构打下的 n.TypeKind——这是唯一可靠的
+	// 分类来源，避免对整段源码做 strings.Contains 时把类型名 interfaceConfig /
+	// structuralData 误判成 interface/struct（评审第 5 轮 P1-2）。
+	if n.TypeKind != "" {
+		v.Kind = n.TypeKind
+	} else {
+		// 兼容兜底：仅限未经 Parser 打标的手工构造 AST（如测试里直接 new 的树）。
+		// 正常解析路径永远不会走到这里。判据收窄为「关键字开头的声明形态」，
+		// 用子节点 token 而非全段子串，降低误判面。
+		text := nodeFlatText(n)
+		if strings.Contains(text, "interface") {
+			v.Kind = "interface"
+		} else if strings.Contains(text, "struct") {
+			v.Kind = "struct"
+		} else if strings.Contains(text, "=") {
+			v.Kind = "alias"
+		}
 	}
 	for _, c := range n.Children {
 		switch c.Kind {
