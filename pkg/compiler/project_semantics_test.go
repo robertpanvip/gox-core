@@ -363,3 +363,50 @@ func TestResolveAliasFinalCrossFileImportContext(t *testing.T) {
 		t.Fatalf("A/B 别名目标文本都应为 m.User")
 	}
 }
+
+// 评审第 7 轮 P1：点导入 `import . "path"` 的裸名参与别名目标严格解析。
+// `type A = User` 中 User 来自点导入的 app/models，必须解析到 app/models.User。
+func TestResolveAliasTargetDotImport(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/models", "models", "package models\ntype User struct { Src string }\n")
+	// a.gx 点导入 app/models，别名 A 的裸名 User 应来自它。
+	p.AddFile("app", "a.gx", "package app\nimport . \"app/models\"\ntype A = User\n")
+	p.Link()
+
+	fu := p.FileUnit("app", "a.gx")
+	if fu == nil || len(fu.DotImports) != 1 || fu.DotImports[0].Path != "app/models" {
+		t.Fatalf("a.gx 应记录 1 个点导入 app/models, got %+v", fu)
+	}
+	if got, amb := p.ResolveAliasTarget(fu, "User"); amb || got != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("点导入裸名 User 应解析到 app/models.User, got %+v amb=%v", got, amb)
+	}
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "A"}); got != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("别名 A 应展开到 app/models.User, got %+v", got)
+	}
+	// 普通表达式严格入口同样覆盖点导入裸名。
+	if got, ok := p.ResolveTypeExprStrict(fu, "User"); !ok || got != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("ResolveTypeExprStrict 点导入裸名 = %+v ok=%v", got, ok)
+	}
+}
+
+// 评审第 7 轮 P1：两个点导入包都导出同名类型时，裸名别名目标必须判歧义，
+// 不静默取第一个。
+func TestResolveAliasTargetDotImportAmbiguous(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/models", "models", "package models\ntype User struct { Src string }\n")
+	p.AddPackage("thirdparty/models", "models2", "package models2\ntype User struct { Src string }\n")
+	// b.gx 点导入两个都导出 User 的包，别名 B = User 应判歧义、停在 B 自身。
+	p.AddFile("app", "b.gx", "package app\nimport . \"app/models\"\nimport . \"thirdparty/models\"\ntype B = User\n")
+	p.Link()
+
+	fu := p.FileUnit("app", "b.gx")
+	if fu == nil || len(fu.DotImports) != 2 {
+		t.Fatalf("b.gx 应记录 2 个点导入, got %+v", fu)
+	}
+	if got, amb := p.ResolveAliasTarget(fu, "User"); !amb || got != (TypeKey{}) {
+		t.Fatalf("两个点导入同名类型应判歧义, got %+v amb=%v", got, amb)
+	}
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "B"}); got != (TypeKey{Package: "app", Name: "B"}) {
+		t.Fatalf("歧义别名应停在自身, got %+v", got)
+	}
+}

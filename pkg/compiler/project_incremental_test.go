@@ -497,3 +497,24 @@ func TestImportPathFallbackTightened(t *testing.T) {
 		}
 	}
 }
+
+// 评审第 7 轮 P2：显式 import alias 是本地名字，不是目标包身份。完整路径与末段
+// 兼容均未命中时，不得因「项目里恰有一个 package 名等于 alias」就误绑。
+func TestImportAliasNotUsedAsTargetIdentity(t *testing.T) {
+	p := NewProject()
+	// 项目里有一个 package 名恰好叫 m 的包（路径 "some/unrelated"）。
+	p.AddPackage("some/unrelated", "m", "package m\ntype User struct{}\n")
+	// import m "unregistered/models"：完整路径未登记，末段 models 无 package 名
+	// 命中，唯一剩下的旧兜底是 alias=m → package m —— 本轮已移除，应不绑定。
+	fu := p.AddFile("app", "a.gx", "package app\nimport m \"unregistered/models\"\nfunc a() { _ = m.User{} }\n")
+	p.Link()
+	if got := fu.Imports["m"]; got != nil {
+		t.Fatalf("显式 alias m 不应因同名 package 而误绑到目标包, got %v", got)
+	}
+	// 作为对照：完整路径命中仍然有效。
+	fu2 := p.AddFile("app", "b.gx", "package app\nimport m \"some/unrelated\"\nfunc b() { _ = m.User{} }\n")
+	p.Link()
+	if got := fu2.Imports["m"]; got == nil || got.Path != "some/unrelated" {
+		t.Fatalf("完整路径应精确命中, got %v", got)
+	}
+}

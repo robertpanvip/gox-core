@@ -145,8 +145,8 @@ func (p *Project) MethodOf(key TypeKey, method string) (m MethodSemantics, ok bo
 //
 // 规则（优先级从高到低，均不启用全局兜底）：
 //   - 限定名 m.User：仅按声明文件的 import alias 解析（fu.Imports）；
-//   - 裸名 User：仅当前包自身声明；
-//   - 点导入裸名：由 fu.pkg 的点导入包提供（若已建模则命中，否则停在别名节点）；
+//   - 裸名 User：先当前包自身声明，再按该文件 fu.DotImports 解析（评审第 7 轮
+//     P1：点导入裸名在此兑现；多个点导入包导出同名类型时返回歧义）；
 //   - 全局唯一索引：绝不参与。
 //
 // 这与 TypeKeyOfFile（普通源码表达式入口，保留全局兜底作兼容）刻意分离：别名

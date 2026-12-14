@@ -43,6 +43,12 @@ type FileUnit struct {
 	// 由 Link 阶段填充；带文件上下文的类型解析 API 走这里。
 	Imports map[string]*Package
 
+	// DotImports 是本文件 `import . "path"` 的目标包列表（文件级作用域）。点导入
+	// 让被导入包的导出类型以裸名进入本文件作用域，是别名目标/裸名类型解析的权威
+	// 依据（评审第 7 轮 P1：ResolveAliasTarget 承诺的点导入规则在此兑现）。
+	// 由 Link 阶段填充；不要从上层（如 gxcore.Workspace）的 dotImports 反推语义。
+	DotImports []*Package
+
 	// pkg 是所属包的反向指针（Link 阶段设置，内部用），便于带文件上下文的
 	// API 直接拿到当前包做裸名解析，避免反查。
 	pkg *Package
@@ -213,26 +219,26 @@ func (p *Project) typeOwnerFor(pkgPath, typeName string) (owner *Package, bare s
 	if cur != nil {
 		imports = cur.imports // 包级合并视图（旧 API 兼容，无文件上下文时兜底）
 	}
-	return p.typeOwnerIn(cur, imports, typeName, true)
+	return p.typeOwnerIn(cur, imports, nil, typeName, true)
 }
 
 // typeOwnerForFile 是带【文件级 import 作用域】的类型身份解析（评审第 6 轮 P0-2）。
-// 限定名前缀严格按该文件 fu.Imports 解析——这是源码级语义的正确作用域。
+// 限定名前缀严格按该文件 fu.Imports 解析——这是源码级语义的正确作用域。裸名在
+// 当前包未命中时走该文件的点导入（评审第 7 轮 P1）。
 func (p *Project) typeOwnerForFile(fu *FileUnit, typeName string) (owner *Package, bare string, ambiguous bool) {
 	if fu == nil {
 		return nil, typeName, false
 	}
-	return p.typeOwnerIn(fu.pkg, fu.Imports, typeName, true)
+	return p.typeOwnerIn(fu.pkg, fu.Imports, fu.DotImports, typeName, true)
 }
 
-// typeOwnerForFileStrict 是 Workspace 委托用的严格版：只做「文件 import 限定名 +
-// 当前包裸名」，不做全局唯一兜底。Workspace 的 dot import 裸名由它自己回退处理，
-// 避免 Project 的全局兜底改变编辑器既有解析行为（零回归）。
+// typeOwnerForFileStrict 是 Workspace 委托与别名目标用的严格版：只做「文件 import
+// 限定名 + 当前包裸名 + 文件点导入裸名」，不做全局唯一兜底（评审第 7 轮 P1）。
 func (p *Project) typeOwnerForFileStrict(fu *FileUnit, typeName string) (owner *Package, bare string, ambiguous bool) {
 	if fu == nil {
 		return nil, typeName, false
 	}
-	return p.typeOwnerIn(fu.pkg, fu.Imports, typeName, false)
+	return p.typeOwnerIn(fu.pkg, fu.Imports, fu.DotImports, typeName, false)
 }
 
 // typeOwnerForPkgStrict 是「无声明文件」退化场景下的包级严格解析：只做「包 import
@@ -244,16 +250,21 @@ func (p *Project) typeOwnerForPkgStrict(pkgPath, typeName string) (owner *Packag
 	if cur != nil {
 		imports = cur.imports
 	}
-	return p.typeOwnerIn(cur, imports, typeName, false)
+	return p.typeOwnerIn(cur, imports, nil, typeName, false)
 }
 
-// typeOwnerIn 是类型身份解析的统一核心，参数化为「当前包 + 该上下文的 import 映射」。
+// typeOwnerIn 是类型身份解析的统一核心，参数化为「当前包 + 该上下文的 import 映射
+// + 该文件的点导入包列表」。
 // 规则（优先级从高到低）：
 //  1. 限定名前缀（m.User）：只在给定 imports 里按 alias 解析；未导入则失败，
 //     不用 byName/packages 兜底、不退化裸名猜测。
-//  2. 裸名（User）：查当前包自身声明。
+//  2. 裸名（User）：先查当前包自身声明；再查点导入包中声明该名的包——唯一命中
+//     返回，多包命中标记歧义（点导入是显式语义，歧义不可静默取第一个）。
 //  3. 全局类型索引（allowGlobal=true 时）：唯一命中返回，多包同名标记歧义。
-func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, typeName string, allowGlobal bool) (owner *Package, bare string, ambiguous bool) {
+//
+// dotImports 仅在文件级上下文传入；包级/无文件上下文传 nil。点导入解析与
+// allowGlobal 无关：它是源码里明确写的导入，属于严格语义的一部分。
+func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, dotImports []*Package, typeName string, allowGlobal bool) (owner *Package, bare string, ambiguous bool) {
 	bare = typeName
 	qualifier := ""
 	for i := len(typeName) - 1; i >= 0; i-- {
@@ -272,6 +283,22 @@ func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, typeNam
 
 	if cur != nil && p.pkgDeclares(cur, bare) {
 		return cur, bare, false
+	}
+
+	// 点导入裸名：扫所有点导入包，收集声明了该名的不同包。唯一命中采纳；
+	// 多包命中视为歧义，不静默取第一个（评审第 7 轮 P1）。
+	var dotHit *Package
+	for _, dp := range dotImports {
+		if dp == nil || !p.pkgDeclares(dp, bare) {
+			continue
+		}
+		if dotHit != nil && dotHit != dp {
+			return nil, bare, true // 多个点导入包导出同名类型 → 歧义
+		}
+		dotHit = dp
+	}
+	if dotHit != nil {
+		return dotHit, bare, false
 	}
 
 	if !allowGlobal {
@@ -380,9 +407,9 @@ func (p *Project) ResolveTypeExpr(fu *FileUnit, expr string) (TypeKey, bool) {
 	return p.TypeKeyOfFile(fu, expr)
 }
 
-// ResolveTypeExprStrict 是 Workspace 委托专用的严格版：只做「文件 import 限定名
-// + 当前包裸名」，不做全局唯一兜底。这样 Workspace 的 dot import 裸名与既有解析
-// 行为保持不变，Project 只负责它权威的 import/类型身份部分（零回归）。
+// ResolveTypeExprStrict 是 Workspace 委托专用的严格版：做「文件 import 限定名 +
+// 当前包裸名 + 文件点导入裸名」，不做全局唯一兜底（评审第 7 轮 P1：点导入语义
+// 统一到 Project，Workspace 无需再为别名展开单独回退）。
 func (p *Project) ResolveTypeExprStrict(fu *FileUnit, expr string) (TypeKey, bool) {
 	if p == nil || fu == nil || expr == "" {
 		return TypeKey{}, false
@@ -682,8 +709,9 @@ func (p *Project) PackageByNameEx(name string) (pkg *Package, ambiguous bool) {
 	return nil, false
 }
 
-// packageByNameUnique 供 import 解析兜底：仅当 package 名唯一命中时返回包，
-// 多包同名视为歧义，不静默取第一个。完整 ImportPath 优先由调用方精确匹配。
+// packageByNameUnique 按 package 声明名查包，仅唯一命中时返回，多包同名视为歧义。
+// 注意：import 解析已不再用它兜底（评审第 7 轮 P2——import alias 是本地名字，
+// 不是目标包身份）；本方法保留作显式的按声明名查询辅助，与 PackageByNameEx 同族。
 func (p *Project) packageByNameUnique(name string) *Package {
 	pkg, ambiguous := p.PackageByNameEx(name)
 	if ambiguous {
@@ -848,6 +876,7 @@ func (p *Project) Link() {
 					delete(fu.Imports, k)
 				}
 			}
+			fu.DotImports = nil // 增量重链：重建点导入列表
 			for _, spec := range importSpecs(fu.Root) {
 				// 完整 ImportPath 永远最高优先级：精确命中即采纳，不参与任何
 				// 末段猜测（评审第 7 轮 P1-④）。
@@ -870,11 +899,26 @@ func (p *Project) Link() {
 						target = bySeg
 					}
 				}
-				if target == nil {
-					target = p.packageByNameUnique(spec.alias)
-				}
+				// 【评审第 7 轮 P2】不再用 spec.alias 推断目标包。显式 import alias
+				// 是本地作用域名字，不是目标包身份——`import m "unregistered/models"`
+				// 不应因项目里恰有一个 `package m` 就误绑。完整路径 + 路径末段唯一
+				// 兼容已覆盖合法场景，alias 兜底只会制造错误语义绑定，故移除。
 				if target == nil {
 					continue
+				}
+				// 点导入 `import . "path"`：记录其目标包（文件级），供裸名/别名目标
+				// 的严格解析使用（评审第 7 轮 P1）。同一文件重复点导入同一包去重。
+				if spec.dot {
+					dup := false
+					for _, dp := range fu.DotImports {
+						if dp == target {
+							dup = true
+							break
+						}
+					}
+					if !dup {
+						fu.DotImports = append(fu.DotImports, target)
+					}
 				}
 				// 文件级权威映射：同 alias 在本文件内若重复，取首个（源码里
 				// 同文件重复 import 同一 alias 本身是错误，取首个保证确定）。
@@ -976,13 +1020,15 @@ func mergeBindingTable(dst, src map[string]map[string]*Binding, reports *[]Proje
 	}
 }
 
-// importSpec 是一条 import 的别名与路径。
+// importSpec 是一条 import 的别名与路径。dot 标记 `import . "path"`（点导入）。
 type importSpec struct {
 	alias string
 	path  string
+	dot   bool
 }
 
 // importSpecs 从 NFile 根收集所有 import 的 (别名, 路径)。别名缺省取路径末段。
+// 点导入 `import . "path"` 记 dot=true（评审第 7 轮 P1：点导入语义此前在此丢失）。
 func importSpecs(root *Node) []importSpec {
 	var out []importSpec
 	if root == nil {
@@ -1009,10 +1055,11 @@ func importSpecs(root *Node) []importSpec {
 		if path == "" {
 			return true
 		}
+		dot := alias == "."
 		if alias == "" || alias == "_" || alias == "." {
 			alias = lastPathSegment(path)
 		}
-		out = append(out, importSpec{alias: alias, path: path})
+		out = append(out, importSpec{alias: alias, path: path, dot: dot})
 		return true
 	})
 	return out
