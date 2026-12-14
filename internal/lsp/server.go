@@ -313,7 +313,14 @@ func (s *Server) handleNotification(req *RequestMessage, body []byte, w *bufio.W
 		var p DidChangeParams
 		if json.Unmarshal(body, &p) == nil {
 			if d := s.docs[p.TextDocument.URI]; d != nil && len(p.ContentChanges) > 0 {
-				d.Text = p.ContentChanges[len(p.ContentChanges)-1].Text
+				newText := p.ContentChanges[len(p.ContentChanges)-1].Text
+				// 无变化去重（性能调研阶段 1）：同文本重发语义幂等，直接短路，
+				// 避免 wsStamp++ 让下一次跨文件查询触发整个 Workspace 全量重建，
+				// 也避免重复发布诊断/重启 deep 检查。
+				if newText == d.Text {
+					break
+				}
+				d.Text = newText
 				d.SymbolsDirty = true
 				s.wsStamp++
 				s.publishFastDiagnostics(p.TextDocument.URI, w)

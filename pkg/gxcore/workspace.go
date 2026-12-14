@@ -221,9 +221,16 @@ type Workspace struct {
 	project *compiler.Project
 
 	// docs 保存当前工作区的文档集合（同 URI 以最后一份为准，保持插入顺序）。
-	// UpdateDocument 就地更新某文档源码后调用 rebuild 重建全部派生状态，保证
-	// Project 语义权威与编辑器索引严格同源、无旧锚点/旧类型缓存残留。
+	// UpdateDocument 就地更新某文档源码后同步派生状态，保证 Project 语义权威
+	// 与编辑器索引严格同源、无旧锚点/旧类型缓存残留。
 	docs []WSDoc
+
+	// 以下三项是 rebuild 的解析产物缓存，供单文档增量（UpdateDocument）复用：
+	// 未改动文档的单文件 FE 不重复 Parse，仅重新解析改动文档、重建改动包。
+	// 轮廓不变（身份/import/导出集合）时走增量，否则全量 rebuild（见 tryIncrementalUpdate）。
+	metaByURI map[string]singleFileMeta // uri → 单文件解析元数据（含 FE）
+	pkgOrder  []string                  // identity 构建顺序
+	pkgDocs   map[string][]WSDoc        // identity → 文档（拼接顺序）
 }
 
 // Project 返回本工作区的项目级语义权威（跨文件/跨包符号、导入、类型成员）。
@@ -260,46 +267,53 @@ func (w *Workspace) rebuild(docs []WSDoc) {
 		}
 	}
 	w.docs = ordered
-	w.groups = map[string]*wsGroup{}
+	// P2-D：每份源码只 Parse 一次，一次提取 package 名与 dot imports。
+	// 解析产物缓存到 w.metaByURI/pkgOrder/pkgDocs，供单文档增量复用。
+	w.metaByURI = make(map[string]singleFileMeta, len(ordered))
+	w.pkgOrder = []string{}
+	w.pkgDocs = map[string][]WSDoc{}
 	w.byURI = map[string]string{}
-	w.types = map[string]*wsTypeIndex{}
-	w.byImportPath = map[string]*wsGroup{}
-	// authority 是绑定 w 的 go/types 类型图缓存；重建时一并换新，清理旧类型图，
-	// 避免 implements / MethodSignature 命中更新前的陈旧结果。
-	w.authority = newTypeAuthority(w)
-	// P1-1：同一批文档构建项目级语义权威。复用下面 scanSingleFileMeta 的单次
-	// 解析产物（FE），不额外 Parse——Workspace 与 Project 共享 AST/Resolver。
-	w.project = compiler.NewProject()
-	// 按 identity 收集文档：有 ImportPath 用完整路径（区分 a/util 与 b/util），
-	// 否则回退 package 声明名（兼容旧调用与单包场景）。保持插入顺序。
-	// P2-D：每份源码只 Parse 一次，一次提取 package 名与 dot imports——
-	// 旧实现在 packageNameOf 与 buildGroup 里各 Parse 一次（2N 次），现合并为 N 次。
-	pkgOrder := []string{}
-	pkgDocs := map[string][]WSDoc{}
-	metaByURI := make(map[string]singleFileMeta, len(ordered))
 	for _, d := range ordered {
 		meta := scanSingleFileMeta(d.Src)
-		metaByURI[d.URI] = meta
+		w.metaByURI[d.URI] = meta
 		id := d.ImportPath
 		if id == "" {
 			id = meta.pkg
 		}
-		if _, ok := pkgDocs[id]; !ok {
-			pkgOrder = append(pkgOrder, id)
+		if _, ok := w.pkgDocs[id]; !ok {
+			w.pkgOrder = append(w.pkgOrder, id)
 		}
-		pkgDocs[id] = append(pkgDocs[id], d)
+		w.pkgDocs[id] = append(w.pkgDocs[id], d)
 		w.byURI[d.URI] = id
+	}
+	// 从缓存的解析产物重建全部语义权威与编辑器索引（Project 全量重链，零额外 Parse）。
+	w.buildDerived()
+}
+
+// buildDerived 从 w.metaByURI/w.pkgOrder/w.pkgDocs/w.byURI 重建全部派生状态：
+// Project 语义权威、按包 Query、pubDecls 锚点、wsTypeIndex 与 authority。
+// NewWorkspace 全量 rebuild 与单文档增量都走此函数，确保语义权威与编辑器索引
+// 始终逐字段同源。所有 FE 来自缓存，本函数自身不触发任何 Parse。
+func (w *Workspace) buildDerived() {
+	w.groups = map[string]*wsGroup{}
+	w.types = map[string]*wsTypeIndex{}
+	w.byImportPath = map[string]*wsGroup{}
+	// authority 是绑定 w 的 go/types 类型图缓存；重建时换新，避免 implements /
+	// MethodSignature 命中更新前的陈旧结果。
+	w.authority = newTypeAuthority(w)
+	w.project = compiler.NewProject()
+	for _, d := range w.docs {
+		id := w.byURI[d.URI]
 		// 复用同一棵解析树加入 Project（零额外 Parse）。
-		w.project.AddParsedFile(id, d.URI, meta.FE)
+		w.project.AddParsedFile(id, d.URI, w.metaByURI[d.URI].FE)
 	}
 	// Project 建跨包/跨文件语义关联（包级 scope、导出表、import、类型成员）。
 	w.project.Link()
-	for _, id := range pkgOrder {
-		g := buildGroupWithMeta(metaByURI, pkgDocs[id])
+	for _, id := range w.pkgOrder {
+		g := buildGroupWithMeta(w.metaByURI, w.pkgDocs[id])
 		g.identity = id
 		g.w = w
-		// 【评审第 13 轮】导出锚点依赖 identity + 已 Link 的 Project 权威，
-		// 故在 identity 赋值之后、以 Project 为准构建。
+		// 导出锚点依赖 identity + 已 Link 的 Project 权威，故在 identity 之后构建。
 		g.buildPubDecls(w.project)
 		for _, d := range g.pubDecls {
 			d.identity = id
@@ -307,7 +321,7 @@ func (w *Workspace) rebuild(docs []WSDoc) {
 		w.groups[id] = g
 		w.types[id] = buildTypeIndex(g)
 		// 完整 import 路径登记（同名包声明下仍可精确区分）。
-		if ip := pkgDocs[id][0].ImportPath; ip != "" {
+		if ip := w.pkgDocs[id][0].ImportPath; ip != "" {
 			w.byImportPath[ip] = g
 		}
 	}
@@ -318,19 +332,24 @@ func (w *Workspace) rebuild(docs []WSDoc) {
 // 与"构造一个新 Workspace"的区别在于：workspace 实例身份不变，外部持有的
 // *Workspace 引用继续有效，而内部派生状态全部刷新。
 //
-// 【定位：正确性基线，非局部增量】本方法走的是【全量重建】：rebuild 会重建所有
-// 文件的 FE、所有包的 Query、pubDecls、wsTypeIndex 与 authority 类型图，而不是
-// 只重新解析被修改的文件或只重链受影响的包。它以 O(整个工作区) 的代价换取
-// Project 语义与编辑器索引逐字段同源、零陈旧缓存。性能优化（文件级增量解析、
-// 依赖包重链、受影响索引局部刷新）留待有性能数据后单独设计，不在本层引入
-// 增量调度系统。切勿把它当作高性能增量编译实现。
+// 【性能路径：包级增量 + 全量回退】当改动文档的身份轮廓（package 名、import
+// 集合、顶层导出集合）与 identity 均不变时，走增量：只重解析该文档（1 次 FE）、
+// 只重建该包的 Query/pubDecls/typeIndex，其余包的锚点全部复用；Project 始终
+// 全量重链（复用缓存 FE，零额外 Parse），保证语义权威唯一。轮廓或身份变化
+// （新增导出、改 import、改 package 名等）则回退全量 rebuild。增量结果与全量
+// 逐字段等价由 workspace_incremental_test.go 的对拍测试锁定。
 //
-// 语义一致性保证：复用与 NewWorkspace 相同的 rebuild 路径，因此四查
-// （Definition/Hover/References/Rename）在更新后必然读取同一份 Project 类型身份
-// 与同一批锚点；pub 变化、import 目标变化、类型删除、同名类型歧义均即时反映，
-// 旧 pubDecl 锚点/旧 wsTypeIndex 项/旧 go/types 类型图随重建一起释放。
+// 语义一致性保证：无论增量还是回退，四查（Definition/Hover/References/Rename）
+// 都读取同一份 Project 类型身份与同一批锚点；pub 变化、import 目标变化、类型
+// 删除、同名类型歧义均即时反映，旧锚点/旧类型图随重建一起释放，零陈旧缓存。
 //
-// 返回值：uri 不存在返回 false；否则返回 true（源码相同也会重建，但语义等价）。
+// 【阶段 1 无变化短路】源码字节相同时直接返回，不触发 rebuild。Doc 未变则
+// Project 语义与全部编辑器索引（Query/pubDecls/wsTypeIndex/authority）必然等价，
+// 重算纯属浪费。编辑器常在光标移动/自动保存时重发同文本 didChange，短路可
+// 消除这类无效的全量重建。语义安全的依据：rebuild 的全部派生状态都只依赖 docs，
+// docs 未变则派生状态逐字段不变；旧的 *wsGroup 等指针仍然有效，无需失效。
+//
+// 返回值：uri 不存在返回 false；存在（含源相同短路）返回 true。
 func (w *Workspace) UpdateDocument(uri, src string) bool {
 	if w == nil {
 		return false
@@ -344,6 +363,15 @@ func (w *Workspace) UpdateDocument(uri, src string) bool {
 	}
 	if !found {
 		return false
+	}
+	// 无变化短路：源码相同则语义与位置索引全部等价，无需重建。
+	if w.docs[idx].Src == src {
+		return true
+	}
+	// 【阶段 2 包级增量】身份轮廓（package 名 / import 集合 / 顶层导出集合）
+	// 不变时只重解析改动文档、只重建改动包；前提不满足则回退全量 rebuild。
+	if w.tryIncrementalUpdate(idx, uri, src) {
+		return true
 	}
 	w.docs[idx].Src = src
 	w.rebuild(w.docs)
