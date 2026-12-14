@@ -343,17 +343,21 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 		return nil
 	}
 
-	// 【评审第 7 轮 P1-③】语义权威在 compiler.Project：文件级 import 身份解析 +
-	// 别名链展开（含环检测）全部由 projectTypeKey 完成。Workspace 只保留编辑器
-	// 职责：表达式→当前文件上下文、dot import 位置、类型身份→声明锚点映射。
-	if k := w.projectTypeKey(g, t, off, seen); k != nil {
+	// 【评审第 7 轮 P1-③ / 第 8 轮 P1-③】语义权威在 compiler.Project：文件级
+	// import 身份解析 + 别名链展开（含环检测）全部由 projectTypeKey 完成。
+	// Workspace 只保留编辑器职责：表达式→当前文件上下文、类型身份→声明锚点映射。
+	if k, ambiguous, hasFU := w.projectTypeKey(g, t, off, seen); k != nil {
 		return k
+	} else if ambiguous || hasFU {
+		// Project 判歧义 → 必须停止，绝不用 fallback 猜第一个；
+		// 有 FileUnit 的正常场景 → 语义完全以 Project 为准，Project 未命中即停
+		// （fallback 仅服务无 FileUnit 的手工构造树兼容场景，见评审第 8 轮 ③⑤）。
+		return nil
 	}
 
-	// 回退只处理 Project 严格规则【刻意不覆盖】的场景：dot import 裸名、以及
-	// 无法定位 FileUnit 的编辑器上下文（手工构造树 / 未建模文件）。身份来源用
-	// 编辑器绑定（Project strict 已先行尝试过、此处不再重复）；别名展开统一
-	// 委托 Project——Workspace 不再维护第二套 alias 语义规则与环检测。
+	// 回退仅用于【无 FileUnit】的手工构造树 / 未建模文件（Project 未建模）。
+	// 身份来源用编辑器绑定；别名展开统一委托 Project——Workspace 不再维护
+	// 第二套 alias 语义规则与环检测。点导入裸名回退也必须遵守歧义规则。
 	var key *typeKey
 	if i := strings.LastIndex(t, "."); i >= 0 {
 		alias, name := strings.TrimSpace(t[:i]), strings.TrimSpace(t[i+1:])
@@ -377,14 +381,22 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 		if w.types[g.identity] != nil && w.types[g.identity].types[name] != nil {
 			key = &typeKey{pkg: g.identity, name: name}
 		} else {
-			// dot import 裸名：Project 严格版刻意不覆盖，Workspace 保留位置上下文。
+			// dot import 裸名（仅手工构造树兼容）：收集所有命中候选，多包同名
+			// 判歧义返回 nil，绝不 break 取第一个（评审第 8 轮 ③：旧回退也
+			// 必须遵守歧义规则，与 Project 判定保持一致）。
+			var dotHit *wsGroup
 			for _, path := range g.dotImports {
 				if tg := w.groupForImportPath(path); tg != nil {
 					if w.types[tg.identity] != nil && w.types[tg.identity].types[name] != nil {
-						key = &typeKey{pkg: tg.identity, name: name}
-						break
+						if dotHit != nil && dotHit != tg {
+							return nil // 多个点导入包命中同名 → 歧义
+						}
+						dotHit = tg
 					}
 				}
+			}
+			if dotHit != nil {
+				key = &typeKey{pkg: dotHit.identity, name: name}
 			}
 		}
 	}
@@ -422,33 +434,42 @@ func (w *Workspace) resolveTypeRefDepth(g *wsGroup, typeText string, off int, se
 // projectTypeKey 把「当前文件 + 类型表达式」委托给 compiler.Project 解析为最终
 // 类型身份（评审第 6 轮 P1-2）。Project 负责文件级 import、TypeKey 身份、别名链
 // 展开；本函数只把身份映射回 Workspace 的类型索引键（锚点仍由 Workspace 持有）。
-// 任一步失败返回 nil，由调用方回退既有逻辑，保证编辑器行为零回归。
-func (w *Workspace) projectTypeKey(g *wsGroup, typeText string, off int, seen map[typeKey]bool) *typeKey {
+//
+// 【评审第 8 轮 P1-③】ambiguous=true 表示 Project 判定多候选歧义（如两个点导入
+// 包导出同名类型）。此时调用方【必须】停止解析，不得回退到 Workspace 旧逻辑
+// 猜第一个——否则同一表达式在 Project 与 fallback 两条路径得到不同语义。
+// hasFU 表示光标能否定位到 Project.FileUnit：正常场景为 true；仅当 false
+// （手工构造树 / 未建模文件）时才允许 Workspace 走兼容回退。
+func (w *Workspace) projectTypeKey(g *wsGroup, typeText string, off int, seen map[typeKey]bool) (key *typeKey, ambiguous bool, hasFU bool) {
 	if w == nil || w.project == nil || g == nil {
-		return nil
+		return nil, false, false
 	}
 	fu := g.fileUnitAt(off)
 	if fu == nil {
-		return nil
+		return nil, false, false
 	}
-	key, ok := w.project.ResolveTypeExprStrict(fu, typeText)
-	if !ok || key == (compiler.TypeKey{}) {
-		return nil
+	hasFU = true
+	tk, amb := w.project.ResolveTypeExprStrictEx(fu, typeText)
+	if amb {
+		return nil, true, true // 歧义：强制停止，禁止 fallback
+	}
+	if tk == (compiler.TypeKey{}) {
+		return nil, false, true // Project 未命中（非歧义）
 	}
 	// Project 权威展开别名链（带环检测在其内部）。
-	final := w.project.ResolveAliasFinal(key)
+	final := w.project.ResolveAliasFinal(tk)
 	fk := typeKey{pkg: final.Package, name: final.Name}
 	if seen[fk] {
-		return nil
+		return nil, false, true
 	}
 	// 只有 Workspace 索引里确实有该类型锚点时才采纳——保证后续字段/方法位置
 	// 查询可定位；否则回退既有逻辑。
 	idx := w.types[final.Package]
 	if idx == nil || idx.types[final.Name] == nil {
-		return nil
+		return nil, false, true
 	}
 	seen[fk] = true
-	return &fk
+	return &fk, false, true
 }
 
 // receiverBeforeDot 取 selector 左侧接收者标识符及其偏移。

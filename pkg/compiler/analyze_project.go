@@ -258,8 +258,9 @@ func (p *Project) typeOwnerForPkgStrict(pkgPath, typeName string) (owner *Packag
 // 规则（优先级从高到低）：
 //  1. 限定名前缀（m.User）：只在给定 imports 里按 alias 解析；未导入则失败，
 //     不用 byName/packages 兜底、不退化裸名猜测。
-//  2. 裸名（User）：先查当前包自身声明；再查点导入包中声明该名的包——唯一命中
-//     返回，多包命中标记歧义（点导入是显式语义，歧义不可静默取第一个）。
+//  2. 裸名（User）：先查当前包自身声明（包内可见，不受 pub 限制）；再查点导入
+//     包中【导出】该名的包——只有 pub/大写类型进入候选，唯一命中返回，多包命中
+//     标记歧义（点导入是显式跨包语义，歧义不可静默取第一个，私有类型不可绕过）。
 //  3. 全局类型索引（allowGlobal=true 时）：唯一命中返回，多包同名标记歧义。
 //
 // dotImports 仅在文件级上下文传入；包级/无文件上下文传 nil。点导入解析与
@@ -285,11 +286,15 @@ func (p *Project) typeOwnerIn(cur *Package, imports map[string]*Package, dotImpo
 		return cur, bare, false
 	}
 
-	// 点导入裸名：扫所有点导入包，收集声明了该名的不同包。唯一命中采纳；
+	// 点导入裸名：扫所有点导入包，收集【导出】了该名的不同包。唯一命中采纳；
 	// 多包命中视为歧义，不静默取第一个（评审第 7 轮 P1）。
+	// 【评审第 8 轮 P1-①】点导入是跨包访问，必须遵守 pub 可见性：只有目标包
+	// 的导出符号（首字母大写 或 pub，见 isExportedName/Export）才能进入候选。
+	// 私有类型（小写且无 pub）不得借点导入绕过访问控制；用 Export 而非
+	// pkgDeclares——后者只查 typeOwners，不查可见性。
 	var dotHit *Package
 	for _, dp := range dotImports {
-		if dp == nil || !p.pkgDeclares(dp, bare) {
+		if dp == nil || dp.Export(bare) == nil {
 			continue
 		}
 		if dotHit != nil && dotHit != dp {
@@ -407,19 +412,30 @@ func (p *Project) ResolveTypeExpr(fu *FileUnit, expr string) (TypeKey, bool) {
 	return p.TypeKeyOfFile(fu, expr)
 }
 
-// ResolveTypeExprStrict 是 Workspace 委托专用的严格版：做「文件 import 限定名 +
-// 当前包裸名 + 文件点导入裸名」，不做全局唯一兜底（评审第 7 轮 P1：点导入语义
-// 统一到 Project，Workspace 无需再为别名展开单独回退）。
-func (p *Project) ResolveTypeExprStrict(fu *FileUnit, expr string) (TypeKey, bool) {
+// ResolveTypeExprStrictEx 是 Workspace 委托专用的严格版，额外返回歧义标记
+// （评审第 8 轮 P1-③）：做「文件 import 限定名 + 当前包裸名 + 文件点导入裸名」，
+// 不做全局唯一兜底。ambiguous=true 表示多个候选（如两个点导入包导出同名类型），
+// 调用方必须停止解析、不得回退猜第一个——这是阻止 Workspace 第二套语义的关键。
+func (p *Project) ResolveTypeExprStrictEx(fu *FileUnit, expr string) (key TypeKey, ambiguous bool) {
 	if p == nil || fu == nil || expr == "" {
 		return TypeKey{}, false
 	}
 	p.ensureLinked()
 	owner, bare, ambiguous := p.typeOwnerForFileStrict(fu, expr)
 	if ambiguous || owner == nil || bare == "" {
+		return TypeKey{}, ambiguous
+	}
+	return TypeKey{Package: owner.Path, Name: bare}, false
+}
+
+// ResolveTypeExprStrict 是 ResolveTypeExprStrictEx 的无歧义标记版（保留向后兼容）。
+// 歧义时返回 ok=false，与「未命中」不可区分——Workspace 委托应改用 Ex 版。
+func (p *Project) ResolveTypeExprStrict(fu *FileUnit, expr string) (TypeKey, bool) {
+	key, ambiguous := p.ResolveTypeExprStrictEx(fu, expr)
+	if ambiguous {
 		return TypeKey{}, false
 	}
-	return TypeKey{Package: owner.Path, Name: bare}, true
+	return key, key != (TypeKey{})
 }
 
 // ResolveFieldForFileEx 按当前文件的 import 作用域解析类型字段，并返回歧义标记。
@@ -908,6 +924,10 @@ func (p *Project) Link() {
 				}
 				// 点导入 `import . "path"`：记录其目标包（文件级），供裸名/别名目标
 				// 的严格解析使用（评审第 7 轮 P1）。同一文件重复点导入同一包去重。
+				// 【评审第 8 轮 P1-②】点导入只进入 DotImports，绝不写入 Imports、
+				// 包级 imports 或 bindImportAlias——importSpecs 把 "." alias 改成了
+				// 路径末段，若继续往下走会生成虚假的限定名别名（如 models.User），
+				// 把点导入错误地变成普通 import。故此处单独处理后 continue。
 				if spec.dot {
 					dup := false
 					for _, dp := range fu.DotImports {
@@ -919,6 +939,7 @@ func (p *Project) Link() {
 					if !dup {
 						fu.DotImports = append(fu.DotImports, target)
 					}
+					continue
 				}
 				// 文件级权威映射：同 alias 在本文件内若重复，取首个（源码里
 				// 同文件重复 import 同一 alias 本身是错误，取首个保证确定）。

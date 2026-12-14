@@ -148,3 +148,35 @@ func TestE2EDotImportAliasEditorQueries(t *testing.T) {
 		t.Fatalf("点导入别名方法 a.Ping() 应精确落到 app/models.gx:4:%d Ping, got %+v", pingCol, defMethod)
 	}
 }
+
+// 评审第 8 轮 P1-③：两个点导入包都导出同名类型（且同名方法）时，Project 判定
+// 类型歧义；Workspace 的方法跳转走 receiver 委托路径，不得回退猜第一个包。
+func TestE2EDotImportTypeAmbiguityNoFallback(t *testing.T) {
+	const m1 = "package models\n\npub type User struct{}\n\npub func (u User) Ping() {}\n"
+	const m2 = "package models\n\npub type User struct{}\n\npub func (u User) Ping() {}\n"
+	// app.gx：点导入两个都导出 User.Ping 的包，u.Ping() 的 receiver 类型 User 歧义。
+	const app = "package app\n\nimport . \"one/models\"\nimport . \"two/models\"\n\nfunc run() {\n    var u User\n    u.Ping()\n}\n"
+	w := NewWorkspace([]WSDoc{
+		{URI: "file:///one.gx", Src: m1, ImportPath: "one/models"},
+		{URI: "file:///two.gx", Src: m2, ImportPath: "two/models"},
+		{URI: "file:///app.gx", Src: app, ImportPath: "app"},
+	})
+	appLines := strings.Split(app, "\n")
+	pingCol := strings.Index(appLines[8], "Ping")
+	// receiver 类型歧义 → 方法跳转必须停止，不能落到 one 或 two。
+	if def := w.Definition("file:///app.gx", 8, pingCol); def != nil {
+		t.Fatalf("两个点导入同名类型的方法调用应判歧义、不跳转，得到 %+v", def)
+	}
+
+	// 对照组：只有一个点导入时，u.Ping() 必须正常跳转到该包，证明 receiver 委托
+	// 路径通畅——上面的 nil 是歧义拦截而非基础设施未建。
+	const appOne = "package app\n\nimport . \"one/models\"\n\nfunc run() {\n    var u User\n    u.Ping()\n}\n"
+	wOne := NewWorkspace([]WSDoc{
+		{URI: "file:///one.gx", Src: m1, ImportPath: "one/models"},
+		{URI: "file:///app1.gx", Src: appOne, ImportPath: "app"},
+	})
+	onePingCol := strings.Index(strings.Split(appOne, "\n")[6], "Ping")
+	if def := wOne.Definition("file:///app1.gx", 6, onePingCol); def == nil || def.Loc.URI != "file:///one.gx" {
+		t.Fatalf("单包点导入 u.Ping() 应正常跳转到 one.gx, got %+v", def)
+	}
+}

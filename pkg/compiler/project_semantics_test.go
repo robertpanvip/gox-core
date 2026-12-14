@@ -410,3 +410,107 @@ func TestResolveAliasTargetDotImportAmbiguous(t *testing.T) {
 		t.Fatalf("歧义别名应停在自身, got %+v", got)
 	}
 }
+
+// 评审第 8 轮 P1-①：点导入跨包访问必须遵守 pub 可见性。小写非 pub 类型不可
+// 借点导入进入别名目标；pub / 首字母大写类型可以（GX 可见性 = 大写 或 pub）。
+func TestDotImportRespectsPubVisibility(t *testing.T) {
+	p := NewProject()
+	// internal 小写非 pub → 私有；userLower pub → 导出；Capital 大写 → 导出。
+	p.AddPackage("app/models", "models",
+		"package models\ntype internal struct{}\npub type userLower struct{}\ntype Capital struct{}\n")
+	p.AddFile("app", "a.gx",
+		"package app\nimport . \"app/models\"\n"+
+			"type A = internal\ntype B = userLower\ntype C = Capital\n")
+	p.Link()
+	fu := p.FileUnit("app", "a.gx")
+
+	// 私有类型 internal 不得解析——别名 A 停在自身。
+	if k, amb := p.ResolveAliasTarget(fu, "internal"); amb || k != (TypeKey{}) {
+		t.Fatalf("点导入私有类型 internal 不应解析, got %+v amb=%v", k, amb)
+	}
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "A"}); got != (TypeKey{Package: "app", Name: "A"}) {
+		t.Fatalf("私有类型别名 A 应停在自身, got %+v", got)
+	}
+	// pub 小写类型 userLower 以源码名进入导出表（大写化仅用于 emit），点导入裸名可用。
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "B"}); got != (TypeKey{Package: "app/models", Name: "userLower"}) {
+		t.Fatalf("pub 小写类型 userLower 应可点导入, got %+v", got)
+	}
+	// 首字母大写类型 Capital 同样可点导入。
+	if got := p.ResolveAliasFinal(TypeKey{Package: "app", Name: "C"}); got != (TypeKey{Package: "app/models", Name: "Capital"}) {
+		t.Fatalf("大写类型 Capital 应可点导入, got %+v", got)
+	}
+}
+
+// 评审第 8 轮 P1-②：点导入不得写入 fu.Imports / pkg.imports / bindImportAlias，
+// 避免把 import . "app/models" 变成虚假的 models.User 限定名别名。
+func TestDotImportDoesNotPolluteImports(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/models", "models", "package models\npub type User struct{}\n")
+	fu := p.AddFile("app", "a.gx",
+		"package app\nimport . \"app/models\"\nfunc f() { _ = User{}; _ = models.User{} }\n")
+	p.Link()
+
+	// 点导入目标在 DotImports，不在 Imports（alias=末段 models 不应出现）。
+	if len(fu.DotImports) != 1 || fu.DotImports[0].Path != "app/models" {
+		t.Fatalf("应在 DotImports 记录点导入, got %+v", fu.DotImports)
+	}
+	if got := fu.Imports["models"]; got != nil {
+		t.Fatalf("点导入不应产生普通 alias models → 包映射, got %v", got.Path)
+	}
+	// 点导入裸名本身可用（裸名 User 走 DotImports）。
+	if k, amb := p.ResolveTypeExprStrictEx(fu, "User"); amb || k != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("点导入裸名 User 应解析, got %+v amb=%v", k, amb)
+	}
+	// 虚假的限定名 models.User 不应解析（没有 import models）。
+	if _, ok := p.ResolveTypeExprStrict(fu, "models.User"); ok {
+		t.Fatal("未 import models 时 models.User 不应解析成功（点导入污染）")
+	}
+}
+
+// 评审第 8 轮 P1-②/④：点导入与普通 alias 同名——同一文件同时
+// import . "app/models" 和 import models "other/pkg"，点导入不覆盖普通 alias。
+func TestDotImportCoexistsWithSameNamedAlias(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/models", "models", "package models\npub type User struct{}\n")
+	p.AddPackage("other/pkg", "models", "package models\npub type User struct{}\n")
+	fu := p.AddFile("app", "a.gx",
+		"package app\nimport . \"app/models\"\nimport models \"other/pkg\"\n"+
+			"func f() { _ = User{}; _ = models.User{} }\n")
+	p.Link()
+
+	if len(fu.DotImports) != 1 || fu.DotImports[0].Path != "app/models" {
+		t.Fatalf("点导入应仅含 app/models, got %+v", fu.DotImports)
+	}
+	if got := fu.Imports["models"]; got == nil || got.Path != "other/pkg" {
+		t.Fatalf("普通 alias models 应指向 other/pkg, got %v", got)
+	}
+	// 裸名 User → 点导入 app/models；限定名 models.User → other/pkg，两者不串。
+	if k, _ := p.ResolveTypeExprStrictEx(fu, "User"); k != (TypeKey{Package: "app/models", Name: "User"}) {
+		t.Fatalf("裸名 User 应走点导入 app/models, got %+v", k)
+	}
+	if k, _ := p.ResolveTypeExprStrictEx(fu, "models.User"); k != (TypeKey{Package: "other/pkg", Name: "User"}) {
+		t.Fatalf("models.User 应走普通 alias other/pkg, got %+v", k)
+	}
+}
+
+// 评审第 8 轮 P1-④：增量删除点导入后，DotImports 重建不残留。
+func TestDotImportIncrementalRemoval(t *testing.T) {
+	p := NewProject()
+	p.AddPackage("app/models", "models", "package models\npub type User struct{}\n")
+	p.AddFile("app", "a.gx", "package app\nimport . \"app/models\"\ntype A = User\n")
+	p.Link()
+	fu := p.FileUnit("app", "a.gx")
+	if len(fu.DotImports) != 1 {
+		t.Fatalf("Link 后应有 1 个点导入, got %d", len(fu.DotImports))
+	}
+	// UpdateFile 删除点导入后重新 Link。
+	p.UpdateFile("app", "a.gx", "package app\ntype A = User\n")
+	p.Link()
+	fu = p.FileUnit("app", "a.gx")
+	if len(fu.DotImports) != 0 {
+		t.Fatalf("删除点导入后不应残留, got %+v", fu.DotImports)
+	}
+	if k, _ := p.ResolveAliasTarget(fu, "User"); k != (TypeKey{}) {
+		t.Fatalf("无点导入时裸名 User 不应解析, got %+v", k)
+	}
+}
