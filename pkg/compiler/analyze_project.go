@@ -27,8 +27,46 @@ import "unicode"
 // FileUnit 是一个源文件的解析结果。Root 为 Parse 返回的 NFile 根，Res 为其解析器。
 type FileUnit struct {
 	Path string    // 文件名/逻辑路径（仅标识，不参与解析）
+	Src  string    // 原始源码（UpdateFile 增量重建用；AddFile 时填入）
 	Root *Node     // NFile 根
 	Res  *Resolver // 该文件的语义解析结果
+}
+
+// ProjectReportKind 是项目级诊断的类别。
+type ProjectReportKind int
+
+const (
+	ReportDuplicateDecl ProjectReportKind = iota // 同包顶层声明重名
+	ReportDuplicateType                          // 跨包类型名冲突（裸名成员查询有歧义）
+	ReportAmbiguousField                         // 合并字段表同名冲突
+	ReportAmbiguousMethod                        // 合并方法表同名冲突
+)
+
+// ProjectReport 是一条项目级语义诊断（重复声明 / 导入冲突 / 成员歧义）。
+// 记录而非静默选择，供 LSP / CLI 消费；不改动 Binding 选择（仍按确定顺序取第一个）。
+type ProjectReport struct {
+	Kind    ProjectReportKind
+	PkgPath string // 冲突所在包（导入路径）
+	Name    string // 冲突的名字
+	Detail  string // 可读补充（如两个声明的文件名）
+}
+
+// String 返回可读描述。
+func (r ProjectReport) String() string {
+	kind := "duplicate decl"
+	switch r.Kind {
+	case ReportDuplicateType:
+		kind = "duplicate type"
+	case ReportAmbiguousField:
+		kind = "ambiguous field"
+	case ReportAmbiguousMethod:
+		kind = "ambiguous method"
+	}
+	msg := kind + " " + r.Name + " in " + r.PkgPath
+	if r.Detail != "" {
+		msg += " (" + r.Detail + ")"
+	}
+	return msg
 }
 
 // Package 是一组同 package 名的源文件，共享包级符号表与合并成员表。
@@ -52,6 +90,7 @@ type Project struct {
 	byName   map[string]*Package // package 名 → 包（用于无别名 import 匹配）
 	types    map[string]*Package // 类型名 → 所属包（供裸类型名的成员查询跨包定位）
 	linked   bool
+	reports  []ProjectReport // 项目级语义诊断（重复/歧义），每次 Link 重建
 }
 
 // NewProject 创建一个空项目。
@@ -63,12 +102,69 @@ func NewProject() *Project {
 	}
 }
 
+// Reports 返回最近一次 Link 收集的项目级语义诊断（重复声明 / 歧义）。
+// 返回的切片是内部快照的副本，调用方可安全持有。
+func (p *Project) Reports() []ProjectReport {
+	if p == nil {
+		return nil
+	}
+	out := make([]ProjectReport, len(p.reports))
+	copy(out, p.reports)
+	return out
+}
+
 // typeOwner 按类型名查所属包（同名类型取第一个 Link 到的包，受控模型）。
 func (p *Project) typeOwner(typeName string) *Package {
 	if p == nil || typeName == "" {
 		return nil
 	}
 	return p.types[typeName]
+}
+
+// ResolveField 是跨文件/跨包的字段查询基础 API：先在本包合并表查，未命中再按
+// 全局类型索引定位类型所属包查询。typeName 可带包名前缀（models.User），
+// 查询时自动剥离前缀。找到返回 Binding，否则 nil。
+func (p *Project) ResolveField(pkgPath, typeName, field string) *Binding {
+	if p == nil || typeName == "" || field == "" {
+		return nil
+	}
+	bare := stripPkgQualifier(typeName)
+	if pkg := p.packages[pkgPath]; pkg != nil {
+		if b := pkg.FieldBinding(bare, field); b != nil {
+			return b
+		}
+	}
+	if owner := p.typeOwner(bare); owner != nil {
+		return owner.FieldBinding(bare, field)
+	}
+	return nil
+}
+
+// ResolveMethod 是跨文件/跨包的方法查询基础 API，规则同 ResolveField。
+func (p *Project) ResolveMethod(pkgPath, typeName, method string) *Binding {
+	if p == nil || typeName == "" || method == "" {
+		return nil
+	}
+	bare := stripPkgQualifier(typeName)
+	if pkg := p.packages[pkgPath]; pkg != nil {
+		if b := pkg.MethodBinding(bare, method); b != nil {
+			return b
+		}
+	}
+	if owner := p.typeOwner(bare); owner != nil {
+		return owner.MethodBinding(bare, method)
+	}
+	return nil
+}
+
+// stripPkgQualifier 剥离类型名的包名前缀（models.User → User）；无前缀原样返回。
+func stripPkgQualifier(typeName string) string {
+	for i := len(typeName) - 1; i >= 0; i-- {
+		if typeName[i] == '.' {
+			return typeName[i+1:]
+		}
+	}
+	return typeName
 }
 
 // AddFile 把一个源文件加入指定导入路径的包。包不存在则创建。
@@ -89,7 +185,7 @@ func (p *Project) AddFile(pkgPath, fileName, src string) *FileUnit {
 		p.order = append(p.order, pkg)
 	}
 	root := Parse(src)
-	fu := &FileUnit{Path: fileName, Root: root, Res: ResolveOf(root)}
+	fu := &FileUnit{Path: fileName, Src: src, Root: root, Res: ResolveOf(root)}
 	pkg.Files = append(pkg.Files, fu)
 	if pkg.Name == "" {
 		pkg.Name = packageNameOf(root)
@@ -117,6 +213,49 @@ func (p *Project) AddPackage(pkgPath, name string, sources ...string) *Package {
 		p.byName[name] = pkg
 	}
 	return pkg
+}
+
+// RemoveFile 从指定包移除一个文件（按 FileUnit.Path 精确匹配，移除首个）。
+// 返回是否命中。移除后项目标记为未链接，需重新 Link 才使语义生效。
+func (p *Project) RemoveFile(pkgPath, fileName string) bool {
+	if p == nil {
+		return false
+	}
+	pkg := p.packages[pkgPath]
+	if pkg == nil {
+		return false
+	}
+	for i, fu := range pkg.Files {
+		if fu.Path == fileName {
+			pkg.Files = append(pkg.Files[:i], pkg.Files[i+1:]...)
+			p.linked = false
+			return true
+		}
+	}
+	return false
+}
+
+// UpdateFile 把指定文件替换为新的源码（按 FileUnit.Path 精确匹配首个）。
+// 只重新 Parse 该文件、不触碰其它 FileUnit；返回新 FileUnit，未命中返回 nil。
+// 更新后项目标记为未链接，需重新 Link 才使跨文件/跨包语义生效。
+func (p *Project) UpdateFile(pkgPath, fileName, src string) *FileUnit {
+	if p == nil {
+		return nil
+	}
+	pkg := p.packages[pkgPath]
+	if pkg == nil {
+		return nil
+	}
+	for i, fu := range pkg.Files {
+		if fu.Path == fileName {
+			root := Parse(src)
+			nf := &FileUnit{Path: fileName, Src: src, Root: root, Res: ResolveOf(root)}
+			pkg.Files[i] = nf
+			p.linked = false
+			return nf
+		}
+	}
+	return nil
 }
 
 // Package 按导入路径取包。
@@ -221,8 +360,9 @@ func (p *Project) Link() {
 	if p == nil {
 		return
 	}
-	// 0) 重置全局类型索引（Link 幂等，增量 AddFile 后重建）。
+	// 0) 重置全局类型索引与诊断（Link 幂等，增量 AddFile 后重建）。
 	p.types = map[string]*Package{}
+	p.reports = nil
 
 	// 1) 每包建包级 scope / 合并成员表 / 导出表。
 	for _, pkg := range p.order {
@@ -235,8 +375,14 @@ func (p *Project) Link() {
 			// 顶层声明（文件 File scope 的 Names）合并到包级 scope。
 			if fu.Res != nil && fu.Res.File != nil {
 				for name, b := range fu.Res.File.Names {
-					if pkg.scope.Names[name] == nil {
+					if existing := pkg.scope.Names[name]; existing == nil {
 						pkg.scope.Names[name] = b
+					} else if existing != b {
+						// 跨文件同名顶层声明：记录而非静默选择，仍保留先声明者。
+						p.reports = append(p.reports, ProjectReport{
+							Kind: ReportDuplicateDecl, PkgPath: pkg.Path, Name: name,
+							Detail: "duplicate top-level declaration",
+						})
 					}
 					if isExportedName(name, b.Decl) {
 						pkg.exports[name] = b
@@ -245,12 +391,12 @@ func (p *Project) Link() {
 				}
 			}
 			// 合并字段/方法表，并让 resolver 的成员查询可回退到包级表。
-			mergeBindingTable(pkg.fieldTable, fu.Res.fieldTable)
-			mergeBindingTable(pkg.methodTable, fu.Res.methodTable)
+			mergeBindingTable(pkg.fieldTable, fu.Res.fieldTable, &p.reports, pkg.Path, ReportAmbiguousField)
+			mergeBindingTable(pkg.methodTable, fu.Res.methodTable, &p.reports, pkg.Path, ReportAmbiguousMethod)
 			fu.Res.project = p
 			fu.Res.pkg = pkg
 			// 登记该文件的类型声明名到全局索引（供裸类型名跨包定位成员）。
-			collectTypeNames(fu.Root, pkg, p.types)
+			collectTypeNames(fu.Root, pkg, p.types, &p.reports)
 		}
 	}
 
@@ -291,8 +437,9 @@ func (p *Project) Link() {
 }
 
 // collectTypeNames 把一棵树里的类型声明名登记到全局索引（类型名 → 所属包）。
-// 同名类型受控取第一个（按 Link 顺序），真实冲突需靠 import 前缀消歧——属已知边界。
-func collectTypeNames(root *Node, pkg *Package, types map[string]*Package) {
+// 同名类型受控取第一个（按 Link 顺序），冲突记入 reports，不再静默——真实冲突需靠
+// import 前缀消歧。reports 可为 nil（不记录）。
+func collectTypeNames(root *Node, pkg *Package, types map[string]*Package, reports *[]ProjectReport) {
 	if root == nil || pkg == nil || types == nil {
 		return
 	}
@@ -301,8 +448,17 @@ func collectTypeNames(root *Node, pkg *Package, types map[string]*Package) {
 			return true
 		}
 		if tv, ok := n.View.(*TypeView); ok && tv.Name != nil && tv.Name.Name != "" {
-			if types[tv.Name.Name] == nil {
-				types[tv.Name.Name] = pkg
+			name := tv.Name.Name
+			if existing := types[name]; existing == nil {
+				types[name] = pkg
+			} else if existing != pkg {
+				// 跨包同名类型：裸名成员查询有歧义，记录供诊断。
+				if reports != nil {
+					*reports = append(*reports, ProjectReport{
+						Kind: ReportDuplicateType, PkgPath: pkg.Path, Name: name,
+						Detail: "also declared in " + existing.Path,
+					})
+				}
 			}
 		}
 		return true
@@ -310,7 +466,8 @@ func collectTypeNames(root *Node, pkg *Package, types map[string]*Package) {
 }
 
 // mergeBindingTable 把 src 合并进 dst（dst 已有同名优先，保留插入序语义）。
-func mergeBindingTable(dst, src map[string]map[string]*Binding) {
+// 同名冲突记入 reports（若非 nil），不再静默选择。
+func mergeBindingTable(dst, src map[string]map[string]*Binding, reports *[]ProjectReport, pkgPath string, kind ProjectReportKind) {
 	for typeName, members := range src {
 		m := dst[typeName]
 		if m == nil {
@@ -320,6 +477,11 @@ func mergeBindingTable(dst, src map[string]map[string]*Binding) {
 		for name, b := range members {
 			if m[name] == nil {
 				m[name] = b
+			} else if m[name] != b && reports != nil {
+				*reports = append(*reports, ProjectReport{
+					Kind: kind, PkgPath: pkgPath, Name: typeName + "." + name,
+					Detail: "duplicate member, kept first",
+				})
 			}
 		}
 	}
