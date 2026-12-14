@@ -406,6 +406,9 @@ func (p *Project) pkgDeclares(pkg *Package, name string) bool {
 // 【评审第 10 轮 P2 性能】可见性在 Link 阶段由 collectTypeNames 顺带写入
 // pkg.exportedTypes，本方法查询期 O(1)，不再遍历 AST；增量更新随 Link 重建。
 // 【评审第 11 轮 P2 清理】索引已含类型存在性，删除冗余的 pkgDeclares 遍历。
+// 【评审第 12 轮 P1 归属】pkg.exportedTypes 是 Package 自身字段，可被跨 Project
+// 或已移除的旧指针持有；查询前须校验 pkg 仍是本 Project packages[Path] 中的实例，
+// 否则会读到别的 Project / 陈旧 Package 的可见性。此为 O(1) 映射比对，不回退遍历。
 // 【评审第 10 轮 P2 API 一致性】作为公开 API，入口先 ensureLinked()，保证未
 // Link 时也能读到正确索引（与 TypeKeyOf/TypeKeyByPath/ResolveTypeExprStrictEx 一致）。
 func (p *Project) ExportedType(pkg *Package, name string) bool {
@@ -413,6 +416,11 @@ func (p *Project) ExportedType(pkg *Package, name string) bool {
 		return false
 	}
 	p.ensureLinked()
+	// 归属校验：Path 在 AddFile/AddParsedFile 创建时固定，dropEmptyPackage 删除映射；
+	// 只有当前 Project 仍在引用的这个 Package 实例才允许读它的可见性索引。
+	if p.packages[pkg.Path] != pkg {
+		return false
+	}
 	// exportedTypes 索引在 Link 阶段由 collectTypeNames 仅在 NType 时写入：
 	// key 存在 ⇔ 该包确有此类型声明，value ⇔ 对外可见（pub/大写，同名多文件 OR）。
 	// 因此索引本身已同时表达「类型存在性 + 可见性」，无需再遍历 typeOwners 做

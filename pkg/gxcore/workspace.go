@@ -311,9 +311,16 @@ func (w *Workspace) rebuild(docs []WSDoc) {
 }
 
 // UpdateDocument 就地更新 uri 对应文档的源码，并同步重建 Project 语义权威与
-// Workspace 编辑器索引。这是编辑器运行期的真实增量入口（对应 LSP didChange），
+// Workspace 编辑器索引。这是编辑器运行期的文档更新入口（对应 LSP didChange），
 // 与"构造一个新 Workspace"的区别在于：workspace 实例身份不变，外部持有的
 // *Workspace 引用继续有效，而内部派生状态全部刷新。
+//
+// 【定位：正确性基线，非局部增量】本方法走的是【全量重建】：rebuild 会重建所有
+// 文件的 FE、所有包的 Query、pubDecls、wsTypeIndex 与 authority 类型图，而不是
+// 只重新解析被修改的文件或只重链受影响的包。它以 O(整个工作区) 的代价换取
+// Project 语义与编辑器索引逐字段同源、零陈旧缓存。性能优化（文件级增量解析、
+// 依赖包重链、受影响索引局部刷新）留待有性能数据后单独设计，不在本层引入
+// 增量调度系统。切勿把它当作高性能增量编译实现。
 //
 // 语义一致性保证：复用与 NewWorkspace 相同的 rebuild 路径，因此四查
 // （Definition/Hover/References/Rename）在更新后必然读取同一份 Project 类型身份

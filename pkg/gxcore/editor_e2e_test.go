@@ -212,28 +212,35 @@ func TestE2EPubChangeCrossPackageQueriesConsistent(t *testing.T) {
 		{URI: cURI, Src: consumer, ImportPath: "app"},
 	})
 
+	// 四查断言闭包：初始 pub 与恢复 pub 复用同一套完整检查，避免恢复阶段
+	// 只查两项而遗漏 Hover/Rename（评审第 12 轮 P2）。
+	assertAllFourVisible := func(phase string) {
+		t.Helper()
+		if def := w.Definition(cURI, 6, callTok+1); def == nil || def.Name != "DoWork" ||
+			def.Loc.URI != mURI || def.Loc.Line != 4 || def.Loc.Col != doDeclCol {
+			t.Fatalf("%s Definition(DoWork) 应落 m.gx:4:%d, got %+v", phase, doDeclCol, def)
+		}
+		if h := w.Hover(cURI, 6, callTok+1); h == nil || h.Name != "DoWork" ||
+			!strings.Contains(h.TypeText, "models.thing") {
+			t.Fatalf("%s Hover 应显示 models.thing 接收者身份, got %+v", phase, h)
+		}
+		if refs := w.References(cURI, 6, callTok+1); !rangeAt(refs, cURI, 6, callTok) {
+			t.Fatalf("%s References 应精确含调用点 c.gx:6:%d, got %+v", phase, callTok, refs)
+		}
+		if rt := w.RenameTargetAt(cURI, 6, callTok+1); rt == nil || rt.Name != "DoWork" ||
+			rt.DeclRange.Start.URI != mURI || rt.DeclRange.Start.Line != 4 ||
+			!rangeAt(rt.RefRanges, cURI, 6, callTok) {
+			t.Fatalf("%s Rename 声明+引用应精确, got %+v", phase, rt)
+		}
+		// 类型引用锚点：Definition 锁定 models 类型声明。
+		if def := w.Definition(cURI, 5, typeCol); def == nil || def.Loc.URI != mURI ||
+			def.Loc.Line != 2 || def.Loc.Col != thingDeclCol {
+			t.Fatalf("%s 类型 Definition 应落 m.gx:2:%d, got %+v", phase, thingDeclCol, def)
+		}
+	}
+
 	// --- pub 可见：方法调用处四查全部落到 models 的声明与调用点 ---
-	if def := w.Definition(cURI, 6, callTok+1); def == nil || def.Name != "DoWork" ||
-		def.Loc.URI != mURI || def.Loc.Line != 4 || def.Loc.Col != doDeclCol {
-		t.Fatalf("pub Definition(DoWork) 应落 m.gx:4:%d, got %+v", doDeclCol, def)
-	}
-	if h := w.Hover(cURI, 6, callTok+1); h == nil || h.Name != "DoWork" ||
-		!strings.Contains(h.TypeText, "models.thing") {
-		t.Fatalf("pub Hover 应显示 models.thing 接收者身份, got %+v", h)
-	}
-	if refs := w.References(cURI, 6, callTok+1); !rangeAt(refs, cURI, 6, callTok) {
-		t.Fatalf("pub References 应精确含调用点 c.gx:6:%d, got %+v", callTok, refs)
-	}
-	if rt := w.RenameTargetAt(cURI, 6, callTok+1); rt == nil || rt.Name != "DoWork" ||
-		rt.DeclRange.Start.URI != mURI || rt.DeclRange.Start.Line != 4 ||
-		!rangeAt(rt.RefRanges, cURI, 6, callTok) {
-		t.Fatalf("pub Rename 声明+引用应精确, got %+v", rt)
-	}
-	// 类型引用锚点：Definition/References/Rename 同样锁定 models 类型声明。
-	if def := w.Definition(cURI, 5, typeCol); def == nil || def.Loc.URI != mURI ||
-		def.Loc.Line != 2 || def.Loc.Col != thingDeclCol {
-		t.Fatalf("pub 类型 Definition 应落 m.gx:2:%d, got %+v", thingDeclCol, def)
-	}
+	assertAllFourVisible("初始 pub")
 
 	// --- 同一 Workspace 去 pub：四查一致不再跨包，旧声明/引用/类型缓存无残留 ---
 	if !w.UpdateDocument(mURI, modelPriv) {
@@ -255,14 +262,9 @@ func TestE2EPubChangeCrossPackageQueriesConsistent(t *testing.T) {
 		t.Fatalf("去 pub 后类型 Definition 不应残留旧声明, got %+v", def)
 	}
 
-	// --- 再加回 pub：四查恢复，证明重建无陈旧缓存（增量双向一致） ---
+	// --- 再加回 pub：完整四查全部恢复，证明重建无陈旧缓存（增量双向一致） ---
 	if !w.UpdateDocument(mURI, modelPub) {
 		t.Fatal("UpdateDocument 应成功恢复 models 文档")
 	}
-	if def := w.Definition(cURI, 6, callTok+1); def == nil || def.Loc.URI != mURI || def.Loc.Line != 4 {
-		t.Fatalf("恢复 pub 后 Definition 应重新落 m.gx:4, got %+v", def)
-	}
-	if refs := w.References(cURI, 6, callTok+1); !rangeAt(refs, cURI, 6, callTok) {
-		t.Fatalf("恢复 pub 后 References 应重新含调用点, got %+v", refs)
-	}
+	assertAllFourVisible("恢复 pub")
 }

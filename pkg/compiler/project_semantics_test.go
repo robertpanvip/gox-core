@@ -675,3 +675,47 @@ func TestExportedTypeIndexEncodesExistenceAndVisibility(t *testing.T) {
 		t.Fatal("仅公开函数不应被索引当成可见类型")
 	}
 }
+
+// 评审第 12 轮 P1：ExportedType 归属校验。pkg.exportedTypes 是 Package 自身字段，
+// 删掉 pkgDeclares 后若不校验归属，跨 Project / 已移除旧指针 / 同路径不同实例
+// 都可能误读到他人的可见性索引。三个场景逐一锁定。
+func TestExportedTypeRejectsForeignPackageOwnership(t *testing.T) {
+	const src = "package models\npub type User struct{}\n"
+
+	// 场景一：其他 Project 的 Package（同路径同名）传入本 Project。
+	pa := NewProject()
+	pa.AddPackage("models", "models", src)
+	pa.Link()
+	pb := NewProject() // 空 Project，没有 models
+	pb.Link()
+	pkgA := pa.Package("models")
+	if pkgA == nil || !pa.ExportedType(pkgA, "User") {
+		t.Fatal("前置：pa.models.User 应可见")
+	}
+	if pb.ExportedType(pkgA, "User") {
+		t.Fatal("跨 Project 传入 pa 的 Package，pb.ExportedType 应返回 false")
+	}
+
+	// 场景二：已从 Project 移除的旧 Package 指针（dropEmptyPackage 后映射不再指向它）。
+	pc := NewProject()
+	pc.AddPackage("models", "models", src)
+	pc.Link()
+	stale := pc.Package("models")
+	if stale == nil || !pc.ExportedType(stale, "User") {
+		t.Fatal("前置：移除前 stale.User 应可见")
+	}
+	pc.dropEmptyPackage(stale) // packages[Path] 不再指向 stale
+	if pc.ExportedType(stale, "User") {
+		t.Fatal("已从 Project 移除的旧 Package 指针不应读到可见性")
+	}
+
+	// 场景三：同路径但不同 Package 实例（未登记进本 Project）。
+	pd := NewProject()
+	pd.AddPackage("models", "models", src)
+	pd.Link()
+	rogue := &Package{Path: "models", Name: "models", project: pd,
+		exportedTypes: map[string]bool{"User": true}}
+	if pd.ExportedType(rogue, "User") {
+		t.Fatal("同路径但未登记进 packages 的 Package 实例应返回 false")
+	}
+}

@@ -111,6 +111,13 @@ func TestE2EIncrementalImportTargetChange(t *testing.T) {
 	// 变更前：四查指向 models。
 	assertFourQueriesAtMethodCall(t, w, incModelsURI, "models", 7, callTok)
 
+	// 变更前：从 models.User 声明侧能查到 app 的 m.User 引用（建立基线，
+	// 证明下面的"清理"断言不是空集上的恒真）。
+	modelUserDeclCol := strings.Index("pub type User struct{}", "User")
+	if before := countURIRefs(w.References(incModelsURI, 2, modelUserDeclCol), incAppURI); before == 0 {
+		t.Fatalf("改 import 前 models.User 声明侧应有 app 引用, got 0")
+	}
+
 	changed := strings.Replace(incAppSrc, `import m "models"`, `import m "accounts"`, 1)
 	if !w.UpdateDocument(incAppURI, changed) {
 		t.Fatal("UpdateDocument 应成功改 import")
@@ -126,6 +133,15 @@ func TestE2EIncrementalImportTargetChange(t *testing.T) {
 	key, _ := w.Project().ResolveTypeExprStrictEx(fu, "m.User")
 	if key.Package != "accounts" {
 		t.Fatalf("改 import 后 m.User 应解析为 accounts.User, got %+v", key)
+	}
+
+	// P3：旧 models.User 的旧引用与旧 Rename 目标确实清理（从声明侧验证）。
+	if after := countURIRefs(w.References(incModelsURI, 2, modelUserDeclCol), incAppURI); after != 0 {
+		t.Fatalf("改 import 后 models.User 声明侧不应残留 app 旧引用, got %d", after)
+	}
+	if rt := w.RenameTargetAt(incModelsURI, 2, modelUserDeclCol); rt != nil &&
+		countURIRefs(rt.RefRanges, incAppURI) != 0 {
+		t.Fatalf("改 import 后 models.User 的 Rename 不应残留 app 旧目标, got %+v", rt.RefRanges)
 	}
 }
 
