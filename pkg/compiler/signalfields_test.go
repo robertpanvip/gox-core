@@ -75,6 +75,8 @@ var signalCompoundCases = []struct {
 	src  string
 }{
 	{"compound-all-ops", "package main\nsig count = 0\nfunc main() {\n    count = 5\n    count += 2\n    count -= 1\n    count *= 3\n    count++\n    count--\n}\n"},
+	// 显式覆盖全部 11 个复合赋值运算符（评审要求：不遗漏 %= &= |= ^= <<= >>= &^=）。
+	{"compound-all-11-ops", "package main\nsig a = 0\nsig b = 0\nsig c = 0\nsig d = 0\nsig e = 0\nsig f = 0\nsig g = 0\nsig h = 0\nsig i = 0\nsig j = 0\nsig k = 0\nfunc main() {\n    a += 1\n    b -= 1\n    c *= 2\n    d /= 2\n    e %= 3\n    f &= 3\n    g |= 3\n    h ^= 3\n    i <<= 1\n    j >>= 1\n    k &^= 3\n}\n"},
 	{"compound-intervals", "package main\nsig count = 0\nsig total = 0\nfunc main() {\n    count = 5\n    count += 2\n    count++\n    println(count, total)\n}\n"},
 	{"compound-roots", "package main\nsig a = 0\nsig b = 0\nfunc main() {\n    a = b\n    b++\n    println(a)\n}\n"},
 	{"compound-no-behavior-change", "package main\nsig count = 0\nfunc main() {\n    println(count)\n    count = 5\n    count += 2\n    count++\n}\n"},
@@ -89,6 +91,33 @@ var signalCompoundCases = []struct {
 func TestSignalCompoundParity(t *testing.T) {
 	for _, c := range signalCompoundCases {
 		t.Run(c.name, func(t *testing.T) { assertGoParity(t, c.src) })
+	}
+}
+
+// TestSignalCompoundExpandAllOps 对 compound-all-11-ops 用例逐断言每个复合赋值
+// 运算符展开为对应的二元运算（x(x() op n)）。assertGoParity 只保证 emitter 与
+// Compile 一致（两者共用 emitter，属"两边一起错"盲区），这里用硬编码期望锚点
+// 锁定展开语义本身，确保 11 个运算符一个不漏地被正确展开。
+func TestSignalCompoundExpandAllOps(t *testing.T) {
+	var src string
+	for _, c := range signalCompoundCases {
+		if c.name == "compound-all-11-ops" {
+			src = c.src
+			break
+		}
+	}
+	if src == "" {
+		t.Fatal("缺少 compound-all-11-ops 用例")
+	}
+	got := nows(GenerateGoFromTree(Parse(src)))
+	wantFrags := []string{
+		"a(a()+1)", "b(b()-1)", "c(c()*2)", "d(d()/2)", "e(e()%3)",
+		"f(f()&3)", "g(g()|3)", "h(h()^3)", "i(i()<<1)", "j(j()>>1)", "k(k()&^3)",
+	}
+	for _, frag := range wantFrags {
+		if !strings.Contains(got, frag) {
+			t.Errorf("复合赋值展开缺失 %q，产物:\n%s", frag, got)
+		}
 	}
 }
 

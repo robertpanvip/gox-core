@@ -249,15 +249,6 @@ func (e *Emitter) flatSelectorField(n *Node) (string, bool) {
 	return e.externalFieldName(n, kids[k]), true
 }
 
-// isFlatCompoundOp 判断 sig 复合写需展开的运算符（'=','++','--' 之外的写运算符）。
-// 口径唯一来源为 isWriteOpText（diagnose_more.go），这里只剔除简单赋值与自增自减；
-// 不再维护独立运算符清单，避免两套口径漂移（原 flatCompoundOps 曾手写一份且注释
-// 指向不存在的 compiler.compoundAssignOps）。
-func isFlatCompoundOp(op string) bool {
-	o := strings.TrimSpace(op)
-	return o != "=" && o != "++" && o != "--" && isWriteOpText(o)
-}
-
 // fieldFollowedByColon 判断 parent 的 Children 里 field 之后（跳过 trivia）紧跟 ':'，
 // 即它是复合字面量的字段名而非值。
 func fieldFollowedByColon(parent, field *Node) bool {

@@ -285,14 +285,6 @@ func insideProtectedLambda(n, stop *Node) bool {
 	return false
 }
 
-func isWriteOpText(op string) bool {
-	switch strings.TrimSpace(op) {
-	case "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "&^=", "++", "--":
-		return true
-	}
-	return false
-}
-
 // ---------------------------------------------------------------------------
 // #18 checkFieldMethodNameCollision：函数类型字段与方法同名
 // ---------------------------------------------------------------------------
