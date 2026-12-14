@@ -643,13 +643,37 @@ colonFound:
 		p.parseCompositeValue(n, from, to)
 		return
 	}
-	// key 段（含其中 trivia）散叶原样；':' 散叶。
-	for i := from; i < colon; i++ {
-		n.Add(Leaf(classifyLeaf(toks[i]), toks[i], i))
+	// 【AST P1】key 段：单 token（struct 字段名 / 标识符或字面量 key）保持散叶，
+	// 复合表达式（多 token，如 map key `1+2` / `g()` / `a.b`）建结构化子树。
+	// Go struct 字段名与 map key 语法不同——字段名必须是单个标识符，不能一刀切
+	// 当表达式解析，否则会破坏 emit 的字段名大写/默认值补全与 infer 的字段识别。
+	if compositeKeyNeedsTree(toks, from, colon) {
+		p.parseCompositeValue(n, from, colon) // 复用值解析：前导/尾部 trivia 散叶 + parseExpr 子树
+	} else {
+		for i := from; i < colon; i++ {
+			n.Add(Leaf(classifyLeaf(toks[i]), toks[i], i))
+		}
 	}
 	n.Add(Leaf(classifyLeaf(toks[colon]), toks[colon], colon))
 	// value 段结构化。
 	p.parseCompositeValue(n, colon+1, to)
+}
+
+// compositeKeyNeedsTree 判断复合字面量的 key 区间 [from,to) 是否应建成结构化子树。
+// 判据：非 trivia token 数 > 1 即复合表达式（1+2 / g() / a.b / 1<<2 等），
+// 需建子树；单 token（标识符字段名、字面量 key）保持散叶，避免误伤 struct 字段名链路。
+func compositeKeyNeedsTree(toks []syntaxapi.Token, from, to int) bool {
+	n := 0
+	for i := from; i < to; i++ {
+		if isTrivia(toks[i]) || toks[i].Kind == syntaxapi.EOF {
+			continue
+		}
+		n++
+		if n > 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // parseCompositeValue 把值区间 [from,to) 结构化：前导 trivia 散叶，
