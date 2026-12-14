@@ -24,12 +24,15 @@ import "unicode"
 // 容器结构
 // ---------------------------------------------------------------------------
 
-// FileUnit 是一个源文件的解析结果。Root 为 Parse 返回的 NFile 根，Res 为其解析器。
+// FileUnit 是一个源文件的解析结果。
+// FE 是该文件的唯一前端上下文（一次 ParseContext 的产出）；Root/Res 是其视图，
+// 与 FE 共享同一棵树与同一个 Resolver——供 Workspace 等上层复用，避免二次解析。
 type FileUnit struct {
-	Path string    // 文件名/逻辑路径（仅标识，不参与解析）
-	Src  string    // 原始源码（UpdateFile 增量重建用；AddFile 时填入）
-	Root *Node     // NFile 根
-	Res  *Resolver // 该文件的语义解析结果
+	Path string           // 文件名/逻辑路径（仅标识，不参与解析）
+	Src  string           // 原始源码（UpdateFile 增量重建用；AddFile 时填入）
+	FE   *FrontendContext // 唯一前端上下文（Root + Resolver + Source）
+	Root *Node            // = FE.Root，NFile 根
+	Res  *Resolver        // = FE.Resolver，该文件的语义解析结果
 }
 
 // ProjectReportKind 是项目级诊断的类别。
@@ -184,11 +187,11 @@ func (p *Project) AddFile(pkgPath, fileName, src string) *FileUnit {
 		p.packages[pkgPath] = pkg
 		p.order = append(p.order, pkg)
 	}
-	root := Parse(src)
-	fu := &FileUnit{Path: fileName, Src: src, Root: root, Res: ResolveOf(root)}
+	fe := ParseContext(src)
+	fu := &FileUnit{Path: fileName, Src: src, FE: fe, Root: fe.Root, Res: fe.Resolver}
 	pkg.Files = append(pkg.Files, fu)
 	if pkg.Name == "" {
-		pkg.Name = packageNameOf(root)
+		pkg.Name = packageNameOf(fe.Root)
 	}
 	if pkg.Name != "" {
 		p.byName[pkg.Name] = pkg
@@ -248,8 +251,8 @@ func (p *Project) UpdateFile(pkgPath, fileName, src string) *FileUnit {
 	}
 	for i, fu := range pkg.Files {
 		if fu.Path == fileName {
-			root := Parse(src)
-			nf := &FileUnit{Path: fileName, Src: src, Root: root, Res: ResolveOf(root)}
+			fe := ParseContext(src)
+			nf := &FileUnit{Path: fileName, Src: src, FE: fe, Root: fe.Root, Res: fe.Resolver}
 			pkg.Files[i] = nf
 			p.linked = false
 			return nf

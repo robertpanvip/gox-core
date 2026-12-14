@@ -85,3 +85,37 @@ func TestProjectReportsAmbiguity(t *testing.T) {
 		t.Fatal("Reports 应返回快照副本")
 	}
 }
+
+// P0-2：Project.AddFile/UpdateFile 每份源码恰好一次 Parse（ParseContext 统一），
+// FileUnit 的 FE/Root/Res 指向同一棵树与同一个 Resolver。
+func TestProjectSingleParsePerFile(t *testing.T) {
+	srcA := "package p\ntype T struct { V int }\n"
+	srcB := "package p\nfunc F() int { return 1 }\n"
+	before := ParseCountForTest()
+	proj := NewProject()
+	proj.AddFile("app/p", "a.gx", srcA)
+	proj.AddFile("app/p", "b.gx", srcB)
+	got := ParseCountForTest() - before
+	if got != 2 {
+		t.Fatalf("AddFile 两份源码应恰好 2 次 Parse，得到 %d", got)
+	}
+	pkg := proj.Package("app/p")
+	fu := pkg.Files[0]
+	if fu.FE == nil || fu.FE.Root != fu.Root || fu.FE.Resolver != fu.Res {
+		t.Fatal("FileUnit 的 FE/Root/Res 未共享同一解析上下文")
+	}
+	if fu.FE.Source != srcA {
+		t.Fatalf("FE.Source = %q, want %q", fu.FE.Source, srcA)
+	}
+
+	// UpdateFile 也恰好一次 Parse。
+	before = ParseCountForTest()
+	proj.UpdateFile("app/p", "a.gx", "package p\ntype T struct { W int }\n")
+	got = ParseCountForTest() - before
+	if got != 1 {
+		t.Fatalf("UpdateFile 应恰好 1 次 Parse，得到 %d", got)
+	}
+	if proj.Package("app/p").Files[0].FE.Root != proj.Package("app/p").Files[0].Root {
+		t.Fatal("UpdateFile 后 FE/Root 未共享")
+	}
+}
