@@ -120,19 +120,3 @@ func TestSignalCompoundExpandAllOps(t *testing.T) {
 		}
 	}
 }
-
-// TestFlatCompoundOpDerivedFromAuthority 锁定口径派生关系：isFlatCompoundOp 必须
-// 恰为 isWriteOpText 剔除 '='/'++'/'--' 的子集。这样复合赋值运算符清单只有
-// isWriteOpText 一个权威来源，杜绝两套口径漂移。
-func TestFlatCompoundOpDerivedFromAuthority(t *testing.T) {
-	excluded := map[string]bool{"=": true, "++": true, "--": true}
-	for _, op := range []string{
-		"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "&^=",
-		"++", "--", "==", "!=", "<", ">", " := ", "",
-	} {
-		want := isWriteOpText(op) && !excluded[strings.TrimSpace(op)]
-		if got := isFlatCompoundOp(op); got != want {
-			t.Errorf("isFlatCompoundOp(%q)=%v, want %v (isWriteOpText=%v)", op, got, want, isWriteOpText(op))
-		}
-	}
-}

@@ -4,8 +4,7 @@ import "testing"
 
 // TestWriteOpText 是写运算符识别的独立权威测试：期望值全部硬编码，不依赖
 // isWriteOpText 自身或任何派生函数，因此能抓到"权威定义本身漏了某运算符"
-// （例如未来误删 &^=）。这是 TestFlatCompoundOpDerivedFromAuthority 做不到的——
-// 后者只证明派生关系一致，期望值仍来自 isWriteOpText，属自证。
+// （例如未来误删 &^=），这是自证式派生测试做不到的。
 func TestWriteOpText(t *testing.T) {
 	cases := []struct {
 		op   string
@@ -45,13 +44,19 @@ func TestCompoundOpCompleteness(t *testing.T) {
 			t.Errorf("isFlatCompoundOp(%q) = false, 复合赋值运算符应判为可展开写", op)
 		}
 	}
-	// 简单赋值与自增自减是写操作但不是"复合赋值"（isFlatCompoundOp 剔除）。
+	// 非写运算符与简单赋值/自增自减都不是"复合赋值"（isFlatCompoundOp 剔除）。
+	// 自增自减本身是写操作（isWriteOpText=true），其余非写运算符两者皆 false。
 	for _, op := range []string{"=", "++", "--"} {
 		if !isWriteOpText(op) {
 			t.Errorf("isWriteOpText(%q) = false, 应判为写操作", op)
 		}
 		if isFlatCompoundOp(op) {
 			t.Errorf("isFlatCompoundOp(%q) = true, 简单赋值/自增自减不应算复合赋值", op)
+		}
+	}
+	for _, op := range []string{"==", "!=", "<", ">", ":=", "", " + "} {
+		if isFlatCompoundOp(op) {
+			t.Errorf("isFlatCompoundOp(%q) = true, 非写运算符应判为 false", op)
 		}
 	}
 }

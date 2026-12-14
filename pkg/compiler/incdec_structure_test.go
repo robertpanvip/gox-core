@@ -281,20 +281,11 @@ func TestIncDecEmitterParity(t *testing.T) {
 	}
 }
 
-// TestIncDecContextValidity 是 ++/--「表达式上下文合法性」专项验证（第十六轮遗留项）。
-//
-// 核心结论：++ / -- 在 gox 中与 Go 一致，是【语句】而非表达式，只能出现在
-// 语句上下文。本测试分两层锁定：
-//
-//  1. 合法语句上下文（独立语句 / for-post / 块体 lambda / selector / index /
-//     解引用 / sig）：NIncDec 父必为 NExprStmt，且产物是合法 Go。
-//  2. 表达式上下文（赋值 RHS / 实参 / 二元运算 / return / 表达式体 lambda）
-//     中的 ++/-- 在 Go 语法里本就非法（go/parser 拒绝同样形态的 Go 源）。
-//     gox 对此类非法输入不承诺产物；只守护 parser 不 panic、round-trip 无损。
-//
-// 注：sig 变量在非法表达式上下文会得到 `count()++`（leafEmitted 的通用 sig-read
-// 降级把写目标误当读）——这是非法输入上的已知边界，输入本身非法、下游编译器
-// 拒绝，不属于合法输入正确性契约，故此处仅记录、不改 emitter。
+// TestIncDecContextValidity 验证 ++/-- 上下文合法性（第十六轮遗留项）：++/-- 与 Go
+// 一致是语句不是表达式。合法语句上下文（含 sig/块体 lambda）断言 NIncDec 父为
+// NExprStmt 且产物合法 Go；表达式上下文的 ++/-- 在 Go 里本就非法（用 go/parser
+// 佐证），gox 只守护不 panic、round-trip 无损。已知边界：sig 在非法上下文产出
+// count()++（写目标被误当读降级），仅限非法输入，详见进度文档第十六轮。
 func TestIncDecContextValidity(t *testing.T) {
 	// ---- 1. 合法语句上下文：产物必须是合法 Go，NIncDec 父为 NExprStmt ----
 	legal := []struct{ name, src string }{
