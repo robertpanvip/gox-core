@@ -24,8 +24,9 @@ func TestReplaceReactiveAdapterRunsScene(t *testing.T) {
 			return def.NewSignal(v)
 		},
 	}
-	old := scene.SetReactiveAdapter(custom)
-	defer scene.SetReactiveAdapter(old)
+	// 用 ForTest 入口：建树后 teardown 恢复需绕过「初始化期」限制。
+	old := scene.SetReactiveAdapterForTest(custom)
+	defer scene.SetReactiveAdapterForTest(old)
 
 	// signal 化 For（走 NewSignal + Root）+ 普通 Branch（走 Root）。
 	items := signal.New([]int{1, 2})

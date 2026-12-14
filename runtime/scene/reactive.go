@@ -80,10 +80,18 @@ var DefaultReactiveAdapter = ReactiveAdapter{
 func castAny(v any) any { return v }
 
 // activeAdapter 是当前 scene 使用的适配器；默认指向 signal 实现。
-// 用 atomic.Pointer：SetReactiveAdapter 允许运行中替换，而 Reactive() 在 scene
-// 建树/更新路径被并发读取——普通 struct 的读写会被 -race 判为 data race
-// （评审 P2-3）。替换一个完整适配器是低频操作，原子指针零热路径成本。
+// 用 atomic.Pointer 仅保证并发读写的内存安全：Reactive() 在建树/更新路径被
+// 高频读取，普通 struct 读写会被 -race 判为 data race（评审 P2-3）。
+//
+// 但「线程安全 ≠ 语义安全」（评审 P2-A）：动态子树（Branch/For）在建树期捕获
+// CurrentOwner 建 scope，重建时 RunWithOwner 恢复；若运行中把适配器从 A 换成 B，
+// 已有 Owner 来自 A、后续 Effect/Signal 来自 B、Context 恢复可能走默认实现——
+// 三者混用。因此适配器被明确定位为【进程级初始化配置】：一旦 Reactive() 被
+// 使用（有场景组件建树），就不再允许替换。
 var activeAdapter atomic.Pointer[ReactiveAdapter]
+
+// adapterInUse 标记 Reactive() 是否已被读取过。置位后 SetReactiveAdapter 拒绝替换。
+var adapterInUse atomic.Bool
 
 func init() {
 	d := DefaultReactiveAdapter
@@ -91,25 +99,52 @@ func init() {
 }
 
 // SetReactiveAdapter 替换 scene 的响应式适配器（传 nil 或不完整则恢复默认）。
-// 线程安全；返回旧适配器便于恢复。通常在建树前调用，但运行中替换亦安全——
-// 取到旧指针的并发建树会继续用旧适配器直到结束（离散切换，无半替换状态）。
+// 这是【初始化期专用】API：必须在任何场景建树前调用。一旦 Reactive() 已被使用，
+// 再调用会 panic（fail-fast），避免 Owner/Effect/Signal/Context 跨适配器混用。
+// 测试的学生隔离请用 SetReactiveAdapterForTest。
 func SetReactiveAdapter(a ReactiveAdapter) (old ReactiveAdapter) {
+	if adapterInUse.Load() {
+		panic("scene: SetReactiveAdapter 只能在建树前调用；适配器是进程级初始化配置，运行期替换会导致 Owner/Effect/Signal/Context 混用")
+	}
+	return installAdapter(a)
+}
+
+// SetReactiveAdapterForTest 是测试专用的适配器替换入口：绕过「初始化期」限制并
+// 清除使用标志，供 setup/teardown 隔离。业务代码不得使用。
+func SetReactiveAdapterForTest(a ReactiveAdapter) (old ReactiveAdapter) {
+	adapterInUse.Store(false)
+	return installAdapter(a)
+}
+
+// installAdapter 是适配器替换的实际实现（含可选原语的一致缺省处理）。
+func installAdapter(a ReactiveAdapter) (old ReactiveAdapter) {
 	old = *activeAdapter.Load()
 	if a.Effect == nil || a.Root == nil || a.NewSignal == nil {
 		d := DefaultReactiveAdapter
 		activeAdapter.Store(&d)
 		return old
 	}
-	// 新增的可选原语缺省回落到默认实现，兼容旧的自定义适配器。
+	// 可选原语缺省：必须与自定义适配器的 Owner 语义一致——不提供 CurrentOwner
+	// 就返回 nil（动态子树不捕获 scope），不提供 RunWithOwner 就直接执行 f。
+	// 绝不能回退到 DefaultReactiveAdapter 的 signal 实现：那会让 Owner 来自自定义
+	// 适配器、而 Context 恢复走 signal 全局 owner，造成跨适配器混用（评审 P2-A）。
 	if a.CurrentOwner == nil {
-		a.CurrentOwner = DefaultReactiveAdapter.CurrentOwner
+		a.CurrentOwner = func() Owner { return nil }
 	}
 	if a.RunWithOwner == nil {
-		a.RunWithOwner = DefaultReactiveAdapter.RunWithOwner
+		a.RunWithOwner = func(o Owner, f func()) {
+			if f != nil {
+				f()
+			}
+		}
 	}
 	activeAdapter.Store(&a)
 	return old
 }
 
-// Reactive 返回当前适配器（供 scene 内部统一取用）。
-func Reactive() ReactiveAdapter { return *activeAdapter.Load() }
+// Reactive 返回当前适配器（供 scene 内部统一取用）。首次调用即锁定适配器，
+// 此后 SetReactiveAdapter 不再允许替换。
+func Reactive() ReactiveAdapter {
+	adapterInUse.Store(true)
+	return *activeAdapter.Load()
+}
