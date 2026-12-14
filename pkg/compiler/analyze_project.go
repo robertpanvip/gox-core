@@ -20,6 +20,7 @@ package compiler
 
 import (
 	"strconv"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -906,12 +907,22 @@ func isExportedName(name string, decl *Node) bool {
 // Link：建跨包/跨文件符号关联
 // ---------------------------------------------------------------------------
 
+// linkCountForTest 是测试专用计数钩子：每次实际执行的 Link +1（重入被拦截
+// 时不计），供「多文档批量更新只 Link 一次」等回归断言，以及 Link 阶段耗时
+// 基准使用。用 atomic 原因同 parseCountForTest：写在生产热路径，-race 下普通
+// int 的 ++ 会被判 data race。
+var linkCountForTest atomic.Int64
+
+// LinkCountForTest 返回累计实际 Link 次数（仅测试消费，配合差值断言）。
+func LinkCountForTest() int64 { return linkCountForTest.Load() }
+
 // Link 建立所有包之间的符号关联，并让跨文件/跨包引用在此后可读。
 // 可重复调用（幂等）；AddFile 后需重新 Link。
 func (p *Project) Link() {
 	if p == nil || p.linking {
 		return
 	}
+	linkCountForTest.Add(1)
 	p.linking = true
 	defer func() { p.linking = false }()
 	// 0) 重置全局类型索引与诊断（Link 幂等，增量 AddFile 后重建）。

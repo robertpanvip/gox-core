@@ -80,6 +80,136 @@ func docOutlineOf(meta singleFileMeta) docOutline {
 	return o
 }
 
+// DocChange 是一次文档更新：目标 URI 与新源码。用于批量入口 UpdateDocuments。
+type DocChange struct {
+	URI string
+	Src string
+}
+
+// pendingChange 是批量更新内部归一化后的一项（含文档索引与新解析元数据）。
+type pendingChange struct {
+	idx     int
+	uri     string
+	src     string
+	newMeta singleFileMeta
+	newID   string
+}
+
+// UpdateDocuments 批量就地更新多份文档，同步刷新 Project 语义权威与编辑器索引。
+//
+// 与逐个调用 UpdateDocument 的关键区别（评审 P2）：一次缓存失效内多份文档变化时，
+// Project 只 NewProject + Link 一次，所有受影响包各重建一次，authority 只换一次。
+// 逐个调用会对每份文档各做一次全项目 Link（纯内存但随工作区规模增长），属浪费。
+//
+// 语义与逐个更新等价：每份文档独立判定轮廓（package/import/导出集合）与 identity；
+// 只有全部文档都满足增量前提时才走批量增量，任一不满足则整批回退全量 rebuild。
+// 无论哪条路径，四查都读取同一份 Project 与同一批锚点（对拍测试锁定）。
+//
+// 返回值：changes 为空或全部 URI 均不存在/源码均未变返回 false；否则 true。
+func (w *Workspace) UpdateDocuments(changes []DocChange) bool {
+	if w == nil || len(changes) == 0 {
+		return false
+	}
+	// 1) 归一化变更：同 URI 取最后一次，跳过不存在与源码未变的文档。
+	last := map[string]int{}
+	pend := make([]pendingChange, 0, len(changes))
+	for _, c := range changes {
+		idx, found := -1, false
+		for i := range w.docs {
+			if w.docs[i].URI == c.URI {
+				idx, found = i, true
+				break
+			}
+		}
+		if !found || w.docs[idx].Src == c.Src {
+			continue
+		}
+		if p, ok := last[c.URI]; ok {
+			pend[p].src = c.Src // 同 URI 覆盖为最后一份源码
+			continue
+		}
+		last[c.URI] = len(pend)
+		pend = append(pend, pendingChange{idx: idx, uri: c.URI, src: c.Src})
+	}
+	if len(pend) == 0 {
+		return false
+	}
+
+	// 2) 逐文档重新解析并判定轮廓/身份；任一不满足则整批回退全量。
+	affected := map[string]bool{}
+	for i := range pend {
+		p := &pend[i]
+		p.newMeta = scanSingleFileMeta(p.src) // 每份变化文档各 1 次 Parse（不可避免）
+		oldMeta, ok := w.metaByURI[p.uri]
+		if !ok || oldMeta.FE == nil {
+			w.rebuildDocuments(pend)
+			return true
+		}
+		oldID := w.byURI[p.uri]
+		if oldID == "" || !sameOutline(docOutlineOf(oldMeta), docOutlineOf(p.newMeta)) {
+			w.rebuildDocuments(pend)
+			return true
+		}
+		p.newID = w.docs[p.idx].ImportPath
+		if p.newID == "" {
+			p.newID = p.newMeta.pkg
+		}
+		if p.newID != oldID {
+			w.rebuildDocuments(pend)
+			return true
+		}
+		affected[oldID] = true
+	}
+
+	// 3) 全部满足增量前提：一次性提交 FE / 源码 / 分组文档。
+	for _, p := range pend {
+		w.metaByURI[p.uri] = p.newMeta
+		w.docs[p.idx].Src = p.src
+		for i := range w.pkgDocs[p.newID] {
+			if w.pkgDocs[p.newID][i].URI == p.uri {
+				w.pkgDocs[p.newID][i].Src = p.src
+				break
+			}
+		}
+	}
+
+	// 4) Project 只建一次、Link 一次（语义权威唯一来源，复用缓存 FE 零额外 Parse）。
+	w.project = compiler.NewProject()
+	for _, d := range w.docs {
+		w.project.AddParsedFile(w.byURI[d.URI], d.URI, w.metaByURI[d.URI].FE)
+	}
+	w.project.Link()
+
+	// 5) 只重建受影响包（去重），其余 group 连同锚点全部复用。
+	for id := range affected {
+		g := buildGroupWithMeta(w.metaByURI, w.pkgDocs[id])
+		g.identity = id
+		g.w = w
+		g.buildPubDecls(w.project)
+		for _, d := range g.pubDecls {
+			d.identity = id
+		}
+		w.groups[id] = g
+		w.types[id] = buildTypeIndex(g)
+		if ip := w.pkgDocs[id][0].ImportPath; ip != "" {
+			w.byImportPath[ip] = g
+		}
+	}
+	// 6) authority 换新一次，避免 implements / MethodSignature 命中旧类型图。
+	w.authority = newTypeAuthority(w)
+	return true
+}
+
+// rebuildDocuments 把 pend 中的新源码写回 w.docs 后走全量 rebuild。
+// 供 UpdateDocuments 在增量前提不满足时回退；rebuild 会重新解析全部文档，
+// 保证身份/分组/导出轮廓变化后的派生状态与 NewWorkspace 逐字段同源。
+func (w *Workspace) rebuildDocuments(pend []pendingChange) {
+	for _, p := range pend {
+		w.docs[p.idx].Src = p.src
+	}
+	w.rebuild(w.docs)
+}
+
 // unquoteImportPath 去掉 import 路径字面量的引号。
 func unquoteImportPath(text string) string {
 	if len(text) >= 2 && (text[0] == '"' || text[0] == '`') {

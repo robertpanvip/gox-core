@@ -145,6 +145,80 @@ func TestGxWorkspaceMultiDocChangeMatchesFull(t *testing.T) {
 	assertWsAgree(t, inc, full, final)
 }
 
+// 场景 2c（评审 P1）：快照身份比较 must 纳入 ImportPath。
+// 源码不变但 ImportPath 变化（如模块路径变更）时，sameDocSet 必须判定为
+// 不可复用，否则旧 Package identity 会被静默保留。
+func TestSameDocSetImportPathIdentity(t *testing.T) {
+	snap := map[string]wsDocSnapshot{
+		"file:///a.gx": {Src: "package a\n", ImportPath: "mod/a"},
+		"file:///b.gx": {Src: "package b\n", ImportPath: "mod/b"},
+	}
+	base := []gxcore.WSDoc{
+		{URI: "file:///a.gx", Src: "package a\n", ImportPath: "mod/a"},
+		{URI: "file:///b.gx", Src: "package b\n", ImportPath: "mod/b"},
+	}
+	if !sameDocSet(snap, base) {
+		t.Fatal("相同 URI + ImportPath 身份应可复用")
+	}
+	// 仅源码变化 → 身份不变，仍可复用（走增量）。
+	srcChanged := []gxcore.WSDoc{
+		{URI: "file:///a.gx", Src: "package a\nfunc f(){}\n", ImportPath: "mod/a"},
+		{URI: "file:///b.gx", Src: "package b\n", ImportPath: "mod/b"},
+	}
+	if !sameDocSet(snap, srcChanged) {
+		t.Fatal("仅源码变化应可复用（走增量）")
+	}
+	// ImportPath 变化 → 必须回退全量。
+	ipChanged := []gxcore.WSDoc{
+		{URI: "file:///a.gx", Src: "package a\n", ImportPath: "mod/renamed"},
+		{URI: "file:///b.gx", Src: "package b\n", ImportPath: "mod/b"},
+	}
+	if sameDocSet(snap, ipChanged) {
+		t.Fatal("ImportPath 变化必须判定为不可复用（回退全量）")
+	}
+}
+
+// 场景 2d（评审 P1 集成）：gxWorkspace 必须消费快照里的 ImportPath。人为把
+// 快照中某文档的 ImportPath 改掉（模拟模块路径变化），gxWorkspace 应回退全量
+// 重建（4 次 Parse = 2 文档 + 2 包），而非命中缓存。
+func TestGxWorkspaceImportPathChangeFallsBackToFull(t *testing.T) {
+	docs := gwiDocs()
+	s := seedServer(docs)
+	_ = s.gxWorkspace() // 首建，填充 wsDocSrcs 快照
+
+	// 篡改快照中 app 文档的 ImportPath（测试在包内，可访问未导出字段）。
+	snap := s.wsDocSrcs["file:///gwi_app.gx"]
+	snap.ImportPath = "app/renamed"
+	s.wsDocSrcs["file:///gwi_app.gx"] = snap
+	s.wsStamp++
+
+	before := compiler.ParseCountForTest()
+	_ = s.gxWorkspace()
+	got := compiler.ParseCountForTest() - before
+	if got != 4 {
+		t.Fatalf("ImportPath 变化应回退全量 4 次 Parse（2 文档 + 2 包）, 得到 %d", got)
+	}
+}
+
+// 场景 2e（评审 P2）：LSP 真实路径——一次缓存失效内多文档变化，gxWorkspace
+// 应通过批量 API 只 Link 一次，而非逐文档更新造成 N 次全项目 Link。
+func TestGxWorkspaceMultiDocLinksOnce(t *testing.T) {
+	docs := gwiDocs()
+	s := seedServer(docs)
+	_ = s.gxWorkspace() // 首建
+
+	// 两份文档同时变化（轮廓不变）。
+	setDocText(s, "file:///gwi_models.gx", "package models\n\npub type User struct{}\n\npub func (u User) Ping(x int) {}\n")
+	setDocText(s, "file:///gwi_app.gx", "package app\n\nimport m \"models\"\n\nfunc run() {\n    var u m.User\n    u.Ping(1)\n}\n")
+
+	before := compiler.LinkCountForTest()
+	_ = s.gxWorkspace()
+	got := compiler.LinkCountForTest() - before
+	if got != 1 {
+		t.Fatalf("一次缓存失效内多文档变化应只 Link 一次, 得到 %d", got)
+	}
+}
+
 // 场景 3：文档集合变化（新增文档）→ 必须回退全量（NewWorkspace）。
 func TestGxWorkspaceDocSetChangeFallsBackToFull(t *testing.T) {
 	docs := gwiDocs()
