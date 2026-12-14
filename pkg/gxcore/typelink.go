@@ -119,16 +119,14 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 				if !ok {
 					return true
 				}
-				// 缺口说明：NMethod（接口方法）建树为散叶透传，无结构化参数列表，
-				// 签名只能从源码片段 token 提取；与具名方法的结构化签名格式严格
-				// 同口径（implements 跨路径比对依赖格式一致）。待 NMethod 结构化
-				// 后统一。
+				// NMethod（接口方法）为散叶 AST，签名统一走 compiler.MethodSignature
+				// （签名规则的唯一权威，与具名方法结构化投影逐字节同口径）。
 				fs, fe := frontByteRange(n)
 				mi := &methodInfo{
 					key:     methodKey{recv: td.key, name: name},
 					recv:    td.key,
 					name:    name,
-					sig:     methodSignature(g.src, fs, fe, name),
+					sig:     compiler.MethodSignature(g.src, fs, fe, name),
 					anchor:  start,
 					end:     end,
 					fileLoc: g.fileLoc(start),
@@ -157,9 +155,9 @@ func buildTypeIndex(g *wsGroup) *wsTypeIndex {
 			// 不再 Tokenize 整个方法声明（格式与 token 版逐字节同口径）。
 			sig := structuredMethodSignature(v)
 			if sig == "" {
-				// 缺口兜底：结构化信息不全（手工构造的树等）回退 token 提取。
+				// 缺口兜底：结构化信息不全（手工构造的树等）回退统一 token 提取。
 				fs, fe := frontByteRange(n)
-				sig = methodSignature(g.src, fs, fe, name)
+				sig = compiler.MethodSignature(g.src, fs, fe, name)
 			}
 			mi := &methodInfo{
 				key:     methodKey{recv: typeKey{pkg: g.identity, name: recvName}, name: name},
@@ -292,191 +290,10 @@ func structuredResultText(results *compiler.Node) string {
 	return "(" + strings.Join(parts, ",") + ")"
 }
 
-// methodSignature 从方法声明源码提取规范化签名，形如 "(int,string)->bool"。
-// 接口方法（`work(x int) bool`）与具名方法（`func (a A) work(x int) bool {`）
-// 统一从方法名后的参数括号提取：参数去掉名字只留类型文本，返回类型取 ')'
-// 之后到 '{' 前的类型 token。用于 implements 的结构化签名匹配：同名但参数
-// 个数/类型或返回类型不同的方法不算实现。
+// methodSignature 是测试与兼容用的薄封装；签名规则的唯一权威实现在
+// compiler.MethodSignature（gxcore 侧不再维护第二套 token 签名解析）。
 func methodSignature(src string, start, end int, name string) string {
-	if start < 0 || end > len(src) || start >= end {
-		return ""
-	}
-	all := syntaxapi.New(src[start:end]).AllTokens()
-	// 去掉空白/换行/注释，保留有意义 token。
-	ts := make([]syntaxapi.Token, 0, len(all))
-	for _, t := range all {
-		if t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
-			continue
-		}
-		ts = append(ts, t)
-	}
-	// 定位方法名 token 后的 '('（跳过 receiver 括号）。
-	pi := -1
-	for i, t := range ts {
-		if t.Kind == syntaxapi.Ident && t.Text == name && i+1 < len(ts) && ts[i+1].Text == "(" {
-			pi = i + 1
-			break
-		}
-	}
-	if pi < 0 {
-		return ""
-	}
-	// 匹配参数右括号。
-	depth, close := 0, -1
-	for i := pi; i < len(ts); i++ {
-		switch ts[i].Text {
-		case "(":
-			depth++
-		case ")":
-			depth--
-			if depth == 0 {
-				close = i
-			}
-		}
-		if close >= 0 {
-			break
-		}
-	}
-	if close < 0 {
-		return ""
-	}
-	// 按顶层逗号切分参数段，每段保留 token 以处理共享类型 `x, y int`。
-	segs := [][]syntaxapi.Token{}
-	segStart, segDepth := pi+1, 0
-	for i := pi + 1; i < close; i++ {
-		switch ts[i].Text {
-		case "(", "[", "{":
-			segDepth++
-		case ")", "]", "}":
-			segDepth--
-		case ",":
-			if segDepth == 0 {
-				segs = append(segs, ts[segStart:i])
-				segStart = i + 1
-			}
-		}
-	}
-	if segStart < close {
-		segs = append(segs, ts[segStart:close])
-	}
-	params := paramTypesFromSegs(segs)
-	// 返回类型：')' 之后到 '{' 之前的类型 token。
-	resultToks := []syntaxapi.Token{}
-	for i := close + 1; i < len(ts); i++ {
-		if ts[i].Text == "{" {
-			break
-		}
-		resultToks = append(resultToks, ts[i])
-	}
-	result := typeTokensText(resultToks)
-	return "(" + strings.Join(params, ",") + ")->" + result
-}
-
-// typeTokensText 把一串类型 token 规范化为可读文本：标识符之间补空格（避免
-// `chanint` 粘连），`*` `[]` `map[K]V` `Box[int]` `.` 等紧凑拼接，通道方向
-// `<-chan` / `chan<-` 保留箭头且元素类型前有空格。§10.21。
-func typeTokensText(ts []syntaxapi.Token) string {
-	var b strings.Builder
-	prev := ""
-	for i, t := range ts {
-		if t.Text == "" || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
-			continue
-		}
-		// 类型 token 间空格规则：标识符（含 chan/map/内置类型名）跟在另一
-		// 标识符或 chan/`<-` 之后时补空格（chan int、chan<- Thing、int int）；
-		// 但 `<-chan` 作为接收方向整体紧凑拼接。`[` `]` `*` `.` `,`
-		// 均紧凑（map[K]V / *T / f.T / Box[int]）。§10.21。
-		if i > 0 {
-			cur := t.Text
-			if isIdentTokenText(cur) {
-				needSpace := isIdentTokenText(prev) || prev == "chan" || prev == "<-"
-				if prev == "<-" && cur == "chan" { // <-chan 紧凑
-					needSpace = false
-				}
-				if needSpace {
-					b.WriteString(" ")
-				}
-			}
-		}
-		b.WriteString(t.Text)
-		prev = t.Text
-	}
-	return b.String()
-}
-
-// isIdentTokenText 供 typeTokensText 判断「前一个 token 是否为标识符」（关键字
-// 如 chan/map/int 在 token 流里也是 Ident）。
-func isIdentTokenText(s string) bool {
-	if s == "" {
-		return false
-	}
-	c := s[0]
-	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-// paramTypesFromSegs 把逗号分隔的参数段转为类型列表，处理共享类型 `x, y int`
-// （x 与 y 共享类型 int）。从右往左传播：纯参数名段（单个标识符、无类型）继承
-// 右侧最近段的显式类型。
-func paramTypesFromSegs(segs [][]syntaxapi.Token) []string {
-	out := make([]string, len(segs))
-	carry := ""
-	for i := len(segs) - 1; i >= 0; i-- {
-		seg := segs[i]
-		if len(seg) == 0 {
-			out[i] = ""
-			continue
-		}
-		plainName := isPlainParamName(seg)
-		if plainName && carry != "" {
-			out[i] = carry // 共享类型：x, y int 的 x 继承 y 的 int
-			continue
-		}
-		t := paramTypeText(seg)
-		out[i] = t
-		if t != "" && !plainName {
-			carry = t
-		}
-	}
-	return out
-}
-
-// isPlainParamName 判断参数段是否为「纯参数名」（单个标识符，没有类型部分）。
-// 单 token 的 Ident 视为纯参数名，这样共享类型 `x, y int` 的 x 能被识别；
-// 无名参数 `int` 也是单 Ident，但其左侧若有更多段会在传播中区别对待——
-// 真正的无名参数（如 `func f(int, string)`）每段都是单 Ident，此时 carry 来自
-// 右侧段的表面类型（string），会导致 int 误继承。为规避：仅当段是单 Ident
-// 且不是 Go 内置/常见类型名时判为纯参数名。
-func isPlainParamName(seg []syntaxapi.Token) bool {
-	if len(seg) != 1 || seg[0].Kind != syntaxapi.Ident {
-		return false
-	}
-	name := seg[0].Text
-	// 内置类型与常见命名类型视为类型本身，不是待传播的参数名。
-	switch name {
-	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16",
-		"uint32", "uint64", "uintptr", "byte", "rune", "string", "bool",
-		"float32", "float64", "complex64", "complex128", "any", "error":
-		return false
-	}
-	return true
-}
-
-// paramTypeText 从单个参数段的 token 序列提取类型文本：去掉参数名。
-// 形如 `x int` → `int`，`x []int` → `[]int`；无名参数 `int` 或 `[]int`
-// 只有一个类型表达式时原样保留。
-func paramTypeText(seg []syntaxapi.Token) string {
-	if len(seg) == 0 {
-		return ""
-	}
-	start := 0
-	// 首 token 是标识符且后面还有类型 token → 视为参数名，跳过。
-	if seg[0].Kind == syntaxapi.Ident && len(seg) > 1 {
-		// 唯一例外：`pkg.Type` 的首 token 后跟 '.'，是类型限定名，不能跳过。
-		if seg[1].Text != "." {
-			start = 1
-		}
-	}
-	return typeTokensText(seg[start:])
+	return compiler.MethodSignature(src, start, end, name)
 }
 
 // frontEnclosingInterface 沿 compiler 父链找最近的 interface 类型声明，返回其 typeInfo。
