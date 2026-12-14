@@ -665,7 +665,13 @@ func (e *inferEngine) unaryType(n *Node) TypeInfo {
 // 规则：slice/array → k:int, v:elem；map → k:key, v:value；string → k:int, v:rune(int)；
 // chan → v:elem；单变量 `for v := range col` → v 取 value。
 func (e *inferEngine) inferRangeVars(h *Node) {
-	sig := significantChildren(h)
+	// 【AST P1-3】结构化优先：range 的 `i, v := range xs` 整段在 ForInit(NAssign)
+	// 子树的散叶里；扫它而非 h 的直接 Children（后者已无这些散叶）。
+	src := h
+	if h.ForInit != nil {
+		src = h.ForInit
+	}
+	sig := significantChildren(src)
 	eq, rangeAt := -1, -1
 	for i, c := range sig {
 		if (c.Kind == NPunct || c.Kind == NAssign) && c.Text() == ":=" && eq < 0 {

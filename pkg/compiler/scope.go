@@ -851,10 +851,24 @@ func (r *Resolver) collectResultNames(results *Node, decl *Node, scope *Scope) {
 // collectForInit 解析 for header 散叶中的 `n := ...` / `for k, v := range ...`，
 // 把 := 之前的所有 NIdent 登记为循环作用域内的变量（遮蔽外层同名 sig）。
 func (r *Resolver) collectForInit(h *Node, scope *Scope) {
+	// 【AST P1-3】结构化优先：ForInit 是承载 `i := 0` / `i, v := range xs` 的 NAssign
+	// 子树，用其 AssignView.LHS 登记变量（IsRange 的 range 左侧同理）。
+	if init := h.ForInit; init != nil {
+		if av, ok := init.View.(*AssignView); ok {
+			for _, lhs := range av.LHS {
+				if lhs.Kind == NIdent && lhs.Name != "" {
+					b := &Binding{Name: lhs.Name, Kind: BVar, Decl: h, Scope: scope}
+					r.attach(lhs, scope.insert(b))
+				}
+			}
+			return
+		}
+	}
+	// 回退：手工构造的树（无 ForInit/AssignView），沿用旧散叶扫描。
 	sig := significantChildren(h)
 	eq := -1
 	for i, c := range sig {
-		if c.Kind == NPunct && c.Text() == ":=" {
+		if (c.Kind == NPunct || c.Kind == NAssign) && c.Text() == ":=" {
 			eq = i
 			break
 		}

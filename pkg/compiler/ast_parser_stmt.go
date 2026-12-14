@@ -637,11 +637,12 @@ func (p *parser) parseForStmt() *Node {
 	n := &Node{Kind: NFor}
 	p.eatText(n, "for", NKeyword)
 	p.eatTrivia(n)
-	h := &Node{Kind: NForHeader}
+	// 先确定 header token 区间 [hFrom, hTo)：到 body '{' 前，按 ()[] depth 跳过嵌套。
+	hFrom := p.pos
 	depth := 0
+	hTo := p.pos
 	for !p.atEnd() {
 		t := p.cur()
-		idx := p.pos
 		if depth == 0 && t.Text == "{" {
 			break
 		}
@@ -651,20 +652,121 @@ func (p *parser) parseForStmt() *Node {
 		case ")", "]":
 			depth--
 		}
-		k := NPunct
-		if isTrivia(t) {
-			k = NTrivia
-		} else if t.Kind == syntaxapi.Ident {
-			k = NIdent // 循环变量/range 变量，保留名字语义供降级遍历
-		}
-		h.Add(Leaf(k, t, idx))
+		hTo = p.pos + 1
 		p.pos++
 	}
+	// 【AST P1-3】结构化 header：init/cond/post 或 range，段内保序、语义子树旁挂。
+	h := &Node{Kind: NForHeader}
+	p.buildForHeader(h, hFrom, hTo)
 	n.Add(h)
 	if !p.atEnd() && p.cur().Text == "{" {
 		n.Add(p.parseBlock())
 	}
 	return n
+}
+
+// buildForHeader 把 for 头部 token 区间 [from,to) 结构化到 h 的 Children。
+// 三段式：Init(NAssign,段内散叶) ';' Cond(parseExpr 子树) ';' Post(NExprStmt,段内散叶)。
+// range：Init(NAssign,段内散叶) + IsRange。条件式：Cond(parseExpr 子树)。无限式：空。
+// 畸形分号数回退：整段散叶透传（Print 无损，消费方回退旧扫描口径）。
+func (p *parser) buildForHeader(h *Node, from, to int) {
+	toks := p.toks
+	// 顶层分号位置（depth 跳过嵌套括号/花括号）。
+	var semis []int
+	depth := 0
+	rangeIdx := -1
+	for i := from; i < to; i++ {
+		switch toks[i].Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			depth--
+		case ";":
+			if depth == 0 {
+				semis = append(semis, i)
+			}
+		case "range":
+			if depth == 0 && rangeIdx < 0 {
+				rangeIdx = i
+			}
+		}
+	}
+
+	switch {
+	case len(semis) == 0 && rangeIdx >= 0:
+		// range 形式：Init 承载整段散叶（i, v := range xs）。
+		init := &Node{Kind: NAssign, From: from, To: to}
+		addLeavesInto(init, toks, from, to)
+		init.Parent = h
+		h.Add(init)
+		h.ForInit = init
+		h.IsRange = true
+	case len(semis) == 0:
+		// 条件式或无限式：非空段用 parseExpr 建 Cond 子树，空段保持空。
+		p.buildForCond(h, from, to)
+	case len(semis) == 2:
+		// 三段式：Init(NAssign,散叶) ';' Cond(子树) ';' Post(NExprStmt,散叶)。
+		init := &Node{Kind: NAssign, From: from, To: semis[0]}
+		addLeavesInto(init, toks, from, semis[0])
+		init.Parent = h
+		h.Add(init)
+		h.ForInit = init
+		h.Add(Leaf(classifyTok(toks[semis[0]]), toks[semis[0]], semis[0])) // ';'
+		p.buildForCond(h, semis[0]+1, semis[1])
+		h.Add(Leaf(classifyTok(toks[semis[1]]), toks[semis[1]], semis[1])) // ';'
+		post := &Node{Kind: NExprStmt, From: semis[1] + 1, To: to}
+		addLeavesInto(post, toks, semis[1]+1, to)
+		post.Parent = h
+		h.Add(post)
+		h.ForPost = post
+	default:
+		// 畸形分号数：整段散叶回退。
+		addLeavesInto(h, toks, from, to)
+	}
+}
+
+// buildForCond 把条件段 [from,to) 结构化到 h：前导 trivia 散叶 + parseExpr 子树 +
+// 尾部未覆盖部分散叶；Cond 字段指向子树。空段（仅 trivia）保持散叶、Cond=nil。
+func (p *parser) buildForCond(h *Node, from, to int) {
+	toks := p.toks
+	i := from
+	for i < to && isTrivia(toks[i]) {
+		h.Add(Leaf(NTrivia, toks[i], i))
+		i++
+	}
+	if i >= to {
+		return
+	}
+	saved := p.pos
+	p.pos = i
+	expr := p.parseExpr(0)
+	p.pos = saved
+	if expr == nil {
+		for j := i; j < to; j++ {
+			h.Add(Leaf(classifyTok(toks[j]), toks[j], j))
+		}
+		return
+	}
+	expr.Parent = h
+	h.Add(expr)
+	h.ForCond = expr
+	for j := expr.To; j < to && j < len(toks); j++ {
+		h.Add(Leaf(classifyTok(toks[j]), toks[j], j))
+	}
+}
+
+// addLeavesInto 把 token 区间 [a,b) 作为散叶加进 n（Ident 保 NIdent，trivia 保 NTrivia）。
+func addLeavesInto(n *Node, toks []syntaxapi.Token, a, b int) {
+	for i := a; i < b; i++ {
+		t := toks[i]
+		k := classifyTok(t)
+		if isTrivia(t) {
+			k = NTrivia
+		} else if t.Kind == syntaxapi.Ident {
+			k = NIdent
+		}
+		n.Add(Leaf(k, t, i))
+	}
 }
 
 // parseExprStmt 解析赋值或表达式语句，吃到换行或 } 为止。

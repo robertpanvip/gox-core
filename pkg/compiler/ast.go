@@ -331,6 +331,15 @@ type Node struct {
 	// 建树期按 tag 名直接构造具体节点类型（*DivNode / *PathNode …，携带编译期强类型 Props）。
 	JsxInfo JsxNodeI
 
+	// 【AST P1-3】NForHeader 的结构化子句：Init / Cond / Post 指向 Children 中的
+	// 子树（同一对象别名，非第二棵树），IsRange 标记 range 形式。散叶 Children 仍
+	// 保留原文供无损打印；Resolver 从这些子树读取语义（如 collectForInit 的 LHS）。
+	// 手工构造的树这些字段可为 nil，消费方回退旧散叶扫描口径。
+	ForInit *Node
+	ForCond *Node
+	ForPost *Node
+	IsRange bool
+
 	// FuncNeedsReturnInfer 标记函数声明省略了返回类型（NFunc）——lower 阶段从 return 语句推断补全。
 	FuncNeedsReturnInfer bool
 
