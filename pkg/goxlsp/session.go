@@ -13,12 +13,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/robertpanvip/gox-core/internal/check"
 	"github.com/robertpanvip/gox-core/internal/gxquery"
 	"github.com/robertpanvip/gox-core/internal/gxsymbol"
 	"github.com/robertpanvip/gox-core/internal/typecheck"
 	"github.com/robertpanvip/gox-core/internal/typecheck/embedstd"
-	"github.com/robertpanvip/gox-core/pkg/compiler"
 	"github.com/robertpanvip/gox-core/pkg/gxcore"
 	"github.com/robertpanvip/gox-core/pkg/sourcemap"
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
@@ -77,85 +75,34 @@ func (s *Session) diagnostics() {
 	// 无论源码是否为空都先清生成产物缓存：否则删空源码后 goSrc/smap 仍指向旧内容，
 	// ParamHintsJSON 等按旧 sourcemap 回投到已不存在的代码。
 	s.goSrc, s.smap = "", nil
-	if strings.TrimSpace(s.src) == "" {
-		return
-	}
-	res, err := compiler.Compile("input.gx", s.src)
-	if err != nil {
-		// 编译期错误自带「行:列:」前缀（1 基），解析后填 Range，
-		// 避免诊断统一落在 0,0；解析失败回退 (0,0) 保持旧行为。
-		line, col, ok := syntaxapi.ParseErrorPos(err)
-		l, c := 0, 0
-		if ok {
-			l, c = line-1, col-1 // GX 1 基 → LSP 0 基
-			if l < 0 {
-				l = 0
-			}
-			if c < 0 {
-				c = 0
-			}
+	// 类型层 importer：embedstd 就绪时用持久实例（std 类型图跨编辑复用）。
+	// 与 gxcore 共用同一条诊断管线，仅 importer 生命周期不同。
+	var imp *typecheck.Importer
+	if lk := embedstd.Lookup(); lk != nil {
+		if s.timp == nil {
+			s.timp = typecheck.NewImporter(lk)
 		}
-		p := Position{Line: l, Character: c}
-		s.diags = append(s.diags, Diagnostic{
+		imp = s.timp
+	}
+	pr := gxcore.Diagnose(s.src, imp)
+
+	// 协议转换：管线已回投到 GX 0 基坐标，这里只包装成 LSP Range。
+	// 所有诊断（parse/gx/type）都带 Code，与 gxcore.Diagnostics 口径一致。
+	for _, d := range pr.Diags {
+		p := Position{Line: d.Line, Character: d.Col}
+		diag := Diagnostic{
 			Range:    Range{Start: p, End: p},
-			Severity: 1, Source: "gox", Message: err.Error(),
-		})
-		return
-	}
-	if res == nil || res.Analysis == nil {
-		return
-	}
-	c := check.New(res.SourceMap, res.Analysis)
-	gxDiags, _ := c.CheckAll(res.GoSource)
-	for _, d := range gxDiags {
-		line, col := d.Line-1, d.Col-1
-		if line < 0 {
-			line = 0
+			Severity: d.Severity, Source: "gox", Message: d.Message,
 		}
-		if col < 0 {
-			col = 0
+		if d.Code != "" {
+			code := d.Code
+			diag.Code = &code
 		}
-		p := Position{Line: line, Character: col}
-		code := d.Code
-		s.diags = append(s.diags, Diagnostic{
-			Range:    Range{Start: p, End: p},
-			Severity: 1, Source: "gox", Code: &code,
-			Message: d.Code + ": " + d.Message,
-		})
+		s.diags = append(s.diags, diag)
 	}
-	// 类型层（embedstd 就绪时）：go/types 完整检查生成代码，坐标经 sourcemap
-	// 回投 .gx。未生成 embed 数据时整段跳过，行为与接入前逐字节一致。
-	if res.GoSource != "" && !res.InvalidGo {
-		s.goSrc, s.smap = res.GoSource, res.SourceMap
-		if lk := embedstd.Lookup(); lk != nil {
-			if s.timp == nil {
-				s.timp = typecheck.NewImporter(lk) // std 类型图跨编辑持久，见 typecheck.Importer
-			}
-			tds, terr := s.timp.Check(res.GoSource)
-			if terr == nil {
-				tcode := "type"
-				for _, d := range tds {
-					line, col := d.Line-1, d.Col-1
-					if res.SourceMap != nil {
-						if gp, ok := res.SourceMap.GoToGx(d.Line, d.Col); ok {
-							line, col = gp.Line-1, gp.Column-1
-						}
-					}
-					if line < 0 {
-						line = 0
-					}
-					if col < 0 {
-						col = 0
-					}
-					tp := Position{Line: line, Character: col}
-					s.diags = append(s.diags, Diagnostic{
-						Range:    Range{Start: tp, End: tp},
-						Severity: 1, Source: "gox", Code: &tcode,
-						Message: "type: " + d.Message,
-					})
-				}
-			}
-		}
+	// 降级产物持久化：仅当生成 Go 非空且语法有效时保存（供补全/跳转/参数提示）。
+	if pr.GoSource != "" && !pr.InvalidGo {
+		s.goSrc, s.smap = pr.GoSource, pr.SourceMap
 	}
 }
 
