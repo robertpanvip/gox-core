@@ -440,6 +440,121 @@ func (p *parser) finishCompositeFromType(typeNode *Node) *Node {
 	return n
 }
 
+// isCompositeLitBraceAt 判断 token 流中 brace 处的 '{' 是否为「复合字面量的体」
+// （[]T{...} / map[K]V{...} / T{...} / pkg.T{...} / struct{...}{...}），
+// 供 for header 扫描区分字面量体与循环体起始。
+//
+// 判据（纯词法，不改 p.pos）：
+//   - '{' 前必须是类型尾部形态：标识符、`]`（数组/切片/map 下标闭合）或 `}`（struct 类型体闭合）。
+//   - 取 brace 前最近的值位置锚点（range / := / = / , / ;）之后到 brace 的片段，
+//     片段须「纯类型 token」（不含比较/算术等表达式运算符）。
+//   - 片段含复合类型标志（[ ] map . * struct interface chan）→ 字面量。
+//   - 裸标识符片段（如 T{）须紧贴 brace，且配对 '}' 之后紧跟另一个 '{'（循环体），
+//     以此区分 `range MySlice{...} {`（字面量）与 `range ch {`（body）。
+func isCompositeLitBraceAt(toks []syntaxapi.Token, from, brace int) bool {
+	if brace <= from || brace >= len(toks) {
+		return false
+	}
+	// brace 前最近的非 trivia token。
+	prev := brace - 1
+	for prev >= from && isTrivia(toks[prev]) {
+		prev--
+	}
+	if prev < from {
+		return false
+	}
+	pt := toks[prev]
+	if pt.Text == "}" {
+		// struct{X int}{...} / interface{...}{...}：配对 '{' 前是 struct/interface。
+		return braceHasTypeKeywordBefore(toks, from, prev)
+	}
+	if pt.Kind != syntaxapi.Ident && pt.Text != "]" {
+		return false // 表达式以字面量/运算符/`)` 结尾 → 循环体
+	}
+	// 取最近值位置锚点之后的片段，并记录锚点种类。
+	seg, anchor := from, ""
+	for i := from; i < brace; i++ {
+		if isTrivia(toks[i]) {
+			continue
+		}
+		switch toks[i].Text {
+		case "range", ":=", "=", ",", ";":
+			seg, anchor = i+1, toks[i].Text
+		}
+	}
+	// 赋值/逗号锚点后的裸类型名紧贴 '{'：一定是字面量（如 `i := T{..}`、
+	// `f(T{..})`），无需配对前瞻。
+	if (anchor == ":=" || anchor == "=" || anchor == ",") && prev+1 == brace {
+		return true
+	}
+	compositeMark, pureType := false, true
+	for i := seg; i < brace; i++ {
+		t := toks[i]
+		if isTrivia(t) {
+			continue
+		}
+		switch t.Text {
+		case "[", "]", "map", ".", "struct", "interface", "chan", "<-", "func", "~":
+			compositeMark = true
+		case "range", ":=", "=", ",", ";",
+			"+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "!":
+			pureType = false
+		default:
+			if t.Kind != syntaxapi.Ident && t.Kind != syntaxapi.Number {
+				pureType = false
+			}
+		}
+	}
+	if !pureType {
+		return false
+	}
+	if compositeMark {
+		return true
+	}
+	// 裸标识符片段：必须紧贴 brace，且配对 '}' 之后紧跟 '{'（循环体）。
+	if prev+1 != brace {
+		return false
+	}
+	close := matchDelim(toks, brace, "{", "}")
+	if close < 0 || close+1 >= len(toks) {
+		return false
+	}
+	j := close + 1
+	for j < len(toks) && isTrivia(toks[j]) {
+		j++
+	}
+	return j < len(toks) && toks[j].Text == "{"
+}
+
+// braceHasTypeKeywordBefore 判断 closeIdx 处的 '}' 是 struct/interface 类型体闭合：
+// 向前找其配对 '{'，再向前（跳 trivia）应为 struct 或 interface 关键字。
+func braceHasTypeKeywordBefore(toks []syntaxapi.Token, from, closeIdx int) bool {
+	depth := 0
+	open := -1
+	for i := closeIdx; i >= from; i-- {
+		switch toks[i].Text {
+		case "}":
+			depth++
+		case "{":
+			depth--
+			if depth == 0 {
+				open = i
+			}
+		}
+		if open >= 0 {
+			break
+		}
+	}
+	if open <= from {
+		return false
+	}
+	k := open - 1
+	for k >= from && isTrivia(toks[k]) {
+		k--
+	}
+	return k >= from && (toks[k].Text == "struct" || toks[k].Text == "interface")
+}
+
 // tryParseNamedCompositeLit 解析具名复合字面量 `T{...}` / `pkg.T{...}`，建成 NCompositeLit。
 // 入口 p.pos 指向类型名标识符。仅当类型名（可含 '.' 链）之后紧跟 '{' 时成立；
 // 把类型叶子与花括号元素整体收进 NCompositeLit（叶子保序、round-trip 无损），
@@ -655,32 +770,9 @@ func compositeKeyNeedsTree(toks []syntaxapi.Token, from, to int) bool {
 // 首个非 trivia token 起用 parseExpr(0) 建子树；子树未覆盖的尾部 trivia 补散叶。
 // parseExpr 遇到元素边界（顶层 ',' / '}' / ':'）会自然停止，不会越界。
 func (p *parser) parseCompositeValue(n *Node, from, to int) {
-	toks := p.toks
-	i := from
-	for i < to && isTrivia(toks[i]) {
-		n.Add(Leaf(NTrivia, toks[i], i))
-		i++
-	}
-	if i >= to {
-		return
-	}
-	saved := p.pos
-	p.pos = i
-	val := p.parseExpr(0)
-	p.pos = saved
-	if val == nil {
-		// 兜底：parseExpr 未能建树，按散叶原样保留，保证无损。
-		for j := i; j < to; j++ {
-			n.Add(Leaf(classifyLeaf(toks[j]), toks[j], j))
-		}
-		return
-	}
-	val.Parent = n
-	n.Add(val)
-	// 子树覆盖到 val.To；[val.To, to) 的尾部 trivia 补散叶。
-	for j := val.To; j < to && j < len(toks); j++ {
-		n.Add(Leaf(classifyLeaf(toks[j]), toks[j], j))
-	}
+	// 统一走区间受限解析：parseExpr 越界/倒退（畸形输入或边界异常）时回退散叶，
+	// 保证不越过当前元素边界、不重复消费/丢 token、Parent 正确（AST P2-2）。
+	p.addParsedExprRange(n, from, to)
 }
 
 // buildObjectLitAt 从 toks[start]=='{' 建一个匿名对象字面量 NCompositeLit，

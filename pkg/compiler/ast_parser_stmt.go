@@ -296,30 +296,7 @@ func (p *parser) parseCaseExprRange(n *Node, from, to int) {
 // parseCaseExprSegment 把单个 case 表达式段 [from,to) 建成子树：前导 trivia 散叶，
 // 首个非 trivia token 起 parseExpr(0)，尾部未覆盖部分补散叶。parseExpr 遇边界自然停止。
 func (p *parser) parseCaseExprSegment(n *Node, from, to int) {
-	toks := p.toks
-	i := from
-	for i < to && isTrivia(toks[i]) {
-		n.Add(Leaf(NTrivia, toks[i], i))
-		i++
-	}
-	if i >= to {
-		return
-	}
-	saved := p.pos
-	p.pos = i
-	expr := p.parseExpr(0)
-	p.pos = saved
-	if expr == nil {
-		for j := i; j < to; j++ {
-			n.Add(Leaf(classifyTok(toks[j]), toks[j], j))
-		}
-		return
-	}
-	expr.Parent = n
-	n.Add(expr)
-	for j := expr.To; j < to && j < len(toks); j++ {
-		n.Add(Leaf(classifyTok(toks[j]), toks[j], j))
-	}
+	p.addParsedExprRange(n, from, to)
 }
 
 func (p *parser) parseCaseClause() *Node {
@@ -631,13 +608,15 @@ func (p *parser) parseForStmt() *Node {
 	hTo := p.pos
 	for !p.atEnd() {
 		t := p.cur()
-		if depth == 0 && t.Text == "{" {
+		// 【P1-1】深度 0 的 '{' 可能是复合字面量体（range []int{..} / map[K]V{..}），
+		// 而非循环体起始。此时连同配对 '}' 一起纳入 header，继续扫描直到真正的 body '{'。
+		if depth == 0 && t.Text == "{" && !isCompositeLitBraceAt(p.toks, hFrom, p.pos) {
 			break
 		}
 		switch t.Text {
-		case "(", "[":
+		case "(", "[", "{":
 			depth++
-		case ")", "]":
+		case ")", "]", "}":
 			depth--
 		}
 		hTo = p.pos + 1
@@ -666,9 +645,9 @@ func (p *parser) buildForHeader(h *Node, from, to int) {
 
 	switch {
 	case len(semis) == 0 && rangeIdx >= 0:
-		// range 形式：Init 承载整段散叶（i, v := range xs）。
+		// range 形式：Init 承载整段（i, v := range xs），结构化表达式 + range 散叶。
 		init := &Node{Kind: NAssign, From: from, To: to}
-		addLeavesInto(init, toks, from, to)
+		p.parseExprSeqInto(init, from, to)
 		init.Parent = h
 		h.Add(init)
 		h.ForInit = init
@@ -677,9 +656,9 @@ func (p *parser) buildForHeader(h *Node, from, to int) {
 		// 条件式或无限式：非空段用 parseExpr 建 Cond 子树，空段保持空。
 		p.buildForCond(h, from, to)
 	case len(semis) == 2:
-		// 三段式：Init(NAssign,散叶) ';' Cond(子树) ';' Post(NExprStmt,散叶)。
+		// 三段式：Init(NAssign,结构化) ';' Cond(子树) ';' Post(NExprStmt,结构化)。
 		init := &Node{Kind: NAssign, From: from, To: semis[0]}
-		addLeavesInto(init, toks, from, semis[0])
+		p.parseExprSeqInto(init, from, semis[0])
 		init.Parent = h
 		h.Add(init)
 		h.ForInit = init
@@ -687,7 +666,7 @@ func (p *parser) buildForHeader(h *Node, from, to int) {
 		p.buildForCond(h, semis[0]+1, semis[1])
 		h.Add(Leaf(classifyTok(toks[semis[1]]), toks[semis[1]], semis[1])) // ';'
 		post := &Node{Kind: NExprStmt, From: semis[1] + 1, To: to}
-		addLeavesInto(post, toks, semis[1]+1, to)
+		p.parseExprSeqInto(post, semis[1]+1, to)
 		post.Parent = h
 		h.Add(post)
 		h.ForPost = post
@@ -700,30 +679,79 @@ func (p *parser) buildForHeader(h *Node, from, to int) {
 // buildForCond 把条件段 [from,to) 结构化到 h：前导 trivia 散叶 + parseExpr 子树 +
 // 尾部未覆盖部分散叶；Cond 字段指向子树。空段（仅 trivia）保持散叶、Cond=nil。
 func (p *parser) buildForCond(h *Node, from, to int) {
+	h.ForCond = p.addParsedExprRange(h, from, to)
+}
+
+// addParsedExprRange 把 [from,to) 内的单个表达式结构化后加进 n，返回子树指针
+// （无有效子树返回 nil）。统一表达式区间安全检查（P2-2）：
+//   - 前导 trivia 作散叶；
+//   - parseExpr 建子树，但校验 expr.From==i && i<expr.To<=to；
+//   - 越界/倒退/未推进（畸形输入或表达式边界识别异常）时回退为 [i,to) 散叶，
+//     保证不越过段尾、不重复消费、不丢 token、Parent 正确；
+//   - 子树覆盖范围之外的尾部 token 补散叶。
+//
+// parseCompositeValue / parseCaseExprSegment / buildForCond 统一复用本函数。
+func (p *parser) addParsedExprRange(n *Node, from, to int) *Node {
 	toks := p.toks
 	i := from
 	for i < to && isTrivia(toks[i]) {
-		h.Add(Leaf(NTrivia, toks[i], i))
+		n.Add(Leaf(NTrivia, toks[i], i))
 		i++
 	}
 	if i >= to {
-		return
+		return nil
 	}
 	saved := p.pos
 	p.pos = i
 	expr := p.parseExpr(0)
 	p.pos = saved
-	if expr == nil {
+	if expr == nil || expr.From != i || expr.To <= i || expr.To > to {
+		// 边界保护：越界/倒退/未推进 → 整段散叶回退。
 		for j := i; j < to; j++ {
-			h.Add(Leaf(classifyTok(toks[j]), toks[j], j))
+			n.Add(Leaf(classifyTok(toks[j]), toks[j], j))
 		}
-		return
+		return nil
 	}
-	expr.Parent = h
-	h.Add(expr)
-	h.ForCond = expr
-	for j := expr.To; j < to && j < len(toks); j++ {
-		h.Add(Leaf(classifyTok(toks[j]), toks[j], j))
+	expr.Parent = n
+	n.Add(expr)
+	tail := expr.To
+	for j := tail; j < to && j < len(toks); j++ {
+		n.Add(Leaf(classifyTok(toks[j]), toks[j], j))
+	}
+	return expr
+}
+
+// parseExprSeqInto 把 token 区间 [from,to) 内的表达式序列结构化进 n：
+// 每个表达式用 parseExpr 建树（函数调用/二元/选择器等得到真实子树），赋值运算符、
+// 逗号、trivia 作为散叶按原序保留，故 Print 逐叶拼接无损；projectAssign 能从
+// significantChildren 正确投影出 LHS/RHS（散叶 comma 落在 LHS/RHS 内无妨）。
+//
+// 边界安全：parseExpr 在整个 token 流上解析，可能越过 to（畸形输入或字面量体）。
+// 每次解析后校验 node.To ∈ (i, to]，越界或未推进则回退单个散叶，保证：
+// 不越过段尾、不重复消费、不丢 token、Parent 正确。
+func (p *parser) parseExprSeqInto(n *Node, from, to int) {
+	toks := p.toks
+	i := from
+	for i < to {
+		t := toks[i]
+		if isTrivia(t) {
+			n.Add(Leaf(NTrivia, t, i))
+			i++
+			continue
+		}
+		saved := p.pos
+		p.pos = i
+		node := p.parseExpr(0)
+		p.pos = saved
+		if node == nil || node.To <= i || node.To > to || node.From != i {
+			// 越界/未推进/起点不符：回退为单叶，保无损与边界。
+			n.Add(Leaf(classifyTok(t), t, i))
+			i++
+			continue
+		}
+		node.Parent = n
+		n.Add(node)
+		i = node.To
 	}
 }
 

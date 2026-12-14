@@ -18,6 +18,15 @@ import (
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
+// forInvariantCases 是 AST 第五轮结构化（CompositeLit/Case/ForHeader）后补充的
+// 合法语料，用于 I1-I5 严格不变量回归：确保结构化子树仍满足 Parent/区间包含。
+var forInvariantCases = []string{
+	"package p\nfunc f(){ for i, j := 0, 1; i < j; i, j = i+1, j-1 {} }\n",
+	"package p\nfunc f(xs []int){ for _, v := range []int{1,2,3} { println(v) } }\n",
+	"package p\nfunc f(){ for x := make([]int, 0); len(x) < 10; x = append(x, 1) {} }\n",
+	"package p\nfunc f(){ switch x { case 1, 2: g(); case a+b: h(); default: k() } }\n",
+}
+
 // assertASTInvariant 对主树执行 I1-I5，返回首个违规描述（空串表示通过）。
 func assertASTInvariant(root *Node, tokenCount int) string {
 	if root == nil {
@@ -74,6 +83,7 @@ func TestASTInvariantBasic(t *testing.T) {
 		"package p\ntype Box[T any] struct{ V T }\nfunc f(){ var b Box[int]; _ = b.V }\n",
 		"package p\nfunc f(){ switch x { case 1: a(); default: b() } }\n",
 	}
+	sources = append(sources, forInvariantCases...)
 	for i, src := range sources {
 		toks := syntaxapi.New(src).AllTokens()
 		root := Parse(src)

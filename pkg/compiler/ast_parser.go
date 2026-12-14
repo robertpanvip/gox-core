@@ -160,38 +160,57 @@ func isTrivia(t syntaxapi.Token) bool {
 func (p *parser) cur() syntaxapi.Token { return p.toks[p.pos] }
 func (p *parser) atEnd() bool          { return p.pos >= len(p.toks) || p.toks[p.pos].Kind == syntaxapi.EOF }
 
-// findAllTopLevelTokens 返回 token 区间 [start, end) 内每个括号深度为 0 处出现
-// target 文本的下标（升序），嵌套内的不计。开括号 ( [ { 与闭括号 ) ] } 统一计入深度。
-//
-// 这是"顶层分隔符扫描"的单一权威实现：findTopLevelToken（首个命中）、
-// hasTopLevelToken（存在性）以及需要收集多个位置（如 case 逗号切分、
-// for 三段式分号）的调用方都复用它，消除各处手写的 depth 扫描（AST 第五轮 P3）。
-func findAllTopLevelTokens(toks []syntaxapi.Token, start, end int, target string) []int {
-	var out []int
-	depth := 0
-	for i := start; i < end && i < len(toks); i++ {
-		switch toks[i].Text {
-		case "(", "[", "{":
-			depth++
-		case ")", "]", "}":
-			depth--
-		case target:
-			if depth == 0 {
-				out = append(out, i)
-			}
-		}
-	}
-	return out
-}
-
-// findTopLevelToken 返回 token 区间 [start, end) 内括号深度为 0 处首次出现
-// target 文本的下标，未出现返回 -1。委托给 findAllTopLevelTokens 取首个。
-func findTopLevelToken(toks []syntaxapi.Token, start, end int, target string) int {
-	positions := findAllTopLevelTokens(toks, start, end, target)
-	if len(positions) == 0 {
+// topLevelDepthStep 是括号深度规则的单一权威：开括号 +1、闭括号 -1、其余 0。
+// 开 ( [ { 与闭 ) ] } 统一计入，findTopLevelToken/findAllTopLevelTokens 共用，
+// 避免两处深度规则漂移（AST 第五轮 P2-1）。
+func topLevelDepthStep(text string) int {
+	switch text {
+	case "(", "[", "{":
+		return 1
+	case ")", "]", "}":
 		return -1
 	}
-	return positions[0]
+	return 0
+}
+
+// scanTopLevel 在 [start,end) 上按同一深度规则扫描 target，在深度 0 命中时调用
+// fn(idx)；fn 返回 false 立即终止扫描。这是顶层分隔符扫描的唯一底层实现：
+// 首个命中/存在性查询用提前返回（零分配），收集全部者用追加。
+func scanTopLevel(toks []syntaxapi.Token, start, end int, target string, fn func(int) bool) {
+	depth := 0
+	for i := start; i < end && i < len(toks); i++ {
+		text := toks[i].Text
+		if text == target && depth == 0 {
+			if !fn(i) {
+				return
+			}
+			continue
+		}
+		depth += topLevelDepthStep(text)
+	}
+}
+
+// findTopLevelToken 返回 [start,end) 内深度 0 首次出现 target 的下标，未出现 -1。
+// 命中即停、零切片分配；hasTopLevelToken 复用它做存在性判断（P2-1，避免为
+// 只需首个/存在的查询收集全部命中并分配切片）。
+func findTopLevelToken(toks []syntaxapi.Token, start, end int, target string) int {
+	found := -1
+	scanTopLevel(toks, start, end, target, func(i int) bool {
+		found = i
+		return false // 首个命中即停
+	})
+	return found
+}
+
+// findAllTopLevelTokens 返回 [start,end) 内每个深度 0 处出现 target 的下标（升序）。
+// 仅用于确实需要收集全部位置的场景（case 逗号切分、for 三段式分号）。
+func findAllTopLevelTokens(toks []syntaxapi.Token, start, end int, target string) []int {
+	var out []int
+	scanTopLevel(toks, start, end, target, func(i int) bool {
+		out = append(out, i)
+		return true
+	})
+	return out
 }
 
 // hasTopLevelToken 判断 token 区间 [start, end) 内是否在括号深度为 0 处出现 target。

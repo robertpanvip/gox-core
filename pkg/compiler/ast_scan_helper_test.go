@@ -175,3 +175,30 @@ func TestMatchDelimAtCacheEquivalence(t *testing.T) {
 		}
 	}
 }
+
+// TestFindTopLevelTokenNoAlloc 是 P2-1 的先红测试：
+// findTopLevelToken/hasTopLevelToken 只需首个/存在性，不应像
+// findAllTopLevelTokens 那样收集全部命中并分配切片。
+func TestFindTopLevelTokenNoAlloc(t *testing.T) {
+	// 构造一个较长、命中靠前的 token 区间：若实现收集全部，会产生切片分配。
+	src := "a; b; c; d; e; f; g; h; i; j"
+	toks := syntaxapi.New(src).AllTokens()
+	end := len(toks)
+	if end > 0 && toks[end-1].Kind == syntaxapi.EOF {
+		end--
+	}
+	// 语义先行：首个分号位置正确。
+	if got, want := findTopLevelToken(toks, 0, end, ";"), 1; got != want {
+		t.Fatalf("findTopLevelToken got %d want %d", got, want)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = findTopLevelToken(toks, 0, end, ";")
+	}); allocs > 0 {
+		t.Errorf("findTopLevelToken 不应分配，got %.1f allocs/op", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = hasTopLevelToken(toks, 0, end, ";")
+	}); allocs > 0 {
+		t.Errorf("hasTopLevelToken 不应分配，got %.1f allocs/op", allocs)
+	}
+}
