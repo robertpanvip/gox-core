@@ -199,10 +199,10 @@ func (s *expStream) scanPubMarks() {
 	}
 }
 
+// expNextSig / expMatchDelim 委托 tokprims.go 的底层原语权威，消除等价内联实现。
 func expNextSig(toks []Token, i int) int {
 	for i < len(toks) {
-		k := toks[i].Kind
-		if k == Space || k == Newline || k == Comment {
+		if IsTrivia(toks[i]) {
 			i++
 			continue
 		}
@@ -211,19 +211,7 @@ func expNextSig(toks []Token, i int) int {
 	return -1
 }
 func expMatchDelim(toks []Token, open int, l, r string) int {
-	d := 0
-	for i := open; i < len(toks); i++ {
-		switch toks[i].Text {
-		case l:
-			d++
-		case r:
-			d--
-			if d == 0 {
-				return i
-			}
-		}
-	}
-	return -1
+	return MatchDelim(toks, open, l, r)
 }
 
 // scanFieldExports 扫描 `type X struct { pub field }` 的限定名导出映射。

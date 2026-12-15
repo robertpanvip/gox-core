@@ -336,22 +336,10 @@ func (p *parser) typeEndAt(start int) int {
 	return end
 }
 
-// matchDelim 在 toks 上找 open 处 l 的配对 r 下标（考虑嵌套，跳过 trivia 无关）。
-// 这是"找匹配括号"的单一权威纯函数实现；parser.matchDelimAt 在其上叠加缓存。
+// matchDelim 委托 syntaxapi.MatchDelim 的底层原语权威；parser.matchDelimAt 在其上
+// 叠加缓存（本函数两侧逐字等价，合并后消除重复的括号配对算法）。
 func matchDelim(toks []syntaxapi.Token, open int, l, r string) int {
-	depth := 0
-	for i := open; i < len(toks); i++ {
-		if toks[i].Text == l {
-			depth++
-		}
-		if toks[i].Text == r {
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
+	return syntaxapi.MatchDelim(toks, open, l, r)
 }
 
 // matchDelimAt 在 p.toks 上找 open 处 l 的配对 r 下标。首次计算记入 delimCache，

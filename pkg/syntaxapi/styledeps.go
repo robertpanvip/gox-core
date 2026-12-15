@@ -36,8 +36,7 @@ func exprText(toks []Token, start, end int) string {
 // nextSigIn 返回 [start,limit) 内第一个非空白/注释 token 下标，无则 -1。
 func nextSigIn(toks []Token, start, limit int) int {
 	for i := start; i < limit && i < len(toks); i++ {
-		k := toks[i].Kind
-		if k == Space || k == Newline || k == Comment {
+		if IsTrivia(toks[i]) {
 			continue
 		}
 		return i

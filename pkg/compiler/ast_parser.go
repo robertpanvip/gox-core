@@ -153,8 +153,10 @@ type delimCacheKey struct {
 	left, right string
 }
 
+// isTrivia 委托 syntaxapi.IsTrivia 的底层原语权威，避免 trivia 规则在 Compiler 侧
+// 与 SyntaxAPI 侧各自维护导致分叉（本判定在 compiler 有 80 处调用）。
 func isTrivia(t syntaxapi.Token) bool {
-	return t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment
+	return syntaxapi.IsTrivia(t)
 }
 
 func (p *parser) cur() syntaxapi.Token { return p.toks[p.pos] }

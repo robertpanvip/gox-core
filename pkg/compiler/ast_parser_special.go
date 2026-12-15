@@ -842,7 +842,21 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
 	}
 	n.LambdaParams = params
+	p.attachLambdaBody(n, bodyFrom, bodyEnd)
+	p.pos = bodyEnd
+	return n
+}
 
+// attachLambdaBody 把 [bodyFrom, bodyEnd) 的 body 挂到已建好的 NLambda 上：
+// 拼 n.LambdaBody 文本（推断用），并把 block/expr 的**结构化子树**作为真实子节点
+// 纳入 Children（叶子引用同批 token，Print 无损），尾部未被子树消费的 trivia 补齐。
+// 字段 LambdaBodyBlock/LambdaBodyExpr 仅作为指向该子节点的别名（同一对象，非第二棵树）。
+//
+// parseLambdaTail（左值箭头）与 parseParenLambda（括号参数箭头）的 body 处理完全同构，
+// 抽此一份权威，避免两处逐字重复漂移。调用方各自负责参数解析、left/trivia 的 Add，
+// 并在返回前设置 p.pos = bodyEnd。
+func (p *parser) attachLambdaBody(n *Node, bodyFrom, bodyEnd int) {
+	toks := p.toks
 	// body 原文（显著 token 拼接，推断用）。
 	var bodyText strings.Builder
 	for k := bodyFrom; k < bodyEnd; k++ {
@@ -856,8 +870,6 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 	// block body：body 首 token 是 '{' 且非对象字面量（{ x: a } 形态保留为返回值）。
 	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
 		n.LambdaBlock = true
-		// 结构化语句块子树纳入 Children（Parent 正确、File()/Source() 可用），
-		// 字段仅作为指向该子节点的别名（同一对象，非第二棵树）。
 		blk := p.parseLambdaBodyBlock(bodyFrom, bodyEnd)
 		if blk != nil {
 			blk.Parent = n
@@ -882,8 +894,6 @@ func (p *parser) parseLambdaTail(left *Node, triviaFrom int) *Node {
 		}
 		n.LambdaBodyExpr = expr
 	}
-	p.pos = bodyEnd
-	return n
 }
 
 // parseLambdaBodyBlock 从 token 区间 [from,to) 复用 parseBlock 建一棵结构化 NBlock
@@ -1126,36 +1136,7 @@ func (p *parser) parseParenLambda() *Node {
 		n.Add(Leaf(classifyLeaf(toks[k]), toks[k], k))
 	}
 	n.LambdaParams = params
-	var bodyText strings.Builder
-	for k := bodyFrom; k < bodyEnd; k++ {
-		if isTrivia(toks[k]) || toks[k].Kind == syntaxapi.EOF {
-			continue
-		}
-		bodyText.WriteString(toks[k].Text)
-	}
-	n.LambdaBody = bodyText.String()
-	if toks[bodyFrom].Text == "{" && !lambdaIsObjectLiteralBody(toks, bodyFrom, bodyEnd) {
-		n.LambdaBlock = true
-		blk := p.parseLambdaBodyBlock(bodyFrom, bodyEnd)
-		if blk != nil {
-			blk.Parent = n
-			n.Add(blk)
-			for k := blk.To; k < bodyEnd && k < len(toks); k++ {
-				n.Add(Leaf(NTrivia, toks[k], k))
-			}
-		}
-		n.LambdaBodyBlock = blk
-	} else {
-		expr := p.parseLambdaBodyExpr(bodyFrom, bodyEnd)
-		if expr != nil {
-			expr.Parent = n
-			n.Add(expr)
-			for k := expr.To; k < bodyEnd && k < len(toks); k++ {
-				n.Add(Leaf(NTrivia, toks[k], k))
-			}
-		}
-		n.LambdaBodyExpr = expr
-	}
+	p.attachLambdaBody(n, bodyFrom, bodyEnd)
 	p.pos = bodyEnd
 	return n
 }
