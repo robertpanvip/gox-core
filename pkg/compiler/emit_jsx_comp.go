@@ -416,23 +416,10 @@ func matchCompField(cc *CompContract, name string) string {
 	if _, ok := cc.Fields[name]; ok {
 		return name
 	}
-	norm := func(s string) string {
-		var b strings.Builder
-		for _, r := range s {
-			if r == '-' || r == '_' {
-				continue
-			}
-			if r >= 'A' && r <= 'Z' {
-				r += 'a' - 'A'
-			}
-			b.WriteRune(r)
-		}
-		return b.String()
-	}
-	target := norm(name)
+	target := fieldNameNorm(name)
 	best := name
 	for f := range cc.Fields {
-		if norm(f) == target && (best == name || f < best) {
+		if fieldNameNorm(f) == target && (best == name || f < best) {
 			best = f
 		}
 	}

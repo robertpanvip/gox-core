@@ -158,6 +158,22 @@ func compContract(contracts map[string]*CompContract, name string) *CompContract
 	return contracts[name]
 }
 
+// fieldNameNorm 把 JSX 属性名归一为可比形式：丢弃 kebab/snake 分隔符、大写转小写。
+// ASCII-only 归一，供 isSigProp / matchCompField 的字段名容错匹配共用。
+func fieldNameNorm(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '-' || r == '_' {
+			continue
+		}
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // isSigProp 报告组件的某属性字段是否 sig 字段。
 func isSigProp(cc *CompContract, field string) bool {
 	if cc == nil {
@@ -167,21 +183,8 @@ func isSigProp(cc *CompContract, field string) bool {
 		return f.Sig
 	}
 	// kebab/snake → Go 字段名的兜底匹配（对齐 signalFields 书写名匹配）。
-	norm := func(s string) string {
-		var b strings.Builder
-		for _, r := range s {
-			if r == '-' || r == '_' {
-				continue
-			}
-			if r >= 'A' && r <= 'Z' {
-				r += 'a' - 'A'
-			}
-			b.WriteRune(r)
-		}
-		return b.String()
-	}
 	for n, f := range cc.Fields {
-		if norm(n) == norm(field) {
+		if fieldNameNorm(n) == fieldNameNorm(field) {
 			return f.Sig
 		}
 	}

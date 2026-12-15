@@ -494,9 +494,9 @@ func jsxIsEventAttr(name string) bool {
 	return len(name) > 2 && name[0] == 'o' && name[1] == 'n' && name[2] >= 'A' && name[2] <= 'Z'
 }
 
-// jsxPropHandlerParamType 从组件 props 的 handler 类型文本取首参类型；
-// 解析不出返回 ""（不猜默认类型，与原生事件属性的 scene.EventContext 默认不同）。
-func jsxPropHandlerParamType(valueType string) string {
+// jsxHandlerFirstParamType 从 handler 类型文本取 func(...) 的首参类型；
+// 解析不出返回 ""。这是两个 handler 参数查询共用的唯一解析核心。
+func jsxHandlerFirstParamType(valueType string) string {
 	s := strings.TrimSpace(valueType)
 	if strings.HasPrefix(s, "func(") {
 		if i := strings.IndexByte(s, ')'); i > 5 {
@@ -506,20 +506,17 @@ func jsxPropHandlerParamType(valueType string) string {
 	return ""
 }
 
+// jsxPropHandlerParamType 从组件 props 的 handler 类型文本取首参类型；
+// 解析不出返回 ""（不猜默认类型，与原生事件属性的 scene.EventContext 默认不同）。
+func jsxPropHandlerParamType(valueType string) string {
+	return jsxHandlerFirstParamType(valueType)
+}
+
 // jsxHandlerParamType 从契约声明的 handler 类型文本取首参类型：
 // "func(scene.EventContext)" → "scene.EventContext"；空/无法解析 → 默认 scene.EventContext。
 func jsxHandlerParamType(valueType string) string {
-	if valueType == "" {
-		return "scene.EventContext"
-	}
-	s := strings.TrimSpace(valueType)
-	if strings.HasPrefix(s, "func(") {
-		if i := strings.IndexByte(s, ')'); i > 5 {
-			p := strings.TrimSpace(s[5:i])
-			if p != "" {
-				return p
-			}
-		}
+	if p := jsxHandlerFirstParamType(valueType); p != "" {
+		return p
 	}
 	return "scene.EventContext"
 }
