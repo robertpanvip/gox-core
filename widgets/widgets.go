@@ -108,6 +108,10 @@ var inputWindowCap = Signal.New(0)    // 窗口可容纳的 rune 数（装配层
 var inputRuneW = Signal.New(map[rune]float64(nil)) // 逐 rune 实测 advance(px)；nil 时回退 narrow/wide 估算
 var inputBudgetPx = Signal.New(0.0)   // 内容区可用像素宽；>0 时窗口按真实累计 advance 截断（根治留白/溢出）
 var inputScrollLeft = Signal.New(0.0) // 兼容保留（恒 0）；超长文本改用 rune 窗口截断，绕开 Rust scroll-left 裁剪缺陷
+// inputWindowStartOverride 拖选到输入框边缘时锁定的窗口起始 rune 列。
+// -1 表示不覆盖（窗口自动跟随光标）；>=0 时窗口固定从该列开始显示，
+// 让选区 head 能越过当前窗口边界、持续向前/向后滚动查看超长文本。
+var inputWindowStartOverride = Signal.New(-1)
 
 // toggleBlink 经 UI Runtime 投递翻转光标状态。
 //
@@ -962,6 +966,11 @@ func InputCaretPx(value string) float64 { return caretLeftPx(value) }
 func inputWindowBounds(value string) (start, end int) {
 	rs := []rune(value)
 	n := len(rs)
+	// 拖选覆盖：窗口起始被 ScrollSelectionWindow 锁定，窗口从该列向后填满预算，
+	// 不再跟随光标——这样选区 head 能越过当前窗口边界、实现边缘自动滚动。
+	if ov := inputWindowStartOverride(); ov >= 0 {
+		return windowBoundsFromStart(rs, ov)
+	}
 	// 像素预算路径：按真实累计 advance 截断，窗口显示宽度 <= 预算，
 	// 光标必在窗口内。根治固定字宽估算导致的「留白/溢出」反复。
 	if budget := inputBudgetPx(); budget > 0 {
@@ -1022,6 +1031,118 @@ func windowBoundsByBudget(rs []rune, caret int, budget float64) (start, end int)
 	}
 	return start, end
 }
+
+// windowBoundsFromStart 从锁定的起始 rune 列 start 开始，按真实累计 advance
+// 向后填满预算，返回窗口 [start,end)。用于拖选边缘滚动：窗口不再跟随光标，
+// 而是由 ScrollSelectionWindow 主动平移。回退到 capN 路径时按 rune 数填满。
+func windowBoundsFromStart(rs []rune, start int) (int, int) {
+	n := len(rs)
+	if n == 0 {
+		return 0, 0
+	}
+	if start < 0 {
+		start = 0
+	}
+	if start > n-1 {
+		start = n - 1
+	}
+	if budget := inputBudgetPx(); budget > 0 {
+		prefix := make([]float64, n+1)
+		for i, r := range rs {
+			prefix[i+1] = prefix[i] + caretRunePx(r)
+		}
+		end := start + 1
+		for end < n && prefix[end+1]-prefix[start] <= budget {
+			end++
+		}
+		return start, end
+	}
+	capN := inputWindowCap()
+	if capN <= 0 {
+		return start, n
+	}
+	end := start + capN
+	if end > n {
+		end = n
+	}
+	return start, end
+}
+
+// windowTailStart 返回窗口贴住文本末尾（显示最后一段）时的起始 rune 列。
+// 它是向后滚动的上限：超过后窗口只剩尾部不足一个满屏的字符、会收缩成窄条。
+func windowTailStart(rs []rune) int {
+	n := len(rs)
+	if n == 0 {
+		return 0
+	}
+	if budget := inputBudgetPx(); budget > 0 {
+		prefix := make([]float64, n+1)
+		for i, r := range rs {
+			prefix[i+1] = prefix[i] + caretRunePx(r)
+		}
+		start := n
+		for start > 0 && prefix[n]-prefix[start-1] <= budget {
+			start--
+		}
+		return start
+	}
+	capN := inputWindowCap()
+	if capN > 0 && n > capN {
+		return n - capN
+	}
+	return 0
+}
+
+// ScrollSelectionWindow 在拖选过程中按 dir 平移窗口（dir<0 向前/左，dir>0 向后/右），
+// step 为 rune 步长。窗口起始由 inputWindowStartOverride 锁定，不再跟随光标；
+// 选区 head 延伸到新窗口的末端（dir>0）或起点（dir<0），anchor 保持不变，
+// 从而让拖选能选中原本被截断在窗口外的内容。返回窗口是否发生移动。
+// 仅供装配层在 UI 线程经 signal.Safe 调用。
+func ScrollSelectionWindow(text string, dir, step int) bool {
+	rs := []rune(text)
+	n := len(rs)
+	if n == 0 || step <= 0 {
+		return false
+	}
+	oldStart := InputWindowStart(text)
+	start := oldStart
+	if dir < 0 {
+		start -= step
+		if start < 0 {
+			start = 0
+		}
+	} else {
+		start += step
+		// 向后滚的上限是"贴尾窗口的起始列"：超过它窗口只剩尾部少量字符、
+		// 会肉眼可见地收缩成窄条。到该列即停，窗口始终贴尾保持满宽。
+		maxStart := windowTailStart(rs)
+		if start > maxStart {
+			start = maxStart
+		}
+	}
+	if start == oldStart {
+		return false
+	}
+	inputWindowStartOverride(start)
+	newStart, newEnd := windowBoundsFromStart(rs, start)
+	// head 延伸到窗口新暴露的那一端；anchor 保持拖选起点不变。
+	a := selAnchor()
+	if a < 0 {
+		a = oldStart
+	}
+	head := newEnd - 1
+	if dir < 0 {
+		head = newStart
+	}
+	caretCol(clampCaret(text, head))
+	selAnchor(clampCaret(text, a))
+	caretPinned(true)
+	fireInputSync(text)
+	return true
+}
+
+// ClearInputWindowOverride 解除拖选锁定的窗口起始，恢复窗口自动跟随光标。
+func ClearInputWindowOverride() { inputWindowStartOverride(-1) }
 
 // windowedText 返回窗口内的显示子串（光标超长时只渲染可见部分）。
 func windowedText(value string) string {
@@ -1186,6 +1307,7 @@ func FocusAt(n *scene.Node, localX float64) bool {
 		return false
 	}
 	Focus(n)
+	inputWindowStartOverride(-1) // 新点击定位：解除上次拖选锁定的窗口
 	text := inputValue(n)
 	col := caretPickGlobal(text, localX)
 	caretCol(col)
@@ -1201,6 +1323,7 @@ func SelectAtPoint(n *scene.Node, localX float64) bool {
 		return false
 	}
 	Focus(n)
+	inputWindowStartOverride(-1) // 新拖选起点：解除上次锁定的窗口
 	text := inputValue(n)
 	col := caretPickGlobal(text, localX)
 	SetSelection(text, col, col)

@@ -350,6 +350,8 @@ pub func Input(props InputProps) *scene.Instance {
 		//  2) 文本单 span + 光标 absolute 叠加（消除假空格）；
 		//  3) 超长文本按「装配层实测逐 rune advance + 像素预算」截断窗口，光标定位
 		//     共用同一份宽度表——固定字宽估算会在留白/溢出间反复（比例字体字宽差异大）。
+		//  4) 窗口起始覆盖（inputWindowStartOverride）+ ScrollSelectionWindow：拖选到
+		//     输入框边缘时锁定窗口、持续平移并扩展选区，使超长文本能选中窗口外内容。
 		<InputIcon if={hasIcon}/>
 		<span gx-role="caret-start" width={caretWidthStart()} height="13" bg={cursorBg()}/>
 		<span fontSize={FontBody} color={textColor()}>{beforeText()}</span>
