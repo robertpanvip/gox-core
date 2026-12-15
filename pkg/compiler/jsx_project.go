@@ -59,9 +59,15 @@ const (
 	projectCond                         // 条件块子节点：原 parseCondBlock 语义
 )
 
-// projectJsxChildren 投影一层子节点。owner 仅在 projectElem 下收集诊断
-// （条件块口径不收集），故 projectCond 调用传 nil。
+// projectJsxChildren 投影一层子节点。仅 projectElem 口径收集诊断（owner 非空）；
+// projectCond 口径不收集（owner 可为 nil）。所有诊断写入统一走 addIssue 守卫，
+// 避免未来新增写入点时因 owner==nil 意外 panic。
 func projectJsxChildren(in []syntaxapi.JSXChild, owner *JsxNode, policy jsxProjectPolicy) []JsxChild {
+	addIssue := func(d DiagSeed) {
+		if owner != nil {
+			owner.Issues = append(owner.Issues, d)
+		}
+	}
 	var out []JsxChild
 	for _, c := range in {
 		switch c.Kind {
@@ -70,7 +76,7 @@ func projectJsxChildren(in []syntaxapi.JSXChild, owner *JsxNode, policy jsxProje
 		case syntaxapi.JSXChildExpr:
 			if policy == projectElem && strings.HasPrefix(strings.TrimSpace(c.Text), "/*") {
 				// 原 parseChildren：{/* ... */} 整块丢弃 + 诊断。
-				owner.Issues = append(owner.Issues, jsxBlockCommentIssue())
+				addIssue(jsxBlockCommentIssue())
 				continue
 			}
 			out = append(out, JsxChild{Kind: JsxChildExpr, Text: c.Text})
@@ -81,7 +87,7 @@ func projectJsxChildren(in []syntaxapi.JSXChild, owner *JsxNode, policy jsxProje
 				txt := syntaxapi.NormalizeText(c.Text)
 				if txt != "" {
 					if s := jsxControlStmtIssue(txt); s.Code != "" {
-						owner.Issues = append(owner.Issues, s)
+						addIssue(s)
 					}
 					out = append(out, JsxChild{Kind: JsxChildText, Text: txt})
 				}

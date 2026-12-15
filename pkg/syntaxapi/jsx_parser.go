@@ -166,7 +166,7 @@ func (p *jsxParser) readBraced() string {
 			continue
 		}
 		if c == '<' && isIdentStart(p.next()) {
-			p.parseElement() // 嵌套 JSX
+			p.skipElement() // 嵌套 JSX：只越过字节，不构建会被丢弃的 AST
 			continue
 		}
 		p.advance()
@@ -224,7 +224,7 @@ func (p *jsxParser) parseElement() *JSXNode {
 		}
 		if p.cur() == '>' {
 			p.advance()
-			p.parseChildren(n)
+			n.Children = p.parseChildren(jsxChildrenElement)
 			return n
 		}
 		if p.cur() == '<' && isIdentStart(p.next()) {
@@ -264,51 +264,84 @@ func (p *jsxParser) parseElement() *JSXNode {
 	return n
 }
 
-func (p *jsxParser) parseChildren(n *JSXNode) {
-	afterCond := false // 上一轮刚 append 条件块：其后紧跟的纯空白是排版残留（Bug 04）
+// jsxChildrenMode 区分两类子节点容器的解析口径。两者共享同一套子节点语法
+// （Element/Expr/Cond/Text），差异只在结束条件、注释处理、Fragment 支持范围、
+// 文本空白规则与条件块 Pos 归属；用单一枚举守卫，不引入回调/接口。
+type jsxChildrenMode int
+
+const (
+	jsxChildrenElement jsxChildrenMode = iota // 普通元素：以 </tag> 结束
+	jsxChildrenCond                           // 条件块 { ... }：以 } 结束
+)
+
+// parseChildren 是唯一的子节点解析循环。element 模式的历史行为（行/块注释跳过、
+// Fragment `<>`/`< if=...>`、边界驱动的空白保留、cond.Pos 归属）与 cond 模式的
+// 历史行为（不处理注释、仅 <tag> 开标签、纯空白一律丢弃、cond.Pos 不设置）逐项
+// 通过 mode 守卫保留，零行为漂移。
+func (p *jsxParser) parseChildren(mode jsxChildrenMode) []JSXChild {
+	var kids []JSXChild
+	afterCond := false // element 模式：上轮刚 append 条件块，其后纯空白是排版残留（Bug 04）
 	for !p.eof() {
-		// 子节点行注释（> // 头注、</span> // 尾注）：跳过到行尾，避免被当成
-		// 可见文本节点渲染出来（A7）。
-		if p.atLineComment() {
-			p.skipLineComment()
-			continue
+		// 结束条件：cond 模式遇匹配 '}' 结束；element 模式遇闭合标签结束。
+		if mode == jsxChildrenCond && p.cur() == '}' {
+			p.advance()
+			return kids
 		}
-		// 块注释（含伪标签如 /* <img> */）同样跳过，否则会被解析成文本+元素节点。
-		if p.atBlockComment() {
-			p.skipBlockComment()
-			continue
+		// 注释处理：element 模式跳过行/块注释；cond 模式不处理（原 parseCondBlock 口径）。
+		if mode == jsxChildrenElement {
+			if p.atLineComment() {
+				p.skipLineComment()
+				continue
+			}
+			if p.atBlockComment() {
+				p.skipBlockComment()
+				continue
+			}
 		}
 		if p.cur() == '<' && p.next() == '/' {
-			p.advance()
-			p.advance()
-			p.readName()
-			p.ws()
-			if p.cur() == '>' {
+			if mode == jsxChildrenElement {
+				p.advance()
+				p.advance()
+				p.readName()
+				p.ws()
+				if p.cur() == '>' {
+					p.advance()
+				}
+				return kids
+			}
+			// cond 模式：块内不应出现闭合标签，消费掉避免死循环。
+			for !p.eof() && p.cur() != '}' {
 				p.advance()
 			}
-			return
+			continue
 		}
-		// 子元素开标签：<tag> / <>（空名 Fragment）/ `< if={cond}>...</>`（空名 Fragment
-		// 带指令属性：'<' 后水平空白、跳过后是属性名（字母）或 '>'/'/'）。
-		childOpen := (p.cur() == '<' && isIdentStart(p.next())) || (p.cur() == '<' && p.next() == '>')
-		if p.cur() == '<' && isHSpace(p.next()) {
-			k := p.i + 1
-			for k < len(p.src) && isHSpace(p.src[k]) {
-				k++
-			}
-			if k < len(p.src) && (isIdentStart(p.src[k]) || p.src[k] == '>' || p.src[k] == '/') {
+		// 子元素开标签：<tag> 两种模式都支持；<> 与 < 后空白的 Fragment/指令形式
+		// 仅 element 模式支持（cond 模式保持原窄口径）。
+		childOpen := p.cur() == '<' && isIdentStart(p.next())
+		if mode == jsxChildrenElement {
+			if p.cur() == '<' && p.next() == '>' {
 				childOpen = true
+			}
+			if p.cur() == '<' && isHSpace(p.next()) {
+				k := p.i + 1
+				for k < len(p.src) && isHSpace(p.src[k]) {
+					k++
+				}
+				if k < len(p.src) && (isIdentStart(p.src[k]) || p.src[k] == '>' || p.src[k] == '/') {
+					childOpen = true
+				}
 			}
 		}
 		if childOpen {
 			cpos := p.pos()
 			child := p.parseElement()
 			child.Pos = cpos
-			n.Children = append(n.Children, JSXChild{Kind: JSXChildElement, Node: child, Pos: cpos})
+			kids = append(kids, JSXChild{Kind: JSXChildElement, Node: child, Pos: cpos})
 			afterCond = false
 			continue
 		}
-		if p.cur() == '<' {
+		// 其它 '<'：element 模式容错消费到 '>'；cond 模式保持原行为（不消费）。
+		if mode == jsxChildrenElement && p.cur() == '<' {
 			for !p.eof() && p.cur() != '>' {
 				p.advance()
 			}
@@ -319,7 +352,7 @@ func (p *jsxParser) parseChildren(n *JSXNode) {
 		}
 		if p.cur() == '{' {
 			cpos := p.pos()
-			n.Children = append(n.Children, JSXChild{Kind: JSXChildExpr, Text: p.readBraced(), Pos: cpos})
+			kids = append(kids, JSXChild{Kind: JSXChildExpr, Text: p.readBraced(), Pos: cpos})
 			afterCond = false
 			continue
 		}
@@ -328,8 +361,11 @@ func (p *jsxParser) parseChildren(n *JSXNode) {
 			cpos := p.pos()
 			cond := p.parseCond()
 			if cond != nil {
-				cond.Pos = cpos
-				n.Children = append(n.Children, JSXChild{Kind: JSXChildCond, Cond: cond, Pos: cpos})
+				// cond.Pos 归属：element 模式设置；cond 模式保持原行为（不设置）。
+				if mode == jsxChildrenElement {
+					cond.Pos = cpos
+				}
+				kids = append(kids, JSXChild{Kind: JSXChildCond, Cond: cond, Pos: cpos})
 				afterCond = true
 				continue
 			}
@@ -337,30 +373,35 @@ func (p *jsxParser) parseChildren(n *JSXNode) {
 		cpos := p.pos()
 		var b strings.Builder
 		boundaryBreak := false // 是否因 if / 行注释边界提前 break（这类纯空白是排版残留）
-		for !p.eof() && p.cur() != '<' && p.cur() != '{' {
-			// 文本里的行注释（x // 尾注）：停下交给主循环跳过，别写进文本节点（A7）。
-			if p.atLineComment() {
+		// 文本边界：cond 模式额外遇 '}' 停。
+		for !p.eof() && p.cur() != '<' && p.cur() != '{' && !(mode == jsxChildrenCond && p.cur() == '}') {
+			// element 模式：文本里的行注释（x // 尾注）停下交给主循环跳过（A7）。
+			if mode == jsxChildrenElement && p.atLineComment() {
 				boundaryBreak = true
 				break
 			}
-			// 若当前积累的文本全是空白，且遇到 if 关键字，则停下交给下一轮解析条件块。
+			// 当前文本全空白且遇到 if 关键字：停下交给下一轮解析条件块。
 			if strings.TrimSpace(b.String()) == "" && p.atIfKeyword() {
 				boundaryBreak = true
 				break
 			}
 			b.WriteByte(p.advance())
 		}
-		// Bug 04：if / 注释边界 break 留下的纯空白（如 "if 前"、" }) " 后）以及
-		// 紧跟条件块之后的纯空白是排版残留，不应产出独立的 " " 文本节点；但因
-		// < / { / } / EOF 结束的 inline 空白（如 <b>A</b> <i>B</i> 的分隔空格）、
-		// 或条件块后含内容的文本（如 " tail"）是有意的，必须保留。
 		pureWS := strings.TrimSpace(b.String()) == ""
-		dropWS := pureWS && (boundaryBreak || afterCond) // 仅边界/条件块后的纯空白丢弃
+		dropWS := false
+		if mode == jsxChildrenElement {
+			// Bug 04：仅 if / 注释边界 break 或紧跟条件块后的纯空白丢弃；inline 空白保留。
+			dropWS = pureWS && (boundaryBreak || afterCond)
+		} else {
+			// cond 模式：纯空白（块首尾缩进、相邻元素间换行排版）一律丢弃。
+			dropWS = pureWS
+		}
 		if b.Len() > 0 && !dropWS {
-			n.Children = append(n.Children, JSXChild{Kind: JSXChildText, Text: b.String(), Pos: cpos})
+			kids = append(kids, JSXChild{Kind: JSXChildText, Text: b.String(), Pos: cpos})
 		}
 		afterCond = false
 	}
+	return kids
 }
 
 // atIfKeyword 判断当前位置是否是条件分支的 `if ` 起始：
@@ -453,52 +494,194 @@ func (p *jsxParser) parseCond() *JSXCond {
 // 块内复用与 parseChildren 相同的子节点规则（元素 / 插值 / 文本 / 嵌套条件）。
 func (p *jsxParser) parseCondBlock() []JSXChild {
 	p.advance() // '{'
-	var kids []JSXChild
+	return p.parseChildren(jsxChildrenCond)
+}
+
+// ---- 只读跳过：供 readBraced 越过 {expr} 内嵌 JSX，不构建任何 AST ----
+//
+// readBraced 的返回值是表达式原文切片 p.src[start:end]，内嵌 JSX 只会构建后被丢弃。
+// 下列 skip* 函数严格复刻 parseElement/parseChildren/parseCond 的游标推进（含嵌套
+// 元素、属性表达式、Fragment、注释、条件块），但不分配 AST 节点。对拍测试保证
+// skipElement 与 parseElement 的游标终点逐字一致（见 TestZZSkipElementCursorParity）。
+
+// skipElement 消费一个完整 JSX 元素，只推进游标，不构建 AST。
+func (p *jsxParser) skipElement() {
+	p.advance() // '<'
+	p.readName()
 	for !p.eof() {
-		if p.cur() == '}' {
+		p.ws()
+		if p.atLineComment() {
+			p.skipLineComment()
+			continue
+		}
+		if p.atBlockComment() {
+			p.skipBlockComment()
+			continue
+		}
+		if p.eof() {
+			break
+		}
+		if p.cur() == '/' && p.next() == '>' {
 			p.advance()
-			return kids
+			p.advance()
+			return
+		}
+		if p.cur() == '>' {
+			p.advance()
+			p.skipChildren(jsxChildrenElement)
+			return
+		}
+		if p.cur() == '<' && isIdentStart(p.next()) {
+			p.skipElement() // 嵌套元素
+			continue
+		}
+		if isJSXNameChar(p.cur()) {
+			p.readName()
+			p.ws()
+			if p.cur() == '?' && p.next() == '=' {
+				p.advance()
+			}
+			if p.cur() == '=' {
+				p.advance()
+				p.ws()
+				switch p.cur() {
+				case '"', '\'', '`':
+					p.readQuoted()
+				case '{':
+					p.readBraced()
+				default:
+					p.readName()
+				}
+			}
+			continue
+		}
+		p.advance()
+	}
+}
+
+// skipChildren 复刻 parseChildren 的游标推进，不构建子节点。
+func (p *jsxParser) skipChildren(mode jsxChildrenMode) {
+	for !p.eof() {
+		if mode == jsxChildrenCond && p.cur() == '}' {
+			p.advance()
+			return
+		}
+		if mode == jsxChildrenElement {
+			if p.atLineComment() {
+				p.skipLineComment()
+				continue
+			}
+			if p.atBlockComment() {
+				p.skipBlockComment()
+				continue
+			}
 		}
 		if p.cur() == '<' && p.next() == '/' {
-			// 块内不应出现闭合标签，消费掉避免死循环。
+			if mode == jsxChildrenElement {
+				p.advance()
+				p.advance()
+				p.readName()
+				p.ws()
+				if p.cur() == '>' {
+					p.advance()
+				}
+				return
+			}
 			for !p.eof() && p.cur() != '}' {
 				p.advance()
 			}
 			continue
 		}
-		if p.cur() == '<' && isIdentStart(p.next()) {
-			cpos := p.pos()
-			child := p.parseElement()
-			child.Pos = cpos
-			kids = append(kids, JSXChild{Kind: JSXChildElement, Node: child, Pos: cpos})
+		childOpen := p.cur() == '<' && isIdentStart(p.next())
+		if mode == jsxChildrenElement {
+			if p.cur() == '<' && p.next() == '>' {
+				childOpen = true
+			}
+			if p.cur() == '<' && isHSpace(p.next()) {
+				k := p.i + 1
+				for k < len(p.src) && isHSpace(p.src[k]) {
+					k++
+				}
+				if k < len(p.src) && (isIdentStart(p.src[k]) || p.src[k] == '>' || p.src[k] == '/') {
+					childOpen = true
+				}
+			}
+		}
+		if childOpen {
+			p.skipElement()
+			continue
+		}
+		if mode == jsxChildrenElement && p.cur() == '<' {
+			for !p.eof() && p.cur() != '>' {
+				p.advance()
+			}
+			if !p.eof() {
+				p.advance()
+			}
 			continue
 		}
 		if p.cur() == '{' {
-			cpos := p.pos()
-			kids = append(kids, JSXChild{Kind: JSXChildExpr, Text: p.readBraced(), Pos: cpos})
+			p.readBraced()
 			continue
 		}
 		if p.atIfKeyword() {
-			cpos := p.pos()
-			cond := p.parseCond()
-			if cond != nil {
-				kids = append(kids, JSXChild{Kind: JSXChildCond, Cond: cond, Pos: cpos})
-				continue
-			}
+			p.skipCond()
+			continue
 		}
-		cpos := p.pos()
-		var b strings.Builder
-		for !p.eof() && p.cur() != '<' && p.cur() != '{' && p.cur() != '}' {
-			if strings.TrimSpace(b.String()) == "" && p.atIfKeyword() {
+		segStart := p.i
+		for !p.eof() && p.cur() != '<' && p.cur() != '{' && !(mode == jsxChildrenCond && p.cur() == '}') {
+			if mode == jsxChildrenElement && p.atLineComment() {
 				break
 			}
-			b.WriteByte(p.advance())
-		}
-		// Bug 04：条件块内的纯空白文本（块首尾缩进、相邻元素间换行排版）是残留，
-		// 不产出独立 " " 节点；含实际内容的文本照常保留。
-		if b.Len() > 0 && strings.TrimSpace(b.String()) != "" {
-			kids = append(kids, JSXChild{Kind: JSXChildText, Text: b.String(), Pos: cpos})
+			if strings.TrimSpace(p.src[segStart:p.i]) == "" && p.atIfKeyword() {
+				break
+			}
+			p.advance()
 		}
 	}
-	return kids
+}
+
+// skipCond 复刻 parseCond 的游标推进，不构建条件结构。
+func (p *jsxParser) skipCond() {
+	for {
+		if !p.atIfKeyword() {
+			return
+		}
+		p.advance() // 'i'
+		p.advance() // 'f'
+		p.ws()
+		depth := 0
+		for !p.eof() {
+			ch := p.cur()
+			if ch == '(' || ch == '[' {
+				depth++
+			} else if ch == ')' || ch == ']' {
+				depth--
+			} else if ch == '{' && depth == 0 {
+				break
+			}
+			p.advance()
+		}
+		if p.cur() == '{' {
+			p.skipChildren(jsxChildrenCond)
+		}
+		save := p.i
+		p.ws()
+		if p.atElseKeyword() {
+			p.advance() // 'e'
+			p.advance() // 'l'
+			p.advance() // 's'
+			p.advance() // 'e'
+			p.ws()
+			if p.atIfKeyword() {
+				continue // else if
+			}
+			if p.cur() == '{' {
+				p.skipChildren(jsxChildrenCond)
+			}
+			return
+		}
+		p.i = save // 无 else：回退空白
+		return
+	}
 }
