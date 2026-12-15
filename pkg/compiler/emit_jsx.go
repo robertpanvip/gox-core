@@ -297,13 +297,19 @@ func (e *Emitter) jsxExprTextHint(text string, ctxNode *Node, paramHint string) 
 				rawSeq = append(rawSeq, t.Text)
 				continue
 			}
-			// selector 大小写还原：`pkg.fn` 中 fn 跨包引用须写 Go 导出名。
-			// 仅当左邻是 '.'、且 selector 根是已 import 的包别名时还原；
-			// 局部变量字段（如 props.title）与已在 nameCase 的名字一律不动。
+			// selector 大小写还原：selector 右侧小写字段须写 Go 导出名。
+			// 口径对齐主路径 externalFieldName：左邻是 '.'、小写开头、不在 nameCase、
+			// 且不是本文件私有字段（privateFields）→ upperFirst。
+			// 旧判据只认「selector 根是 import 包别名」（pkg.fn），局部变量根漏转——
+			// 如外部结构体字段 e.label（sniffer.Entry.Label）在 JSX 子节点/属性里
+			// 被原样输出成 e.label，生成无法编译的 Go（见 jsx_external_field_test.go）。
+			// 本文件私有字段（privateFields）保持书写：它们本就是小写可见，不可大写。
 			mapped := t.Text
 			n := len(rawSeq)
-			if _, hasNC := e.ctx.nameCase[t.Text]; !hasNC && isLowerStartFront(t.Text) &&
-				n >= 2 && rawSeq[n-1] == "." && e.ctx.importPkgs[rawSeq[n-2]] {
+			_, hasNC := e.ctx.nameCase[t.Text]
+			_, isPrivate := e.ctx.privateFields[t.Text]
+			if !hasNC && !isPrivate && isLowerStartFront(t.Text) &&
+				n >= 2 && rawSeq[n-1] == "." {
 				mapped = upperFirst(t.Text)
 			}
 			parts = append(parts, mapped)
