@@ -59,6 +59,7 @@ type jsxNode struct {
 	attrs     []jsxAttr
 	children  []jsxChild
 	component bool
+	selfClose bool // 源以 '/>' 闭合（统一 AST 需要保留；Format 自身不消费）
 	pos       Pos
 }
 
@@ -273,6 +274,7 @@ func (p *jsxParser) parseElement() *jsxNode {
 		if p.cur() == '/' && p.next() == '>' {
 			p.advance()
 			p.advance()
+			n.selfClose = true
 			return n
 		}
 		if p.cur() == '>' {
