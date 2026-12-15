@@ -87,6 +87,9 @@ func (c *ComputedStyle) PropertyNames() []string {
 // normalizePseudo 把 getComputedStyle(el, pseudo) 的伪状态写法规整成状态名：
 // "" / ":hover" / "&:hover" / "$:active" → "" / "hover" / "hover" / "active"。
 // 与 Style 的伪状态 key 约定一致（见 style.go）。
+// normalizePseudo 是伪状态规范化的唯一权威：TrimSpace → 去 &:/$: 前缀
+// → 去前导 ':' → ToLower。基于完整前缀 TrimPrefix，不假设前缀字节数。
+// style.go 的 normalizeStylePseudo 委托本函数。
 func normalizePseudo(p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" {

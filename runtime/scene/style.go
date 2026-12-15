@@ -264,12 +264,11 @@ func pseudoStateList() []string {
 }
 
 // normalizeStylePseudo 把 "hover" / ":hover" / "&:hover" / "$:hover" 规整成 "hover"。
+// normalizeStylePseudo 委托伪状态规范化的唯一权威 normalizePseudo。
+// 原先此处用 p[2:] 假设前缀恰好 2 字节，与 normalizePseudo 的 TrimPrefix 等价
+// 但更脆弱；统一委托消除分叉隐患。
 func normalizeStylePseudo(p string) string {
-	p = strings.TrimSpace(p)
-	if strings.HasPrefix(p, PseudoPrefix) || strings.HasPrefix(p, legacyPseudoPrefix) {
-		p = p[2:]
-	}
-	return strings.ToLower(strings.TrimPrefix(p, ":"))
+	return normalizePseudo(p)
 }
 
 // camelToKebab 把驼峰属性名转成后端 kebab 名（与编译器 styleKeyCamelToKebab 同规则）。

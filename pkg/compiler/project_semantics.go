@@ -352,7 +352,7 @@ func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
 				// 【评审第 13 轮 P1-①】跨包可见性统一走 IsExportedName（大写 OR pub），
 				// 不再只看 pub 修饰符——否则大写方法在 IDE 侧无法跨包导航。
 				sem.addMethod(&MethodSemantics{
-					Name: m.Name, Sig: sig, Pub: IsExportedName(m.Name, nodeIsPub(m)),
+					Name: m.Name, Sig: sig, Pub: IsExportedName(m.Name, NodeIsPub(m)),
 					Recv: sem.Key, Iface: true, NodeOf: m,
 				})
 			}
@@ -374,7 +374,7 @@ func collectTypeSemantics(fu *FileUnit, typeName string, sem *TypeSemantics) {
 			s, e := nodeByteRange(n)
 			sig := MethodSignature(src, s, e, fv.Name.Name)
 			sem.addMethod(&MethodSemantics{
-				Name: fv.Name.Name, Sig: sig, Pub: IsExportedName(fv.Name.Name, nodeIsPub(n)),
+				Name: fv.Name.Name, Sig: sig, Pub: IsExportedName(fv.Name.Name, NodeIsPub(n)),
 				Recv: sem.Key, Iface: false, NodeOf: n,
 			})
 		}
@@ -420,9 +420,13 @@ func nodeByteRange(n *Node) (int, int) {
 	return start, end
 }
 
-// nodeIsPub 判断声明是否带 pub 修饰符：优先读 IsPub 标注，退化查子树修饰符叶。
-// 与 gxcore.frontIsPub 同口径。
-func nodeIsPub(n *Node) bool {
+// NodeIsPub 判断声明是否显式带 pub 修饰符：优先读 IsPub 标注，退化查子树
+// NIdent("pub") 直接子。这是"读显式 pub 修饰符"的唯一权威。
+//
+// 注意它不代表"是否导出"——完整导出规则（大写 OR pub）的权威是
+// IsExportedName，调用方应传本函数结果作为其 isPub 参数。
+// gxcore.frontIsPub 委托本函数，避免跨包重复实现。
+func NodeIsPub(n *Node) bool {
 	if n == nil {
 		return false
 	}

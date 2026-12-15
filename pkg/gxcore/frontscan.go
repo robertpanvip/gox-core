@@ -32,42 +32,17 @@ func frontNameLeaf(n *compiler.Node) *compiler.Node {
 	return compiler.DeclNameLeaf(n)
 }
 
-// frontModifiers 返回声明节点上的修饰符名集合（pub/sig 等）。
-func frontModifiers(n *compiler.Node) map[string]bool {
-	out := map[string]bool{}
-	if n == nil {
-		return out
-	}
-	for _, c := range n.Children {
-		if c.Kind == compiler.NIdent && isFrontModifier(c.Name) {
-			out[c.Name] = true
-		}
-	}
-	return out
-}
-
-func isFrontModifier(s string) bool {
-	switch s {
-	case "pub", "sig", "let", "const", "static":
-		return true
-	}
-	return false
-}
-
-// frontIsPub 只判断声明是否【显式写了 pub】修饰符：优先读节点 IsPub 标注，
-// 退化查子树修饰符叶。它不代表"是否导出"——完整导出规则（大写 OR pub）的唯一
-// 权威是 compiler.IsExportedName，调用方应传本函数结果作为其 isPub 参数。
+// frontIsPub 只判断声明是否【显式写了 pub】修饰符——它不代表"是否导出"。
+// 唯一权威是 compiler.NodeIsPub（读 IsPub 标注 + 退化查 NIdent("pub") 子），
+// 本函数仅作薄委托，避免跨包重复实现"读显式 pub 修饰符"规则。
+//
+// 完整导出规则（大写 OR pub）的权威是 compiler.IsExportedName，调用方应传
+// 本函数结果作为其 isPub 参数。
 //
 // 【评审第 13 轮 P1-①】明确区分"显式 pub"与"完整导出"：buildPubDecls 曾用本
 // 函数直接当导出判定，漏掉大写导出声明；现统一改走 compiler.IsExportedName。
 func frontIsPub(n *compiler.Node) bool {
-	if n == nil {
-		return false
-	}
-	if n.IsPub {
-		return true
-	}
-	return frontModifiers(n)["pub"]
+	return compiler.NodeIsPub(n)
 }
 
 // frontNameRange 返回声明名叶的 [start,end) 字节区间（权威编辑锚点）。
