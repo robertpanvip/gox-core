@@ -15,8 +15,8 @@ package gxcore
 // 【全仓评审 P1 边界定位】这是兼容适配层，不是第二套语义权威：
 // named/fields/funcSigs/importPath 均从 compiler AST 一次性派生，绑定本体是
 // compiler.Binding 引用（非复制），定位规则已委托 compiler.FindIdentAt /
-// DeclIdentOffset。生产消费者仅 ResolveAt(8)/FuncResult(2)/FuncParamAt(1)/
-// FuncParamCount(1)；SelAt/FieldOf/FuncIsVoid/AllBindings 无生产调用。
+// DeclIdentOffset、LastPathSegment。生产消费者仅 ResolveAt(11)/FuncResult(2)/
+// FuncParamAt(1)/FuncParamCount(1)；SelAt/FieldOf/FuncIsVoid/AllBindings 无生产调用。
 // 迁移方向：按 API 逐个把消费者改直连 compiler（Node.Bind / FuncView /
 // Resolver / Project 查询 API），全部迁走后删除本 facade 与四个派生 map；
 // 不一次性重写 GXCore，避免大范围行为漂移。
@@ -77,7 +77,7 @@ func newFrontBindings(root *compiler.Node) *frontBindings {
 				}
 			}
 			if alias == "" && path != "" {
-				alias = lastPathSeg(path)
+				alias = compiler.LastPathSegment(path)
 			}
 			if alias != "" && alias != "." && alias != "_" {
 				f.importPath[alias] = path
@@ -122,13 +122,6 @@ func declOffset(b *compiler.Binding) int {
 		return off
 	}
 	return 1 << 30
-}
-
-func lastPathSeg(path string) string {
-	if i := strings.LastIndex(path, "/"); i >= 0 {
-		return path[i+1:]
-	}
-	return path
 }
 
 // newFrontBindingsWithSrc 从源码建 facade（供独立 Analyze 使用）。

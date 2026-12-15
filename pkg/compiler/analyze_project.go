@@ -751,7 +751,7 @@ func (p *Project) ResolveImportTarget(path string) (pkg *Package, ambiguous bool
 	if target := p.packages[path]; target != nil {
 		return target, false
 	}
-	seg := lastPathSegment(path)
+	seg := LastPathSegment(path)
 	bySeg, amb := p.PackageByNameEx(seg)
 	if amb {
 		return nil, true
@@ -997,7 +997,7 @@ func (p *Project) Link() {
 				if ambiguousImport {
 					p.reports = append(p.reports, ProjectReport{
 						Kind: ReportAmbiguousImport, PkgPath: spec.path,
-						Name: lastPathSegment(spec.path),
+						Name: LastPathSegment(spec.path),
 						Detail: "import path 末段匹配多个 package 声明名，不静默选择",
 					})
 				}
@@ -1170,7 +1170,7 @@ func importSpecs(root *Node) []importSpec {
 		}
 		dot := alias == "."
 		if alias == "" || alias == "_" || alias == "." {
-			alias = lastPathSegment(path)
+			alias = LastPathSegment(path)
 		}
 		out = append(out, importSpec{alias: alias, path: path, dot: dot})
 		return true
@@ -1198,8 +1198,10 @@ func bindImportAlias(root *Node, alias string, target *Package) {
 	})
 }
 
-// lastPathSegment 取导入路径最后一段作为默认包名。
-func lastPathSegment(path string) string {
+// LastPathSegment 取导入路径最后一段作为默认包名。
+// 这是 compiler 层路径末段规则的唯一权威实现；跨包（gxcore）按需委托，
+// 避免各处内联 LastIndex 产生同源规则的重复维护。
+func LastPathSegment(path string) string {
 	for i := len(path) - 1; i >= 0; i-- {
 		if path[i] == '/' {
 			return path[i+1:]

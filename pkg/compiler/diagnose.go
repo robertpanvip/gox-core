@@ -190,10 +190,7 @@ func collectFileSymbols(root *Node) (map[string]bool, bool) {
 					}
 				case NLit:
 					if path, err := strconv.Unquote(c.Tok.Text); err == nil {
-						if i := strings.LastIndex(path, "/"); i >= 0 {
-							path = path[i+1:]
-						}
-						if path != "" {
+						if path := LastPathSegment(path); path != "" {
 							declared[path] = true
 						}
 					}

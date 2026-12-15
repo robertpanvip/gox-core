@@ -31,11 +31,7 @@ func importPackageName(n *Node) string {
 	if path == "" {
 		return ""
 	}
-	seg := path
-	if i := strings.LastIndex(seg, "/"); i >= 0 {
-		seg = seg[i+1:]
-	}
-	return seg
+	return LastPathSegment(path)
 }
 
 // --- collectImportPaths ---
