@@ -74,12 +74,43 @@ func TestCmdInitRefusesOverwriteUnlessForce(t *testing.T) {
 	if string(b) != "module keepme\n" {
 		t.Fatalf("已有文件被意外修改: %q", b)
 	}
-	if err := cmdInit([]string{dir, "-force", "-module", "example.com/new"}); err != nil {
+	if err := cmdInit([]string{dir, "-force", "-module", "example.com/new", "-runtime", "v9.9.9"}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ = os.ReadFile(modPath)
 	if !strings.Contains(string(b), "module example.com/new") {
 		t.Fatalf("-force 未覆盖 go.mod: %q", b)
+	}
+}
+
+func TestCmdInitUsesLatestRuntime(t *testing.T) {
+	bin := t.TempDir()
+	fakeGo := filepath.Join(bin, "go")
+	if err := os.WriteFile(fakeGo, []byte("#!/bin/sh\nprintf '%s\\n' '{\"Version\":\"v9.8.7\"}'\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := filepath.Join(t.TempDir(), "latest")
+	if err := cmdInit([]string{dir, "-module", "example.com/latest"}); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mod), "require "+runtimeModule+" v9.8.7") {
+		t.Fatalf("未使用最新运行时: %s", mod)
+	}
+}
+
+func TestLatestRuntimeVersionFailure(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\necho unavailable >&2\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if _, err := latestRuntimeVersion(); err == nil {
+		t.Fatal("查询失败时应返回错误，而不是回退到旧版本")
 	}
 }
 

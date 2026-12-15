@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -12,9 +14,27 @@ import (
 // 运行时（runtime/*）本身就在这个 module 里，走 Go 原生模块分发。
 const runtimeModule = "github.com/robertpanvip/gox-core"
 
-// defaultRuntimeVersion 是 gox init 写入 go.mod 的默认运行时版本。
-// 可通过 -runtime 覆盖；发布时由 release 流程 bump 此常量。
-const defaultRuntimeVersion = "v0.5.0"
+// latestRuntimeVersion 通过 Go 模块代理查询最新正式运行时，避免发布新版本后
+// 已安装的 CLI 仍把旧版本写入新项目。查询失败时直接报错，不回退到硬编码版本。
+func latestRuntimeVersion() (string, error) {
+	cmd := exec.Command("go", "list", "-m", "-json", runtimeModule+"@latest")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("查询最新运行时失败: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	var mod struct {
+		Version string
+	}
+	if err := json.Unmarshal(out, &mod); err != nil {
+		return "", fmt.Errorf("解析最新运行时信息失败: %w", err)
+	}
+	if mod.Version == "" {
+		return "", fmt.Errorf("Go 模块代理未返回 %s 的最新版本", runtimeModule)
+	}
+	return mod.Version, nil
+}
 
 type initFlags struct {
 	dir     string
@@ -25,7 +45,7 @@ type initFlags struct {
 }
 
 func parseInitFlags(args []string) (*initFlags, error) {
-	f := &initFlags{runtime: defaultRuntimeVersion}
+	f := &initFlags{}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "-module":
@@ -114,6 +134,12 @@ func cmdInit(args []string) error {
 	f, err := parseInitFlags(args)
 	if err != nil {
 		return err
+	}
+	if f.runtime == "" {
+		f.runtime, err = latestRuntimeVersion()
+		if err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(f.dir, 0755); err != nil {
 		return err

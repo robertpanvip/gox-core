@@ -87,7 +87,10 @@ func cmdModInit(args []string) error {
 		return err
 	}
 	if f.version == "" {
-		f.version = defaultRuntimeVersion
+		f.version, err = latestRuntimeVersion()
+		if err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(f.dir, 0755); err != nil {
 		return err
@@ -122,7 +125,10 @@ func cmdModUpgrade(args []string) error {
 		return err
 	}
 	if f.version == "" {
-		f.version = defaultRuntimeVersion
+		f.version, err = latestRuntimeVersion()
+		if err != nil {
+			return err
+		}
 	}
 	modPath := filepath.Join(f.dir, "go.mod")
 	b, err := os.ReadFile(modPath)
