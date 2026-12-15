@@ -46,20 +46,30 @@ func buildCompilerJsxNode(s *syntaxapi.JSXNode) JsxNodeI {
 		n.Issues = append(n.Issues, attrIssues(sa.Name, sa.Value, JsxAttrKind(sa.Kind))...)
 	}
 	// 元素级子节点：NormalizeText + 块注释丢弃 + 控制语句诊断（原 parseChildren 口径）。
-	n.Children = foldJsxConds(projectElemChildren(s.Children, n))
+	n.Children = foldJsxConds(projectJsxChildren(s.Children, n, projectElem))
 	return newElemNode(n)
 }
 
-// projectElemChildren 投影元素子节点（原 parseChildren 语义）。
-func projectElemChildren(in []syntaxapi.JSXChild, owner *JsxNode) []JsxChild {
+// jsxProjectPolicy 区分两类子节点的投影口径。二者只在同一处遍历，差异集中在
+// Text 处理（NormalizeText vs 原文）与诊断收集；Element/Cond 递归完全一致。
+type jsxProjectPolicy int
+
+const (
+	projectElem jsxProjectPolicy = iota // 元素子节点：原 parseChildren 语义
+	projectCond                         // 条件块子节点：原 parseCondBlock 语义
+)
+
+// projectJsxChildren 投影一层子节点。owner 仅在 projectElem 下收集诊断
+// （条件块口径不收集），故 projectCond 调用传 nil。
+func projectJsxChildren(in []syntaxapi.JSXChild, owner *JsxNode, policy jsxProjectPolicy) []JsxChild {
 	var out []JsxChild
 	for _, c := range in {
 		switch c.Kind {
 		case syntaxapi.JSXChildElement:
 			out = append(out, JsxChild{Kind: JsxChildElement, Node: buildCompilerJsxNode(c.Node)})
 		case syntaxapi.JSXChildExpr:
-			// 对齐原 parseChildren：{/* ... */} 整块丢弃 + 诊断。
-			if strings.HasPrefix(strings.TrimSpace(c.Text), "/*") {
+			if policy == projectElem && strings.HasPrefix(strings.TrimSpace(c.Text), "/*") {
+				// 原 parseChildren：{/* ... */} 整块丢弃 + 诊断。
 				owner.Issues = append(owner.Issues, jsxBlockCommentIssue())
 				continue
 			}
@@ -67,12 +77,17 @@ func projectElemChildren(in []syntaxapi.JSXChild, owner *JsxNode) []JsxChild {
 		case syntaxapi.JSXChildCond:
 			out = append(out, JsxChild{Kind: JsxChildCond, Cond: projectJsxCond(c.Cond)})
 		case syntaxapi.JSXChildText:
-			txt := syntaxapi.NormalizeText(c.Text)
-			if txt != "" {
-				if s := jsxControlStmtIssue(txt); s.Code != "" {
-					owner.Issues = append(owner.Issues, s)
+			if policy == projectElem {
+				txt := syntaxapi.NormalizeText(c.Text)
+				if txt != "" {
+					if s := jsxControlStmtIssue(txt); s.Code != "" {
+						owner.Issues = append(owner.Issues, s)
+					}
+					out = append(out, JsxChild{Kind: JsxChildText, Text: txt})
 				}
-				out = append(out, JsxChild{Kind: JsxChildText, Text: txt})
+			} else if strings.TrimSpace(c.Text) != "" {
+				// 原 parseCondBlock：文本原文保留（非 NormalizeText）。
+				out = append(out, JsxChild{Kind: JsxChildText, Text: c.Text})
 			}
 		}
 	}
@@ -90,29 +105,8 @@ func projectJsxCond(s *syntaxapi.JSXCond) *JsxCond {
 		// expr 不丢弃块注释、不收集诊断；元素仍递归完整投影。
 		c.Branches = append(c.Branches, JsxCondBranch{
 			Test:     br.Test,
-			Children: foldJsxConds(projectCondChildren(br.Children)),
+			Children: foldJsxConds(projectJsxChildren(br.Children, nil, projectCond)),
 		})
 	}
 	return c
-}
-
-// projectCondChildren 投影条件块内子节点（原 parseCondBlock 语义：文本原文保留）。
-func projectCondChildren(in []syntaxapi.JSXChild) []JsxChild {
-	var out []JsxChild
-	for _, c := range in {
-		switch c.Kind {
-		case syntaxapi.JSXChildElement:
-			out = append(out, JsxChild{Kind: JsxChildElement, Node: buildCompilerJsxNode(c.Node)})
-		case syntaxapi.JSXChildExpr:
-			out = append(out, JsxChild{Kind: JsxChildExpr, Text: c.Text})
-		case syntaxapi.JSXChildCond:
-			out = append(out, JsxChild{Kind: JsxChildCond, Cond: projectJsxCond(c.Cond)})
-		case syntaxapi.JSXChildText:
-			// 原 parseCondBlock：TrimSpace 非空则保留原文。
-			if strings.TrimSpace(c.Text) != "" {
-				out = append(out, JsxChild{Kind: JsxChildText, Text: c.Text})
-			}
-		}
-	}
-	return out
 }

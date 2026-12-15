@@ -12,8 +12,8 @@ package syntaxapi
 // runtime/scene。compiler 复用本 AST 后自行做语义投影；格式化器复用本 AST
 // 后自行做排版。这样两边共享"同一套 JSX 语法规则"，但互不耦合语义。
 //
-// 解析内核复用 format.go 的 jsxParser（与词法层 scanJSX 同源），设
-// noFoldAttrCond=true 以保留原始指令形态。
+// 解析内核在 jsx_parser.go 的 jsxParser（与词法层 scanJSX 同源），纯语法解析、
+// 不做条件指令聚合——聚合是 compiler 投影层（foldJsxConds）的职责。
 
 // JSXAttrKind 属性形态：布尔 / 字符串字面量 / {expr} 表达式。
 type JSXAttrKind int
@@ -90,71 +90,6 @@ func ParseJSX(raw string, base Pos) *JSXNode {
 	if len(raw) >= 2 && raw[1] == '/' && (len(raw) < 3 || raw[2] != '>') {
 		return nil
 	}
-	p := newJSXParser(raw, base)
-	p.noFoldAttrCond = true // 保留 if/else-if/else 原始属性形态
-	n := p.parseElement()
-	if n == nil {
-		return nil
-	}
-	return exportJSXNode(n)
-}
-
-// ---- 内部私有结构 → 导出统一 AST 的转换 ----
-
-func exportJSXAttrs(in []jsxAttr) []JSXAttr {
-	if in == nil {
-		return nil
-	}
-	out := make([]JSXAttr, len(in))
-	for i, a := range in {
-		out[i] = JSXAttr{Name: a.name, Value: a.value, Kind: JSXAttrKind(a.kind), Optional: a.optional, Pos: a.pos}
-	}
-	return out
-}
-
-func exportJSXConds(in *jsxCond) *JSXCond {
-	if in == nil {
-		return nil
-	}
-	out := &JSXCond{Pos: in.pos}
-	out.Branches = make([]JSXCondBranch, len(in.branches))
-	for i, br := range in.branches {
-		out.Branches[i] = JSXCondBranch{
-			Test:     br.test,
-			Children: exportJSXChildren(br.children),
-			Pos:      br.pos,
-		}
-	}
-	return out
-}
-
-func exportJSXChildren(in []jsxChild) []JSXChild {
-	if in == nil {
-		return nil
-	}
-	out := make([]JSXChild, len(in))
-	for i, c := range in {
-		out[i] = JSXChild{
-			Kind: JSXChildKind(c.kind),
-			Text: c.text,
-			Node: exportJSXNode(c.node),
-			Cond: exportJSXConds(c.cond),
-			Pos:  c.pos,
-		}
-	}
-	return out
-}
-
-func exportJSXNode(n *jsxNode) *JSXNode {
-	if n == nil {
-		return nil
-	}
-	return &JSXNode{
-		Name:      n.name,
-		Attrs:     exportJSXAttrs(n.attrs),
-		Children:  exportJSXChildren(n.children),
-		Component: n.component,
-		SelfClose: n.selfClose,
-		Pos:       n.pos,
-	}
+	// jsxParser 直接构建公共语法 AST（jsx_parser.go），无中间私有结构、无深拷贝。
+	return newJSXParser(raw, base).parseElement()
 }
