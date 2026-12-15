@@ -278,3 +278,34 @@ func TestEmitterJSXConcreteElemTypes(t *testing.T) {
 		}
 	}
 }
+
+// TestHandlerParamTypeInNestedScene 锁定：for body / cond 分支内的原生事件
+// handler 首参类型必须与顶层事件一致回填为 scene.EventContext，而非退化为 any。
+// 根因：这些内嵌场景渲染的 getter 需走 jsxExprTextHint 传 valueType，
+// 早期误用 jsxExprText（hint=""）导致契约类型丢失。
+func TestHandlerParamTypeInNestedScene(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"top-level", "package main\nfunc main(){ _ = <div onClick={e=>foo(e)}>x</div> }\n"},
+		{"for-body", "package main\nfunc main(){ xs:=[]int{1}; _ = <div><For each={xs}>{(v)=> <button onClick={e=>foo(e)}>{v}</button>}</For></div> }\n"},
+		{"cond-branch", "package main\nfunc main(){ b:=true; _ = <div><span if={b} onClick={e=>foo(e)}>y</span></div> }\n"},
+		{"nested-for-cond", "package main\nfunc main(){ b:=true; xs:=[]int{1}; _ = <div><For each={xs}>{(v)=> <span if={b} onClick={e=>foo(e)}>{v}</span>}</For></div> }\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := GenerateGoFromTree(Parse(c.src))
+			if !strings.Contains(got, "func(e scene.EventContext)") {
+				t.Errorf("事件首参未回填 scene.EventContext:\n%s", got)
+			}
+			if strings.Contains(got, "func(e any)") {
+				t.Errorf("事件首参退化为 any（契约类型丢失）:\n%s", got)
+			}
+			// 产物须是合法 Go。
+			if _, err := goparser.ParseFile(token.NewFileSet(), "in.go", got, 0); err != nil {
+				t.Errorf("产物非合法 Go: %v\n%s", err, got)
+			}
+		})
+	}
+}

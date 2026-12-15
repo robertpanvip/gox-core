@@ -295,7 +295,7 @@ func (e *Emitter) jsxNodeExpr(node JsxNodeI, ctxNode *Node) string {
 			continue
 		}
 		b.WriteString(",func() any{return ")
-		b.WriteString(e.jsxExprText(g.expr, ctxNode))
+		b.WriteString(e.jsxExprTextHint(g.expr, ctxNode, g.valueType))
 		b.WriteString("}")
 	}
 	b.WriteString(")")
