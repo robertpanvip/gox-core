@@ -118,7 +118,9 @@ func cmdModInit(args []string) error {
 // 用 [ \t] 而非 [[:space:]]，避免匹配跨行空白而吞掉 go.mod 里的空行。
 var requireRuntimeRE = regexp.MustCompile(`(?m)^[ \t]*require[ \t]+` + regexp.QuoteMeta(runtimeModule) + `[ \t]+[^ \t\r\n]+`)
 
-// cmdModUpgrade 更新 go.mod 中 gox-core 的 require 版本，再执行 go mod tidy。
+// cmdModUpgrade 更新 go.mod 中 gox-core 的 require 版本，并下载对应模块。
+// 这里不能执行 go mod tidy：此时项目可能只有 .gx 源码，tidy 看不到其中的 import，
+// 会把刚写入的运行时 require 当成未使用依赖删除。
 func cmdModUpgrade(args []string) error {
 	f, err := parseModFlags(args, "version")
 	if err != nil {
@@ -152,7 +154,7 @@ func cmdModUpgrade(args []string) error {
 	if f.noTidy {
 		return nil
 	}
-	cmd := exec.Command("go", "mod", "tidy")
+	cmd := exec.Command("go", "mod", "download", runtimeModule+"@"+f.version)
 	cmd.Dir = f.dir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

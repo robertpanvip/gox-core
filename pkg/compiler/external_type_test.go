@@ -53,6 +53,25 @@ func TestExternalTypeQueryRealType(t *testing.T) {
 	}
 }
 
+// TestExternalTypeQueryEmitsValidWindowConfig 验证真实类型查询路径不仅旁挂类型，
+// 最终生成的 Go 也必须通过语法闸门。
+func TestExternalTypeQueryEmitsValidWindowConfig(t *testing.T) {
+	lk := diskLookup()
+	if lk == nil {
+		t.Skip("disk lookup unavailable (no GOROOT/module root)")
+	}
+	defer restoreExtTypeQuery()()
+	SetExternalTypeQuery(NewExternalTypeQuery(lk))
+
+	res, err := Compile("window.gx", objectLitExpectSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InvalidGo {
+		t.Fatalf("外部类型查询路径生成了非法 Go:\n%s", res.GoSource)
+	}
+}
+
 // TestExternalTypeQueryGoTypesSource 直接验证 go/types 底座拿到的是 WindowConfig，
 // 且大小写容错（Go 方法名 Render / GX 小写 render）都命中。
 func TestExternalTypeQueryGoTypesSource(t *testing.T) {

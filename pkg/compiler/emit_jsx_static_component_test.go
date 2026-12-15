@@ -47,6 +47,9 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if res.InvalidGo {
+		t.Fatalf("窗口配置生成了非法 Go:\n%s", res.GoSource)
+	}
 	want := `app.WindowConfig{Title:"Gox",Width:800,Height:600}`
 	if !strings.Contains(nows(res.GoSource), want) {
 		t.Fatalf("窗口配置未补全类型或导出字段，缺少 %q:\n%s", want, res.GoSource)
