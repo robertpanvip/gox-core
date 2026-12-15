@@ -105,6 +105,8 @@ var inputNarrowW = Signal.New(7.15)   // FontBody 下窄字符（ASCII）平均 
 var inputWideW = Signal.New(13.0)     // FontBody 下宽字符（CJK）平均 advance（px）
 var selAnchor = Signal.New(-1)        // 选区锚点列（rune）；-1 表示无选区，光标列即 head
 var inputWindowCap = Signal.New(0)    // 窗口可容纳的 rune 数（装配层按框宽/字宽注入；<=0 表示不截断）
+var inputRuneW = Signal.New(map[rune]float64(nil)) // 逐 rune 实测 advance(px)；nil 时回退 narrow/wide 估算
+var inputBudgetPx = Signal.New(0.0)   // 内容区可用像素宽；>0 时窗口按真实累计 advance 截断（根治留白/溢出）
 var inputScrollLeft = Signal.New(0.0) // 兼容保留（恒 0）；超长文本改用 rune 窗口截断，绕开 Rust scroll-left 裁剪缺陷
 
 // toggleBlink 经 UI Runtime 投递翻转光标状态。
@@ -817,6 +819,11 @@ func caretCell(r rune) int {
 }
 
 func caretRunePx(r rune) float64 {
+	// 装配层实测的逐 rune advance 优先（与渲染同源）。未命中（如未测字符）回退
+	// 按格数估算，保证任何字符都有正宽度。
+	if w, ok := inputRuneW()[r]; ok && w > 0 {
+		return w
+	}
 	if caretCell(r) == 2 {
 		return inputWideW()
 	}
@@ -955,6 +962,11 @@ func InputCaretPx(value string) float64 { return caretLeftPx(value) }
 func inputWindowBounds(value string) (start, end int) {
 	rs := []rune(value)
 	n := len(rs)
+	// 像素预算路径：按真实累计 advance 截断，窗口显示宽度 <= 预算，
+	// 光标必在窗口内。根治固定字宽估算导致的「留白/溢出」反复。
+	if budget := inputBudgetPx(); budget > 0 {
+		return windowBoundsByBudget(rs, effectiveCaret(value), budget)
+	}
 	capN := inputWindowCap()
 	if capN <= 0 || n <= capN {
 		return 0, n
@@ -971,6 +983,42 @@ func inputWindowBounds(value string) (start, end int) {
 	end = start + capN
 	if end > n {
 		end = n
+	}
+	return start, end
+}
+
+// windowBoundsByBudget 按真实逐 rune advance 计算窗口 [start,end)：
+// 以光标为锚，向左尽量多带上下文、向右尽量填满预算，使显示子串总宽 <= budget。
+// 光标在末尾时窗口贴住文本末尾（不留白也不溢出），光标在中间时光标左侧始终可见。
+func windowBoundsByBudget(rs []rune, caret int, budget float64) (start, end int) {
+	n := len(rs)
+	if n == 0 {
+		return 0, 0
+	}
+	if caret < 0 {
+		caret = 0
+	}
+	if caret > n {
+		caret = n
+	}
+	prefix := make([]float64, n+1)
+	for i, r := range rs {
+		prefix[i+1] = prefix[i] + caretRunePx(r)
+	}
+	// 默认窗口贴住文本末尾（输入超长 URL 时看到尾部），左端最早使宽度 <= budget。
+	end = n
+	start = 0
+	for start < end && prefix[end]-prefix[start] > budget {
+		start++
+	}
+	// 光标在窗口左侧之外（光标位于文本中部靠前）：改以光标为左端，向右填满预算，
+	// 保证光标始终可见、且窗口内是从光标开始能放下的最多字符。
+	if caret < start {
+		start = caret
+		end = caret
+		for end < n && prefix[end+1]-prefix[start] <= budget {
+			end++
+		}
 	}
 	return start, end
 }
@@ -1013,6 +1061,27 @@ func SetInputWindowCap(n int) {
 		inputWindowCap(n)
 	}
 }
+
+// SetInputRuneWidths 装配层注入与渲染同源的逐 rune 实测 advance（px）。
+// nil/空表回退到 narrow/wide 估算；光标 prefix 宽度与窗口预算共用此表。
+func SetInputRuneWidths(m map[rune]float64) {
+	if len(m) == 0 {
+		inputRuneW(nil)
+		return
+	}
+	cp := make(map[rune]float64, len(m))
+	for k, v := range m {
+		cp[k] = v
+	}
+	inputRuneW(cp)
+}
+
+// SetInputBudgetPx 装配层注入输入框内容区可用像素宽（已扣 padding/border）。
+// <=0 关闭像素预算路径、回退到 SetInputWindowCap 的 rune 数截断。
+func SetInputBudgetPx(px float64) { inputBudgetPx(px) }
+
+// InputWindowBoundsOf 导出窗口边界供装配层核对（返回显示子串 [start,end)）。
+func InputWindowBoundsOf(text string) (int, int) { return inputWindowBounds(text) }
 
 // InputWindowStart 返回指定文本当前显示窗口的起始 rune 列（装配层点击定位补偿用）。
 func InputWindowStart(value string) int {
