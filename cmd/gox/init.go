@@ -14,7 +14,7 @@ const runtimeModule = "github.com/robertpanvip/gox-core"
 
 // defaultRuntimeVersion 是 gox init 写入 go.mod 的默认运行时版本。
 // 可通过 -runtime 覆盖；发布时由 release 流程 bump 此常量。
-const defaultRuntimeVersion = "v0.1.0"
+const defaultRuntimeVersion = "v0.4.4"
 
 type initFlags struct {
 	dir     string
