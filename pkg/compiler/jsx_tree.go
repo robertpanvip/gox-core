@@ -536,7 +536,7 @@ func (p *jsxParser) parseChildren(n *JsxNode) {
 			}
 			b.WriteByte(p.advance())
 		}
-		txt := normalizeJsxText(b.String())
+		txt := syntaxapi.NormalizeText(b.String())
 		if txt != "" {
 			// 建树期就地捕获文本节点里的 Go 控制语句（for/switch）。
 			if s := jsxControlStmtIssue(txt); s.Code != "" {
@@ -624,18 +624,6 @@ func foldJsxConds(children []JsxChild) []JsxChild {
 		out = append(out, JsxChild{Kind: JsxChildCond, Cond: cond})
 	}
 	return out
-}
-
-// normalizeJsxText 对齐 syntax.normalizeText：多行文本 trim，纯空白多行丢弃，单行保留。
-func normalizeJsxText(s string) string {
-	multiline := strings.ContainsAny(s, "\n\r")
-	if multiline && strings.TrimSpace(s) == "" {
-		return ""
-	}
-	if multiline {
-		return strings.TrimSpace(s)
-	}
-	return s
 }
 
 // jsxIsBlockCommentExpr 对齐 syntax.isBlockCommentExpr：{...} 内以 /* 开头

@@ -682,7 +682,9 @@ func normalizeStringLit(raw string) string {
 	return strconv.Quote(raw)
 }
 
-func normalizeText(s string) string {
+// NormalizeText 是 JSX 文本规范化的唯一权威：多行纯空白丢弃、多行文本 TrimSpace、
+// 单行文本原样保留。compiler 侧与格式化器（jsxFormatText）均复用本实现。
+func NormalizeText(s string) string {
 	multiline := strings.ContainsAny(s, "\n\r")
 	if multiline && strings.TrimSpace(s) == "" {
 		return ""
@@ -692,6 +694,9 @@ func normalizeText(s string) string {
 	}
 	return s
 }
+
+// normalizeText 保留为包内别名，避免改动历史调用点。
+func normalizeText(s string) string { return NormalizeText(s) }
 
 // ==== Format: GX 源码排版(从 pkg/syntax/format.go 迁入) ====
 
@@ -1022,17 +1027,9 @@ func jsxWriteCond(b *strings.Builder, c *jsxCond, indent int) {
 	}
 }
 
-// jsxFormatText 复刻 normalizeText 的折叠语义：多行纯空白丢弃，多行文本只
+// jsxFormatText 复用 NormalizeText 的折叠语义：多行纯空白丢弃，多行文本只
 // 去首尾空白（内部换行与缩进原样保留，避免改变编译产物）。
-func jsxFormatText(s string) string {
-	if strings.ContainsAny(s, "\n\r") {
-		if strings.TrimSpace(s) == "" {
-			return ""
-		}
-		return strings.TrimSpace(s)
-	}
-	return s
-}
+func jsxFormatText(s string) string { return NormalizeText(s) }
 
 // jsxFormatExpr 格式化插值表达式：整体是一个 JSX、或 lambda 的 `=>` 后是
 // 一个 JSX 时递归排版；其余表达式原样保留（避免改动 Go 代码语义）。

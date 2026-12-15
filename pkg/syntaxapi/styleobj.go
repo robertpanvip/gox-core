@@ -128,11 +128,12 @@ func styleKeyToField(raw string) (field string, pseudo bool, ok bool) {
 	return "", false, false
 }
 
-// styleKeyCamelToKebab 把驼峰属性名转成后端约定的短横线名。
+// CamelToKebab 是驼峰属性名转后端短横线名的唯一权威（unicode 大小写）。
 //   - fontSize → font-size, textAlign → text-align, borderRadius → border-radius
-//   - 已是短横线的 key 原样保留；含 ":" 的 key（如 "&:hover"）原样返回后查表失败，
-//     由调用方报 style-unknown-prop——即源码不写 & 前缀。
-func styleKeyCamelToKebab(s string) string {
+//   - 已是短横线的 key 或含 ':' 的 key（如 "&:hover"）原样保留，由调用方查表/报诊断。
+//
+// compiler 侧（原 jsxCamelToKebab）与 style key 解析（styleKeyCamelToKebab）均复用本实现。
+func CamelToKebab(s string) string {
 	if s == "" {
 		return s
 	}
@@ -153,6 +154,9 @@ func styleKeyCamelToKebab(s string) string {
 	}
 	return b.String()
 }
+
+// styleKeyCamelToKebab 保留为包内别名，避免改动历史调用点。
+func styleKeyCamelToKebab(s string) string { return CamelToKebab(s) }
 
 // styleObjToTokens 把 style 属性的对象字面量文本（含两端花括号，如
 // "{ fontSize: 12, bg: \"#fff\", hover: { bg: \"#eee\" } }"）翻译成

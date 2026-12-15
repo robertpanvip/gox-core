@@ -20,7 +20,6 @@ package compiler
 import (
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
@@ -124,7 +123,7 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 		*ops = append(*ops, jsxSceneOp{code: "OpElem", argQuote: strconv.Quote(node.ElemName()), slot: -1})
 	}
 	for _, a := range node.ElemAttrs() {
-		key := jsxCamelToKebab(a.Name)
+		key := syntaxapi.CamelToKebab(a.Name)
 		// style={{...}}：对象字面量 → 强类型 <契约StyleType>{...} getter。
 		// 类型名只读建树期旁挂的 a.ValueType（真相来自 runtime/scene 契约声明），
 		// 字段映射/值转换复用 syntax.LowerStyleObj，不在 compiler 手写。
@@ -182,7 +181,7 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 	for _, c := range node.ElemChildren() {
 		switch c.Kind {
 		case JsxChildText:
-			txt := normalizeJsxText(c.Text)
+			txt := syntaxapi.NormalizeText(c.Text)
 			if txt == "" {
 				continue
 			}
@@ -489,26 +488,6 @@ func jsxNormalizeStringLit(raw string) string {
 		}
 	}
 	return strconv.Quote(raw)
-}
-
-// jsxCamelToKebab 对齐 syntax.styleKeyCamelToKebab（含 '-' / ':' 幂等）。
-func jsxCamelToKebab(s string) string {
-	if s == "" || strings.ContainsAny(s, "-:") {
-		return s
-	}
-	var b strings.Builder
-	runes := []rune(s)
-	for i, r := range runes {
-		if unicode.IsUpper(r) {
-			if i > 0 {
-				b.WriteByte('-')
-			}
-			b.WriteRune(unicode.ToLower(r))
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 func jsxIsEventAttr(name string) bool {
