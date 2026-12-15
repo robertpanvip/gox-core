@@ -126,7 +126,7 @@ func BuildSymbolMap(src string) *SymbolMap {
 				m.Symbols[len(m.Symbols)-1] = sym
 				m.byName[short][len(m.byName[short])-1] = sym
 				full := enumPrefix + UpperFirst(short)
-				indexAlias(full, sym)        // ColorGreen
+				indexAlias(full, sym)             // ColorGreen
 				indexAlias(LowerFirst(full), sym) // colorGreen（跨包）
 			}
 		}
@@ -368,6 +368,12 @@ func SplitLines(s string) []string {
 }
 
 // UpperFirst / LowerFirst 大写/小写首字母（rune 安全）。
+//
+// 语义边界：本包是符号扫描的唯一实现，被 LSP（桌面/WASM）与 gxcore 依赖，
+// 处于 syntaxapi 之外的独立依赖分支。UpperFirst/LowerFirst 为保守 ASCII 转换，
+// LowerFirst 与 syntaxapi.LowerFirstASCII 逐字等价；UpperFirst 为 ASCII 大写
+// （区别于 syntaxapi.UpperFirst 的 Unicode 无条件大写）。刻意不委托 syntaxapi，
+// 以保持符号扫描包的底层独立性与既有行为，避免引入反向依赖。
 func UpperFirst(s string) string {
 	if s == "" {
 		return s

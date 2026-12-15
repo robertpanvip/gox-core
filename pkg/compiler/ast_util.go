@@ -3,16 +3,15 @@
 
 package compiler
 
-import "strings"
+import (
+	"strings"
 
-// --- upperFirst ---
-func upperFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	r := []rune(s)
-	return strings.ToUpper(string(r[:1])) + string(r[1:])
-}
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
+)
+
+// upperFirst 委托 syntaxapi.UpperFirst（Unicode 无条件大写权威）。
+// 原实现用 strings.ToUpper 处理单 rune，与 unicode.ToUpper 行为等价，零差异。
+func upperFirst(s string) string { return syntaxapi.UpperFirst(s) }
 
 // --- importPackageName ---
 func importPackageName(n *Node) string {

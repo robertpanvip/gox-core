@@ -100,8 +100,10 @@ func typeString(s *types.Signature) string {
 	return FormatType(s, q)
 }
 
-// upperFirst 保留给未来按首字母容错查方法名（当前方法名原样精确匹配）。
-// 与 lookupPathType 的大小写兼容策略对齐，避免遗漏。
+// upperFirst 是 typecheck 域的"条件式 Unicode 大写"（仅 IsLower 才转）。
+// 刻意不委托 syntaxapi.UpperFirst（Unicode 无条件大写）：二者对 titlecase 字符
+// （如 U+01C5 ǅ）行为不同——无条件版得 Ǆ，条件式保持 ǅ。此函数服务方法名容错查找，
+// 与 lookupPathType 的大小写兼容策略对齐；语义独立，保留本实现。
 func upperFirst(name string) string {
 	if name == "" {
 		return name

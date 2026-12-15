@@ -90,22 +90,9 @@ func makeEnumInfo(n *Node) enumInfo {
 	}
 }
 
-// lowerFirstStr 首字母小写（rune 级，对齐 syntax.lowerFirst）。
-func lowerFirstStr(s string) string {
-	if s == "" {
-		return s
-	}
-	r := []rune(s)
-	r[0] = toLowerRune(r[0])
-	return string(r)
-}
-
-func toLowerRune(r rune) rune {
-	if r >= 'A' && r <= 'Z' {
-		return r + ('a' - 'A')
-	}
-	return r
-}
+// lowerFirstStr 委托 syntaxapi.LowerFirstASCII（保守 ASCII 小写权威）。
+// 原实现仅转 ASCII 'A'-'Z'，与该权威逐字等价，零差异。
+func lowerFirstStr(s string) string { return syntaxapi.LowerFirstASCII(s) }
 
 // enumMemberConst 若 selector 是 enum 成员引用（Color.Red），返回改写后的常量名。
 func (e *Emitter) enumMemberConst(n *Node) string {

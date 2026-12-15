@@ -159,16 +159,9 @@ func enumMemberLabel(constName, typeName string) string {
 	return lowerFirst(rest)
 }
 
-func lowerFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	r := []rune(s)
-	if r[0] >= 'A' && r[0] <= 'Z' {
-		r[0] += 'a' - 'A'
-	}
-	return string(r)
-}
+// lowerFirst 委托 syntaxapi.LowerFirstASCII（保守 ASCII 小写权威）。
+// 原实现仅转 ASCII 'A'-'Z'，与该权威逐字等价，零差异。
+func lowerFirst(s string) string { return syntaxapi.LowerFirstASCII(s) }
 
 func objKind(o types.Object) string {
 	switch o.(type) {

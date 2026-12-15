@@ -394,18 +394,6 @@ func (id NodeID) String() string {
 	return strconv.FormatUint(uint64(id), 10)
 }
 
-// parseNodeID 是 String 的逆操作；空串与非法值归一为 NoNode。
-func parseNodeID(s string) NodeID {
-	if s == "" {
-		return NoNode
-	}
-	v, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return NoNode
-	}
-	return NodeID(v)
-}
-
 // Node 是常驻场景树的节点。Kind 为标签名（元素）或 "#text"/"#root"/"#frag"（内部）。
 // Type 是给后端分派用的协议类型；Handlers 存原样透传的事件处理器（key 为 JSX 事件名原样）。
 type Node struct {

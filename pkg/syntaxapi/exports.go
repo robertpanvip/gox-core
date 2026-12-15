@@ -6,24 +6,10 @@ package syntaxapi
 // 依赖仅 lexer + 标准库，零 desugar/emit。规则与 syntax.scanPubMarks /
 // scanEnumPubExports / scanFieldExports 逐字一致，由对拍测试守门。
 
-import "unicode"
-
-func expUpperFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	r := []rune(s)
-	r[0] = unicode.ToUpper(r[0])
-	return string(r)
-}
-func expLowerFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	r := []rune(s)
-	r[0] = unicode.ToLower(r[0])
-	return string(r)
-}
+// expUpperFirst/expLowerFirst 委托 namecase.go 的 Unicode 权威，避免重复实现。
+// 历史调用点众多，保留包内别名以最小化改动面。
+func expUpperFirst(s string) string { return UpperFirst(s) }
+func expLowerFirst(s string) string { return LowerFirst(s) }
 
 var expGoKeywords = map[string]bool{
 	"break": true, "default": true, "func": true, "interface": true, "select": true,
