@@ -344,6 +344,8 @@ pub func Input(props InputProps) *scene.Instance {
 		borderWidth={HairlineWidth} padding="6" height={ControlHeight}
 		flexDirection="row" alignItems="center" width={w} overflow="hidden"
 		bg={inputBgOf()} border={border()} value={props.value} gx-input-icon={props.icon} onInput={onInputHandler}>
+		// 注意：本组件 Go 产物 widgets.go 的 Input 边框宽度用 1px（而非 HairlineWidth=0.5），
+		// 因 1x DPI 下 0.5px 发丝描边顶边落在亚像素被抗锯齿成半透明、四边不一致。勿重新转译覆盖。
 		<InputIcon if={hasIcon}/>
 		<span gx-role="caret-start" width={caretWidthStart()} height="13" bg={cursorBg()}/>
 		<span fontSize={FontBody} color={textColor()}>{beforeText()}</span>

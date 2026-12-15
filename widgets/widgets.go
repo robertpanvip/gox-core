@@ -423,7 +423,10 @@ func Input(props InputProps) *scene.Instance {
 		func() any { return focusID },
 		func() any { return RadiusSmall },
 		func() any { return CornerStyleContinuous },
-		func() any { return HairlineWidth },
+		// 1x DPI 下 0.5px hairline 落在亚像素位置会被 4× 超采样抗锯齿成约 40% 覆盖
+		// （顶边半透明、底边恰好对齐才实色，视觉上"上边框更薄/像被挡"）。输入框用
+		// 整像素边框，四边都是实色、清晰一致；其余控件仍沿用 HairlineWidth 发丝设计。
+		func() any { return "1" },
 		func() any { return ControlHeight },
 		func() any { return w },
 		func() any { return "0.00" }, // scroll-left 恒 0：超长文本改用 rune 窗口截断，避免 Rust 绘制期平移裁掉文本
@@ -770,6 +773,12 @@ func SetInputMetrics(narrow, wide float64) {
 		inputWideW(wide)
 	}
 }
+
+// InputNarrowWidth 返回当前注入的窄字符 advance（px）。
+// 装配层用它按「框内容宽 / 实测字宽」计算 rune 窗口容量——必须与实际绘制同源，
+// 否则会像旧实现那样用硬编码 7.15px 低估真实字宽（Segoe UI 13px 实测 ≈6.17px），
+// 导致窗口偏窄、文本提前截断、右侧留白。
+func InputNarrowWidth() float64 { return inputNarrowW() }
 
 // CaretColumn 返回当前光标列（rune 索引）。
 func CaretColumn() int { return caretCol() }
