@@ -27,19 +27,13 @@ type Decl struct {
 	Name string
 }
 
-// objectAt 返回光标（字节偏移，指向最后输入字符之后）所覆盖标识符的类型对象。
-// 多个候选取最内层（起点最大者）。
-func (in *Importer) objectAt(src string, cursor int) (types.Object, bool) {
-	if cursor <= 0 || cursor > len(src) {
-		return nil, false
-	}
-	_, info, file, ok := in.checkWithInfo(src)
-	if !ok || info == nil || file == nil {
-		return nil, false
-	}
+// objectCoveringAt 是「光标（字节偏移，指向最后输入字符之后）覆盖的标识符 → 类型对象」
+// 的唯一扫描实现：ast.Inspect 遍历，多个候选取起点最大者（最内层），
+// Uses 优先、Defs 兜底。导航（objectAt）与引用查找（References）共用此口径。
+func (in *Importer) objectCoveringAt(file *ast.File, info *types.Info, cursor int) types.Object {
 	tgt := cursor - 1
 	var bestObj types.Object
-	var bestStart int = -1
+	bestStart := -1
 	ast.Inspect(file, func(n ast.Node) bool {
 		id, is := n.(*ast.Ident)
 		if !is {
@@ -58,7 +52,21 @@ func (in *Importer) objectAt(src string, cursor int) (types.Object, bool) {
 		}
 		return true
 	})
-	return bestObj, bestObj != nil
+	return bestObj
+}
+
+// objectAt 返回光标（字节偏移，指向最后输入字符之后）所覆盖标识符的类型对象。
+// 多个候选取最内层（起点最大者）。
+func (in *Importer) objectAt(src string, cursor int) (types.Object, bool) {
+	if cursor <= 0 || cursor > len(src) {
+		return nil, false
+	}
+	_, info, file, ok := in.checkWithInfo(src)
+	if !ok || info == nil || file == nil {
+		return nil, false
+	}
+	obj := in.objectCoveringAt(file, info, cursor)
+	return obj, obj != nil
 }
 
 // Definition 求光标处符号的声明位置。内建函数/无效位置返回 false。

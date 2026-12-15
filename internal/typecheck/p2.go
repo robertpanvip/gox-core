@@ -208,34 +208,14 @@ func (in *Importer) MultiRename(files []File, targetFile string, cursor int) (st
 	conf := types.Config{Importer: in.im, Error: func(error) {}}
 	conf.Check(userPkgPath, in.fset, order, info)
 
-	tgt := cursor - 1
-	var obj types.Object
-	bestStart := -1
-	name := ""
-	ast.Inspect(tf, func(n ast.Node) bool {
-		id, is := n.(*ast.Ident)
-		if !is {
-			return true
-		}
-		sp := in.fset.Position(id.Pos())
-		if sp.Filename != targetFile {
-			return true
-		}
-		e := in.fset.Position(id.End()).Offset
-		if sp.Offset <= tgt && tgt < e && sp.Offset > bestStart {
-			o := info.Uses[id]
-			if o == nil {
-				o = info.Defs[id]
-			}
-			if o != nil {
-				obj, bestStart, name = o, sp.Offset, o.Name()
-			}
-		}
-		return true
-	})
+	// 光标处标识符 → 类型对象：复用导航/引用的统一扫描口径。
+	// tf 是 asts[targetFile]（单文件），ast.Inspect 只遍历该文件，
+	// 原实现里的 sp.Filename != targetFile 守卫在此恒假，语义等价。
+	obj := in.objectCoveringAt(tf, info, cursor)
 	if obj == nil || obj.Pkg() == nil || obj.Pkg().Path() != userPkgPath {
 		return "", nil, false
 	}
+	name := obj.Name()
 	edits := map[string][]SrcOcc{}
 	for fname, f := range asts {
 		ast.Inspect(f, func(n ast.Node) bool {

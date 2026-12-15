@@ -5,7 +5,6 @@ package typecheck
 
 import (
 	"go/ast"
-	"go/types"
 	"path"
 	"sort"
 )
@@ -26,27 +25,7 @@ func (in *Importer) References(src string, cursor int) ([]Ref, bool) {
 	if !ok || info == nil || file == nil {
 		return nil, false
 	}
-	tgt := cursor - 1
-	var obj types.Object
-	bestStart := -1
-	ast.Inspect(file, func(n ast.Node) bool {
-		id, is := n.(*ast.Ident)
-		if !is {
-			return true
-		}
-		s := in.fset.Position(id.Pos()).Offset
-		e := in.fset.Position(id.End()).Offset
-		if s <= tgt && tgt < e && s > bestStart {
-			o := info.Uses[id]
-			if o == nil {
-				o = info.Defs[id]
-			}
-			if o != nil {
-				obj, bestStart = o, s
-			}
-		}
-		return true
-	})
+	obj := in.objectCoveringAt(file, info, cursor)
 	if obj == nil || obj.Pkg() == nil {
 		return nil, false
 	}
