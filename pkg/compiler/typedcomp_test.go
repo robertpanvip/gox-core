@@ -1,6 +1,9 @@
 package compiler
 
 import (
+	"go/ast"
+	goparser "go/parser"
+	"go/token"
 	"strings"
 	"testing"
 
@@ -160,4 +163,135 @@ func TestTypedCompContracts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTypedCompCallStructure 是评审 P2 要求的结构级断言：不再只靠 strings.Contains
+// 判断"产物里出现了 scene.Render / Props{"，而是用 go/parser 解析生成产物，直接
+// 校验调用结构与参数归属：
+//   - 产物是合法 Go（go/parser 无错）；
+//   - 存在 scene.Render(template, slot) 调用，slot 是 func() any 字面量；
+//   - slot 体内 return 一个组件调用 Card(PropsLit)（PropsLit 是结构体字面量）；
+//   - PropsLit 的键集合与源 <Card .../> 的属性名一一对应（参数归属正确）。
+//
+// 这是独立语义测试：即使 Compile 与另一条管线共用 emitter 导致对拍"两边一起错"，
+// 本测试用 Go 标准库 AST 独立判定生成结构，补上 assertGoParity 的盲区。
+func TestTypedCompCallStructure(t *testing.T) {
+	cases := []struct {
+		name       string
+		src        string
+		siblings   map[string]string
+		wantFields []string // PropsLit 必须包含的键
+	}{
+		{
+			name: "same-file-two-fields",
+			src: `package main
+type CardProps struct { title string; n int }
+func Card(props CardProps) *scene.Instance { return nil }
+func main() { _ = <div><Card title="Gox" n={42}/></div> }
+`,
+			wantFields: []string{"title", "n"},
+		},
+		{
+			name: "cross-file-one-field",
+			src:  "package main\nfunc main() { _ = <div><Card title=\"Gox\"/></div> }\n",
+			siblings: map[string]string{"card.gx": `package main
+type CardProps struct { title string }
+func Card(props CardProps) *scene.Instance { return nil }
+`},
+			wantFields: []string{"title"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := CompileWithContracts("main.gx", c.src, syntaxapi.DefaultModule, ScanPackageContracts(c.siblings))
+			if err != nil {
+				t.Fatalf("编译失败: %v", err)
+			}
+			fset := token.NewFileSet()
+			file, err := goparser.ParseFile(fset, "out.go", res.GoSource, goparser.AllErrors)
+			if err != nil {
+				t.Fatalf("产物不是合法 Go: %v\n%s", err, res.GoSource)
+			}
+			render := findSceneRenderCall(file)
+			if render == nil {
+				t.Fatalf("未找到 scene.Render 调用:\n%s", res.GoSource)
+			}
+			if len(render.Args) != 2 {
+				t.Fatalf("scene.Render 实参数=%d, want 2", len(render.Args))
+			}
+			// 第二实参须是 func() any 字面量。
+			slot, ok := render.Args[1].(*ast.FuncLit)
+			if !ok {
+				t.Fatalf("scene.Render 第二实参类型=%T, want *ast.FuncLit", render.Args[1])
+			}
+			// slot 体内 return 组件调用，且该调用有 1 个结构体字面量实参（props）。
+			props := findReturnedPropsLit(slot)
+			if props == nil {
+				t.Fatalf("slot 体内未找到组件调用的结构体字面量实参:\n%s", res.GoSource)
+			}
+			got := map[string]bool{}
+			for _, elt := range props.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				if id, ok := kv.Key.(*ast.Ident); ok {
+					got[id.Name] = true
+				}
+			}
+			for _, w := range c.wantFields {
+				if !got[w] {
+					t.Errorf("props 字面量缺少字段 %q（参数归属错误），got=%v", w, got)
+				}
+			}
+		})
+	}
+}
+
+// findSceneRenderCall 在文件 AST 中找 scene.Render(...) 调用。
+func findSceneRenderCall(file *ast.File) *ast.CallExpr {
+	var found *ast.CallExpr
+	ast.Inspect(file, func(n ast.Node) bool {
+		if found != nil {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Render" {
+			return true
+		}
+		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "scene" {
+			found = call
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// findReturnedPropsLit 在 slot 函数体里找 return <callee>(<structLit>) 的结构体字面量实参。
+func findReturnedPropsLit(slot *ast.FuncLit) *ast.CompositeLit {
+	var found *ast.CompositeLit
+	ast.Inspect(slot.Body, func(n ast.Node) bool {
+		if found != nil {
+			return false
+		}
+		ret, ok := n.(*ast.ReturnStmt)
+		if !ok || len(ret.Results) != 1 {
+			return true
+		}
+		call, ok := ret.Results[0].(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		if lit, ok := call.Args[0].(*ast.CompositeLit); ok {
+			found = lit
+			return false
+		}
+		return true
+	})
+	return found
 }

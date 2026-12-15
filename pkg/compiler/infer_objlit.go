@@ -96,13 +96,20 @@ func (e *inferEngine) objectLitExpectType(n *Node) TypeInfo {
 }
 
 // inferAnonStructType 从匿名对象字面量 `{ name: v1, age: v2 }` 的字段值反推
-// 匿名 Go struct 类型文本 `struct{ name T1; age T2 }`（对齐 syntax.buildAnonymousStructType）。
-// 字段值子节点在建树阶段已旁挂推断类型，这里只读 e.exprType；判不出的字段降级 any。
+// 匿名 Go struct 类型（对齐 syntax.buildAnonymousStructType）。字段值子节点在建树
+// 阶段已旁挂推断类型，这里只读 e.exprType；判不出的字段降级 any。
+//
+// 同时保留两种投影，消费方各取所需：
+//   - Fields：结构化字段（名 + TypeInfo），emit 侧据此逐字段降级 pub 类型名（P → p_P）。
+//     嵌套 struct / map / slice / array / pointer 都由 TypeInfo 结构表达，不再靠
+//     切分 `struct{ name T; ... }` 文本（后者遇到嵌套 struct 的内层 '; ' 会误切）。
+//   - Text：规范化文本，供 String()/typeKey 等既有键比较使用，格式与旧版一致，零行为回归。
 func (e *inferEngine) inferAnonStructType(n *Node) TypeInfo {
 	if n == nil || n.Kind != NCompositeLit {
 		return unknownType()
 	}
 	var parts []string
+	var fields []StructField
 	// 字段形如 ident("name") punct(":") trivia value；按 Children 顺序扫，
 	// 遇到 NIdent 后跟 ':' 即字段名，取冒号后的首个非 trivia 节点为值。
 	ch := n.Children
@@ -127,17 +134,18 @@ func (e *inferEngine) inferAnonStructType(n *Node) TypeInfo {
 			continue
 		}
 		t := e.exprType(ch[k])
-		ts := "any"
-		if known(t) {
-			ts = t.String()
+		ft := t
+		if !known(t) {
+			ft = namedType("any")
 		}
-		parts = append(parts, ch[i].Name+" "+ts)
+		parts = append(parts, ch[i].Name+" "+ft.String())
+		fields = append(fields, StructField{Name: ch[i].Name, Type: ft})
 	}
-	if len(parts) == 0 {
+	if len(fields) == 0 {
 		return unknownType()
 	}
 	text := "struct{ " + strings.Join(parts, "; ") + " }"
-	return TypeInfo{Kind: TStruct, Text: text}
+	return TypeInfo{Kind: TStruct, Text: text, Fields: fields}
 }
 
 // anonLitFieldName 在对象字面量 parent 的 Children 里找值节点 val 对应的字段名。

@@ -7,6 +7,7 @@
 //   - signal-cross-thread（checkCrossThreadSigWrite）
 //   - field-method-call-ambiguity（checkFieldMethodNameCollision）
 //   - stranded-is（checkStrandedIs，compiler 原为硬错误）
+//   - incdec-not-statement（++/-- 表达式上下文非法，GX 沿用 Go 的 IncDecStmt 语义）
 package compiler
 
 import (
@@ -29,6 +30,88 @@ func collectMoreDiags(root *Node, r *Resolver, out *[]Diag) {
 	collectFieldMethodCollision(root, r, out)
 	collectStrandedIs(root, out)
 	collectSignalDeepWrite(root, r, out)
+	collectIncDecContext(root, out)
+}
+
+// ---------------------------------------------------------------------------
+// incdec-not-statement：++/-- 是语句而不是表达式（GX 沿用 Go 语义）
+// ---------------------------------------------------------------------------
+
+// collectIncDecContext 诊断出现在【表达式上下文】的 ++/--。
+//
+// 语法契约：++/-- 是语句（Go 的 IncDecStmt），不是表达式。合法位置仅：
+//   - 父节点 NExprStmt：独立语句 / for-post / if-init / 块体 lambda 内语句；
+//   - 父节点 NAssign 且 NIncDec 是唯一显著子节点：for-init / switch-init 的裸 i++。
+//
+// 其余父节点（赋值右值 x := i++、调用实参 g(i++)、return i++、二元运算
+// i++ + 1、表达式体 lambda x => x++ 等）在 Go 语义下均非法。过去这些输入
+// 只靠下游 go/parser 的 InvalidGo 兜底，compiler 自身 Diagnose 为空——评审
+// 明确指出不能把「下游拒绝」当成 compiler 已完成语法校验。这里给出带坐标的
+// 显式语法诊断，让编译入口能明确识别非法位置。
+//
+// 严格只读：不改树、不污染 Print(Parse(src))；Parser 的错误恢复能力（仍建成
+// NIncDec、round-trip 无损）保持不变，只是在诊断通道标记非法。
+func collectIncDecContext(root *Node, out *[]Diag) {
+	walk(root, func(n *Node) bool {
+		// (a) 已建成 NIncDec：检查父节点是否为合法语句上下文。
+		if n.Kind == NIncDec && !incDecInStatementContext(n) {
+			*out = append(*out, Diag{
+				Code:    "incdec-not-statement",
+				Message: "++/-- 是语句，不能出现在表达式位置（赋值右值、调用实参、return 值、运算分量、表达式体 lambda 等）",
+				Pos:     incDecDiagPos(n),
+			})
+			return true
+		}
+		// (b) 未建成 NIncDec 的游离 ++/-- 运算符叶（如括号表达式 (i++)：
+		// parseParenGroup 按类型片段建树，++ 停留在散叶）。Go 中 ++/-- 只作
+		// IncDecStmt，任何不在 NIncDec 下的 ++/-- 叶必属非法表达式位置。
+		if n.Kind == NPunct && (n.Text() == "++" || n.Text() == "--") && !hasIncDecAncestor(n) {
+			*out = append(*out, Diag{
+				Code:    "incdec-not-statement",
+				Message: "++/-- 是语句，不能出现在表达式位置（如括号表达式）",
+				Pos:     n.Tok.Pos,
+			})
+		}
+		return true
+	})
+}
+
+// hasIncDecAncestor 判断节点是否位于某个 NIncDec 之内（含自身祖先链）。
+func hasIncDecAncestor(n *Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Kind == NIncDec {
+			return true
+		}
+	}
+	return false
+}
+
+// incDecInStatementContext 判断 NIncDec 是否处于合法的语句上下文（见上）。
+func incDecInStatementContext(n *Node) bool {
+	p := n.Parent
+	if p == nil {
+		return false
+	}
+	switch p.Kind {
+	case NExprStmt:
+		return true
+	case NAssign:
+		// for `for i++; ...` / `switch i++; ...`：解析器把裸语句包成只含
+		// NIncDec 一个显著子节点的 NAssign；x := i++ 则还有左值/运算符兄弟。
+		sig := significantChildren(p)
+		return len(sig) == 1 && sig[0] == n
+	}
+	return false
+}
+
+// incDecDiagPos 取 ++/-- 运算符叶的源码坐标；NIncDec 是复合节点自身 Tok 无坐标。
+func incDecDiagPos(n *Node) syntaxapi.Pos {
+	for _, c := range n.Children {
+		if c.Kind == NPunct && (c.Text() == "++" || c.Text() == "--") {
+			return c.Tok.Pos
+		}
+	}
+	return n.Tok.Pos
 }
 
 // ---------------------------------------------------------------------------

@@ -527,7 +527,7 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		// 匿名对象字面量：建树阶段已把期望类型旁挂到节点，这里只读结果输出类型前缀。
 		// 期望类型是外部包限定名（如 app.WindowConfig）时，顶层字段名按 external 口径
 		// 大写（title→Title），对齐 syntax.transformCompositeFields；本包类型原样。
-		typText := e.coerceAnonStructFieldTypes(n.InferredType.String())
+		typText := e.coerceAnonStructType(n.InferredType)
 		b.WriteString(typText)
 		externalType := strings.Contains(typText, ".")
 		depth := 0

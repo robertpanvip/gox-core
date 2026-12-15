@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	goparser "go/parser"
+	"go/token"
 	"strings"
 	"testing"
 )
@@ -177,5 +179,115 @@ func TestAnonLitFieldTypeNameCoercion(t *testing.T) {
 				t.Errorf("未找到降级后的字段类型 inner p_Inner:\n%s", got)
 			}
 		})
+	}
+}
+
+// TestAnonLitFieldTypeCoercionByShape 验证匿名对象字面量反推的 struct 字段类型，
+// 在【各种类型形态】下都随声明的 pub 降级一致改写，且产物是合法 Go。
+//
+// 这是评审指出的字符串切分边界的回归测试：旧实现 `strings.Split(inner, "; ")`
+// 只降级首个空格后的单标识符，导致
+//   - []Inner / map[string]Inner / [2]Inner 完全不降级 → undefined: Inner
+//   - *Inner 被错降成 &p_Inner → 非法类型
+//   - 嵌套匿名 struct 的 '; ' 被当成外层字段分隔符 → 误切、漏降级
+//
+// 新实现消费 TypeInfo.Fields 结构逐字段递归，本测试逐形态锁定。
+//
+// 三类测试各司其职：本测试是「独立语义」断言（硬编码锚点 + go/parser 验合法），
+// 不依赖 assertGoParity 的「两边一起错」盲区。
+func TestAnonLitFieldTypeCoercionByShape(t *testing.T) {
+	cases := []struct {
+		name    string
+		src     string
+		wantAll []string // 产物必须包含
+		noWant  []string // 产物不得包含
+	}{
+		{
+			name:    "named",
+			src:     "package main\ntype Inner struct { v int }\nfunc makeInner() Inner { return Inner{v: 1} }\nfunc main() { p := { inner: makeInner(), n: 1 }; _ = p }\n",
+			wantAll: []string{"struct{ inner p_Inner; n int }"},
+			noWant:  []string{"inner Inner"},
+		},
+		{
+			name:    "slice",
+			src:     "package main\ntype Inner struct { v int }\nfunc main() { var xs []Inner; p := { xs: xs, n: 1 }; _ = p }\n",
+			wantAll: []string{"struct{ xs []p_Inner; n int }"},
+			noWant:  []string{"[]Inner"},
+		},
+		{
+			name:    "map",
+			src:     "package main\ntype Inner struct { v int }\nfunc main() { var m map[string]Inner; p := { m: m, n: 1 }; _ = p }\n",
+			wantAll: []string{"struct{ m map[string]p_Inner; n int }"},
+			noWant:  []string{"map[string]Inner"},
+		},
+		{
+			name:    "array",
+			src:     "package main\ntype Inner struct { v int }\nfunc main() { var a [2]Inner; p := { a: a, n: 1 }; _ = p }\n",
+			wantAll: []string{"struct{ a [2]p_Inner; n int }"},
+			noWant:  []string{"[2]Inner"},
+		},
+		{
+			name:    "pointer",
+			src:     "package main\ntype Inner struct { v int }\nfunc main() { var v Inner; p := { q: &v, n: 1 }; _ = p }\n",
+			wantAll: []string{"struct{ q *p_Inner; n int }"},
+			noWant:  []string{"&p_Inner;", "*Inner;"}, // &p_Inner 是非法类型；*Inner 未降级
+		},
+		{
+			name:    "nested-anon-struct",
+			src:     "package main\ntype Inner struct { v int }\nfunc main() { var cs struct{ a Inner; b int }; p := { c: cs, n: 1 }; _ = p }\n",
+			wantAll: []string{"struct{ c struct{ a p_Inner; b int }; n int }"},
+			noWant:  []string{"a Inner", "struct{aInner"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := GenerateGoFromTree(Parse(c.src))
+			for _, w := range c.wantAll {
+				if !strings.Contains(normWS(got), normWS(w)) {
+					t.Errorf("产物不含 %q:\n%s", w, got)
+				}
+			}
+			for _, nw := range c.noWant {
+				if strings.Contains(normWS(got), normWS(nw)) {
+					t.Errorf("产物不应含 %q:\n%s", nw, got)
+				}
+			}
+			// 独立校验：产物必须是合法 Go（抓住 &p_Inner 这类非法类型文本）。
+			if _, err := goparser.ParseFile(token.NewFileSet(), "x.go", got, goparser.AllErrors); err != nil {
+				t.Errorf("生成产物不是合法 Go: %v\n%s", err, got)
+			}
+		})
+	}
+}
+
+// TestAnonStructTypeFieldsStructure 直接锁定 TypeInfo.Fields 的结构化投影：
+// 字段类型以 TypeInfo 表达（而非压平文本），嵌套 struct 递归保留字段，
+// 这是按字段 pub 降级不误切 '; ' 的结构基础（评审 P1）。
+func TestAnonStructTypeFieldsStructure(t *testing.T) {
+	src := "package main\ntype Inner struct { v int }\nfunc main() { var cs struct{ a Inner; b int }; _ = cs }\n"
+	root := Parse(src)
+	found := false
+	walk(root, func(n *Node) bool {
+		if n.Kind != NStructType {
+			return true
+		}
+		tv := TypeOf(n) // 源码书写的匿名 struct 类型
+		if tv.Kind != TStruct {
+			return true
+		}
+		found = true
+		if len(tv.Fields) != 2 {
+			t.Fatalf("anon struct Fields=%d, want 2: %+v", len(tv.Fields), tv.Fields)
+		}
+		if tv.Fields[0].Name != "a" || tv.Fields[0].Type.String() != "Inner" {
+			t.Errorf("field0=%q/%q, want a/Inner", tv.Fields[0].Name, tv.Fields[0].Type.String())
+		}
+		if tv.Fields[1].Name != "b" || tv.Fields[1].Type.String() != "int" {
+			t.Errorf("field1=%q/%q, want b/int", tv.Fields[1].Name, tv.Fields[1].Type.String())
+		}
+		return true
+	})
+	if !found {
+		t.Error("未找到 cs 的结构化匿名 struct 类型投影")
 	}
 }

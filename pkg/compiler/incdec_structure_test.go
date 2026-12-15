@@ -363,3 +363,104 @@ func allIncDec(root *Node) []*Node {
 	})
 	return out
 }
+
+// TestIncDecContextDiagnostic 验证 ++/-- 表达式上下文的语法诊断（本轮评审 P1）。
+//
+// 语法契约：++/-- 是语句而非表达式（GX 沿用 Go）。过去非法输入（x := i++ 等）
+// 只靠下游 go/parser 的 InvalidGo 兜底，compiler 自身 Diagnose 为空。本测试锁定：
+//   - 合法语句上下文（独立语句/for-post/for-init/if-init/switch-init/块体 lambda/sig）
+//     不产生 incdec-not-statement；
+//   - 非法表达式上下文产生带坐标的 incdec-not-statement，且经编译入口的
+//     res.Diags 与 res.Analysis.Diagnostics() 两个通道都可见；
+//   - Parser 错误恢复能力不变：非法输入仍建成 NIncDec 且 round-trip 无损。
+func TestIncDecContextDiagnostic(t *testing.T) {
+	legal := []struct{ name, src string }{
+		{"stmt", "package p\nfunc f(){ i++ }\n"},
+		{"for-post", "package p\nfunc f(){ for i:=0; i<3; i++ {} }\n"},
+		{"for-init", "package p\nfunc f(){ for i++; i<3; i++ {} }\n"},
+		{"if-init", "package p\nfunc f(){ if i++; i<3 {} }\n"},
+		{"switch-init", "package p\nfunc f(){ switch i++; {} }\n"},
+		{"selector", "package p\ntype S struct{ n int }\nfunc f(s S){ s.n++ }\n"},
+		{"block-lambda", "package p\nfunc f(){ g := x => { x++ }\n _ = g }\n"},
+		{"sig-stmt", "package p\nsig count = 0\nfunc f(){ count++ }\n"},
+	}
+	for _, c := range legal {
+		t.Run("legal/"+c.name, func(t *testing.T) {
+			res, err := Compile("t.gx", c.src)
+			if err != nil {
+				t.Fatalf("Compile 失败: %v", err)
+			}
+			if got := countDiagCode(res.Diags, "incdec-not-statement"); got != 0 {
+				t.Errorf("合法语句不应报 incdec-not-statement，实际 %d 条: %v", got, res.Diags)
+			}
+			if got := countAnalDiagCode(res.Analysis, "incdec-not-statement"); got != 0 {
+				t.Errorf("Analysis 对合法语句报 incdec-not-statement %d 条", got)
+			}
+		})
+	}
+
+	illegal := []struct {
+		name, src  string
+		structured bool // Parser 是否把它建成 NIncDec（括号表达式 (i++) 走散叶，不建）
+	}{
+		{"assign-rhs", "package p\nfunc f(){ x := i++\n _ = x }\n", true},
+		{"call-arg", "package p\nfunc g(int){}\nfunc f(){ g(i++) }\n", true},
+		{"return-value", "package p\nfunc f() int { return i++ }\n", true},
+		{"binary-operand", "package p\nfunc f(){ x := i++ + 1\n _ = x }\n", true},
+		{"paren", "package p\nfunc f(){ x := (i++)\n _ = x }\n", false},
+		{"expr-lambda", "package p\nfunc f(){ g := x => x++\n _ = g }\n", true},
+	}
+	for _, c := range illegal {
+		t.Run("illegal/"+c.name, func(t *testing.T) {
+			root := Parse(c.src)
+			// 错误恢复：结构化场景仍建成 NIncDec；所有场景 round-trip 无损、不 panic。
+			if c.structured {
+				if incs := allIncDec(root); len(incs) == 0 {
+					t.Errorf("非法输入未建成 NIncDec（错误恢复缺失）:\n%s", dumpOpTree(root))
+				}
+			}
+			if got := Print(root); got != c.src {
+				t.Errorf("非法输入 round-trip 有损:\ngot  %q\nwant %q", got, c.src)
+			}
+			// 编译入口两个诊断通道都必须可见。
+			res, err := Compile("t.gx", c.src)
+			if err != nil {
+				t.Fatalf("Compile 失败: %v", err)
+			}
+			if got := countDiagCode(res.Diags, "incdec-not-statement"); got == 0 {
+				t.Errorf("res.Diags 未报 incdec-not-statement: %v", res.Diags)
+			}
+			if got := countAnalDiagCode(res.Analysis, "incdec-not-statement"); got == 0 {
+				t.Errorf("Analysis.Diagnostics() 未报 incdec-not-statement")
+			}
+			// 诊断必须带源码坐标（行号 > 0）。
+			for _, d := range res.Diags {
+				if d.Code == "incdec-not-statement" && d.Pos.Line <= 0 {
+					t.Errorf("incdec-not-statement 缺少源码坐标: %+v", d.Pos)
+				}
+			}
+		})
+	}
+}
+
+func countDiagCode(ds []Diag, code string) int {
+	n := 0
+	for _, d := range ds {
+		if d.Code == code {
+			n++
+		}
+	}
+	return n
+}
+
+func countAnalDiagCode(a interface {
+	Diagnostics() []syntaxapi.GXDiagnostic
+}, code string) int {
+	n := 0
+	for _, d := range a.Diagnostics() {
+		if d.Code == code {
+			n++
+		}
+	}
+	return n
+}

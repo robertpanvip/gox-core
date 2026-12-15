@@ -65,16 +65,26 @@ func (k TypeKind) String() string {
 	return "unknown"
 }
 
+// StructField 是匿名 struct 的一个结构化字段：字段名 + 字段类型。
+// 仅由 inferAnonStructType 填充到 TypeInfo.Fields，供 emit 逐字段降级 pub 类型名，
+// 取代对 `struct{ name T; ... }` 文本做 strings.Split("; ") 的脆弱做法（嵌套
+// struct 的字段内分隔符会被误当作外层分隔符）。
+type StructField struct {
+	Name string
+	Type TypeInfo
+}
+
 // TypeInfo 是类型的统一结构化描述。所有字段只读，由 TypeOf 投影产生。
 type TypeInfo struct {
 	Kind     TypeKind
-	Pkg      string     // 限定包名（http.Client 的 http），无则空
-	Name     string     // 类型名（int / Client / Signal），结构化类型无名字则空
-	Elem     []TypeInfo // 元素/成员类型：切片元素、指针目标、泛型实参、union 成员、map[K,V]
-	Text     string     // 规范化原文（去 trivia），供文本消费方过渡使用
-	Unknown  bool       // true 表示判不出（TypeEnv 保守处理）
-	Inferred bool       // true 表示类型由初值推断（var count = 0 → int），非显式书写
-	Signal   bool       // true 表示这是响应式信号类型（sig 声明 → Signal[T]，或显式 Signal[T]）
+	Pkg      string        // 限定包名（http.Client 的 http），无则空
+	Name     string        // 类型名（int / Client / Signal），结构化类型无名字则空
+	Elem     []TypeInfo    // 元素/成员类型：切片元素、指针目标、泛型实参、union 成员、map[K,V]
+	Fields   []StructField // 仅 TStruct（匿名对象字面量反推）：结构化字段（名+类型）
+	Text     string        // 规范化原文（去 trivia），供文本消费方过渡使用
+	Unknown  bool          // true 表示判不出（TypeEnv 保守处理）
+	Inferred bool          // true 表示类型由初值推断（var count = 0 → int），非显式书写
+	Signal   bool          // true 表示这是响应式信号类型（sig 声明 → Signal[T]，或显式 Signal[T]）
 }
 
 // String 返回规范化类型文本。
@@ -121,6 +131,8 @@ func TypeOf(n *Node) TypeInfo {
 		return typeOfComposite(n)
 	case NUnion:
 		return typeOfUnion(n)
+	case NStructType:
+		return typeOfStructTypeNode(n)
 	case NSelector:
 		return typeOfSelector(n)
 	case NIdent:
@@ -378,6 +390,40 @@ func typeOfComposite(n *Node) TypeInfo {
 		return info
 	}
 	return TypeInfo{Kind: TNamed, Text: text, Name: text}
+}
+
+// typeOfStructTypeNode 从【源码中书写的】匿名 struct 类型节点投影 TypeInfo。
+// 与旧的 `TypeOfText(TypeText(n))` 兜底相比，关键差异是同时保留结构化 Fields：
+//
+//	旧路径只有 Text（且 TypeText 去 trivia 会把 `struct{ a Inner }` 压成
+//	`struct{aInner}`，emit 反推字段类型时无法再按 pub 规则降级其中的 Inner）；
+//	新路径读 NField 的 FieldView（名+类型子树），嵌套 struct 亦递归保留结构。
+//
+// Text 仍取 TypeText(n)，与 collectAnonymousStructs 建字段表的 typeKey 口径不变，
+// 故字段绑定/对拍行为零回归。
+func typeOfStructTypeNode(n *Node) TypeInfo {
+	info := TypeInfo{Kind: TStruct, Text: TypeText(n)}
+	var body *Node
+	for _, c := range n.Children {
+		if c.Kind == NBlock {
+			body = c
+			break
+		}
+	}
+	if body == nil {
+		return info
+	}
+	for _, f := range body.Children {
+		if f.Kind != NField {
+			continue
+		}
+		fv, _ := f.View.(*FieldView)
+		if fv == nil || fv.Name == nil || fv.Name.Name == "" || fv.Type == nil {
+			continue
+		}
+		info.Fields = append(info.Fields, StructField{Name: fv.Name.Name, Type: TypeOf(fv.Type)})
+	}
+	return info
 }
 
 func typeOfUnion(n *Node) TypeInfo {
