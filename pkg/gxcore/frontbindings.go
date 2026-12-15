@@ -11,6 +11,15 @@ package gxcore
 //
 // 因为方法集与 *syntax.Bindings 一致，算法层调用点无需改动；只需把
 // Semantics.bindings 指向本 facade。保留 syntaxapi.Binding 作为对外数据载体。
+//
+// 【全仓评审 P1 边界定位】这是兼容适配层，不是第二套语义权威：
+// named/fields/funcSigs/importPath 均从 compiler AST 一次性派生，绑定本体是
+// compiler.Binding 引用（非复制），定位规则已委托 compiler.FindIdentAt /
+// DeclIdentOffset。生产消费者仅 ResolveAt(8)/FuncResult(2)/FuncParamAt(1)/
+// FuncParamCount(1)；SelAt/FieldOf/FuncIsVoid/AllBindings 无生产调用。
+// 迁移方向：按 API 逐个把消费者改直连 compiler（Node.Bind / FuncView /
+// Resolver / Project 查询 API），全部迁走后删除本 facade 与四个派生 map；
+// 不一次性重写 GXCore，避免大范围行为漂移。
 
 import (
 	"sort"

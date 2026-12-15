@@ -27,29 +27,45 @@ type methodKey struct {
 	name string
 }
 
+// typeDeclInfo / methodInfo 的字段分两类，边界须严格维持（评审全仓评审 P1）：
+//
+//   - 【Workspace 自持事实】身份（key/recv/name）、声明锚点与文件坐标
+//     （anchor/end/fileLoc/endLoc）、方法归属表（methods）、展示角色（role）。
+//     这些是编辑器位置索引，Project 不持有，必须留在本层。
+//   - 【Project 派生的只读缓存】kind / aliasTo / fields / methodInfo.sig / pub。
+//     它们是 compiler.Project.TypeSemanticsOf（KindOf/AliasTargetOf/FieldType/
+//     MethodOf）投影的可丢弃镜像，仅用于避免热路径反复查 Project。
+//     权威只在 Project；本层绝不基于这些镜像另算语义。
+//     一致性由 TestMatrixTypeIndexIsProjectMirror / TestProjectTypeSemanticsAgreeWithTypeIndex
+//     逐字段对拍锁定；Project 语义变化后随 buildTypeIndex 重建。
+//
+// 注意 canonicalSig/expandNamedType 是对【签名文本】做跨 group 别名归一（Project
+// 的 ResolveAliasFinal 面向完整 TypeKey、不含 wsGroup 的 importPath/identity 映射，
+// 无法取代），它消费 aliasTo 镜像但不是第二套类型语义判定——最终 implements
+// 权威由 AuthorityImplements（go/types）决定，签名匹配只是其不可用时的回退。
 type typeDeclInfo struct {
-	key     typeKey
-	kind    string // interface / struct / alias
-	anchor  int
+	key     typeKey // 身份（自持）
+	kind    string  // 【Project 镜像】interface / struct / alias；权威 KindOf
+	anchor  int     // 声明名锚点（自持位置）
 	end     int
 	fileLoc FileLoc
 	endLoc  FileLoc
-	methods map[string]*methodInfo // 接口内声明的方法
-	fields  map[string]string      // struct 字段名 → 类型文本（链式 receiver 用）
-	aliasTo string                 // `type A = B` 中的 B 类型文本（kind=alias 且为纯别名时）
+	methods map[string]*methodInfo // 方法归属表（自持）
+	fields  map[string]string      // 【Project 镜像】字段名 → 类型文本；权威 FieldType
+	aliasTo string                 // 【Project 镜像】type A = B 的 B；权威 AliasTargetOf
 }
 
 type methodInfo struct {
-	key     methodKey
+	key     methodKey // 身份（自持）
 	recv    typeKey
 	name    string
-	sig     string // 规范化签名（参数类型序列 + 返回类型），供 implements 精确匹配
-	anchor  int
+	sig     string // 【Project 镜像】规范化签名，供 implements 回退匹配；权威 MethodOf.Sig
+	anchor  int    // 声明名锚点（自持位置）
 	end     int
 	fileLoc FileLoc
 	endLoc  FileLoc
-	pub     bool
-	role    SymbolRole
+	pub     bool       // 【Project 镜像】跨包可见性；权威 MethodOf.Pub
+	role    SymbolRole // 展示角色（自持）
 }
 
 type wsTypeIndex struct {
