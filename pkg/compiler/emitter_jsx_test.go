@@ -171,13 +171,15 @@ func TestEmitterJSXPropsContractTreeShape(t *testing.T) {
 	}
 	if st, ok := byName["style"]; !ok {
 		t.Error("缺 style 属性")
-	} else {
-		if st.ValueType != "scene.Style" {
-			t.Errorf("style 类型：got=%q want=scene.Style", st.ValueType)
-		}
-		if st.StyleObj == nil || len(st.StyleObj.Fields) != 2 {
-			t.Errorf("style 未结构化：%+v", st.StyleObj)
-		}
+	} else if st.ValueType != "scene.Style" {
+		t.Errorf("style 类型：got=%q want=scene.Style", st.ValueType)
+	}
+	// style 字段降级不再在建树期做：由 emit 走 syntax.LowerStyleObj 一次完成。
+	// 这里以最终产物断言替代旧的中间态（StyleObj.Fields）断言：原文 key 是小写
+	// fontSize/hover，降级后为 Pascal 字段 FontSize/Hover，以此证明走了强类型降级。
+	got := GenerateGoFromTree(Parse(src))
+	if !strings.Contains(got, "FontSize") || !strings.Contains(got, "Hover") {
+		t.Errorf("style 未降级为强类型字段:\n%s", got)
 	}
 	if ev, ok := byName["onClick"]; !ok {
 		t.Error("缺 onClick 属性")

@@ -9,7 +9,6 @@
 package compiler
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
@@ -37,134 +36,6 @@ type JsxAttr struct {
 	// 空串表示该属性未在契约声明，按弱类型透传。类型真相在 runtime/scene 的
 	// *Props 结构体声明里，不在 compiler 手写。
 	ValueType string
-
-	// StyleObj 是 style={{...}} 建树时解析出的结构化字段序列（旁挂，不进打印）。
-	// 非 style 对象属性为 nil。字段映射/值转换的真相不在这里——emit 复用
-	// syntax.LowerStyleObj，本字段只承担"节点已结构化识别"与门控。
-	StyleObj *JsxStyleObj
-}
-
-// JsxStyleObj 是 style 属性对象字面量的结构化视图（只读旁挂）。
-type JsxStyleObj struct {
-	Fields []JsxStyleField // 顶层字段序列，按源码顺序
-}
-
-// JsxStyleField 是 style 对象的一个 key:value 字段。
-type JsxStyleField struct {
-	Key   string // 源码 key（camel/kebab/单词伪状态，可能含引号）
-	Value string // 值表达式原文（去两端空白）
-}
-
-// parseJsxStyleObj 把 style={{...}} 的对象源码解析成结构化字段序列（旁挂，只读）。
-// 解析口径对齐 syntax.styleObjToTokens：用 syntax.Lexer token 化，顶层逗号分段、
-// 每段找顶层冒号切 key/value；只保留 Key/Value 原文，字段映射交给 emit 复用 syntax。
-// 非对象字面量（表达式/未知形态）返回 nil，调用方按普通动态属性处理。
-func parseJsxStyleObj(raw string) *JsxStyleObj {
-	t := strings.TrimSpace(raw)
-	if len(t) < 2 || t[0] != '{' || t[len(t)-1] != '}' {
-		return nil
-	}
-	inner := t[1 : len(t)-1]
-	toks := syntaxapi.New(inner).AllTokens()
-	if len(toks) > 0 && toks[len(toks)-1].Kind == syntaxapi.EOF {
-		toks = toks[:len(toks)-1]
-	}
-	segs := jsxSplitTopLevel(toks, 0, len(toks))
-	obj := &JsxStyleObj{}
-	for _, seg := range segs {
-		// 跳过尾逗号产生的空段（对齐 syntax.styleObjToTokens 的 firstSig < 0）。
-		// 否则 style={{ a: 1, }} 会因末尾空段 colon<0 整体解析失败、旁挂不到
-		// StyleObj，emitter 退回原文吐出 `return { ... }`（非法 Go）。
-		if jsxNextSig(toks, seg[0], seg[1]) < 0 {
-			continue
-		}
-		colon := -1
-		depth := 0
-		for k := seg[0]; k < seg[1]; k++ {
-			switch toks[k].Text {
-			case "(", "[", "{":
-				depth++
-			case ")", "]", "}":
-				if depth > 0 {
-					depth--
-				}
-			case ":":
-				if depth == 0 {
-					colon = k
-					break
-				}
-			}
-		}
-		if colon < 0 {
-			return nil
-		}
-		keyIdx := jsxNextSig(toks, seg[0], colon)
-		if keyIdx < 0 {
-			return nil
-		}
-		key := toks[keyIdx].Text
-		if toks[keyIdx].Kind == syntaxapi.String {
-			if u, err := strconv.Unquote(key); err == nil {
-				key = u
-			}
-		}
-		valFrom := jsxNextSig(toks, colon+1, seg[1])
-		if valFrom < 0 || valFrom >= seg[1] {
-			return nil
-		}
-		var vb strings.Builder
-		for k := valFrom; k < seg[1]; k++ {
-			vb.WriteString(toks[k].Text)
-		}
-		val := strings.TrimSpace(vb.String())
-		if val == "" {
-			return nil
-		}
-		obj.Fields = append(obj.Fields, JsxStyleField{Key: key, Value: val})
-	}
-	return obj
-}
-
-// jsxSplitTopLevel 对齐 syntax.splitTopLevelSegs：按顶层逗号切段。
-func jsxSplitTopLevel(toks []syntaxapi.Token, start, limit int) [][2]int {
-	var segs [][2]int
-	depth := 0
-	segStart := start
-	any := false
-	for k := start; k < limit; k++ {
-		switch toks[k].Text {
-		case "(", "[", "{":
-			depth++
-		case ")", "]", "}":
-			if depth > 0 {
-				depth--
-			}
-		case ",":
-			if depth == 0 {
-				segs = append(segs, [2]int{segStart, k})
-				segStart = k + 1
-				any = false
-			}
-		default:
-			if toks[k].Kind != syntaxapi.Space && toks[k].Kind != syntaxapi.Newline && toks[k].Kind != syntaxapi.Comment {
-				any = true
-			}
-		}
-	}
-	if segStart < limit || any {
-		segs = append(segs, [2]int{segStart, limit})
-	}
-	return segs
-}
-
-// jsxNextSig 返回 [start,limit) 内第一个有效（非空白/注释）token 下标。
-func jsxNextSig(toks []syntaxapi.Token, start, limit int) int {
-	for k := start; k < limit && k < len(toks); k++ {
-		if toks[k].Kind != syntaxapi.Space && toks[k].Kind != syntaxapi.Newline && toks[k].Kind != syntaxapi.Comment {
-			return k
-		}
-	}
-	return -1
 }
 
 // JsxChildKind 子节点形态：文本 / {expr} / 子元素。
@@ -369,18 +240,13 @@ func jsxIsComponentName(name string) bool {
 	return strings.Contains(name, ".")
 }
 
-// parseElement 解析一个 JSX 元素（对齐 syntax.jsxParser.parseElement）。
-// newAttr 构造属性并在建树期旁挂精确类型：从元素契约读 ValueType；style 对象
-// 字面量额外解析成 JsxStyleObj。全部只读旁挂，不进打印。
+// newAttr 构造属性并在建树期旁挂精确类型：从元素契约读 ValueType。
+// style 对象字面量的字段解析不在建树期做——emit 统一走 syntax.LowerStyleObj，
+// 由它一次性完成对象识别 + 字段降级（避免建树/emit 两遍重复解析）。全部只读旁挂，不进打印。
 func (p *jsxParser) newAttr(n *JsxNode, name, value string, kind JsxAttrKind, optional bool) JsxAttr {
 	a := JsxAttr{Name: name, Value: value, Kind: kind, Optional: optional}
 	if n.ContractType != "" {
 		a.ValueType = scene.ElemAttrType(n.Name, name)
-	}
-	if name == "style" && kind == JsxAttrExpr {
-		if obj := parseJsxStyleObj(value); obj != nil {
-			a.StyleObj = obj
-		}
 	}
 	// 建树期就地捕获属性形态诊断（对齐 syntax.walkScene 的 A5/A2/A3/B10/BUG-3）。
 	n.Issues = append(n.Issues, attrIssues(name, value, kind)...)

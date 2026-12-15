@@ -125,12 +125,12 @@ func (e *Emitter) walkJsxScene(node JsxNodeI, ops *[]jsxSceneOp, getters *[]jsxS
 	for _, a := range node.ElemAttrs() {
 		key := syntaxapi.CamelToKebab(a.Name)
 		// style={{...}}：对象字面量 → 强类型 <契约StyleType>{...} getter。
-		// 类型名只读建树期旁挂的 a.ValueType（真相来自 runtime/scene 契约声明），
-		// 字段映射/值转换复用 syntax.LowerStyleObj，不在 compiler 手写。
-		if a.Name == "style" && a.Kind == JsxAttrExpr && a.StyleObj != nil {
+		// 对象识别 + 字段映射/值转换统一由 syntax.LowerStyleObj 一次完成（ok=false
+		// 表示非对象字面量或含未知字段，落回下方普通属性路径）。类型名只读建树期
+		// 旁挂的 a.ValueType（真相来自 runtime/scene 契约声明），不在 compiler 手写。
+		if a.Name == "style" && a.Kind == JsxAttrExpr {
 			typeName := a.ValueType // 建树期从具体节点 Props 契约识别并旁挂，如 "scene.Style"
-			text, ok := syntaxapi.LowerStyleObj(a.Value, typeName)
-			if ok {
+			if text, ok := syntaxapi.LowerStyleObj(a.Value, typeName); ok {
 				*ops = append(*ops, jsxSceneOp{code: "OpDynAttr", key: "style", slot: *slot})
 				*getters = append(*getters, jsxSceneGetter{expr: text})
 				*slot++
