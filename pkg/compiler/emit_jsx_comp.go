@@ -42,6 +42,11 @@ func (e *Emitter) jsxCompCall(node JsxNodeI, ctxNode *Node) string {
 	}
 	callName := strings.Join(parts, ".")
 
+	// 本文件的无参数组件直接生成 Name()，不能降级为 scene.Props 调用。
+	if param, ok := e.ctx.localCompParams[short]; ok && param == "" {
+		return callName + "()"
+	}
+
 	// 强类型契约查询候选名（按优先级）：
 	//   1) 完整限定名 callName（widgetsA.Card）——QualifyImportedSnapshot 注入的
 	//      跨包契约 key；两个包导出同名 Card 时靠它精确区分，不串契约；

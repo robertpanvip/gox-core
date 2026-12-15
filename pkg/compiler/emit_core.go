@@ -87,8 +87,8 @@ type EmitCtx struct {
 	// nil 时完全等价 NewEmitCtx（单文件模式零回归）。
 	contractSnap *syntaxapi.ContractSnapshot
 
-	// localCompParams 是本文件声明的组件函数 → 首参类型文本。用于 JSX 组件调用时
-	// 校验跨文件契约是否与本文件签名一致（不一致则回退 scene.Props，对齐 compiler）。
+	// localCompParams 是本文件声明的组件函数 → 首参类型文本。空串表示无参数组件，
+	// JSX 调用应生成 Name()；用于校验跨文件契约是否与本文件签名一致。
 	localCompParams map[string]string
 }
 
@@ -138,7 +138,11 @@ func collectLocalCompParams(root *Node) map[string]string {
 			return true
 		}
 		fv, _ := n.View.(*FuncView)
-		if fv == nil || fv.Name == nil || len(fv.ParamsList) == 0 {
+		if fv == nil || fv.Name == nil {
+			return true
+		}
+		if len(fv.ParamsList) == 0 {
+			out[fv.Name.Name] = ""
 			return true
 		}
 		p := fv.ParamsList[0]
