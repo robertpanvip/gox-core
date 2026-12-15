@@ -59,3 +59,85 @@ func TestSkipElementCursorParity(t *testing.T) {
 		}
 	}
 }
+
+// readBracedWithParse 是 readBraced 的测试镜像：逐行复刻扫描逻辑，唯一差异是
+// 内嵌 JSX 用 parseElement（构建 AST）而非 skipElement（只推进游标）。
+// 注意：若生产 readBraced 的扫描逻辑变更，本镜像须同步，否则对拍失去意义。
+func readBracedWithParse(p *jsxParser) string {
+	start := p.i
+	p.advance() // '{'
+	depth := 1
+	for !p.eof() && depth > 0 {
+		c := p.cur()
+		if c == '"' || c == '\'' || c == '`' {
+			p.readQuoted()
+			continue
+		}
+		if c == '/' && p.next() == '/' {
+			for !p.eof() && p.cur() != '\n' && p.cur() != '\r' {
+				p.advance()
+			}
+			continue
+		}
+		if c == '/' && p.next() == '*' {
+			p.advance()
+			p.advance()
+			for !p.eof() {
+				if p.cur() == '*' && p.next() == '/' {
+					p.advance()
+					p.advance()
+					break
+				}
+				p.advance()
+			}
+			continue
+		}
+		if c == '<' && isIdentStart(p.next()) {
+			p.parseElement() // 与生产 readBraced 的唯一差异
+			continue
+		}
+		p.advance()
+		if c == '{' {
+			depth++
+		}
+		if c == '}' {
+			depth--
+		}
+	}
+	end := p.i
+	if end > start+1 && p.src[end-1] == '}' {
+		end--
+	}
+	return p.src[start+1 : end]
+}
+
+// TestReadBracedExprParity 直接守护真正依赖 skipElement 的调用点：readBraced。
+// 对一批含内嵌 JSX 的表达式，断言 skip 版与 parse 版返回的表达式原文、游标终点一致。
+// 覆盖：条件块内 JSX、else if、嵌套插值、未闭合字符串/标签、行块注释、模板串等边界。
+func TestReadBracedExprParity(t *testing.T) {
+	cases := []string{
+		`{condition ? <Panel><Button /></Panel> : nil}`,
+		`{a ? <A title={t}>{x}</A> : <B/>}`,
+		`{items.map((x) => <i>{x}</i>)}`,
+		`{f(<A x={1}/>, <B y={g(<C/>)}/>)}`,
+		`{/* c */ ok ? <A>/*x*/</A> : nil}`,
+		`{ if ok { <A/> } else if bad { <B/> } else { <C/> } }`,
+		`{ cond ? <A if={ok}><B else/></A> : <D/> }`,
+		"{ \"unterminated string <A>\" + x }",        // 引号内的 <A> 不应触发 JSX 跳过
+		`{ a ? <A>unclosed`,                          // 未闭合 JSX
+		"{ nested { brace } ? <A/> : <B/> }",         // 嵌套花括号
+		"{ `template <A/> ${x}` }",                   // 模板串内的 JSX 样文本
+		`{ <A>// line comment` + "\n" + `text</A> }`, // 元素内行注释 + 换行
+		`{ <A>/* block <B/> */text</A> }`,            // 元素内块注释（含伪标签）
+	}
+	for _, s := range cases {
+		p1 := newJSXParser(s, NoPos)
+		r1 := p1.readBraced()
+		p2 := newJSXParser(s, NoPos)
+		r2 := readBracedWithParse(p2)
+		if r1 != r2 || p1.i != p2.i || p1.line != p2.line || p1.col != p2.col {
+			t.Errorf("readBraced 不一致 SRC=%q\n  skip: text=%q i=%d line=%d col=%d\n  parse:text=%q i=%d line=%d col=%d",
+				s, r1, p1.i, p1.line, p1.col, r2, p2.i, p2.line, p2.col)
+		}
+	}
+}
