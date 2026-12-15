@@ -43,23 +43,23 @@ import (
 // 明暗主题的令牌值，因此旧组件在浅色主题下也不会残留深色控件。
 // 更完整的 Apple 配色/圆角/阴影/材质标度见 apple_theme.go。
 var (
-	 ThemeBg       = AppleWindowBg   // 页面底色
-	 ThemeGrouped  = AppleGroupedBg  // 分组底
-	 ThemePanel    = AppleElevated   // 卡片底
-	 ThemeFill     = AppleFill       // 控件填充 / 次级底
-	 ThemeSkeleton = AppleFill2      // 骨架屏占位块
-	 ThemeBorder   = AppleSeparator  // 常规描边
-	 ThemeBorder2  = AppleSeparator2 // 更亮描边 / 分隔线
-	 ThemeHairline = AppleHairline   // 高光细描边（浮层）
-	 ThemeMaterial = AppleMaterialThick // 半透明材质（浮层）
-	 ThemeScrim    = AppleScrim      // 遮罩
-	 ThemeText     = AppleLabel      // 主文字
-	 ThemeMuted    = AppleLabel2     // 次要文字/占位符
-	 ThemeFaint    = AppleLabel3     // 三级文字
-	 ThemeOnAccent = "#ffffff"       // 强调色背景上的文字
-	 ThemeAccent   = AppleBlue       // 主强调（系统蓝）
-	 ThemeInputBg  = AppleInputBg    // 输入框底（光标靠同色隐藏）
-	 CursorColor   = AppleBlue
+	ThemeBg       = AppleWindowBg      // 页面底色
+	ThemeGrouped  = AppleGroupedBg     // 分组底
+	ThemePanel    = AppleElevated      // 卡片底
+	ThemeFill     = AppleFill          // 控件填充 / 次级底
+	ThemeSkeleton = AppleFill2         // 骨架屏占位块
+	ThemeBorder   = AppleSeparator     // 常规描边
+	ThemeBorder2  = AppleSeparator2    // 更亮描边 / 分隔线
+	ThemeHairline = AppleHairline      // 高光细描边（浮层）
+	ThemeMaterial = AppleMaterialThick // 半透明材质（浮层）
+	ThemeScrim    = AppleScrim         // 遮罩
+	ThemeText     = AppleLabel         // 主文字
+	ThemeMuted    = AppleLabel2        // 次要文字/占位符
+	ThemeFaint    = AppleLabel3        // 三级文字
+	ThemeOnAccent = "#ffffff"          // 强调色背景上的文字
+	ThemeAccent   = AppleBlue          // 主强调（系统蓝）
+	ThemeInputBg  = AppleInputBg       // 输入框底（光标靠同色隐藏）
+	CursorColor   = AppleBlue
 )
 
 var tones = map[string]string{
@@ -96,13 +96,16 @@ var (
 	inputSeq atomic.Uint64 // token 生成器
 )
 
-var focusToken = Signal.New(""   )// 当前聚焦输入框的 token；空串表示无焦点
-var blinkOn = Signal.New(true )// 光标是否可见
-var preeditText = Signal.New(""   )// 当前组字态文本（IME preedit，未上屏）；空串表示无组字
-var caretCol = Signal.New(0     )// 当前聚焦输入框的光标列（rune 索引）
-var caretPinned = Signal.New(false )// 光标列是否被显式定位（点击/编辑）；未定位时跟随文本末尾
-var inputNarrowW = Signal.New(7.15  )// FontBody 下窄字符（ASCII）平均 advance（px）
-var inputWideW = Signal.New(13.0  )// FontBody 下宽字符（CJK）平均 advance（px）
+var focusToken = Signal.New("")       // 当前聚焦输入框的 token；空串表示无焦点
+var blinkOn = Signal.New(true)        // 光标是否可见
+var preeditText = Signal.New("")      // 当前组字态文本（IME preedit，未上屏）；空串表示无组字
+var caretCol = Signal.New(0)          // 当前聚焦输入框的光标列（rune 索引）
+var caretPinned = Signal.New(false)   // 光标列是否被显式定位（点击/编辑）；未定位时跟随文本末尾
+var inputNarrowW = Signal.New(7.15)   // FontBody 下窄字符（ASCII）平均 advance（px）
+var inputWideW = Signal.New(13.0)     // FontBody 下宽字符（CJK）平均 advance（px）
+var selAnchor = Signal.New(-1)        // 选区锚点列（rune）；-1 表示无选区，光标列即 head
+var inputWindowCap = Signal.New(0)    // 窗口可容纳的 rune 数（装配层按框宽/字宽注入；<=0 表示不截断）
+var inputScrollLeft = Signal.New(0.0) // 兼容保留（恒 0）；超长文本改用 rune 窗口截断，绕开 Rust scroll-left 裁剪缺陷
 
 // toggleBlink 经 UI Runtime 投递翻转光标状态。
 //
@@ -111,7 +114,7 @@ var inputWideW = Signal.New(13.0  )// FontBody 下宽字符（CJK）平均 advan
 // 并发写会触发 fatal error: concurrent map writes。UI 未就绪/已关闭时
 // Signal.safe 安全跳过，不静默在后台线程执行。
 func toggleBlink() {
-	Signal.Safe(func() { blinkOn(!blinkOn() )})
+	Signal.Safe(func() { blinkOn(!blinkOn()) })
 }
 
 func init() {
@@ -139,16 +142,16 @@ func defaultOnInput(_ scene.EventContext) {}
 //	width   像素宽度（默认按内容）
 //	height  像素高度（默认按内容，padding 撑开）
 //	onClick Handler 事件
- type ButtonProps struct {
-	 Label Signal.Signal[string]
-	 Variant Signal.Signal[string]
-	 Width Signal.Signal[string]
-	 Height Signal.Signal[string]
-	 Icon Signal.Signal[string]
-	 OnClick scene.Handler
+type ButtonProps struct {
+	Label   Signal.Signal[string]
+	Variant Signal.Signal[string]
+	Width   Signal.Signal[string]
+	Height  Signal.Signal[string]
+	Icon    Signal.Signal[string]
+	OnClick scene.Handler
 }
 
- func Button(props ButtonProps) *scene.Instance {
+func Button(props ButtonProps) *scene.Instance {
 	// 全部走主题 getter：主题切换时按钮自动重绘（浅色模式不再残留深色底）。
 	accentOf := tkTone("primary")
 	dangerOf := tkTone("danger")
@@ -211,8 +214,16 @@ func defaultOnInput(_ scene.EventContext) {}
 	// macOS 控件高 28pt：固定 height + 对称 padding，紧凑对齐 HIG。
 	// width 空则不写（对齐原 if append）；icon + label 横向并排：
 	// 显式 row，否则默认 column 会把图标与文字竖排。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"button",},scene.Op{Code:scene.OpAttr,Arg:"7",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"continuous",Key:"corner-style",},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"5",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"pointer",Key:"cursor",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"bg 160ms ease, border 160ms ease",Key:"transition",},scene.Op{Code:scene.OpDynAttr,Key:"style",Slot:8,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:9,},scene.Op{Code:scene.OpBranch,Slot:10,},scene.Op{Code:scene.OpDynChild,Slot:11,},scene.Op{Code:scene.OpClose,},},N:12,}, func() any{ return RadiusSmall }, func() any{ return HairlineWidth }, func() any{ return FontBody }, func() any{ return heightVal() }, func() any{ return props.Width() }, func() any{ return bgGetter() }, func() any{ return colorGetter() }, func() any{ return borderGetter() }, func() any{ return scene.Style{Hover:&scene.Style{Bg:pseudoStateColor(bgGetter(), false),Border:pseudoStateColor(bgGetter(), false),},Active:&scene.Style{Bg:pseudoStateColor(bgGetter(), true),Border:pseudoStateColor(bgGetter(), true),},} }, func() any{ return props.OnClick }, scene.BranchGetter(func() int{if hasIcon { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpComp,Arg:"ButtonIcon",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return ButtonIcon(scene.Props{}) }) }), func() any{ return props.Label() })
+	return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "button"}, scene.Op{Code: scene.OpAttr, Arg: "7", Key: "padding"}, scene.Op{Code: scene.OpDynAttr, Key: "border-radius", Slot: 0}, scene.Op{Code: scene.OpAttr, Arg: "continuous", Key: "corner-style"}, scene.Op{Code: scene.OpDynAttr, Key: "border-width", Slot: 1}, scene.Op{Code: scene.OpDynAttr, Key: "font-size", Slot: 2}, scene.Op{Code: scene.OpAttr, Arg: "bold", Key: "weight"}, scene.Op{Code: scene.OpAttr, Arg: "row", Key: "flex-direction"}, scene.Op{Code: scene.OpAttr, Arg: "5", Key: "gap"}, scene.Op{Code: scene.OpAttr, Arg: "center", Key: "align-items"}, scene.Op{Code: scene.OpAttr, Arg: "center", Key: "justify-content"}, scene.Op{Code: scene.OpDynAttr, Key: "height", Slot: 3}, scene.Op{Code: scene.OpAttr, Arg: "pointer", Key: "cursor"}, scene.Op{Code: scene.OpOptAttr, Key: "width", Slot: 4}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 5}, scene.Op{Code: scene.OpDynAttr, Key: "color", Slot: 6}, scene.Op{Code: scene.OpDynAttr, Key: "border", Slot: 7}, scene.Op{Code: scene.OpAttr, Arg: "bg 160ms ease, border 160ms ease", Key: "transition"}, scene.Op{Code: scene.OpDynAttr, Key: "style", Slot: 8}, scene.Op{Code: scene.OpEvent, Key: "onClick", Slot: 9}, scene.Op{Code: scene.OpBranch, Slot: 10}, scene.Op{Code: scene.OpDynChild, Slot: 11}, scene.Op{Code: scene.OpClose}}, N: 12}, func() any { return RadiusSmall }, func() any { return HairlineWidth }, func() any { return FontBody }, func() any { return heightVal() }, func() any { return props.Width() }, func() any { return bgGetter() }, func() any { return colorGetter() }, func() any { return borderGetter() }, func() any {
+		return scene.Style{Hover: &scene.Style{Bg: pseudoStateColor(bgGetter(), false), Border: pseudoStateColor(bgGetter(), false)}, Active: &scene.Style{Bg: pseudoStateColor(bgGetter(), true), Border: pseudoStateColor(bgGetter(), true)}}
+	}, func() any { return props.OnClick }, scene.BranchGetter(func() int {
+		if hasIcon {
+			return 0
+		}
+		return -1
+	}, func() *scene.Instance {
+		return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "#frag"}, scene.Op{Code: scene.OpComp, Arg: "ButtonIcon", Slot: 0}, scene.Op{Code: scene.OpClose}}, N: 1}, func() any { return ButtonIcon(scene.Props{}) })
+	}), func() any { return props.Label() })
 }
 
 // ---------- Input ----------
@@ -230,17 +241,17 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 // id 是业务传入的稳定标识（HTML input 也有 id 概念）：Input 嵌在动态 children 插槽
 // 里会被反复重建，随机 token 每重建一次就变、焦点会丢；id 跨重建不变。未传 id 时
 // 才按组件序号兜底生成（这种情形下的焦点稳定性由调用方负责）。
- type InputProps struct {
-	 Id Signal.Signal[string]
-	 Value Signal.Signal[string]
-	 Placeholder Signal.Signal[string]
-	 Width Signal.Signal[string] 
-	 Tone Signal.Signal[string]
-	 Icon Signal.Signal[string]
-	 OnInput scene.Handler
+type InputProps struct {
+	Id          Signal.Signal[string]
+	Value       Signal.Signal[string]
+	Placeholder Signal.Signal[string]
+	Width       Signal.Signal[string]
+	Tone        Signal.Signal[string]
+	Icon        Signal.Signal[string]
+	OnInput     scene.Handler
 }
 
- func Input(props InputProps) *scene.Instance {
+func Input(props InputProps) *scene.Instance {
 	focusID := props.Id()
 	if focusID == "" {
 		focusID = "input-" + strconv.FormatUint(inputSeq.Add(1), 10)
@@ -290,6 +301,14 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 	}
 	// 可选前置矢量图标（如 search），随主题用 muted 色（OpComp 插槽）。
 	InputIcon := func(scene.Props) *scene.Instance { return iconNode(props.Icon(), 15, "muted") }
+	// 光标绝对定位 left：6px padding + 可选图标(15+间距) + 前缀文本宽度。
+	caretLeft := func() string {
+		off := 6.0
+		if hasIcon {
+			off += 19 // 图标 15px + 与文本间距 4px
+		}
+		return fmt.Sprintf("%.2f", off+windowedCaretPx(props.Value()))
+	}
 
 	// 审计修复：overflow=hidden 是 Input 默认行为——超长文字裁剪在框内。
 	// 三段式光标：before / caret-mid / after + 首尾 caret 兼容旧位置语义。
@@ -314,29 +333,147 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 		}
 		return "0"
 	}
-	placeholderOf := func() string {
+	// 单文本 span 显示完整内容：不拆 before/after 两段，彻底消除双 span 接缝处
+	// 因字体测量误差累积出的间隙（长前缀时误差按字符数放大，肉眼可见"假空格"）。
+	displayText := func() string {
 		if inPreedit() {
-			return ""
+			return windowedText(props.Value())
+		}
+		if v := props.Value(); v != "" {
+			return windowedText(v)
 		}
 		return props.Placeholder()
 	}
-	beforeText := func() string {
-		b, _ := caretSplitText(props.Value(), "")
-		return b
-	}
-	afterText := func() string {
-		_, a := caretSplitText(props.Value(), placeholderOf())
-		return a
-	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"input",},scene.Op{Code:scene.OpDynAttr,Key:"gx-input-id",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"value",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"gx-input-icon",Slot:9,},scene.Op{Code:scene.OpEvent,Key:"onInput",Slot:10,},scene.Op{Code:scene.OpBranch,Slot:11,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"caret-start",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:12,},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:13,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:15,},scene.Op{Code:scene.OpDynChild,Slot:16,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"caret-mid",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:17,},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:18,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:19,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:20,},scene.Op{Code:scene.OpDynChild,Slot:21,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:22,},scene.Op{Code:scene.OpAttr,Arg:"underline",Key:"text-decoration-line",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:23,},scene.Op{Code:scene.OpDynChild,Slot:24,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"caret-end",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:25,},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:26,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:27,}, func() any{ return focusID }, func() any{ return RadiusSmall }, func() any{ return CornerStyleContinuous }, func() any{ return HairlineWidth }, func() any{ return ControlHeight }, func() any{ return w }, func() any{ return inputBgOf() }, func() any{ return border() }, func() any{ return props.Value() }, func() any{ return props.Icon() }, func() any{ return onInputHandler }, scene.BranchGetter(func() int{if hasIcon { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpComp,Arg:"InputIcon",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return InputIcon(scene.Props{}) }) }), func() any{ return caretWidthStart() }, func() any{ return cursorBg() }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return beforeText() }, func() any{ return caretWidthMid() }, func() any{ return cursorBg() }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return afterText() }, func() any{ return FontBody }, func() any{ return textColor() }, func() any{ return preedit() }, func() any{ return caretWidthEnd() }, func() any{ return cursorBg() })
+	return scene.Render(
+		scene.Template{
+			Ops: []scene.Op{
+				el("input"),
+				dynAttr("gx-input-id", 0),
+				dynAttr("border-radius", 1),
+				dynAttr("corner-style", 2),
+				dynAttr("border-width", 3),
+				attr("padding", "6"),
+				dynAttr("height", 4),
+				attr("flex-direction", "row"),
+				attr("align-items", "center"),
+				attr("position", "relative"),
+				dynAttr("width", 5),
+				attr("overflow", "hidden"),
+				dynAttr("scroll-left", 6),
+				dynAttr("bg", 7),
+				dynAttr("border", 8),
+				dynAttr("value", 9),
+				dynAttr("gx-input-icon", 10),
+				event("onInput", 11),
+				scene.Op{Code: scene.OpBranch, Slot: 12},
+				// 光标绝对定位叠加，不占文本流宽度——消除"光标即空格"的假象。
+				// 保留 gx-role/width 兼容既有测试契约。
+				el("span"),
+				attr("gx-role", "caret-start"),
+				attr("position", "absolute"),
+				dynAttr("left", 13),
+				attr("top", "6"),
+				dynAttr("width", 14),
+				attr("height", "13"),
+				dynAttr("bg", 15),
+				attr("pointer-events", "none"),
+				attr("z-index", "3"),
+				closeEl(),
+				// 完整文本 span + 全局选区高亮
+				el("span"),
+				dynAttr("font-size", 16),
+				dynAttr("color", 17),
+				dynAttr("selection-range", 18),
+				dynAttr("style", 19),
+				dynChild(20),
+				closeEl(),
+				el("span"),
+				attr("gx-role", "caret-mid"),
+				attr("position", "absolute"),
+				dynAttr("left", 21),
+				attr("top", "6"),
+				dynAttr("width", 22),
+				attr("height", "13"),
+				dynAttr("bg", 23),
+				attr("pointer-events", "none"),
+				attr("z-index", "3"),
+				closeEl(),
+				// IME 组字预览
+				el("span"),
+				dynAttr("font-size", 24),
+				attr("text-decoration-line", "underline"),
+				dynAttr("color", 25),
+				dynChild(26),
+				closeEl(),
+				el("span"),
+				attr("gx-role", "caret-end"),
+				attr("position", "absolute"),
+				dynAttr("left", 27),
+				attr("top", "6"),
+				dynAttr("width", 28),
+				attr("height", "13"),
+				dynAttr("bg", 29),
+				attr("pointer-events", "none"),
+				attr("z-index", "3"),
+				closeEl(),
+				closeEl(),
+			},
+			N: 30,
+		},
+		func() any { return focusID },
+		func() any { return RadiusSmall },
+		func() any { return CornerStyleContinuous },
+		func() any { return HairlineWidth },
+		func() any { return ControlHeight },
+		func() any { return w },
+		func() any { return "0.00" }, // scroll-left 恒 0：超长文本改用 rune 窗口截断，避免 Rust 绘制期平移裁掉文本
+		func() any { return inputBgOf() },
+		func() any { return border() },
+		func() any { return props.Value() },
+		func() any { return props.Icon() },
+		func() any { return onInputHandler },
+		scene.BranchGetter(func() int {
+			if hasIcon {
+				return 0
+			}
+			return -1
+		}, func() *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				el("#frag"),
+				scene.Op{Code: scene.OpComp, Arg: "InputIcon", Slot: 0},
+				closeEl(),
+			}, N: 1}, func() any { return InputIcon(scene.Props{}) })
+		}),
+		// caret-start left / width / bg
+		func() any { return caretLeft() },
+		func() any { return caretWidthStart() },
+		func() any { return cursorBg() },
+		// 完整文本 span
+		func() any { return FontBody },
+		func() any { return textColor() },
+		func() any { return windowedSelRange(props.Value()) },
+		func() any { return inputSelStyle() },
+		func() any { return displayText() },
+		// caret-mid left / width / bg
+		func() any { return caretLeft() },
+		func() any { return caretWidthMid() },
+		func() any { return cursorBg() },
+		// preedit text
+		func() any { return FontBody },
+		func() any { return textColor() },
+		func() any { return preedit() },
+		// caret-end left / width / bg
+		func() any { return caretLeft() },
+		func() any { return caretWidthEnd() },
+		func() any { return cursorBg() },
+	)
 }
 
 // BindInput 把 func(string) 包装成 Input 的 onInput Handler。
 // 新文本从 EventContext.Synthetic.Data["text"] 取出后回调 fn——业务侧写：
 //
 //	<widgets.input value={text} onInput={widgets.bindInput(func(s string) { text = s })}/>
- func BindInput(fn func(string)) scene.Handler {
+func BindInput(fn func(string)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		s := ""
 		if ctx.Synthetic != nil {
@@ -349,7 +486,7 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 }
 
 // IsInput 报告节点是否是预制输入框（带焦点 id 标记）。
- func IsInput(n *scene.Node) bool {
+func IsInput(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}
@@ -359,31 +496,33 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 
 // Focus 把节点设为当前焦点输入框；非输入框则清空焦点。
 // 写焦点 id 会触发订阅了边框/光标 getter 的 effect 重绘。
- func Focus(n *scene.Node) {
+func Focus(n *scene.Node) {
 	if !IsInput(n) {
 		focusToken("")
-		preeditText("" )// 失焦即结束组字，避免残留串被下一个输入框读到
+		preeditText("") // 失焦即结束组字，避免残留串被下一个输入框读到
 		return
 	}
 	id := fmt.Sprint(n.Props["gx-input-id"])
 	// 切换到不同输入框时清掉旧组字串；同一输入框重设焦点则保留（IME 组字中重绘不丢串）。
 	if id != focusToken() {
 		preeditText("")
-		caretPinned(false )// 切换输入框：解除光标显式定位
+		caretPinned(false) // 切换输入框：解除光标显式定位
+		selAnchor(-1)      // 切换输入框：取消选区
+		inputScrollLeft(0)
 	}
 	focusToken(id)
 }
 
 // Blur 清空焦点并结束组字。
- func Blur() { focusToken(""); preeditText(""); caretPinned(false )}
+func Blur() { focusToken(""); preeditText(""); caretPinned(false); selAnchor(-1) }
 
 // Focused 返回当前是否有聚焦输入框。
- func Focused() bool { return focusToken() != "" }
+func Focused() bool { return focusToken() != "" }
 
 // FocusedInputIn 从当前帧场景树里找回焦点输入框节点。
 // 用稳定的 gx-input-id 而非裸指针定位，嵌在动态插槽里的组件被重建后仍能命中；
 // GUI 层每次按键时调用它。
- func FocusedInputIn(root *scene.Node) *scene.Node {
+func FocusedInputIn(root *scene.Node) *scene.Node {
 	id := focusToken()
 	if id == "" {
 		return nil
@@ -447,7 +586,7 @@ func dispatchText(n *scene.Node, next string) bool {
 // 真正上屏时由 IME commit 调用 ClearPreedit 清掉预览，再经 InputChar 逐个 rune 落库。
 // text 为空串等价于 ClearPreedit（输入法取消组字 / unmark）。
 // 返回是否命中了焦点输入框（无焦点或 n 非输入框时不生效）。
- func InputPreedit(n *scene.Node, text string) bool {
+func InputPreedit(n *scene.Node, text string) bool {
 	if !IsInput(n) || !Focused() {
 		return false
 	}
@@ -456,10 +595,10 @@ func dispatchText(n *scene.Node, next string) bool {
 }
 
 // ClearPreedit 清空组字态。IME 上屏、取消组字或失焦时调用。
- func ClearPreedit() { preeditText("" )}
+func ClearPreedit() { preeditText("") }
 
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
- func InputChar(n *scene.Node, ch rune) bool {
+func InputChar(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -467,7 +606,7 @@ func dispatchText(n *scene.Node, next string) bool {
 }
 
 // InputBackspace 删除焦点输入框末尾一个字符（按 rune），返回是否处理。
- func InputBackspace(n *scene.Node) bool {
+func InputBackspace(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -484,29 +623,35 @@ func dispatchText(n *scene.Node, next string) bool {
 // Card 已迁移到 card.gx（GX 语言编写），编译产物为 card.go。
 
 // Badge 预制小徽章。props: label, tone, dot（是否前置圆点）。
- type BadgeProps struct {
-	 Label Signal.Signal[string]
-	 Tone Signal.Signal[string]
-	 Dot Signal.Signal[bool]
+type BadgeProps struct {
+	Label Signal.Signal[string]
+	Tone  Signal.Signal[string]
+	Dot   Signal.Signal[bool]
 }
 
- func Badge(props BadgeProps) *scene.Instance {
+func Badge(props BadgeProps) *scene.Instance {
 	toneOf := tkTone(props.Tone())
 	panelOf := tkPanel()
 
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"5",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"5",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:3,},scene.Op{Code:scene.OpBranch,Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return RadiusPill }, func() any{ return FontFootnote }, func() any{ return panelOf() }, func() any{ return toneOf() }, scene.BranchGetter(func() int{if props.Dot() { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"7",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"7",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return toneOf() }) }), func() any{ return props.Label() })
+	return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "span"}, scene.Op{Code: scene.OpDynAttr, Key: "border-radius", Slot: 0}, scene.Op{Code: scene.OpAttr, Arg: "5", Key: "padding"}, scene.Op{Code: scene.OpDynAttr, Key: "font-size", Slot: 1}, scene.Op{Code: scene.OpAttr, Arg: "bold", Key: "weight"}, scene.Op{Code: scene.OpAttr, Arg: "row", Key: "flex-direction"}, scene.Op{Code: scene.OpAttr, Arg: "center", Key: "align-items"}, scene.Op{Code: scene.OpAttr, Arg: "5", Key: "gap"}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 2}, scene.Op{Code: scene.OpDynAttr, Key: "color", Slot: 3}, scene.Op{Code: scene.OpBranch, Slot: 4}, scene.Op{Code: scene.OpDynChild, Slot: 5}, scene.Op{Code: scene.OpClose}}, N: 6}, func() any { return RadiusPill }, func() any { return FontFootnote }, func() any { return panelOf() }, func() any { return toneOf() }, scene.BranchGetter(func() int {
+		if props.Dot() {
+			return 0
+		}
+		return -1
+	}, func() *scene.Instance {
+		return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "#frag"}, scene.Op{Code: scene.OpElem, Arg: "span"}, scene.Op{Code: scene.OpAttr, Arg: "7", Key: "width"}, scene.Op{Code: scene.OpAttr, Arg: "7", Key: "height"}, scene.Op{Code: scene.OpAttr, Arg: "4", Key: "border-radius"}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 0}, scene.Op{Code: scene.OpClose}, scene.Op{Code: scene.OpClose}}, N: 1}, func() any { return toneOf() })
+	}), func() any { return props.Label() })
 }
 
 // Progress 预制进度条。props: value(0-100), width, tone, label。
- type ProgressProps struct {
-	 Value Signal.Signal[int]
-	 Width Signal.Signal[string] 
-	 Tone Signal.Signal[string]
-	 Label Signal.Signal[string]
+type ProgressProps struct {
+	Value Signal.Signal[int]
+	Width Signal.Signal[string]
+	Tone  Signal.Signal[string]
+	Label Signal.Signal[string]
 }
 
- func Progress(props ProgressProps) *scene.Instance {
+func Progress(props ProgressProps) *scene.Instance {
 	w := props.Width()
 	if w == "" {
 		w = "300"
@@ -526,26 +671,26 @@ return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]s
 		}
 		return strconv.Itoa(trackW * v / 100)
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:2,},scene.Op{Code:scene.OpDynChild,Slot:3,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:8,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:9,}, func() any{ return w }, func() any{ return FontCallout }, func() any{ return mutedOf() }, func() any{ return props.Label() }, func() any{ return RadiusPill }, func() any{ return trackOf() }, func() any{ return RadiusPill }, func() any{ return accentOf() }, func() any{ return fillWidth() })
+	return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "div"}, scene.Op{Code: scene.OpAttr, Arg: "column", Key: "flex-direction"}, scene.Op{Code: scene.OpAttr, Arg: "6", Key: "gap"}, scene.Op{Code: scene.OpDynAttr, Key: "width", Slot: 0}, scene.Op{Code: scene.OpElem, Arg: "span"}, scene.Op{Code: scene.OpDynAttr, Key: "font-size", Slot: 1}, scene.Op{Code: scene.OpAttr, Arg: "bold", Key: "weight"}, scene.Op{Code: scene.OpDynAttr, Key: "color", Slot: 2}, scene.Op{Code: scene.OpDynChild, Slot: 3}, scene.Op{Code: scene.OpClose}, scene.Op{Code: scene.OpElem, Arg: "div"}, scene.Op{Code: scene.OpDynAttr, Key: "border-radius", Slot: 4}, scene.Op{Code: scene.OpAttr, Arg: "6", Key: "height"}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 5}, scene.Op{Code: scene.OpElem, Arg: "div"}, scene.Op{Code: scene.OpAttr, Arg: "6", Key: "height"}, scene.Op{Code: scene.OpDynAttr, Key: "border-radius", Slot: 6}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 7}, scene.Op{Code: scene.OpDynAttr, Key: "width", Slot: 8}, scene.Op{Code: scene.OpClose}, scene.Op{Code: scene.OpClose}, scene.Op{Code: scene.OpClose}}, N: 9}, func() any { return w }, func() any { return FontCallout }, func() any { return mutedOf() }, func() any { return props.Label() }, func() any { return RadiusPill }, func() any { return trackOf() }, func() any { return RadiusPill }, func() any { return accentOf() }, func() any { return fillWidth() })
 }
 
 // Divider 预制分隔线。props: width（默认 100% 由父撑开）。
- type DividerProps struct {
-	 Width Signal.Signal[string]
+type DividerProps struct {
+	Width Signal.Signal[string]
 }
 
- func Divider(props DividerProps) *scene.Instance {
+func Divider(props DividerProps) *scene.Instance {
 	borderOf := tkBorder()
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpClose,},},N:2,}, func() any{ return borderOf() }, func() any{ return props.Width() })
+	return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "div"}, scene.Op{Code: scene.OpAttr, Arg: "1", Key: "height"}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 0}, scene.Op{Code: scene.OpOptAttr, Key: "width", Slot: 1}, scene.Op{Code: scene.OpClose}}, N: 2}, func() any { return borderOf() }, func() any { return props.Width() })
 }
 
 // Row 预制横向 flex 容器。props: gap, align, justify, children。
- func Row(props scene.Props) *scene.Instance {
+func Row(props scene.Props) *scene.Instance {
 	return flexBox(props, "row")
 }
 
 // Col 预制纵向 flex 容器。props: gap, align, justify, children。
- func Col(props scene.Props) *scene.Instance {
+func Col(props scene.Props) *scene.Instance {
 	return flexBox(props, "column")
 }
 
@@ -617,7 +762,7 @@ func propToStyleString(v any) (string, bool) {
 // SetInputMetrics 注入 FontBody 下窄/宽字符的平均 advance（px）。
 // 装配层在启动时调用一次（实测值来自后端文本测量），使点击命中与实际渲染
 // 字形宽度一致；不调用则用默认值（≈Consolas 13px / CJK 13px）。
- func SetInputMetrics(narrow, wide float64) {
+func SetInputMetrics(narrow, wide float64) {
 	if narrow > 0 {
 		inputNarrowW(narrow)
 	}
@@ -627,17 +772,22 @@ func propToStyleString(v any) (string, bool) {
 }
 
 // CaretColumn 返回当前光标列（rune 索引）。
- func CaretColumn() int { return caretCol() }
+func CaretColumn() int { return caretCol() }
+
+// EffectiveCaretOf 导出 effectiveCaret：装配层做滚动锚定计算用。
+func EffectiveCaretOf(text string) int { return effectiveCaret(text) }
 
 // SetCaretColumn 设置光标列（显式定位），自动 clamp 到 [0, len(text)]。
- func SetCaretColumn(text string, col int) {
+func SetCaretColumn(text string, col int) {
 	caretCol(clampCaret(text, col))
+	selAnchor(-1) // 显式定位光标即收起选区
 	caretPinned(true)
+	fireInputSync(text)
 }
 
 // UnpinCaret 解除显式定位，让光标回到「跟随文本末尾」的默认语义。
 // 装配层在整体替换文本（setInputText：粘贴整段/剪切）后调用。
- func UnpinCaret() { caretPinned(false )}
+func UnpinCaret() { caretPinned(false) }
 
 // caretCell 返回单个 rune 占用的「格数」：CJK/全角 2 格，其余 1 格。
 // 与 widgets/editor.go 的 runeCells 同口径；这里独立实现避免 editor 的内部
@@ -714,6 +864,236 @@ func effectiveCaret(text string) int {
 	return clampCaret(text, caretCol())
 }
 
+// ---------- 选区（selection）模型：anchor/head 单行的 anchor 列，head 即光标列 ----------
+
+// HasSelection 报告当前是否有非空选区。
+func HasSelection() bool {
+	return selAnchor() >= 0
+}
+
+// SelectionRange 返回当前选区的 [start,end) rune 区间（左小右大）。
+// 无选区时返回 head==start==end。
+func SelectionRange(text string) (start, end int) {
+	head := effectiveCaret(text)
+	a := selAnchor()
+	if a < 0 {
+		return head, head
+	}
+	a = clampCaret(text, a)
+	if a <= head {
+		return a, head
+	}
+	return head, a
+}
+
+// SelectionRangeProp 返回供后端 selection-range 协议的 "start:end" 串；无选区返回空串。
+func SelectionRangeProp(text string) string {
+	s, e := SelectionRange(text)
+	if e <= s {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", s, e)
+}
+
+// SelectedText 返回当前选中的文本（Ctrl+C / Ctrl+X 用）。
+func SelectedText(text string) string {
+	s, e := SelectionRange(text)
+	if e <= s {
+		return ""
+	}
+	rs := []rune(text)
+	return string(rs[s:e])
+}
+
+// SetSelection 设置选区锚点与光标列（拖选/Shift+方向键用）。
+func SetSelection(text string, anchor, head int) {
+	caretCol(clampCaret(text, head))
+	selAnchor(clampCaret(text, anchor))
+	caretPinned(true)
+	fireInputSync(text)
+}
+
+// SelectAllInput 全选整个文本框内容。
+func SelectAllInput(text string) {
+	Signal.Batch(func() {
+		selAnchor(0)
+		caretCol(len([]rune(text)))
+		caretPinned(true)
+	})
+	fireInputSync(text)
+}
+
+// ClearSelection 取消选区，保留光标列。
+func ClearSelection() { selAnchor(-1) }
+
+// caretVisibleOn(value) 判断光标是否落在该段文本——供三段式光标决定显示位置。
+func caretAtStart(value string) bool { return effectiveCaret(value) == 0 }
+func caretAtEnd(value string) bool   { return effectiveCaret(value) >= len([]rune(value)) }
+
+// caretLeftPx 返回光标相对文本起点的文档像素偏移（绝对定位光标用）。
+// 容器统一施加 scroll-left 平移整棵子树，故这里用文档坐标、不再单独减滚动。
+func caretLeftPx(value string) float64 {
+	n := effectiveCaret(value)
+	return caretPrefixWidth(value, n)
+}
+
+// InputCaretPx 导出光标相对文本起点的像素偏移（装配层算滚动/窗口用）。
+func InputCaretPx(value string) float64 { return caretLeftPx(value) }
+
+// inputWindowBounds 计算当前 rune 窗口 [start,end)：保证光标列落在窗口内，
+// 窗口容量由装配层按框宽/字宽注入。cap<=0（未注入/短框）返回全串。
+// 光标靠近尾部时窗口右移，让输入超长 URL 时尾部与光标始终可见。
+func inputWindowBounds(value string) (start, end int) {
+	rs := []rune(value)
+	n := len(rs)
+	capN := inputWindowCap()
+	if capN <= 0 || n <= capN {
+		return 0, n
+	}
+	caret := effectiveCaret(value)
+	// 让光标落在窗口内且尽量靠右（保留左侧少量上下文）。
+	start = caret - capN + 3 // 光标左侧保留 3 字符
+	if start < 0 {
+		start = 0
+	}
+	if start > n-capN {
+		start = n - capN
+	}
+	end = start + capN
+	if end > n {
+		end = n
+	}
+	return start, end
+}
+
+// windowedText 返回窗口内的显示子串（光标超长时只渲染可见部分）。
+func windowedText(value string) string {
+	s, e := inputWindowBounds(value)
+	return string([]rune(value)[s:e])
+}
+
+// windowedCaretPx 返回光标相对窗口起点（显示子串首字符）的像素偏移，供绝对定位光标使用。
+func windowedCaretPx(value string) float64 {
+	s, _ := inputWindowBounds(value)
+	return caretPrefixWidth(value, effectiveCaret(value)) - caretPrefixWidth(value, s)
+}
+
+// windowedSelRange 把全局选区 [gs,ge) 换算到显示子串内的 rune 区间。
+func windowedSelRange(value string) string {
+	gs, ge := SelectionRange(value)
+	if ge <= gs {
+		return ""
+	}
+	s, e := inputWindowBounds(value)
+	a, b := gs-s, ge-s
+	if a < 0 {
+		a = 0
+	}
+	if b > e-s {
+		b = e - s
+	}
+	if b <= a {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", a, b)
+}
+
+// SetInputWindowCap 装配层按「框内容宽 / 窄字符宽」注入窗口容量（rune 数）。
+func SetInputWindowCap(n int) {
+	if n > 0 {
+		inputWindowCap(n)
+	}
+}
+
+// InputWindowStart 返回指定文本当前显示窗口的起始 rune 列（装配层点击定位补偿用）。
+func InputWindowStart(value string) int {
+	s, _ := inputWindowBounds(value)
+	return s
+}
+
+// inputSyncHook 由装配层（bridge）注册：任何文本/光标变更后同步回调，
+// 让装配层拿到"新值+新光标像素"即时计算 scroll-left，避免读节点旧 props
+// 导致的滚动量偏差（signal 尚未传播到节点时 props 是旧值）。
+var inputSyncHook func(value string, caretPx float64)
+
+// SetInputSyncHook 注册文本/光标变更同步回调（装配层启动时调用一次）。
+func SetInputSyncHook(fn func(value string, caretPx float64)) { inputSyncHook = fn }
+
+// fireInputSync 触发装配层滚动同步；caret 为 -1 时表示光标未变。
+func fireInputSync(value string) {
+	if inputSyncHook != nil {
+		inputSyncHook(value, caretLeftPx(value))
+	}
+}
+
+// beforeSelRange / afterSelRange 把全局选区 [s,e) 换算到 before/after 两段
+// 文本各自的 rune 区间（selection-range 是相对本节点文本的索引）。
+func beforeSelRange(value string) string {
+	s, e := SelectionRange(value)
+	if e <= s {
+		return ""
+	}
+	col := effectiveCaret(value)
+	b := e
+	if b > col {
+		b = col
+	}
+	if b <= s {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", s, b)
+}
+
+func afterSelRange(value string) string {
+	s, e := SelectionRange(value)
+	if e <= s {
+		return ""
+	}
+	col := effectiveCaret(value)
+	a := s
+	if a < col {
+		a = col
+	}
+	if e <= a {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", a-col, e-col)
+}
+
+// inputSelStyle 返回选区配色的 style 子表（&::selection），供文本 span 声明。
+func inputSelStyle() scene.Style {
+	return scene.Style{Selection: &scene.Style{Bg: "#264f78", Color: "#ffffff"}}
+}
+
+// fullSelRange 返回选区在完整文本上的 rune 区间（单文本 span 渲染用）。
+// 单 span 方案下文本不再拆 before/after 两段，selection-range 直接用全局区间。
+// 无选区返回空串（后端不画高亮）。
+func fullSelRange(value string) string {
+	s, e := SelectionRange(value)
+	if e <= s {
+		return ""
+	}
+	n := len([]rune(value))
+	if s < 0 {
+		s = 0
+	}
+	if e > n {
+		e = n
+	}
+	if e <= s {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", s, e)
+}
+
+// caretPickGlobal 把「相对可见窗口起点」的 x 像素换算为全文 rune 列。
+// 点击落在显示子串上，先在该子串上定位列，再加窗口起始列。
+func caretPickGlobal(text string, localX float64) int {
+	s, _ := inputWindowBounds(text)
+	sub := string([]rune(text)[s:])
+	return clampCaret(text, s+caretPickColumn(sub, localX))
+}
+
 // FocusAt 聚焦输入框并把光标定位到点击处。
 //
 // 参数：
@@ -723,41 +1103,85 @@ func effectiveCaret(text string) int {
 //     换算得到；GPUI 后端同理传其布局盒换算值。
 //
 // 返回是否命中输入框。光标列按当前字符宽度实测/估算换算，并 clamp 到文本长度。
- func FocusAt(n *scene.Node, localX float64) bool {
+func FocusAt(n *scene.Node, localX float64) bool {
 	if !IsInput(n) {
 		return false
 	}
 	Focus(n)
 	text := inputValue(n)
-	caretCol(clampCaret(text, caretPickColumn(text, localX)))
+	col := caretPickGlobal(text, localX)
+	caretCol(col)
+	selAnchor(-1) // 普通点击落光标即取消选区；拖选起点由 SelectAtPoint 负责
 	caretPinned(true)
+	fireInputSync(text)
+	return true
+}
+
+// SelectAtPoint 在点击落点处设置选区锚点（拖选起点）。 Shift 扩展由 ExtendSelectionToPoint 负责。
+func SelectAtPoint(n *scene.Node, localX float64) bool {
+	if !IsInput(n) {
+		return false
+	}
+	Focus(n)
+	text := inputValue(n)
+	col := caretPickGlobal(text, localX)
+	SetSelection(text, col, col)
+	return true
+}
+
+// ExtendSelectionToPoint 把选区 head 扩展到点击处，anchor 不变（拖选过程）。
+func ExtendSelectionToPoint(n *scene.Node, localX float64) bool {
+	if !IsInput(n) {
+		return false
+	}
+	text := inputValue(n)
+	col := caretPickGlobal(text, localX)
+	a := selAnchor()
+	if a < 0 {
+		a = effectiveCaret(text)
+	}
+	SetSelection(text, a, col)
 	return true
 }
 
 // InputCharAt 在当前光标列插入一个可打印字符，光标后移一位。
 // 空光标列（0）等价于头部插入；末尾列等价于原有的尾部追加。
- func InputCharAt(n *scene.Node, ch rune) bool {
+func InputCharAt(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
 	rs := []rune(inputValue(n))
-	col := effectiveCaret(string(rs))
-	next := string(rs[:col]) + string(ch) + string(rs[col:])
+	s, e := SelectionRange(string(rs))
+	next := string(rs[:s]) + string(ch) + string(rs[e:])
 	if !dispatchText(n, next) {
 		return false
 	}
-	caretCol(col + 1)
+	caretCol(s + 1)
+	selAnchor(-1)
 	caretPinned(true)
+	fireInputSync(next)
 	return true
 }
 
 // InputBackspaceAt 删除光标左侧一个字符（按 rune），光标左移一位。
 // 列 0 时无动作（与原生单行输入框一致）。
- func InputBackspaceAt(n *scene.Node) bool {
+func InputBackspaceAt(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
 	rs := []rune(inputValue(n))
+	if s, e := SelectionRange(string(rs)); e > s {
+		// 有选区：退格删掉整个选区
+		next := string(rs[:s]) + string(rs[e:])
+		if !dispatchText(n, next) {
+			return false
+		}
+		caretCol(s)
+		selAnchor(-1)
+		caretPinned(true)
+		fireInputSync(next)
+		return true
+	}
 	col := effectiveCaret(string(rs))
 	if col == 0 {
 		return false
@@ -768,39 +1192,122 @@ func effectiveCaret(text string) int {
 	}
 	caretCol(col - 1)
 	caretPinned(true)
+	fireInputSync(next)
 	return true
 }
 
 // InputDeleteAt 删除光标右侧一个字符（Delete 键），光标列不变。
- func InputDeleteAt(n *scene.Node) bool {
+func InputDeleteAt(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
 	rs := []rune(inputValue(n))
+	if s, e := SelectionRange(string(rs)); e > s {
+		// 有选区：Delete 删掉整个选区
+		next := string(rs[:s]) + string(rs[e:])
+		if !dispatchText(n, next) {
+			return false
+		}
+		caretCol(s)
+		selAnchor(-1)
+		caretPinned(true)
+		fireInputSync(next)
+		return true
+	}
 	col := effectiveCaret(string(rs))
 	if col >= len(rs) {
 		return false
 	}
 	next := string(rs[:col]) + string(rs[col+1:])
-	return dispatchText(n, next)
+	if !dispatchText(n, next) {
+		return false
+	}
+	selAnchor(-1)
+	caretPinned(true)
+	fireInputSync(next)
+	return true
+}
+
+// DeleteSelection 删除当前选区（Ctrl+X 的"剪"半边 / 显式删除键）。
+func DeleteSelection(n *scene.Node) bool {
+	if !IsInput(n) || !HasSelection() {
+		return false
+	}
+	return InputDeleteAt(n)
 }
 
 // InputPasteAt 在光标列插入任意文本（Ctrl+V），光标移到插入串末尾。
- func InputPasteAt(n *scene.Node, text string) bool {
+func InputPasteAt(n *scene.Node, text string) bool {
 	if !IsInput(n) || text == "" {
 		return false
 	}
 	rs := []rune(inputValue(n))
-	col := effectiveCaret(string(rs))
+	s, e := SelectionRange(string(rs))
 	ins := []rune(text)
-	next := string(rs[:col]) + string(ins) + string(rs[col:])
+	next := string(rs[:s]) + string(ins) + string(rs[e:])
 	if !dispatchText(n, next) {
 		return false
 	}
-	caretCol(col + len(ins))
+	caretCol(s + len(ins))
+	selAnchor(-1)
 	caretPinned(true)
+	fireInputSync(next)
 	return true
 }
+
+// ---- 光标移动（方向键 / Home / End）----
+
+// MoveCaret 把光标移动 delta 个 rune（负左正右），extend=true 时扩展选区而非折叠。
+func MoveCaret(n *scene.Node, delta int, extend bool) bool {
+	if !IsInput(n) {
+		return false
+	}
+	text := inputValue(n)
+	head := effectiveCaret(text)
+	col := clampCaret(text, head+delta)
+	if extend {
+		a := selAnchor()
+		if a < 0 {
+			a = head
+		}
+		SetSelection(text, a, col)
+	} else {
+		caretCol(col)
+		selAnchor(-1)
+		caretPinned(true)
+		fireInputSync(text)
+	}
+	return true
+}
+
+// MoveCaretTo 把光标设置到指定 rune 列（Home=0 / End=len），extend=true 扩展选区。
+func MoveCaretTo(n *scene.Node, col int, extend bool) bool {
+	if !IsInput(n) {
+		return false
+	}
+	text := inputValue(n)
+	head := effectiveCaret(text)
+	col = clampCaret(text, col)
+	if extend {
+		a := selAnchor()
+		if a < 0 {
+			a = head
+		}
+		SetSelection(text, a, col)
+	} else {
+		caretCol(col)
+		selAnchor(-1)
+		caretPinned(true)
+		fireInputSync(text)
+	}
+	return true
+}
+
+// SetScrollLeft 写入输入框水平滚动偏移（装配层滚动跟随调用）。
+func SetScrollLeft(px float64) { inputScrollLeft(px) }
+
+// InputScrollLeft 读取当前水平滚动偏移。
+func InputScrollLeft() float64 { return inputScrollLeft() }
 
 // caretSplitText 把 value 按光标列拆成光标前/后两段，供 Input 模板三段式渲染。
 // 若 value 为空则 before 为空、after 返回占位符（保持「空值显示占位符」语义）。
@@ -823,7 +1330,7 @@ func caretOffset(value string) float64 {
 
 // InputHasIcon 报告输入框是否带前置矢量图标（Icon props 非空）。
 // 装配层用它把点击 x 换算成「文本起点」局部坐标时扣除图标宽度。
- func InputHasIcon(n *scene.Node) bool {
+func InputHasIcon(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}

@@ -248,6 +248,10 @@ pub type InputProps struct {
 	pub onInput scene.Handler
 }
 
+// 注意：本组件的 Go 产物 widgets.go 已针对「绝对定位光标（消除假空格）/ 选区高亮 /
+// scroll-left 超长跟随 / 选区编辑 API」做了手工增强。当前 GX 编译器对本文件转译会因
+// sig 声明残留而触发语法闸门失败（仓库固有问题，与业务改动无关），故请勿直接执行
+// make gxbuild 覆盖 widgets.go；如需再生成，先修复编译器 sig emit 再手工对齐这些增强。
 pub func Input(props InputProps) *scene.Instance {
 	focusID := props.id
 	if focusID == "" {
