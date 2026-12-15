@@ -105,21 +105,7 @@ func (c *EmitCtx) mergeFieldDefaultsSnapshot() {
 		}
 		// 为兄弟文件独有 struct 重建 apply 位分配（≥6 普通默认字段走 genD 调用）。
 		if lay.Apply == nil {
-			apply := &applyLayout{}
-			for _, name := range lay.Order {
-				fi := lay.Fields[name]
-				if fi == nil || !fi.HasDefault || fi.IsSig {
-					continue
-				}
-				if len(apply.Slots) >= maxApplyDefaultBits {
-					apply.Overflow = true
-					break
-				}
-				apply.Slots = append(apply.Slots, applySlot{Name: name, Bit: len(apply.Slots), Def: fi.DefText})
-			}
-			if len(apply.Slots) >= minApplyDefaultFields && !apply.Overflow {
-				lay.Apply = apply
-			}
+			lay.Apply = buildApplyLayout(lay)
 		}
 	}
 }
@@ -165,6 +151,15 @@ func (c *EmitCtx) buildStructLayout(tv *TypeView) *structDefaultLayout {
 		}
 	}
 	// 构建 applyDefaults 位分配（≥6 普通默认字段）。
+	lay.Apply = buildApplyLayout(lay)
+	return lay
+}
+
+// buildApplyLayout 按声明序为有默认值的普通（非 sig）字段分配 genD 位。
+// 达到 maxApplyDefaultBits 即标记 overflow 并停止；不足 minApplyDefaultFields 或
+// overflow 时返回 nil（消费端对 nil 与 overflow 走同一条内联路径，产物一致）。
+// 主 struct 构建与兄弟文件 snapshot 重建共用本函数，避免两处循环各写一遍。
+func buildApplyLayout(lay *structDefaultLayout) *applyLayout {
 	apply := &applyLayout{}
 	for _, name := range lay.Order {
 		fi := lay.Fields[name]
@@ -177,11 +172,10 @@ func (c *EmitCtx) buildStructLayout(tv *TypeView) *structDefaultLayout {
 		}
 		apply.Slots = append(apply.Slots, applySlot{Name: name, Bit: len(apply.Slots), Def: fi.DefText})
 	}
-	if len(apply.Slots) < minApplyDefaultFields && !apply.Overflow {
-		apply = nil
+	if len(apply.Slots) < minApplyDefaultFields || apply.Overflow {
+		return nil
 	}
-	lay.Apply = apply
-	return lay
+	return apply
 }
 
 // fieldDefaultFromChildren 从字段节点提取 `= expr` 的表达式文本与需 drop 的节点。
