@@ -186,7 +186,12 @@ func (t *InputTarget) SetPreedit(text string) {
 		InputPreedit(t.Node, text)
 	}
 }
-func (t *InputTarget) ClearPreedit() { ClearPreedit() }
+// ClearPreedit 作用于 target 绑定的 node 实例，而非全局焦点 fallback。
+func (t *InputTarget) ClearPreedit() {
+	if t.Node != nil {
+		ClearPreeditAt(t.Node)
+	}
+}
 func (t *InputTarget) Backspace() {
 	if t.Node != nil {
 		InputBackspaceAt(t.Node)
@@ -198,22 +203,36 @@ func (t *InputTarget) DeleteForward() {
 	}
 }
 func (t *InputTarget) SelectAll() {
-	if t.Value != nil {
-		SelectAllInput(t.Value())
+	if t.Node != nil {
+		SelectAllInputAt(t.Node, t.valueOrEmpty())
 	}
 }
 func (t *InputTarget) SelectedText() string {
-	if t.Value == nil {
+	if t.Node == nil {
 		return ""
 	}
-	return SelectedText(t.Value())
+	return SelectedTextAt(t.Node, t.valueOrEmpty())
 }
 func (t *InputTarget) DeleteSelection() {
 	if t.Node != nil {
 		DeleteSelection(t.Node)
 	}
 }
-func (t *InputTarget) ClearSelection() { ClearSelection() }
+// ClearSelection 作用于 target 绑定的 node 实例，而非全局焦点 fallback。
+func (t *InputTarget) ClearSelection() {
+	if t.Node != nil {
+		ClearSelectionAt(t.Node)
+	}
+}
+
+// valueOrEmpty 让需要 text 的 At 操作在 Value getter 缺失时安全退化为空串
+// （状态操作的 clamp/选区计算对空串有定义，不会 panic）。
+func (t *InputTarget) valueOrEmpty() string {
+	if t.Value == nil {
+		return ""
+	}
+	return t.Value()
+}
 func (t *InputTarget) Undo()           {} // 单行预制件无撤销栈
 func (t *InputTarget) Redo()           {} // 单行预制件无重做栈
 func (t *InputTarget) Newline()        {} // 单行无换行；提交由应用层处理

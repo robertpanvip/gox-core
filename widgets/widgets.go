@@ -612,6 +612,42 @@ func dispatchText(n *scene.Node, next string) bool {
 	}
 }
 
+// ---- InputTarget 专用：绑定到指定 node 实例的焦点态操作 ----
+// 背景：InputTarget 的带 node 命令（InputCharAt 等）都作用于 stateOfNode(n)，
+// 但 ClearPreedit/SelectAll/SelectedText/ClearSelection 过去走 focusState() fallback，
+// 同一批 TextCommand 里一半操作目标实例、一半操作 fallback。这里补齐 *At(n) 版本，
+// 让 InputTarget 全方法统一绑定到同一个 node 实例，Node 为 nil 时由调用方 no-op。
+
+// ClearPreeditAt 清空指定输入框节点的组字态。
+ func ClearPreeditAt(n *scene.Node) {
+	if s := stateOfNode(n); s != nil {
+		s.ClearPreedit()
+	}
+}
+
+// SelectAllInputAt 全选指定输入框节点的内容。
+ func SelectAllInputAt(n *scene.Node, text string) {
+	if s := stateOfNode(n); s != nil {
+		s.SelectAll(text)
+	}
+	fireInputSync(text)
+}
+
+// SelectedTextAt 返回指定输入框节点当前选中的文本。
+ func SelectedTextAt(n *scene.Node, text string) string {
+	if s := stateOfNode(n); s != nil {
+		return s.SelectedText(text)
+	}
+	return ""
+}
+
+// ClearSelectionAt 取消指定输入框节点的选区，保留光标列。
+ func ClearSelectionAt(n *scene.Node) {
+	if s := stateOfNode(n); s != nil {
+		s.ClearSelection()
+	}
+}
+
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
  func InputChar(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {

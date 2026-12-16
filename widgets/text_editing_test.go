@@ -3,7 +3,6 @@ package widgets
 import (
 	"testing"
 
-	Rope "github.com/robertpanvip/gox-core/runtime/rope"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
@@ -126,89 +125,94 @@ func TestEditPlanDecisions(t *testing.T) {
 	}
 }
 
-// ropeToOffset 把 Editor helper 返回的 (line,col) 换算成全文 rune offset，便于对比。
-func ropeToOffset(r *Rope.Rope, ln int, col int) int {
-	return r.LineColToOffset(ln, col)
-}
-
-// TestSharedPlanMatchesEditorRope 验证「共享 plan 决策 + Rope 应用」与 Editor 现有
-// rope helper 在纯文本与新光标位置上等价——这是 Editor 切换到共享原语的安全前提。
-func TestSharedPlanMatchesEditorRope(t *testing.T) {
-	texts := []struct {
-		name, value string
-		ln, col     int
-		ins         string
+// TestEditorCommandsUseSharedDecisions 是 Editor 切到共享原语后的行为断言。
+// 直接构造 EditorState、下公开命令、断言文本与光标——不依赖任何 rope helper
+// （它们内部已改走共享原语，对拍会退化成自己和自己比）。这些期望值来自切换前的
+// string oracle，锁定多行合并 / CJK / 选区替换 / 边界 no-op 等关键语义。
+func TestEditorCommandsUseSharedDecisions(t *testing.T) {
+	// 插入：单行中段 / 多行行首 / CJK
+	insCases := []struct {
+		name, value, want string
+		ln, col           int
+		text              string
+		wantLn, wantCol   int
 	}{
-		{"单行中插入", "abcdef", 0, 2, "XY"},
-		{"多行行首插入", "abc\ndef", 1, 0, "中"},
-		{"多行行尾插入", "abc\ndef", 0, 3, "!"},
-		{"CJK 插入", "中文abc", 0, 1, "X"},
+		{"单行中段", "abcdef", "abXYcdef", 0, 2, "XY", 0, 4},
+		{"多行行首", "abc\ndef", "abc\n中def", 1, 0, "中", 1, 1},
+		{"多行行尾", "abc\ndef", "abc!\ndef", 0, 3, "!", 0, 4},
+		{"CJK 内插", "中文abc", "中X文abc", 0, 1, "X", 0, 2},
 	}
-	for _, c := range texts {
-		t.Run(c.name, func(t *testing.T) {
-			r := Rope.Of(c.value)
-			n := r.RuneLen()
-			off := r.LineColToOffset(c.ln, c.col)
-			// 现有 Editor helper
-			wantR, wantCol := ropeInsertText(r, c.ln, c.col, c.ins)
-			wantOff := ropeToOffset(wantR, c.ln, wantCol)
-			// 共享原语
-			gotR, gotOff := editInsertRope(r, n, off, off, c.ins)
-			if gotR.String() != wantR.String() {
-				t.Errorf("insert 文本不一致: 现有=%q 共享=%q", wantR.String(), gotR.String())
+	for _, c := range insCases {
+		t.Run("插入-"+c.name, func(t *testing.T) {
+			st := NewEditorState(c.value)
+			st.SetCursor(c.ln, c.col)
+			st.Insert(c.text)
+			if got := st.Text(); got != c.want {
+				t.Errorf("text want %q, got %q", c.want, got)
 			}
-			if gotOff != wantOff {
-				t.Errorf("insert 光标 offset 不一致: 现有=%d 共享=%d", wantOff, gotOff)
+			if st.Line() != c.wantLn || st.Col() != c.wantCol {
+				t.Errorf("cursor want (%d,%d), got (%d,%d)", c.wantLn, c.wantCol, st.Line(), st.Col())
 			}
 		})
 	}
 
-	// 退格：含行首并入上一行
+	// 退格：行内 / 行首并入上一行 / 列0 无动作
 	bsCases := []struct {
-		name, value string
-		ln, col     int
+		name, value, want string
+		ln, col           int
+		wantLn, wantCol   int
 	}{
-		{"行内退格", "abcdef", 0, 3},
-		{"行首退格并上一行", "abc\ndef", 1, 0},
+		{"行内", "abcdef", "abdef", 0, 3, 0, 2},
+		{"行首并上一行", "abc\ndef", "abcdef", 1, 0, 0, 3},
+		{"列0无动作", "abc", "abc", 0, 0, 0, 0},
 	}
 	for _, c := range bsCases {
-		t.Run(c.name, func(t *testing.T) {
-			r := Rope.Of(c.value)
-			off := r.LineColToOffset(c.ln, c.col)
-			wantR, wantLn, wantCol := ropeBackspaceAt(r, c.ln, c.col)
-			wantOff := ropeToOffset(wantR, wantLn, wantCol)
-			gotR, gotOff := editBackspaceRope(r, r.RuneLen(), off, off, off)
-			if gotR.String() != wantR.String() {
-				t.Errorf("backspace 文本不一致: 现有=%q 共享=%q", wantR.String(), gotR.String())
+		t.Run("退格-"+c.name, func(t *testing.T) {
+			st := NewEditorState(c.value)
+			st.SetCursor(c.ln, c.col)
+			st.Backspace()
+			if got := st.Text(); got != c.want {
+				t.Errorf("text want %q, got %q", c.want, got)
 			}
-			if gotOff != wantOff {
-				t.Errorf("backspace 光标 offset 不一致: 现有=%d 共享=%d", wantOff, gotOff)
+			if st.Line() != c.wantLn || st.Col() != c.wantCol {
+				t.Errorf("cursor want (%d,%d), got (%d,%d)", c.wantLn, c.wantCol, st.Line(), st.Col())
 			}
 		})
 	}
 
-	// 前向删：含行尾并入下一行
+	// 前向删：行内 / 行尾并下一行 / 末尾无动作（保留光标位置）
 	dfCases := []struct {
-		name, value string
-		ln, col     int
+		name, value, want string
+		ln, col           int
+		wantLn, wantCol   int
 	}{
-		{"行内前向删", "abcdef", 0, 2},
-		{"行尾前向删并下一行", "abc\ndef", 0, 3},
+		{"行内", "abcdef", "abdef", 0, 2, 0, 2},
+		{"行尾并下一行", "abc\ndef", "abcdef", 0, 3, 0, 3},
+		{"末尾无动作", "abc", "abc", 0, 3, 0, 3},
 	}
 	for _, c := range dfCases {
-		t.Run(c.name, func(t *testing.T) {
-			r := Rope.Of(c.value)
-			off := r.LineColToOffset(c.ln, c.col)
-			wantR, wantCol := ropeDeleteForward(r, c.ln, c.col)
-			wantLn := c.ln
-			wantOff := ropeToOffset(wantR, wantLn, wantCol)
-			gotR, gotOff := editDeleteForwardRope(r, r.RuneLen(), off, off, off)
-			if gotR.String() != wantR.String() {
-				t.Errorf("delete 文本不一致: 现有=%q 共享=%q", wantR.String(), gotR.String())
+		t.Run("前向删-"+c.name, func(t *testing.T) {
+			st := NewEditorState(c.value)
+			st.SetCursor(c.ln, c.col)
+			st.DeleteForward()
+			if got := st.Text(); got != c.want {
+				t.Errorf("text want %q, got %q", c.want, got)
 			}
-			if gotOff != wantOff {
-				t.Errorf("delete 光标 offset 不一致: 现有=%d 共享=%d", wantOff, gotOff)
+			if st.Line() != c.wantLn || st.Col() != c.wantCol {
+				t.Errorf("cursor want (%d,%d), got (%d,%d)", c.wantLn, c.wantCol, st.Line(), st.Col())
 			}
 		})
+	}
+
+	// 粘贴：选区替换（一次完成删+插）
+	st := NewEditorState("abcdef")
+	st.SetSelect(0, 1)
+	st.ExtendTo(0, 4)
+	st.Paste("XYZ")
+	if got := st.Text(); got != "aXYZef" {
+		t.Errorf("粘贴选区替换 text want %q, got %q", "aXYZef", got)
+	}
+	if st.Line() != 0 || st.Col() != 4 {
+		t.Errorf("粘贴 cursor want (0,4), got (%d,%d)", st.Line(), st.Col())
 	}
 }

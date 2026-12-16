@@ -334,6 +334,10 @@ func removeRange(v string, fl int, fc int, tl int, tc int) string {
 // 的 splitLines + joinLines 全量重建。持久根同时用于 O(1) 撤销快照。
 
 // ropeInsertText 在 (ln,col) 插入 ins，返回新根与新列。
+// 「删选区+插入+光标落点」的决策走共享原语 editInsertRope（与单行 Input 同一份
+// planInsert 语义）；这里只负责二维 (ln,col) ↔ 一维 offset 的换算。注：本函数的
+// GX 意图源在 editor.gx（因编译器对 editor 的切片/sig 字段映射有历史缺陷，
+// editor.go 一直由手工同步落地，不做整体重生成）。
 func ropeInsertText(r *Rope.Rope, ln int, col int, ins string) (*Rope.Rope, int) {
     if r == nil { r = Rope.Of("") }
     if ln < 0 { ln = 0 }
@@ -342,7 +346,9 @@ func ropeInsertText(r *Rope.Rope, ln int, col int, ins string) (*Rope.Rope, int)
     if col < 0 { col = 0 }
     if col > lineRunes { col = lineRunes }
     off := r.LineColToOffset(ln, col)
-    return r.Insert(off, ins), col + runeLen(ins)
+    nr, caretOff := editInsertRope(r, r.RuneLen(), off, off, ins)
+    _, c := nr.OffsetToLineCol(caretOff)
+    return nr, c
 }
 
 // ropeDeleteRange 删除 [ (fl,fc), (tl,tc) ) 区间，返回新根。
@@ -358,23 +364,17 @@ func ropeDeleteRange(r *Rope.Rope, fl int, fc int, tl int, tc int) *Rope.Rope {
 
 // ropeBackspaceAt 在 (ln,col) 退格：行内删一个 rune；行首则并入上一行。
 // 返回新根、新行、新列。
+// 决策走共享原语 editBackspaceRope（planBackspace），二维换算保持不变。
 func ropeBackspaceAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
     if ln < 0 || ln >= lc { return r, ln, col }
     lineRunes := runeLen(r.Line(ln))
     if col > lineRunes { col = lineRunes }
-    if col > 0 {
-        off := r.LineColToOffset(ln, col-1)
-        return r.Delete(off, 1), ln, col - 1
-    }
-    if ln > 0 {
-        // 行首退格 = 删除上一行末尾的 '\n'（其 rune 偏移 = 本行起点 - 1）。
-        prevRunes := runeLen(r.Line(ln-1))
-        off := r.LineStart(ln) - 1
-        return r.Delete(off, 1), ln - 1, prevRunes
-    }
-    return r, ln, col
+    off := r.LineColToOffset(ln, col)
+    nr, caretOff := editBackspaceRope(r, r.RuneLen(), off, off, off)
+    nl, c := nr.OffsetToLineCol(caretOff)
+    return nr, nl, c
 }
 
 // ropeNewlineAt 在 (ln,col) 断行，返回新根、新行(=ln+1)、新列(0)。
@@ -389,22 +389,17 @@ func ropeNewlineAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
 }
 
 // ropeDeleteForward 删除光标后一个 rune：行尾则并入下一行。返回新根与新列。
+// 决策走共享原语 editDeleteForwardRope（planDeleteForward），二维换算保持不变。
 func ropeDeleteForward(r *Rope.Rope, ln int, col int) (*Rope.Rope, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
     if ln < 0 || ln >= lc { return r, col }
     lineRunes := runeLen(r.Line(ln))
     if col > lineRunes { col = lineRunes }
-    if col < lineRunes {
-        off := r.LineColToOffset(ln, col)
-        return r.Delete(off, 1), col
-    }
-    // 行尾 Delete = 删除本行末尾 '\n'（= 下一行起点 - 1）。
-    if ln < lc-1 {
-        off := r.LineStart(ln+1) - 1
-        return r.Delete(off, 1), col
-    }
-    return r, col
+    off := r.LineColToOffset(ln, col)
+    nr, caretOff := editDeleteForwardRope(r, r.RuneLen(), off, off, off)
+    _, c := nr.OffsetToLineCol(caretOff)
+    return nr, c
 }
 
 // ---- 选区引擎（Selection engine）----
@@ -838,18 +833,22 @@ func firstNonSpace(rs []rune) int {
 // Paste 粘贴（可含 \n 的多行文本）：有选区先删，再整体插入。
 // Rope 的 Insert 原生接受含 '\n' 的文本，新光标 = 插入起点偏移 + 插入 rune 数，
 // 经 OffsetToLineCol 换算成 (行,列)——与原 string 版逐字节等价，且 O(log N)。
+ // 决策走共享原语 editInsertRope（有选区一次完成「删选区+插入」，与单行 Input 粘贴同一份语义）。
  func (s *EditorState) Paste(v string) {
     if v == "" { return }
     s.pushUndo()
-    r := s.doc; ln := s.cursorLine(); col := s.cursorCol()
+    off := s.doc.LineColToOffset(s.cursorLine(), s.cursorCol())
+    selStart := off; selEnd := off
+    anchorLn := s.cursorLine()
     if s.HasSelection() {
         fl, fc := s.selFrom(); tl, tc := s.selTo()
-        r = ropeDeleteRange(r, fl, fc, tl, tc); ln = fl; col = fc
+        selStart = s.doc.LineColToOffset(fl, fc)
+        selEnd = s.doc.LineColToOffset(tl, tc)
+        anchorLn = fl
     }
-    off := r.LineColToOffset(ln, col)
-    nr := r.Insert(off, v)
-    nl, nc := nr.OffsetToLineCol(off + runeLen(v))
-    dirty := dirtyLinesFromInsert(ln, v)
+    nr, caretOff := editInsertRope(s.doc, s.doc.RuneLen(), selStart, selEnd, v)
+    nl, nc := nr.OffsetToLineCol(caretOff)
+    dirty := dirtyLinesFromInsert(anchorLn, v)
     Signal.Batch(func() {
         s.applyRopeDelta(nr, dirty)
         s.cursorLine( nl); s.cursorCol( nc); s.selAnchorLine( nl); s.selAnchorCol( nc); s.focused( true)

@@ -136,3 +136,79 @@ func TestAdapterEscapeClearsCompositionSelection(t *testing.T) {
 		t.Error("escape 应回调应用层")
 	}
 }
+
+// TestInputTargetBindsToItsOwnNode 验证 InputTarget 的所有编辑动作都绑定到自身
+// Node 的 InputState 实例，而不依赖全局焦点 fallback。这是阶段1实例化在
+// InputTarget 适配层留的裂缝修复：过去 ClearPreedit/SelectAll/SelectedText/
+// ClearSelection 走 focusState()，与带 node 的 CommitText/Backspace 等操作错实例。
+func TestInputTargetBindsToItsOwnNode(t *testing.T) {
+	nodeA, valA := newEditNode(t, "target-adapter-A", "abcdef")
+	nodeB, valB := newEditNode(t, "target-adapter-B", "XYZ")
+
+	targetA := &InputTarget{Node: nodeA, Value: valA}
+	targetB := &InputTarget{Node: nodeB, Value: valB}
+	stA := stateForID("target-adapter-A")
+	stB := stateForID("target-adapter-B")
+
+	// 选区/提交类命令只认 target.Node；组字类命令（InputPreedit）按既有语义
+	// 要求目标节点处于焦点，这里显式 Focus(A) 后再发组字。
+	Blur()
+
+	// A 上选区 + 复制：应读 A 的选中文本，而非 fallback/B。
+	targetA.SelectAll()
+	env := TextCommandEnv{}
+	ApplyTextCommand(targetA, TextCommand{Kind: CmdKey, Command: CmdCopy}, env)
+	if !stA.HasSelection() {
+		t.Error("A 应处于全选态（作用于自身实例）")
+	}
+	if stB.HasSelection() {
+		t.Error("B 不应被 A 的 SelectAll 影响")
+	}
+	if got := targetA.SelectedText(); got != "abcdef" {
+		t.Errorf("A 选中文本 want %q, got %q", "abcdef", got)
+	}
+	if got := targetB.SelectedText(); got != "" {
+		t.Errorf("B 应无选区, got %q", got)
+	}
+
+	// A 组字然后清除：只清 A，不动 B。（组字需目标处于焦点）
+	Focus(nodeA)
+	ApplyTextCommand(targetA, TextCommand{Kind: CmdPreedit, Text: "拼音"}, env)
+	if got := stA.PreeditText(); got != "拼音" {
+		t.Errorf("A 组字串 want %q, got %q", "拼音", got)
+	}
+	ApplyTextCommand(targetA, TextCommand{Kind: CmdKey, Command: CmdEscape}, env)
+	if stA.PreeditText() != "" {
+		t.Error("Escape 应清 A 的组字串")
+	}
+	if stA.HasSelection() {
+		t.Error("Escape 应清 A 的选区")
+	}
+	if stB.HasSelection() {
+		t.Error("B 不应被 A 的 Escape 影响")
+	}
+
+	// B 独立编辑（整串提交走 CommitText→InputPasteAt，带 node）。
+	// B 无选区、光标未定位 → commit 按既有语义追加到末尾。
+	ApplyTextCommand(targetB, TextCommand{Kind: CmdCommit, Text: "新值"}, env)
+	if got := valB(); got != "XYZ新值" {
+		t.Errorf("B 提交 want %q, got %q", "XYZ新值", got)
+	}
+	if got := valA(); got != "abcdef" {
+		t.Errorf("A 不应被 B 的提交影响, got %q", got)
+	}
+}
+
+// TestInputTargetNilNodeNoop 验证 Node 缺失时全方法安全 no-op。
+func TestInputTargetNilNodeNoop(t *testing.T) {
+	target := &InputTarget{}
+	target.ClearPreedit()
+	target.SelectAll()
+	target.ClearSelection()
+	target.Backspace()
+	target.DeleteForward()
+	target.DeleteSelection()
+	if got := target.SelectedText(); got != "" {
+		t.Errorf("nil node SelectedText want empty, got %q", got)
+	}
+}

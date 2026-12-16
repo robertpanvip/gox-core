@@ -45,7 +45,9 @@ func clampEdit(n int, v int) int {
 // planInsert 在选区（或光标）处插入文本：有选区先替换选区，光标落在插入串末尾。
 func planInsert(n int, selStart int, selEnd int, text string) editPlan {
 	if text == "" {
-		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
+		// no-op：光标保持在调用方传入的位置（selStart），不要回退到 0。
+		c := clampEdit(n, selStart)
+		return editPlan{delStart: c, delEnd: c, caret: c, insert: "", changed: false}
 	}
 	s := clampEdit(n, selStart)
 	e := clampEdit(n, selEnd)
@@ -81,7 +83,8 @@ func planDeleteForward(n int, selStart int, selEnd int, caret int) editPlan {
 	}
 	c := clampEdit(n, caret)
 	if c >= n {
-		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
+		// no-op：光标保持在调用方传入的位置（clamp 到 [0,n]），不要回退到 0。
+		return editPlan{delStart: c, delEnd: c, caret: c, insert: "", changed: false}
 	}
 	return editPlan{delStart: c, delEnd: c + 1, caret: c, insert: "", changed: true}
 }
