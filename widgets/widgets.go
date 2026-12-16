@@ -43,23 +43,23 @@ import (
 // 明暗主题的令牌值，因此旧组件在浅色主题下也不会残留深色控件。
 // 更完整的 Apple 配色/圆角/阴影/材质标度见 apple_theme.go。
 var (
-	ThemeBg       = AppleWindowBg      // 页面底色
-	ThemeGrouped  = AppleGroupedBg     // 分组底
-	ThemePanel    = AppleElevated      // 卡片底
-	ThemeFill     = AppleFill          // 控件填充 / 次级底
-	ThemeSkeleton = AppleFill2         // 骨架屏占位块
-	ThemeBorder   = AppleSeparator     // 常规描边
-	ThemeBorder2  = AppleSeparator2    // 更亮描边 / 分隔线
-	ThemeHairline = AppleHairline      // 高光细描边（浮层）
-	ThemeMaterial = AppleMaterialThick // 半透明材质（浮层）
-	ThemeScrim    = AppleScrim         // 遮罩
-	ThemeText     = AppleLabel         // 主文字
-	ThemeMuted    = AppleLabel2        // 次要文字/占位符
-	ThemeFaint    = AppleLabel3        // 三级文字
-	ThemeOnAccent = "#ffffff"          // 强调色背景上的文字
-	ThemeAccent   = AppleBlue          // 主强调（系统蓝）
-	ThemeInputBg  = AppleInputBg       // 输入框底（光标靠同色隐藏）
-	CursorColor   = AppleBlue
+	 ThemeBg       = AppleWindowBg      // 页面底色
+	 ThemeGrouped  = AppleGroupedBg     // 分组底
+	 ThemePanel    = AppleElevated      // 卡片底
+	 ThemeFill     = AppleFill          // 控件填充 / 次级底
+	 ThemeSkeleton = AppleFill2         // 骨架屏占位块
+	 ThemeBorder   = AppleSeparator     // 常规描边
+	 ThemeBorder2  = AppleSeparator2    // 更亮描边 / 分隔线
+	 ThemeHairline = AppleHairline      // 高光细描边（浮层）
+	 ThemeMaterial = AppleMaterialThick // 半透明材质（浮层）
+	 ThemeScrim    = AppleScrim         // 遮罩
+	 ThemeText     = AppleLabel         // 主文字
+	 ThemeMuted    = AppleLabel2        // 次要文字/占位符
+	 ThemeFaint    = AppleLabel3        // 三级文字
+	 ThemeOnAccent = "#ffffff"          // 强调色背景上的文字
+	 ThemeAccent   = AppleBlue          // 主强调（系统蓝）
+	 ThemeInputBg  = AppleInputBg       // 输入框底（光标靠同色隐藏）
+	 CursorColor   = AppleBlue
 )
 
 var tones = map[string]string{
@@ -105,7 +105,7 @@ var inputNarrowW = Signal.New(7.15)   // FontBody 下窄字符（ASCII）平均 
 var inputWideW = Signal.New(13.0)     // FontBody 下宽字符（CJK）平均 advance（px）
 var selAnchor = Signal.New(-1)        // 选区锚点列（rune）；-1 表示无选区，光标列即 head
 var inputWindowCap = Signal.New(0)    // 窗口可容纳的 rune 数（装配层按框宽/字宽注入；<=0 表示不截断）
-var inputRuneW = Signal.New(map[rune]float64(nil)) // 逐 rune 实测 advance(px)；nil 时回退 narrow/wide 估算
+var inputRuneW = Signal.New(map[rune]float64{}) // 逐 rune 实测 advance(px)；nil 时回退 narrow/wide 估算
 var inputBudgetPx = Signal.New(0.0)   // 内容区可用像素宽；>0 时窗口按真实累计 advance 截断（根治留白/溢出）
 var inputScrollLeft = Signal.New(0.0) // 兼容保留（恒 0）；超长文本改用 rune 窗口截断，绕开 Rust scroll-left 裁剪缺陷
 // inputWindowStartOverride 拖选到输入框边缘时锁定的窗口起始 rune 列。
@@ -148,16 +148,16 @@ func defaultOnInput(_ scene.EventContext) {}
 //	width   像素宽度（默认按内容）
 //	height  像素高度（默认按内容，padding 撑开）
 //	onClick Handler 事件
-type ButtonProps struct {
-	Label   Signal.Signal[string]
-	Variant Signal.Signal[string]
-	Width   Signal.Signal[string]
-	Height  Signal.Signal[string]
-	Icon    Signal.Signal[string]
-	OnClick scene.Handler
+ type ButtonProps struct {
+	 Label   Signal.Signal[string]
+	 Variant Signal.Signal[string]
+	 Width   Signal.Signal[string]
+	 Height  Signal.Signal[string]
+	 Icon    Signal.Signal[string]
+	 OnClick scene.Handler
 }
 
-func Button(props ButtonProps) *scene.Instance {
+ func Button(props ButtonProps) *scene.Instance {
 	// 全部走主题 getter：主题切换时按钮自动重绘（浅色模式不再残留深色底）。
 	accentOf := tkTone("primary")
 	dangerOf := tkTone("danger")
@@ -247,17 +247,17 @@ func Button(props ButtonProps) *scene.Instance {
 // id 是业务传入的稳定标识（HTML input 也有 id 概念）：Input 嵌在动态 children 插槽
 // 里会被反复重建，随机 token 每重建一次就变、焦点会丢；id 跨重建不变。未传 id 时
 // 才按组件序号兜底生成（这种情形下的焦点稳定性由调用方负责）。
-type InputProps struct {
-	Id          Signal.Signal[string]
-	Value       Signal.Signal[string]
-	Placeholder Signal.Signal[string]
-	Width       Signal.Signal[string]
-	Tone        Signal.Signal[string]
-	Icon        Signal.Signal[string]
-	OnInput     scene.Handler
+ type InputProps struct {
+	 Id          Signal.Signal[string]
+	 Value       Signal.Signal[string]
+	 Placeholder Signal.Signal[string]
+	 Width       Signal.Signal[string]
+	 Tone        Signal.Signal[string]
+	 Icon        Signal.Signal[string]
+	 OnInput     scene.Handler
 }
 
-func Input(props InputProps) *scene.Instance {
+ func Input(props InputProps) *scene.Instance {
 	focusID := props.Id()
 	if focusID == "" {
 		focusID = "input-" + strconv.FormatUint(inputSeq.Add(1), 10)
@@ -482,7 +482,7 @@ func Input(props InputProps) *scene.Instance {
 // 新文本从 EventContext.Synthetic.Data["text"] 取出后回调 fn——业务侧写：
 //
 //	<widgets.input value={text} onInput={widgets.bindInput(func(s string) { text = s })}/>
-func BindInput(fn func(string)) scene.Handler {
+ func BindInput(fn func(string)) scene.Handler {
 	return scene.Handler(func(ctx scene.EventContext) {
 		s := ""
 		if ctx.Synthetic != nil {
@@ -495,7 +495,7 @@ func BindInput(fn func(string)) scene.Handler {
 }
 
 // IsInput 报告节点是否是预制输入框（带焦点 id 标记）。
-func IsInput(n *scene.Node) bool {
+ func IsInput(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}
@@ -505,7 +505,7 @@ func IsInput(n *scene.Node) bool {
 
 // Focus 把节点设为当前焦点输入框；非输入框则清空焦点。
 // 写焦点 id 会触发订阅了边框/光标 getter 的 effect 重绘。
-func Focus(n *scene.Node) {
+ func Focus(n *scene.Node) {
 	if !IsInput(n) {
 		focusToken("")
 		preeditText("") // 失焦即结束组字，避免残留串被下一个输入框读到
@@ -523,15 +523,15 @@ func Focus(n *scene.Node) {
 }
 
 // Blur 清空焦点并结束组字。
-func Blur() { focusToken(""); preeditText(""); caretPinned(false); selAnchor(-1) }
+ func Blur() { focusToken(""); preeditText(""); caretPinned(false); selAnchor(-1) }
 
 // Focused 返回当前是否有聚焦输入框。
-func Focused() bool { return focusToken() != "" }
+ func Focused() bool { return focusToken() != "" }
 
 // FocusedInputIn 从当前帧场景树里找回焦点输入框节点。
 // 用稳定的 gx-input-id 而非裸指针定位，嵌在动态插槽里的组件被重建后仍能命中；
 // GUI 层每次按键时调用它。
-func FocusedInputIn(root *scene.Node) *scene.Node {
+ func FocusedInputIn(root *scene.Node) *scene.Node {
 	id := focusToken()
 	if id == "" {
 		return nil
@@ -595,7 +595,7 @@ func dispatchText(n *scene.Node, next string) bool {
 // 真正上屏时由 IME commit 调用 ClearPreedit 清掉预览，再经 InputChar 逐个 rune 落库。
 // text 为空串等价于 ClearPreedit（输入法取消组字 / unmark）。
 // 返回是否命中了焦点输入框（无焦点或 n 非输入框时不生效）。
-func InputPreedit(n *scene.Node, text string) bool {
+ func InputPreedit(n *scene.Node, text string) bool {
 	if !IsInput(n) || !Focused() {
 		return false
 	}
@@ -604,10 +604,10 @@ func InputPreedit(n *scene.Node, text string) bool {
 }
 
 // ClearPreedit 清空组字态。IME 上屏、取消组字或失焦时调用。
-func ClearPreedit() { preeditText("") }
+ func ClearPreedit() { preeditText("") }
 
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
-func InputChar(n *scene.Node, ch rune) bool {
+ func InputChar(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -615,7 +615,7 @@ func InputChar(n *scene.Node, ch rune) bool {
 }
 
 // InputBackspace 删除焦点输入框末尾一个字符（按 rune），返回是否处理。
-func InputBackspace(n *scene.Node) bool {
+ func InputBackspace(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -632,13 +632,13 @@ func InputBackspace(n *scene.Node) bool {
 // Card 已迁移到 card.gx（GX 语言编写），编译产物为 card.go。
 
 // Badge 预制小徽章。props: label, tone, dot（是否前置圆点）。
-type BadgeProps struct {
-	Label Signal.Signal[string]
-	Tone  Signal.Signal[string]
-	Dot   Signal.Signal[bool]
+ type BadgeProps struct {
+	 Label Signal.Signal[string]
+	 Tone  Signal.Signal[string]
+	 Dot   Signal.Signal[bool]
 }
 
-func Badge(props BadgeProps) *scene.Instance {
+ func Badge(props BadgeProps) *scene.Instance {
 	toneOf := tkTone(props.Tone())
 	panelOf := tkPanel()
 
@@ -653,14 +653,14 @@ func Badge(props BadgeProps) *scene.Instance {
 }
 
 // Progress 预制进度条。props: value(0-100), width, tone, label。
-type ProgressProps struct {
-	Value Signal.Signal[int]
-	Width Signal.Signal[string]
-	Tone  Signal.Signal[string]
-	Label Signal.Signal[string]
+ type ProgressProps struct {
+	 Value Signal.Signal[int]
+	 Width Signal.Signal[string]
+	 Tone  Signal.Signal[string]
+	 Label Signal.Signal[string]
 }
 
-func Progress(props ProgressProps) *scene.Instance {
+ func Progress(props ProgressProps) *scene.Instance {
 	w := props.Width()
 	if w == "" {
 		w = "300"
@@ -684,22 +684,22 @@ func Progress(props ProgressProps) *scene.Instance {
 }
 
 // Divider 预制分隔线。props: width（默认 100% 由父撑开）。
-type DividerProps struct {
-	Width Signal.Signal[string]
+ type DividerProps struct {
+	 Width Signal.Signal[string]
 }
 
-func Divider(props DividerProps) *scene.Instance {
+ func Divider(props DividerProps) *scene.Instance {
 	borderOf := tkBorder()
 	return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "div"}, scene.Op{Code: scene.OpAttr, Arg: "1", Key: "height"}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 0}, scene.Op{Code: scene.OpOptAttr, Key: "width", Slot: 1}, scene.Op{Code: scene.OpClose}}, N: 2}, func() any { return borderOf() }, func() any { return props.Width() })
 }
 
 // Row 预制横向 flex 容器。props: gap, align, justify, children。
-func Row(props scene.Props) *scene.Instance {
+ func Row(props scene.Props) *scene.Instance {
 	return flexBox(props, "row")
 }
 
 // Col 预制纵向 flex 容器。props: gap, align, justify, children。
-func Col(props scene.Props) *scene.Instance {
+ func Col(props scene.Props) *scene.Instance {
 	return flexBox(props, "column")
 }
 
@@ -771,7 +771,7 @@ func propToStyleString(v any) (string, bool) {
 // SetInputMetrics 注入 FontBody 下窄/宽字符的平均 advance（px）。
 // 装配层在启动时调用一次（实测值来自后端文本测量），使点击命中与实际渲染
 // 字形宽度一致；不调用则用默认值（≈Consolas 13px / CJK 13px）。
-func SetInputMetrics(narrow, wide float64) {
+ func SetInputMetrics(narrow, wide float64) {
 	if narrow > 0 {
 		inputNarrowW(narrow)
 	}
@@ -784,16 +784,16 @@ func SetInputMetrics(narrow, wide float64) {
 // 装配层用它按「框内容宽 / 实测字宽」计算 rune 窗口容量——必须与实际绘制同源，
 // 否则会像旧实现那样用硬编码 7.15px 低估真实字宽（Segoe UI 13px 实测 ≈6.17px），
 // 导致窗口偏窄、文本提前截断、右侧留白。
-func InputNarrowWidth() float64 { return inputNarrowW() }
+ func InputNarrowWidth() float64 { return inputNarrowW() }
 
 // CaretColumn 返回当前光标列（rune 索引）。
-func CaretColumn() int { return caretCol() }
+ func CaretColumn() int { return caretCol() }
 
 // EffectiveCaretOf 导出 effectiveCaret：装配层做滚动锚定计算用。
-func EffectiveCaretOf(text string) int { return effectiveCaret(text) }
+ func EffectiveCaretOf(text string) int { return effectiveCaret(text) }
 
 // SetCaretColumn 设置光标列（显式定位），自动 clamp 到 [0, len(text)]。
-func SetCaretColumn(text string, col int) {
+ func SetCaretColumn(text string, col int) {
 	caretCol(clampCaret(text, col))
 	selAnchor(-1) // 显式定位光标即收起选区
 	caretPinned(true)
@@ -802,7 +802,7 @@ func SetCaretColumn(text string, col int) {
 
 // UnpinCaret 解除显式定位，让光标回到「跟随文本末尾」的默认语义。
 // 装配层在整体替换文本（setInputText：粘贴整段/剪切）后调用。
-func UnpinCaret() { caretPinned(false) }
+ func UnpinCaret() { caretPinned(false) }
 
 // caretCell 返回单个 rune 占用的「格数」：CJK/全角 2 格，其余 1 格。
 // 与 widgets/editor.go 的 runeCells 同口径；这里独立实现避免 editor 的内部
@@ -841,7 +841,7 @@ func caretPrefixWidth(text string, col int) float64 {
 		col = len(rs)
 	}
 	acc := 0.0
-	for i := 0; i < col; i++ {
+	for i := 0; i < col; i += 1 {
 		acc += caretRunePx(rs[i])
 	}
 	return acc
@@ -887,13 +887,13 @@ func effectiveCaret(text string) int {
 // ---------- 选区（selection）模型：anchor/head 单行的 anchor 列，head 即光标列 ----------
 
 // HasSelection 报告当前是否有非空选区。
-func HasSelection() bool {
+ func HasSelection() bool {
 	return selAnchor() >= 0
 }
 
 // SelectionRange 返回当前选区的 [start,end) rune 区间（左小右大）。
 // 无选区时返回 head==start==end。
-func SelectionRange(text string) (start, end int) {
+ func SelectionRange(text string) (start, end int) {
 	head := effectiveCaret(text)
 	a := selAnchor()
 	if a < 0 {
@@ -907,7 +907,7 @@ func SelectionRange(text string) (start, end int) {
 }
 
 // SelectionRangeProp 返回供后端 selection-range 协议的 "start:end" 串；无选区返回空串。
-func SelectionRangeProp(text string) string {
+ func SelectionRangeProp(text string) string {
 	s, e := SelectionRange(text)
 	if e <= s {
 		return ""
@@ -916,7 +916,7 @@ func SelectionRangeProp(text string) string {
 }
 
 // SelectedText 返回当前选中的文本（Ctrl+C / Ctrl+X 用）。
-func SelectedText(text string) string {
+ func SelectedText(text string) string {
 	s, e := SelectionRange(text)
 	if e <= s {
 		return ""
@@ -926,7 +926,7 @@ func SelectedText(text string) string {
 }
 
 // SetSelection 设置选区锚点与光标列（拖选/Shift+方向键用）。
-func SetSelection(text string, anchor, head int) {
+ func SetSelection(text string, anchor, head int) {
 	caretCol(clampCaret(text, head))
 	selAnchor(clampCaret(text, anchor))
 	caretPinned(true)
@@ -934,7 +934,7 @@ func SetSelection(text string, anchor, head int) {
 }
 
 // SelectAllInput 全选整个文本框内容。
-func SelectAllInput(text string) {
+ func SelectAllInput(text string) {
 	Signal.Batch(func() {
 		selAnchor(0)
 		caretCol(len([]rune(text)))
@@ -944,7 +944,7 @@ func SelectAllInput(text string) {
 }
 
 // ClearSelection 取消选区，保留光标列。
-func ClearSelection() { selAnchor(-1) }
+ func ClearSelection() { selAnchor(-1) }
 
 // caretVisibleOn(value) 判断光标是否落在该段文本——供三段式光标决定显示位置。
 func caretAtStart(value string) bool { return effectiveCaret(value) == 0 }
@@ -958,7 +958,7 @@ func caretLeftPx(value string) float64 {
 }
 
 // InputCaretPx 导出光标相对文本起点的像素偏移（装配层算滚动/窗口用）。
-func InputCaretPx(value string) float64 { return caretLeftPx(value) }
+ func InputCaretPx(value string) float64 { return caretLeftPx(value) }
 
 // inputWindowBounds 计算当前 rune 窗口 [start,end)：保证光标列落在窗口内，
 // 窗口容量由装配层按框宽/字宽注入。cap<=0（未注入/短框）返回全串。
@@ -1018,7 +1018,7 @@ func windowBoundsByBudget(rs []rune, caret int, budget float64) (start, end int)
 	end = n
 	start = 0
 	for start < end && prefix[end]-prefix[start] > budget {
-		start++
+		start += 1
 	}
 	// 光标在窗口左侧之外（光标位于文本中部靠前）：改以光标为左端，向右填满预算，
 	// 保证光标始终可见、且窗口内是从光标开始能放下的最多字符。
@@ -1026,7 +1026,7 @@ func windowBoundsByBudget(rs []rune, caret int, budget float64) (start, end int)
 		start = caret
 		end = caret
 		for end < n && prefix[end+1]-prefix[start] <= budget {
-			end++
+			end += 1
 		}
 	}
 	return start, end
@@ -1053,7 +1053,7 @@ func windowBoundsFromStart(rs []rune, start int) (int, int) {
 		}
 		end := start + 1
 		for end < n && prefix[end+1]-prefix[start] <= budget {
-			end++
+			end += 1
 		}
 		return start, end
 	}
@@ -1082,7 +1082,7 @@ func windowTailStart(rs []rune) int {
 		}
 		start := n
 		for start > 0 && prefix[n]-prefix[start-1] <= budget {
-			start--
+			start -= 1
 		}
 		return start
 	}
@@ -1098,7 +1098,7 @@ func windowTailStart(rs []rune) int {
 // 选区 head 延伸到新窗口的末端（dir>0）或起点（dir<0），anchor 保持不变，
 // 从而让拖选能选中原本被截断在窗口外的内容。返回窗口是否发生移动。
 // 仅供装配层在 UI 线程经 signal.Safe 调用。
-func ScrollSelectionWindow(text string, dir, step int) bool {
+ func ScrollSelectionWindow(text string, dir, step int) bool {
 	rs := []rune(text)
 	n := len(rs)
 	if n == 0 || step <= 0 {
@@ -1142,7 +1142,7 @@ func ScrollSelectionWindow(text string, dir, step int) bool {
 }
 
 // ClearInputWindowOverride 解除拖选锁定的窗口起始，恢复窗口自动跟随光标。
-func ClearInputWindowOverride() { inputWindowStartOverride(-1) }
+ func ClearInputWindowOverride() { inputWindowStartOverride(-1) }
 
 // windowedText 返回窗口内的显示子串（光标超长时只渲染可见部分）。
 func windowedText(value string) string {
@@ -1177,7 +1177,7 @@ func windowedSelRange(value string) string {
 }
 
 // SetInputWindowCap 装配层按「框内容宽 / 窄字符宽」注入窗口容量（rune 数）。
-func SetInputWindowCap(n int) {
+ func SetInputWindowCap(n int) {
 	if n > 0 {
 		inputWindowCap(n)
 	}
@@ -1185,7 +1185,7 @@ func SetInputWindowCap(n int) {
 
 // SetInputRuneWidths 装配层注入与渲染同源的逐 rune 实测 advance（px）。
 // nil/空表回退到 narrow/wide 估算；光标 prefix 宽度与窗口预算共用此表。
-func SetInputRuneWidths(m map[rune]float64) {
+ func SetInputRuneWidths(m map[rune]float64) {
 	if len(m) == 0 {
 		inputRuneW(nil)
 		return
@@ -1199,13 +1199,13 @@ func SetInputRuneWidths(m map[rune]float64) {
 
 // SetInputBudgetPx 装配层注入输入框内容区可用像素宽（已扣 padding/border）。
 // <=0 关闭像素预算路径、回退到 SetInputWindowCap 的 rune 数截断。
-func SetInputBudgetPx(px float64) { inputBudgetPx(px) }
+ func SetInputBudgetPx(px float64) { inputBudgetPx(px) }
 
 // InputWindowBoundsOf 导出窗口边界供装配层核对（返回显示子串 [start,end)）。
-func InputWindowBoundsOf(text string) (int, int) { return inputWindowBounds(text) }
+ func InputWindowBoundsOf(text string) (int, int) { return inputWindowBounds(text) }
 
 // InputWindowStart 返回指定文本当前显示窗口的起始 rune 列（装配层点击定位补偿用）。
-func InputWindowStart(value string) int {
+ func InputWindowStart(value string) int {
 	s, _ := inputWindowBounds(value)
 	return s
 }
@@ -1216,7 +1216,7 @@ func InputWindowStart(value string) int {
 var inputSyncHook func(value string, caretPx float64)
 
 // SetInputSyncHook 注册文本/光标变更同步回调（装配层启动时调用一次）。
-func SetInputSyncHook(fn func(value string, caretPx float64)) { inputSyncHook = fn }
+ func SetInputSyncHook(fn func(value string, caretPx float64)) { inputSyncHook = fn }
 
 // fireInputSync 触发装配层滚动同步；caret 为 -1 时表示光标未变。
 func fireInputSync(value string) {
@@ -1302,7 +1302,7 @@ func caretPickGlobal(text string, localX float64) int {
 //     换算得到；GPUI 后端同理传其布局盒换算值。
 //
 // 返回是否命中输入框。光标列按当前字符宽度实测/估算换算，并 clamp 到文本长度。
-func FocusAt(n *scene.Node, localX float64) bool {
+ func FocusAt(n *scene.Node, localX float64) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -1318,7 +1318,7 @@ func FocusAt(n *scene.Node, localX float64) bool {
 }
 
 // SelectAtPoint 在点击落点处设置选区锚点（拖选起点）。 Shift 扩展由 ExtendSelectionToPoint 负责。
-func SelectAtPoint(n *scene.Node, localX float64) bool {
+ func SelectAtPoint(n *scene.Node, localX float64) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -1331,7 +1331,7 @@ func SelectAtPoint(n *scene.Node, localX float64) bool {
 }
 
 // ExtendSelectionToPoint 把选区 head 扩展到点击处，anchor 不变（拖选过程）。
-func ExtendSelectionToPoint(n *scene.Node, localX float64) bool {
+ func ExtendSelectionToPoint(n *scene.Node, localX float64) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -1347,7 +1347,7 @@ func ExtendSelectionToPoint(n *scene.Node, localX float64) bool {
 
 // InputCharAt 在当前光标列插入一个可打印字符，光标后移一位。
 // 空光标列（0）等价于头部插入；末尾列等价于原有的尾部追加。
-func InputCharAt(n *scene.Node, ch rune) bool {
+ func InputCharAt(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -1366,7 +1366,7 @@ func InputCharAt(n *scene.Node, ch rune) bool {
 
 // InputBackspaceAt 删除光标左侧一个字符（按 rune），光标左移一位。
 // 列 0 时无动作（与原生单行输入框一致）。
-func InputBackspaceAt(n *scene.Node) bool {
+ func InputBackspaceAt(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -1398,7 +1398,7 @@ func InputBackspaceAt(n *scene.Node) bool {
 }
 
 // InputDeleteAt 删除光标右侧一个字符（Delete 键），光标列不变。
-func InputDeleteAt(n *scene.Node) bool {
+ func InputDeleteAt(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -1430,7 +1430,7 @@ func InputDeleteAt(n *scene.Node) bool {
 }
 
 // DeleteSelection 删除当前选区（Ctrl+X 的"剪"半边 / 显式删除键）。
-func DeleteSelection(n *scene.Node) bool {
+ func DeleteSelection(n *scene.Node) bool {
 	if !IsInput(n) || !HasSelection() {
 		return false
 	}
@@ -1438,7 +1438,7 @@ func DeleteSelection(n *scene.Node) bool {
 }
 
 // InputPasteAt 在光标列插入任意文本（Ctrl+V），光标移到插入串末尾。
-func InputPasteAt(n *scene.Node, text string) bool {
+ func InputPasteAt(n *scene.Node, text string) bool {
 	if !IsInput(n) || text == "" {
 		return false
 	}
@@ -1459,7 +1459,7 @@ func InputPasteAt(n *scene.Node, text string) bool {
 // ---- 光标移动（方向键 / Home / End）----
 
 // MoveCaret 把光标移动 delta 个 rune（负左正右），extend=true 时扩展选区而非折叠。
-func MoveCaret(n *scene.Node, delta int, extend bool) bool {
+ func MoveCaret(n *scene.Node, delta int, extend bool) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -1482,7 +1482,7 @@ func MoveCaret(n *scene.Node, delta int, extend bool) bool {
 }
 
 // MoveCaretTo 把光标设置到指定 rune 列（Home=0 / End=len），extend=true 扩展选区。
-func MoveCaretTo(n *scene.Node, col int, extend bool) bool {
+ func MoveCaretTo(n *scene.Node, col int, extend bool) bool {
 	if !IsInput(n) {
 		return false
 	}
@@ -1505,10 +1505,10 @@ func MoveCaretTo(n *scene.Node, col int, extend bool) bool {
 }
 
 // SetScrollLeft 写入输入框水平滚动偏移（装配层滚动跟随调用）。
-func SetScrollLeft(px float64) { inputScrollLeft(px) }
+ func SetScrollLeft(px float64) { inputScrollLeft(px) }
 
 // InputScrollLeft 读取当前水平滚动偏移。
-func InputScrollLeft() float64 { return inputScrollLeft() }
+ func InputScrollLeft() float64 { return inputScrollLeft() }
 
 // caretSplitText 把 value 按光标列拆成光标前/后两段，供 Input 模板三段式渲染。
 // 若 value 为空则 before 为空、after 返回占位符（保持「空值显示占位符」语义）。
@@ -1531,7 +1531,7 @@ func caretOffset(value string) float64 {
 
 // InputHasIcon 报告输入框是否带前置矢量图标（Icon props 非空）。
 // 装配层用它把点击 x 换算成「文本起点」局部坐标时扣除图标宽度。
-func InputHasIcon(n *scene.Node) bool {
+ func InputHasIcon(n *scene.Node) bool {
 	if n == nil || n.Props == nil {
 		return false
 	}
