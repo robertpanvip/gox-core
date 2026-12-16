@@ -509,45 +509,75 @@ func (p *parser) hasTopSemiBeforeBrace() bool {
 }
 
 // parseIfInit 解析 if 三段式的 init（短声明/赋值），停在顶层 ';' 前。
-// 复用 parseExpr + 赋值运算符识别，产出 NAssign（:=）或 NExprStmt。
+// 支持多左值 `s, e := g()`：以顶层 ';' 为界取整段 token，用 parseExprSeqInto
+// 结构化（多表达式 + 赋值/逗号散叶），产出 NAssign（含 AssignView）或 NExprStmt。
+// 旧实现只 parseExpr 单左值，遇到 ',' 即停，导致多变量 init 解析失败、
+// pos 停在首个名字后，后续 cond 被当成表达式序列、`s {` 误判为复合字面量。
 func (p *parser) parseIfInit() *Node {
-	left := p.parseExpr(0)
-	saved := p.pos
-	var pending []*Node
-	for !p.atEnd() && isTrivia(p.cur()) {
-		pending = append(pending, Leaf(NTrivia, p.cur(), p.pos))
-		p.pos++
-	}
-	if !p.atEnd() && isAssignOp(p.cur().Text) {
-		n := &Node{Kind: NAssign}
-		n.Add(left)
-		for _, tr := range pending {
-			n.Add(tr)
+	from := p.pos
+	// 找顶层 ';'（或 body '{'）作为 init 段终点，括号深度避免误吃调用内 ;。
+	to := from
+	depth := 0
+	for to < len(p.toks) {
+		t := p.toks[to]
+		if t.Kind == syntaxapi.EOF {
+			break
 		}
-		n.Add(Leaf(NAssign, p.cur(), p.pos))
-		p.pos++
-		p.eatTrivia(n)
-		if !p.atEnd() && p.cur().Text != ";" && p.cur().Text != "{" {
-			n.Add(p.parseExpr(0))
+		switch t.Text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			if depth > 0 {
+				depth--
+			}
+		case ";", "{":
+			if depth == 0 {
+				to = to // 停在分隔符前
+				goto found
+			}
 		}
-		return n
+		to++
 	}
-	p.pos = saved
+found:
+	segEnd := to
 	n := &Node{Kind: NExprStmt}
-	n.Add(left)
+	p.parseExprSeqInto(n, from, segEnd)
+	// 段内含赋值运算符 → 提升为 NAssign（Resolver 的 AssignView 从散叶投影 LHS/RHS）。
+	hasAssign := false
+	for _, c := range n.Children {
+		if c.Tok.Text == ":=" || (c.Kind == NPunct && c.Tok.Text == "=") {
+			hasAssign = true
+			break
+		}
+	}
+	if hasAssign {
+		n.Kind = NAssign
+	}
+	p.pos = segEnd
 	return n
 }
 
 func (p *parser) parseIfStmt() *Node {
 	n := &Node{Kind: NIf}
+	// 整个 if header（含 init/cond）解析期间，标识符后的 '{' 一律是 then-block，
+	// 不是具名复合字面量。放在函数级用 defer 复位，覆盖 init 探测失败/条件形态
+	// 变化等所有路径（此前只在 cond 分支内置位，带 `if s, e := f(); cond {`
+	// 时 cond 解析未在置位状态下进行，`e > s {` 的 s 被误判成 s{...}，
+	// 进而吞掉 body、把后续 sig 写 `caretCol = s` 挤成读调用 `caretCol() = s`）。
+	prevNoNamed := p.noNamedComposite
+	p.noNamedComposite = true
+	defer func() { p.noNamedComposite = prevNoNamed }()
 	p.eatText(n, "if", NKeyword)
 	p.eatTrivia(n)
 	// Go 三段式 `if init; cond { ... }`：init 是短声明/赋值，必须纳入本 NIf，
 	// 否则 `n := x` 会散落到外层块（树形态错、绑定也错）。先探测顶层 ';'。
 	if p.hasTopSemiBeforeBrace() {
+		// init 里允许合法复合字面量（if x := T{}; cond {}），临时放开标志。
+		p.noNamedComposite = false
 		if init := p.parseIfInit(); init != nil {
 			n.Add(init)
 		}
+		p.noNamedComposite = true
 		p.eatTrivia(n)
 		if !p.atEnd() && p.cur().Text == ";" {
 			p.eatText(n, ";", NPunct)
@@ -559,19 +589,18 @@ func (p *parser) parseIfStmt() *Node {
 	if !p.atEnd() && p.cur().Text != "{" && p.cur().Text != "\n" {
 		// 条件末尾的 '{' 是 then-block 起始，禁止把 `T {` 误判成具名复合字面量
 		// 而吞掉整个 body（否则 body 内 JSX 会作为普通叶子原样残留）。
-		// 用 defer 式复位保证嵌套 if / guard 解析后恢复外层状态。
-		prev := p.noNamedComposite
-		p.noNamedComposite = true
 		if g := p.tryParseGuardCond(); g != nil {
 			n.Add(g)
 		} else {
 			n.Add(p.parseExpr(0))
 		}
-		p.noNamedComposite = prev
 	}
 	p.eatTrivia(n)
 	if !p.atEnd() && p.cur().Text == "{" {
+		// 进入 then-body 后恢复复合字面量能力（body 内 `x := T{}` 合法）。
+		p.noNamedComposite = false
 		n.Add(p.parseBlock())
+		p.noNamedComposite = true
 	}
 
 	// else 链：`}` 后的 trivia 可能是 then 块与 else 之间的间隔，也可能是语句

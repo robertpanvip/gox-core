@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -148,5 +149,36 @@ func TestIfCondBraceIsBlock(t *testing.T) {
 				t.Errorf("产物非法: %v", err)
 			}
 		})
+	}
+}
+
+// TestIfInitMultiVarBodyBoundary 回归：带多变量短声明的 if-init
+// （`if s, e := g(); cond {`）此前只解析单左值，pos 停在首个名字后，
+// 导致 cond 末尾标识符 `s {` 被误判成复合字面量 s{...} 吞掉 body，
+// 进而把 body 内的 sig 写 `caretCol = s` 挤成读调用 `caretCol() = s`。
+func TestIfInitMultiVarBodyBoundary(t *testing.T) {
+	src := "package p\n" +
+		"sig caretCol = 0\n" +
+		"func g() (int, int) { return 0, 1 }\n" +
+		"func f() {\n" +
+		"    if s, e := g(); e > s {\n" +
+		"        caretCol = s\n" +
+		"    }\n" +
+		"}\n"
+	// round-trip 无损
+	if got := Print(Parse(src)); got != src {
+		t.Fatalf("round-trip 不一致\n--- got ---\n%q\n--- want ---\n%q", got, src)
+	}
+	got := GenerateGoFromTree(Parse(src))
+	// 产物里 sig 写必须是 caretCol(s)，不能是 caretCol() = s。
+	if strings.Contains(got, "caretCol() =") {
+		t.Fatalf("sig 写被误判为读调用：\n%s", got)
+	}
+	if !strings.Contains(got, "caretCol(s)") {
+		t.Fatalf("sig 写未正确编译为 caretCol(s)：\n%s", got)
+	}
+	// 产物必须是合法 Go。
+	if _, err := Compile("check.go", got); err != nil {
+		t.Fatalf("产物非法: %v\n%s", err, got)
 	}
 }
