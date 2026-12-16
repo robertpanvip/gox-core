@@ -22,7 +22,7 @@ package widgets
 //
 // 调用时机：输入框被永久移除（动态表单删项、关闭对话框、页面切换）。
 // 不要在普通响应式重建时调用——那会丢掉刻意的跨重建保留语义。
-func DisposeInputState(id string) {
+ func DisposeInputState(id string) {
 	inputStatesMu.Lock()
 	delete(inputStates, id)
 	inputStatesMu.Unlock()
@@ -37,7 +37,7 @@ func DisposeInputState(id string) {
 //
 // 典型用法：持有某次挂载返回的 state 引用，在该挂载真正卸载时
 // RetireInputStateIf(id, myState) —— 若 id 已被新实例接管，则不动它。
-func RetireInputStateIf(id string, expected *InputState) bool {
+ func RetireInputStateIf(id string, expected *InputState) bool {
 	inputStatesMu.Lock()
 	defer inputStatesMu.Unlock()
 	cur, ok := inputStates[id]
