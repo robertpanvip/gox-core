@@ -16,10 +16,10 @@ import (
 
 // FilePickerWindowOptions 是 OpenFilePickerWindow 的可选项。
 // Title 为空时用 cfg.Title；cfg 的 Width/Height/Decorated 等直接决定窗口外观。
-type FilePickerWindowOptions struct {
-	Title       string   // 选择器标题（面板顶部；空则 "打开"）
-	OnPick      func([]string)
-	OnCancel    func()
+ type FilePickerWindowOptions struct {
+	 Title       string   // 选择器标题（面板顶部；空则 "打开"）
+	 OnPick      func([]string)
+	 OnCancel    func()
 }
 
 // OpenFilePickerWindow 把 AppleFilePicker 作为独立新窗口打开。
@@ -40,7 +40,7 @@ type FilePickerWindowOptions struct {
 //	handle.Run() // 与其它窗口共用唯一主循环
 //
 // 返回新窗口的 *App，便于调用方持有/诊断；关闭由回调或窗口系统关闭按钮完成。
-func OpenFilePickerWindow(handle *app.Handle, st *AppleFilePickerState, cfg app.WindowConfig, opts FilePickerWindowOptions) (*app.App, error) {
+ func OpenFilePickerWindow(handle *app.Handle, st *AppleFilePickerState, cfg app.WindowConfig, opts FilePickerWindowOptions) (*app.App, error) {
 	if handle == nil {
 		return nil, errNilHandle
 	}
@@ -107,7 +107,7 @@ func OpenFilePickerWindow(handle *app.Handle, st *AppleFilePickerState, cfg app.
 // props 可带 state/open/content/actions/title 等 Modal 属性；本函数强制
 // type=window，并把 onOpenChange(false) 接到 CloseWindow —— 这样 Modal 内部
 // 点关闭按钮 / ESC（经 ModalHandleKey）置 false 时，宿主窗口一并关闭。
-func OpenModalWindow(handle *app.Handle, st *ModalState, cfg app.WindowConfig, props scene.Props) (*app.App, error) {
+ func OpenModalWindow(handle *app.Handle, st *ModalState, cfg app.WindowConfig, props scene.Props) (*app.App, error) {
 	if handle == nil {
 		return nil, errNilHandle
 	}
@@ -156,4 +156,4 @@ var errNilHandle = &windowError{"widgets: app.Handle 不能为 nil"}
 
 type windowError struct{ msg string }
 
-func (e *windowError) Error() string { return e.msg }
+ func (e *windowError) Error() string { return e.msg }

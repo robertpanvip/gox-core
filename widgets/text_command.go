@@ -17,61 +17,61 @@ import scene "github.com/robertpanvip/gox-core/runtime/scene"
 // TextCommand 是与后端无关的中立文本编辑命令。
 // 各端把平台事件转成它，再交给 ApplyTextCommand，从而让单行 Input 与多行
 // EditorState 共用同一套编辑语义。
-type TextCommand struct {
-	Kind          string // 见 Cmd* 常量：ime_commit / ime_preedit / backspace / delete / key_command
-	Text          string // commit/preedit 文本；key_command 时可放键名
-	Command       string // key_command 子命令：见 CmdSelectAll 等
-	ClipboardData string // paste 载荷（已由后端读入，避免 core 依赖 OS 剪贴板）
-	SessionID     uint64 // 聚焦会话 id（透传，供上层做乱序/过期过滤）
-	Seq           uint64 // 会话内序号（透传）
-	Revision      uint64 // 权威文本版本（透传）
+ type TextCommand struct {
+	 Kind          string // 见 Cmd* 常量：ime_commit / ime_preedit / backspace / delete / key_command
+	 Text          string // commit/preedit 文本；key_command 时可放键名
+	 Command       string // key_command 子命令：见 CmdSelectAll 等
+	 ClipboardData string // paste 载荷（已由后端读入，避免 core 依赖 OS 剪贴板）
+	 SessionID     uint64 // 聚焦会话 id（透传，供上层做乱序/过期过滤）
+	 Seq           uint64 // 会话内序号（透传）
+	 Revision      uint64 // 权威文本版本（透传）
 }
 
 // 命令 kind 常量（与 Rust 统一文本输入协议对齐）。
 const (
-	CmdCommit    = "ime_commit"
-	CmdPreedit   = "ime_preedit"
-	CmdBackspace = "backspace"
-	CmdDelete    = "delete"
-	CmdKey       = "key_command"
+	 CmdCommit    = "ime_commit"
+	 CmdPreedit   = "ime_preedit"
+	 CmdBackspace = "backspace"
+	 CmdDelete    = "delete"
+	 CmdKey       = "key_command"
 )
 
 // key_command 子命令常量。
 const (
-	CmdSelectAll = "select_all"
-	CmdCopy      = "copy"
-	CmdCut       = "cut"
-	CmdPaste     = "paste"
-	CmdDeleteSel = "delete"
-	CmdEscape    = "escape"
-	CmdUndo      = "undo"
-	CmdRedo      = "redo"
-	CmdEnter     = "enter"
+	 CmdSelectAll = "select_all"
+	 CmdCopy      = "copy"
+	 CmdCut       = "cut"
+	 CmdPaste     = "paste"
+	 CmdDeleteSel = "delete"
+	 CmdEscape    = "escape"
+	 CmdUndo      = "undo"
+	 CmdRedo      = "redo"
+	 CmdEnter     = "enter"
 )
 
 // TextEditTarget 是文本编辑能力的最小契约。
 // *EditorState 天然实现；InputTarget 把单行 Input 的全局函数包装成同一接口。
-type TextEditTarget interface {
-	CommitText(text string) // 整串替换选区/组字并插入光标
-	SetPreedit(text string) // 组字显示（空串=取消）
-	ClearPreedit()
-	Backspace()
-	DeleteForward()
-	SelectAll()
-	SelectedText() string
-	DeleteSelection()
-	ClearSelection()
-	Undo()
-	Redo()
-	Newline()
+ type TextEditTarget interface {
+	 CommitText(text string) // 整串替换选区/组字并插入光标
+	 SetPreedit(text string) // 组字显示（空串=取消）
+	 ClearPreedit()
+	 Backspace()
+	 DeleteForward()
+	 SelectAll()
+	 SelectedText() string
+	 DeleteSelection()
+	 ClearSelection()
+	 Undo()
+	 Redo()
+	 Newline()
 }
 
 // TextCommandEnv 提供组件之外、需要平台介入的能力（剪贴板 / Escape）。
 // core 不直接依赖任何 OS 或后端，这些能力由装配层注入。回调可为 nil。
-type TextCommandEnv struct {
-	ClipboardGet func() string
-	ClipboardSet func(string)
-	Escape       func() // 应用层处理（关窗/关弹窗）；nil 则忽略
+ type TextCommandEnv struct {
+	 ClipboardGet func() string
+	 ClipboardSet func(string)
+	 Escape       func() // 应用层处理（关窗/关弹窗）；nil 则忽略
 }
 
 // ApplyTextCommand 把一条中立命令翻译成对 target 的编辑动作。
@@ -83,7 +83,7 @@ type TextCommandEnv struct {
 //   - backspace/delete：走认光标/选区的 *At 语义（由 target 内部保证）；
 //   - key_command：select_all/copy/cut/paste/escape/undo/redo 归一，剪贴板经 env 注入；
 //   - 一个命令只在一个分支消费，杜绝「自己解析 key + 又收到 key_command」双重触发。
-func ApplyTextCommand(target TextEditTarget, cmd TextCommand, env TextCommandEnv) bool {
+ func ApplyTextCommand(target TextEditTarget, cmd TextCommand, env TextCommandEnv) bool {
 	if target == nil {
 		return false
 	}
@@ -162,7 +162,7 @@ func applyKeyCommand(target TextEditTarget, cmd TextCommand, env TextCommandEnv)
 
 // CommitText 让多行 EditorState 满足 TextEditTarget：整串落地走 Insert
 // （自带清组字、选区替换、undo、光标推进）。这是 editor 复用的关键薄方法。
-func (s *EditorState) CommitText(text string) { s.Insert(text) }
+ func (s *EditorState) CommitText(text string) { s.Insert(text) }
 
 // 编译期断言：EditorState 与 InputTarget 都满足统一契约。
 var _ TextEditTarget = (*EditorState)(nil)
@@ -171,55 +171,55 @@ var _ TextEditTarget = (*InputTarget)(nil)
 // InputTarget 把单行 Input 的全局函数包装成 TextEditTarget，
 // 持有稳定焦点节点 n 与读值的 value getter。撤销/换行在单行预制件无对应
 // 能力，按语义取 no-op（不伪造行为）。
-type InputTarget struct {
-	Node  *scene.Node
-	Value func() string
+ type InputTarget struct {
+	 Node  *scene.Node
+	 Value func() string
 }
 
-func (t *InputTarget) CommitText(text string) {
+ func (t *InputTarget) CommitText(text string) {
 	if t.Node != nil {
 		InputPasteAt(t.Node, text)
 	}
 }
-func (t *InputTarget) SetPreedit(text string) {
+ func (t *InputTarget) SetPreedit(text string) {
 	if t.Node != nil {
 		InputPreedit(t.Node, text)
 	}
 }
 // ClearPreedit 作用于 target 绑定的 node 实例，而非全局焦点 fallback。
-func (t *InputTarget) ClearPreedit() {
+ func (t *InputTarget) ClearPreedit() {
 	if t.Node != nil {
 		ClearPreeditAt(t.Node)
 	}
 }
-func (t *InputTarget) Backspace() {
+ func (t *InputTarget) Backspace() {
 	if t.Node != nil {
 		InputBackspaceAt(t.Node)
 	}
 }
-func (t *InputTarget) DeleteForward() {
+ func (t *InputTarget) DeleteForward() {
 	if t.Node != nil {
 		InputDeleteAt(t.Node)
 	}
 }
-func (t *InputTarget) SelectAll() {
+ func (t *InputTarget) SelectAll() {
 	if t.Node != nil {
 		SelectAllInputAt(t.Node, t.valueOrEmpty())
 	}
 }
-func (t *InputTarget) SelectedText() string {
+ func (t *InputTarget) SelectedText() string {
 	if t.Node == nil {
 		return ""
 	}
 	return SelectedTextAt(t.Node, t.valueOrEmpty())
 }
-func (t *InputTarget) DeleteSelection() {
+ func (t *InputTarget) DeleteSelection() {
 	if t.Node != nil {
 		DeleteSelection(t.Node)
 	}
 }
 // ClearSelection 作用于 target 绑定的 node 实例，而非全局焦点 fallback。
-func (t *InputTarget) ClearSelection() {
+ func (t *InputTarget) ClearSelection() {
 	if t.Node != nil {
 		ClearSelectionAt(t.Node)
 	}
@@ -233,6 +233,6 @@ func (t *InputTarget) valueOrEmpty() string {
 	}
 	return t.Value()
 }
-func (t *InputTarget) Undo()           {} // 单行预制件无撤销栈
-func (t *InputTarget) Redo()           {} // 单行预制件无重做栈
-func (t *InputTarget) Newline()        {} // 单行无换行；提交由应用层处理
+ func (t *InputTarget) Undo()           {} // 单行预制件无撤销栈
+ func (t *InputTarget) Redo()           {} // 单行预制件无重做栈
+ func (t *InputTarget) Newline()        {} // 单行无换行；提交由应用层处理

@@ -18,52 +18,52 @@ package widgets
 // Line 来自行 div 的 data-line（真实文档行号，虚拟滚动下不等于可见序号）。
 // GutterWidth 是行号槽宽度（含间距）：命中盒左侧这段点击等价列 0；
 // 由布局/后端注入，core 不硬编码主题布局细节。<=0 时视为无行号槽。
-type LineBox struct {
-	Line        int     // 文档行号（data-line）
-	X           float64 // 行盒左上角屏幕坐标
-	Y           float64
-	W           float64
-	H           float64
-	GutterWidth float64 // 行号槽宽度（左侧多少 px 映射为列 0）
+ type LineBox struct {
+	 Line        int     // 文档行号（data-line）
+	 X           float64 // 行盒左上角屏幕坐标
+	 Y           float64
+	 W           float64
+	 H           float64
+	 GutterWidth float64 // 行号槽宽度（左侧多少 px 映射为列 0）
 }
 
 // LineBoxProvider 由渲染/装配层注入，返回当前帧的行盒快照。
-type LineBoxProvider func() []LineBox
+ type LineBoxProvider func() []LineBox
 
 // EditorChange 是文本变化回调，语义对齐 Web 的 onChange/onInput。
-type EditorChange func(text string)
+ type EditorChange func(text string)
 
 // EditorCommand 是交给控制器处理的编辑器交互命令（后端事件转来的中立命令）。
 // 文本编辑命令复用 TextCommand；这里额外收 pointer / 移动 / run 这些编辑器特有动作。
-type EditorCommand struct {
-	Kind string // 见 EditorCmd* 常量
+ type EditorCommand struct {
+	 Kind string // 见 EditorCmd* 常量
 
 	// 文本命令字段（Kind=TextCommand 时有效，直接透传给 ApplyTextCommand）
-	TextCommand TextCommand
+	 TextCommand TextCommand
 
 	// pointer_down / pointer_move / pointer_up
-	X, Y      float64
-	Detail    int  // 连击计数：1=单击定位 2=选词 3=选行
-	Shift     bool // Shift+点击 / 拖拽时扩展选区
-	CharIndex int  // 字级命中：渲染层 cluster 表二分出的行内 rune 列；-1=未提供，回退几何命中
+	 X, Y      float64
+	 Detail    int  // 连击计数：1=单击定位 2=选词 3=选行
+	 Shift     bool // Shift+点击 / 拖拽时扩展选区
+	 CharIndex int  // 字级命中：渲染层 cluster 表二分出的行内 rune 列；-1=未提供，回退几何命中
 
 	// 移动命令（方向键 / 按词移动）
-	DLine, DCol int
-	WordDir     int
+	 DLine, DCol int
+	 WordDir     int
 }
 
 const (
-	EditorCmdText       = "text"         // 文本编辑命令 → ApplyTextCommand
-	EditorCmdPointer    = "pointer"      // pointer_down：定位光标 + 起锚 + 开始拖拽
-	EditorCmdPointerSel = "pointer_sel"  // pointer_move：拖拽中扩展选区
-	EditorCmdPointerUp  = "pointer_up"   // pointer_up：结束拖拽状态机
-	EditorCmdMove       = "move"         // 相对移动（方向键）
-	EditorCmdMoveWord   = "move_word"    // 按词移动（Ctrl+方向）
-	EditorCmdHome       = "home"
-	EditorCmdEnd        = "end"
-	EditorCmdNewline    = "newline"      // Enter 换行
-	EditorCmdTab        = "tab"          // Tab 缩进
-	EditorCmdRun        = "run"          // Ctrl+Enter 运行（应用回调）
+	 EditorCmdText       = "text"         // 文本编辑命令 → ApplyTextCommand
+	 EditorCmdPointer    = "pointer"      // pointer_down：定位光标 + 起锚 + 开始拖拽
+	 EditorCmdPointerSel = "pointer_sel"  // pointer_move：拖拽中扩展选区
+	 EditorCmdPointerUp  = "pointer_up"   // pointer_up：结束拖拽状态机
+	 EditorCmdMove       = "move"         // 相对移动（方向键）
+	 EditorCmdMoveWord   = "move_word"    // 按词移动（Ctrl+方向）
+	 EditorCmdHome       = "home"
+	 EditorCmdEnd        = "end"
+	 EditorCmdNewline    = "newline"      // Enter 换行
+	 EditorCmdTab        = "tab"          // Tab 缩进
+	 EditorCmdRun        = "run"          // Ctrl+Enter 运行（应用回调）
 )
 
 // ConnectedEditor 把编辑器状态 + 输入语义 + 鼠标状态机 + 回调封装成一个"直接用"的对象。
@@ -76,7 +76,7 @@ const (
 //	// 事件：win.SetDispatcher(func(ev rb.InputEvent) {
 //	//          if cmd, ok := rb.ToEditorCommand(ev); ok { ed.OnEvent(cmd) }
 //	//      })
-type ConnectedEditor struct {
+ type ConnectedEditor struct {
 	state    *EditorState
 	boxes    LineBoxProvider
 	env      TextCommandEnv
@@ -93,14 +93,14 @@ type ConnectedEditor struct {
 }
 
 // NewConnectedEditor 创建自接管编辑器。boxes / env 可为 nil（无点击定位 / 无剪贴板）。
-func NewConnectedEditor(source string, boxes LineBoxProvider, env TextCommandEnv) *ConnectedEditor {
+ func NewConnectedEditor(source string, boxes LineBoxProvider, env TextCommandEnv) *ConnectedEditor {
 	st := NewEditorState(source)
 	return newConnectedEditor(st, boxes, env)
 }
 
 // NewEmptyEditorState 创建一个真正空的编辑器实例（不填默认示例源码）。
 // NewEditorState("") 保持既有语义（空串→默认示例），本函数供需要空白编辑器的场景显式调用。
-func NewEmptyEditorState() *EditorState {
+ func NewEmptyEditorState() *EditorState {
 	st := NewEditorState("")
 	st.SetText("") // 走正规替换路径，同步 Rope/行缓存/版本
 	return st
@@ -108,7 +108,7 @@ func NewEmptyEditorState() *EditorState {
 
 // NewConnectedEditorWithState 包住一个已有的 EditorState（如组件库全局 ui.Ed()），
 // 让控制器与场景树渲染的是同一份状态，用于装配层把现有编辑器接入自接管控制器。
-func NewConnectedEditorWithState(st *EditorState, boxes LineBoxProvider, env TextCommandEnv) *ConnectedEditor {
+ func NewConnectedEditorWithState(st *EditorState, boxes LineBoxProvider, env TextCommandEnv) *ConnectedEditor {
 	if st == nil {
 		st = NewEmptyEditorState()
 	}
@@ -123,13 +123,13 @@ func newConnectedEditor(st *EditorState, boxes LineBoxProvider, env TextCommandE
 }
 
 // State 返回底层编辑器状态，供 widgets.Editor(st) 渲染。
-func (e *ConnectedEditor) State() *EditorState { return e.state }
+ func (e *ConnectedEditor) State() *EditorState { return e.state }
 
-func (e *ConnectedEditor) SetOnChange(fn EditorChange) { e.onChange = fn }
-func (e *ConnectedEditor) SetOnRun(fn func())          { e.onRun = fn }
+ func (e *ConnectedEditor) SetOnChange(fn EditorChange) { e.onChange = fn }
+ func (e *ConnectedEditor) SetOnRun(fn func())          { e.onRun = fn }
 
 // OnEvent 处理一条编辑器动作命令，返回是否消费。所有输入都走这一个入口。
-func (e *ConnectedEditor) OnEvent(cmd EditorCommand) bool {
+ func (e *ConnectedEditor) OnEvent(cmd EditorCommand) bool {
 	consumed := false
 	switch cmd.Kind {
 	case EditorCmdText:
@@ -224,7 +224,7 @@ func (e *ConnectedEditor) hitTest(x, y float64, charIndex int) (line, col int, o
 // （对应 Web 事件委托"真实目标是最内层元素"），用 PickColumn 换算列。
 // 严格矩形命中：x/y 都必须落在盒内 [X,X+W)×[Y,Y+H)，盒外空白不命中。
 // 行号槽宽度由 LineBox.GutterWidth 注入；点行号槽等价列 0。
-func HitTestLineBox(boxes []LineBox, x, y float64, st *EditorState) (line, col int, ok bool) {
+ func HitTestLineBox(boxes []LineBox, x, y float64, st *EditorState) (line, col int, ok bool) {
 	best := -1
 	bestArea := 0.0
 	for i, b := range boxes {
