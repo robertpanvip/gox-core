@@ -46,6 +46,16 @@ pub type InputHitCommand struct {
 	// 不回退当前焦点——避免"点旁边的普通 Text 却改了焦点 Input 光标"。
 	// false 表示老 wire 未提供命中信息，才回退到当前焦点 Input（兼容）。
 	pub HitProbed bool
+
+	// HitInputID 是命中的「Input 容器」节点 id（十进制串，渲染层 Input 命中框，矩形含
+	// 尾部空白）。与 HitNodeID（字级命中的文本节点）区分：点击文字右侧空白时字级命中
+	// 失败（HitNodeID 空），但容器命中成功——ApplyInputHit 据此仍定位该 Input，用
+	// HitInputX 走几何列 clamp 到 [0,runeLen]。空串表示点击不在任何 Input 容器内。
+	pub HitInputID string
+
+	// HitInputX 是点击相对命中 Input 容器左缘的 x 像素，几何列计算用；-1=未提供。
+	// 仅当 HitInputID 非空（容器命中）时使用，替代全局 X 避免坐标系错位。
+	pub HitInputX float64
 }
 
 const (
@@ -93,22 +103,47 @@ pub func InputNodeAtHit(root *scene.Node, hitNodeID string) *scene.Node {
 	return nil
 }
 
+// InputNodeByContainerID 按渲染层 Input 容器命中框的 node id 直接定位 Input 实例。
+// 与 InputNodeAtHit（文本节点沿祖先上溯）互补：容器命中用于「点击文字尾部空白」
+// 场景——字级命中失败（无文本节点），但点仍在 Input 容器矩形内。
+pub func InputNodeByContainerID(root *scene.Node, containerID string) *scene.Node {
+	if root == nil || containerID == "" {
+		return nil
+	}
+	id, err := strconv.ParseUint(containerID, 10, 64)
+	if err != nil {
+		return nil
+	}
+	n := findByID(root, scene.NodeID(id))
+	if n != nil && IsInput(n) {
+		return n
+	}
+	return nil
+}
+
 // ApplyInputHit 应用一条 Input 命中命令，返回是否命中了 Input。
 //
-// 目标实例：
-//   - HitProbed=true（新后端做过字级命中）→ 必须用 HitNodeID 反查到 Input；
-//     反查不到（命中的是普通 Text/空白）直接返回 false，绝不回退当前焦点——
-//     否则"点旁边的普通文本"会错误改动焦点 Input 的光标/选区。
-//   - HitProbed=false（老 wire 未提供命中信息）→ 才回退到当前聚焦实例（兼容）。
+// 目标实例（三级，优先级递减）：
+//   1. HitNodeID 反查（字级命中字形，沿文本节点祖先上溯，跨框安全）；
+//   2. HitInputID 反查（容器命中：点击文字尾部空白，字级失败但仍在 Input 矩形内）；
+//   3. 仅老 wire（HitProbed=false）才回退当前焦点实例（兼容）。
+//   HitProbed=true 且两级都没定位到 Input（普通 Text / 窗口空白）→ 返回 false，
+//   绝不回退当前焦点——否则"点旁边的普通文本"会错误改动焦点 Input 光标。
 //
 // 光标列：优先用 CharIndex（字级精准，经 CaretFromCharIndex 加窗口起点）；
-//         charIndex<0 回退 caretPickGlobal 两档几何估算（用命令带的 X）。
+//         charIndex<0 回退 caretPickGlobal 两档几何估算——容器命中时用 HitInputX
+//         （相对容器左缘，坐标系一致），老 wire 用命令带的全局 X。
+//         caretPickGlobal 内部 clamp 到 [0,runeLen]，尾部空白点自然落到末尾。
 pub func ApplyInputHit(root *scene.Node, cmd InputHitCommand) bool {
 	n := InputNodeAtHit(root, cmd.HitNodeID)
 	if n == nil {
+		// 二级：容器命中（文字尾部空白 / 拖拽到边界）。
+		n = InputNodeByContainerID(root, cmd.HitInputID)
+	}
+	if n == nil {
 		if cmd.HitProbed {
-			// 新后端明确做过命中探测却没落到 Input：本次点击不属于任何输入框，
-			// 不能回退到焦点框（侧边普通文本 / 空白点击场景）。
+			// 新后端明确做过命中探测却两级都没落到 Input：本次点击不属于任何输入框，
+			// 不能回退到焦点框（侧边普通文本 / 窗口空白点击场景）。
 			return false
 		}
 		// 老 wire 未提供命中信息：回退当前聚焦实例（兼容旧后端）。
@@ -126,7 +161,12 @@ pub func ApplyInputHit(root *scene.Node, cmd InputHitCommand) bool {
 	if cmd.CharIndex >= 0 {
 		col = st.CaretFromCharIndex(value, cmd.CharIndex)
 	} else {
-		col = st.CaretPickGlobal(value, cmd.X)
+		// 容器命中时用相对容器左缘的 x（坐标系一致），老 wire 仍用全局 X。
+		geoX := cmd.X
+		if cmd.HitInputID != "" && cmd.HitInputX >= 0 {
+			geoX = cmd.HitInputX
+		}
+		col = st.CaretPickGlobal(value, geoX)
 	}
 
 	switch cmd.Kind {

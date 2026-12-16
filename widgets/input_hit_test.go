@@ -276,3 +276,123 @@ func TestApplyInputHit_NoFallbackOnNonInputHit(t *testing.T) {
 		t.Fatalf("老 wire 回退应定位 A 光标到 6，实际 %d", got)
 	}
 }
+
+// TestApplyInputHit_TailBlankViaContainer（本轮核心回归）验证：点击文字尾部空白时，
+// 字级命中失败（HitNodeID 空、CharIndex=-1），但命中 Input 容器（HitInputID 非空）——
+// ApplyInputHit 应定位该 Input 并用 HitInputX 走几何列，超界 clamp 到 runeLen（末尾）。
+// 这正是 HitProbed 改造引入的新边界：不能为了防误命中而牺牲尾部定位体验。
+func TestApplyInputHit_TailBlankViaContainer(t *testing.T) {
+	resetInputWindow(t)
+	Blur()
+	defer Blur()
+
+	inp, box, _ := hitTestInput(t, "tail-A", "abcdefgh")
+	root := inp.Root()
+	st := stateOfNode(box)
+
+	// 点击尾部空白：容器 A 命中，局部 x 远超文字宽度 → 几何列 clamp 到末尾 8。
+	hit := InputHitCommand{
+		Kind: InputHitDown, HitNodeID: "", CharIndex: -1,
+		HitInputID: box.ID.String(), HitInputX: 1000,
+		HitProbed: true, Detail: 1,
+	}
+	if !ApplyInputHit(root, hit) {
+		t.Fatal("命中 Input 容器尾部空白应消费为 Input 命中")
+	}
+	if got := st.EffectiveCaret("abcdefgh"); got != 8 {
+		t.Fatalf("尾部空白应定位到末尾 8，实际 %d", got)
+	}
+
+	// 容器命中 + 局部 x=0 → 列 0（点击内容区最左空白）。
+	hit0 := InputHitCommand{
+		Kind: InputHitDown, HitNodeID: "", CharIndex: -1,
+		HitInputID: box.ID.String(), HitInputX: 0,
+		HitProbed: true, Detail: 1,
+	}
+	if !ApplyInputHit(root, hit0) {
+		t.Fatal("容器命中应消费为 Input 命中")
+	}
+	if got := st.EffectiveCaret("abcdefgh"); got != 0 {
+		t.Fatalf("容器左缘空白应定位到列 0，实际 %d", got)
+	}
+}
+
+// TestApplyInputHit_ContainerDragToBoundary 验证拖拽移动到文字外（仍在容器内）时，
+// 选区能扩展到边界（clamp 到末尾），修复"拖到文字区域外无法继续扩展"的风险。
+func TestApplyInputHit_ContainerDragToBoundary(t *testing.T) {
+	resetInputWindow(t)
+	Blur()
+	defer Blur()
+
+	inp, box, _ := hitTestInput(t, "drag-A", "abcdefgh")
+	root := inp.Root()
+	st := stateOfNode(box)
+	st.SetCaretColumn("abcdefgh", 2)
+	st.SetSelAnchor(-1)
+
+	// pointer_move：容器命中，局部 x 超界 → 选区从锚点 2 扩展到末尾 8。
+	move := InputHitCommand{
+		Kind: InputHitMove, HitNodeID: "", CharIndex: -1,
+		HitInputID: box.ID.String(), HitInputX: 1000,
+		HitProbed: true, Detail: 1,
+	}
+	if !ApplyInputHit(root, move) {
+		t.Fatal("拖拽容器命中应消费为 Input 命中")
+	}
+	s, e := st.SelectionRange("abcdefgh")
+	if s != 2 || e != 8 {
+		t.Fatalf("拖拽应扩展选区到 [2,8)，实际 [%d,%d)", s, e)
+	}
+}
+
+// TestApplyInputHit_ContainerCrossBox 验证容器命中也不会跨框错配：
+// 用 B 框容器 id 在 A 框树里查不到 Input，返回 false，不改 A 光标。
+func TestApplyInputHit_ContainerCrossBox(t *testing.T) {
+	resetInputWindow(t)
+	Blur()
+	defer Blur()
+
+	inpA, boxA, _ := hitTestInput(t, "cross-A", "abcdefgh")
+	_, boxB, _ := hitTestInput(t, "cross-B", "world")
+	root := inpA.Root()
+	stA := stateOfNode(boxA)
+	stA.SetCaretColumn("abcdefgh", 3)
+
+	// 容器 id 是 B 框的，但场景树是 A 的 → findByID 查不到 → 不回退（HitProbed=true）。
+	if InputNodeByContainerID(root, boxB.ID.String()) != nil {
+		t.Fatal("B 框容器 id 不应在 A 框树里命中")
+	}
+	hit := InputHitCommand{
+		Kind: InputHitDown, HitNodeID: "", CharIndex: -1,
+		HitInputID: boxB.ID.String(), HitInputX: 50,
+		HitProbed: true, Detail: 1,
+	}
+	if ApplyInputHit(root, hit) {
+		t.Fatal("跨框容器命中不应消费为 Input 命中")
+	}
+	if got := stA.EffectiveCaret("abcdefgh"); got != 3 {
+		t.Fatalf("跨框命中不应改 A 光标，实际 %d", got)
+	}
+}
+
+// TestApplyInputHit_CharIndexBeatsContainer 验证字级命中优先于容器几何列：
+// 同时有 charIndex 与容器命中时，光标用字级列（3），不被几何 X 覆盖。
+func TestApplyInputHit_CharIndexBeatsContainer(t *testing.T) {
+	resetInputWindow(t)
+	Blur()
+	defer Blur()
+
+	inp, box, _ := hitTestInput(t, "prio-A", "abcdefgh")
+	st := stateOfNode(box)
+	hit := InputHitCommand{
+		Kind: InputHitDown, HitNodeID: box.ID.String(), CharIndex: 3,
+		HitInputID: box.ID.String(), HitInputX: 1000,
+		HitProbed: true, Detail: 1,
+	}
+	if !ApplyInputHit(inp.Root(), hit) {
+		t.Fatal("字级命中应消费为 Input 命中")
+	}
+	if got := st.EffectiveCaret("abcdefgh"); got != 3 {
+		t.Fatalf("字级 charIndex 应优先于容器几何列，实际 %d", got)
+	}
+}
