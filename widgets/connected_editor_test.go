@@ -92,7 +92,7 @@ func TestConnectedEditor_PointerDelegation(t *testing.T) {
 	ce := NewConnectedEditor("aaaa\nbbbb\ncccc", boxes, TextCommandEnv{})
 	ce.State().SetText("aaaa\nbbbb\ncccc")
 	// 单击第 2 行（y=50 落在 [44,66)），行首之后一点 → 列 0
-	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 60, Y: 50, Detail: 1})
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 60, Y: 50, Detail: 1, CharIndex: -1})
 	if ln := ce.State().Line(); ln != 2 {
 		t.Fatalf("点击应把光标放到 line=2，实际 line=%d", ln)
 	}
@@ -156,9 +156,9 @@ func TestConnectedEditor_PointerDragStateMachine(t *testing.T) {
 	ce := NewConnectedEditor("aaa\nbbb", boxes, TextCommandEnv{})
 	ce.State().SetText("aaa\nbbb")
 	// down 在第一行行首（x=0,y=10）→ 光标 col 0，锚点 0
-	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1})
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1, CharIndex: -1})
 	// move 到第二行行尾（x=299,y=30）→ 扩展选区跨两行
-	ce.OnEvent(EditorCommand{Kind: EditorCmdPointerSel, X: 299, Y: 30})
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointerSel, X: 299, Y: 30, CharIndex: -1})
 	sel := ce.State().SelectedText()
 	if sel == "" {
 		t.Fatal("drag move 应扩展出非空选区")
@@ -167,7 +167,7 @@ func TestConnectedEditor_PointerDragStateMachine(t *testing.T) {
 	ce.OnEvent(EditorCommand{Kind: EditorCmdPointerUp})
 	// 再次 move 时已非拖拽态：不应改变选区
 	before := ce.State().SelectedText()
-	ce.OnEvent(EditorCommand{Kind: EditorCmdPointerSel, X: 10, Y: 10})
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointerSel, X: 10, Y: 10, CharIndex: -1})
 	after := ce.State().SelectedText()
 	if before != after {
 		t.Fatalf("pointer_up 后 move 不应再扩展选区，before=%q after=%q", before, after)
@@ -184,10 +184,31 @@ func TestConnectedEditor_ShiftClick(t *testing.T) {
 	}
 	ce := NewConnectedEditor("aaa\nbbb", boxes, TextCommandEnv{})
 	ce.State().SetText("aaa\nbbb")
-	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1}) // 锚点在首位
-	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 299, Y: 30, Detail: 1, Shift: true})
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1, CharIndex: -1}) // 锚点在首位
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 299, Y: 30, Detail: 1, Shift: true, CharIndex: -1})
 	if ce.State().SelectedText() == "" {
 		t.Fatal("Shift+点击应扩展出非空选区")
+	}
+}
+
+// TestConnectedEditor_CharIndexOverridesGeometry 验证字级命中优先于几何命中：
+// 渲染层 cluster 表算出的 CharIndex（rune 列）应覆盖 PickColumn 的两档估算结果。
+// 这是混排/emoji 光标精准的核心保证。
+func TestConnectedEditor_CharIndexOverridesGeometry(t *testing.T) {
+	boxes := func() []LineBox {
+		return []LineBox{{Line: 0, X: 0, Y: 0, W: 300, H: 22, GutterWidth: 0}}
+	}
+	ce := NewConnectedEditor("Hi你好", boxes, TextCommandEnv{})
+	ce.State().SetText("Hi你好")
+	// x=0 几何会算到列 0；但渲染层实测 CharIndex=3（点在「好」前）应胜出。
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1, CharIndex: 3})
+	if col := ce.State().Col(); col != 3 {
+		t.Fatalf("CharIndex=3 应覆盖几何命中，实际 col=%d", col)
+	}
+	// CharIndex=-1 时回退几何命中：x 很大 → 列落在行尾。
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 299, Y: 10, Detail: 1, CharIndex: -1})
+	if col := ce.State().Col(); col <= 0 {
+		t.Fatalf("CharIndex=-1 应回退几何命中，几何列应 >0，实际 col=%d", col)
 	}
 }
 

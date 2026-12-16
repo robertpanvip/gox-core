@@ -42,9 +42,10 @@ type EditorCommand struct {
 	TextCommand TextCommand
 
 	// pointer_down / pointer_move / pointer_up
-	X, Y   float64
-	Detail int  // 连击计数：1=单击定位 2=选词 3=选行
-	Shift  bool // Shift+点击 / 拖拽时扩展选区
+	X, Y      float64
+	Detail    int  // 连击计数：1=单击定位 2=选词 3=选行
+	Shift     bool // Shift+点击 / 拖拽时扩展选区
+	CharIndex int  // 字级命中：渲染层 cluster 表二分出的行内 rune 列；-1=未提供，回退几何命中
 
 	// 移动命令（方向键 / 按词移动）
 	DLine, DCol int
@@ -176,7 +177,7 @@ func (e *ConnectedEditor) OnEvent(cmd EditorCommand) bool {
 
 // onPointerDown 处理按下：按连击数定位/选词/选行，Shift 时扩展选区（保留锚点）。
 func (e *ConnectedEditor) onPointerDown(cmd EditorCommand) bool {
-	line, col, ok := e.hitTest(cmd.X, cmd.Y)
+	line, col, ok := e.hitTest(cmd.X, cmd.Y, cmd.CharIndex)
 	if !ok {
 		return false
 	}
@@ -196,7 +197,7 @@ func (e *ConnectedEditor) onPointerDown(cmd EditorCommand) bool {
 
 // onPointerMove 处理拖拽移动：保留按下时的锚点，把光标扩展到当前命中点。
 func (e *ConnectedEditor) onPointerMove(cmd EditorCommand) bool {
-	line, col, ok := e.hitTest(cmd.X, cmd.Y)
+	line, col, ok := e.hitTest(cmd.X, cmd.Y, cmd.CharIndex)
 	if !ok {
 		return false
 	}
@@ -204,12 +205,19 @@ func (e *ConnectedEditor) onPointerMove(cmd EditorCommand) bool {
 	return true
 }
 
-// hitTest 委托给注入的行盒做严格矩形命中 + 列换算。
-func (e *ConnectedEditor) hitTest(x, y float64) (line, col int, ok bool) {
+// hitTest 命中行盒拿行号；列优先用渲染层回传的字级 CharIndex（rune 列），
+// 未命中（charIndex<0）才回退到几何 PickColumn 两档估算。
+// 行号仍走行盒几何命中——行盒是渲染层给的精确矩形，这一步本来就准，
+// 真正会错的是「点在第几个字」，那部分改由 Rust cluster 表负责。
+func (e *ConnectedEditor) hitTest(x, y float64, charIndex int) (line, col int, ok bool) {
 	if e.boxes == nil {
 		return 0, 0, false
 	}
-	return HitTestLineBox(e.boxes(), x, y, e.state)
+	line, col, ok = HitTestLineBox(e.boxes(), x, y, e.state)
+	if ok && charIndex >= 0 {
+		col = charIndex // 字级命中优先，emoji/比例字体/混排全部精准
+	}
+	return line, col, ok
 }
 
 // HitTestLineBox 纯函数：在一组行盒里找包含 (x,y) 且面积最小的行
