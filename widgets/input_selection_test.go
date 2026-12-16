@@ -160,6 +160,7 @@ func TestInputWindowTruncation(t *testing.T) {
 	defer SetInputWindowCap(0)
 	value := "abcdefghijklmnopqrst"
 	inp, box, v := newSelInput(t, "window", value)
+	Focus(box) // 实例化后需确立焦点：全局 API 与渲染都读该实例 state
 	SetInputWindowCap(8)
 	// 光标在末尾（未 pin）→ 窗口显示尾部 8 字符 p..t
 	inp.Update()

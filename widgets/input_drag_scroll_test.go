@@ -50,7 +50,7 @@ func TestDragScrollForward(t *testing.T) {
 	if head != s {
 		t.Errorf("向前滚时选区 head 应落到窗口起点 %d, got %d", s, head)
 	}
-	if a := selAnchor(); a != 100 {
+	if a := focusState().SelAnchor(); a != 100 {
 		t.Errorf("anchor 应保持拖选起点 100, got %d", a)
 	}
 	// 选区应覆盖 [head, anchor] = [88,100]，含窗口外内容。

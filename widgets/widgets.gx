@@ -90,7 +90,13 @@ func toneColor(tone string) string {
 	return ThemeAccent
 }
 
-// ---------- 焦点与光标状态（全局，signal 驱动重绘）----------
+// ---------- 焦点与光标状态 ----------
+//
+// 焦点态（caretCol/caretPinned/preeditText/selAnchor/windowStart）已从包级全局
+// 搬进与 gx-input-id 一一绑定的 InputState（见 input_state.go）。渲染 getter 读
+// 自己实例的 state，编辑命令作用于目标节点的 state，切焦点不再覆盖旧框状态。
+// 这里只保留真正全局的量：focusToken（谁聚焦）、blinkOn（统一闪烁节拍）、
+// 以及宽度/窗口测量配置（装配层注入，非焦点态）。
 
 var (
 	inputSeq atomic.Uint64 // token 生成器
@@ -98,20 +104,12 @@ var (
 
 sig focusToken = ""       // 当前聚焦输入框的 token；空串表示无焦点
 sig blinkOn = true        // 光标是否可见
-sig preeditText = ""      // 当前组字态文本（IME preedit，未上屏）；空串表示无组字
-sig caretCol = 0          // 当前聚焦输入框的光标列（rune 索引）
-sig caretPinned = false   // 光标列是否被显式定位（点击/编辑）；未定位时跟随文本末尾
 sig inputNarrowW = 7.15   // FontBody 下窄字符（ASCII）平均 advance（px）
 sig inputWideW = 13.0     // FontBody 下宽字符（CJK）平均 advance（px）
-sig selAnchor = -1        // 选区锚点列（rune）；-1 表示无选区，光标列即 head
 sig inputWindowCap = 0    // 窗口可容纳的 rune 数（装配层按框宽/字宽注入；<=0 表示不截断）
 sig inputRuneW = map[rune]float64{} // 逐 rune 实测 advance(px)；nil 时回退 narrow/wide 估算
 sig inputBudgetPx = 0.0   // 内容区可用像素宽；>0 时窗口按真实累计 advance 截断（根治留白/溢出）
 sig inputScrollLeft = 0.0 // 兼容保留（恒 0）；超长文本改用 rune 窗口截断，绕开 Rust scroll-left 裁剪缺陷
-// inputWindowStartOverride 拖选到输入框边缘时锁定的窗口起始 rune 列。
-// -1 表示不覆盖（窗口自动跟随光标）；>=0 时窗口固定从该列开始显示，
-// 让选区 head 能越过当前窗口边界、持续向前/向后滚动查看超长文本。
-sig inputWindowStartOverride = -1
 
 // toggleBlink 经 UI Runtime 投递翻转光标状态。
 //
@@ -262,6 +260,8 @@ pub func Input(props InputProps) *scene.Instance {
 	if focusID == "" {
 		focusID = "input-" + strconv.FormatUint(inputSeq.Add(1), 10)
 	}
+	// 本实例的编辑焦点态：与 gx-input-id 绑定，跨组件重建保留，切换焦点不覆盖。
+	st := stateForID(focusID)
 	w := props.Width()
 	if w == "" {
 		w = "240"
@@ -280,7 +280,7 @@ pub func Input(props InputProps) *scene.Instance {
 		if !focused() {
 			return ""
 		}
-		return preeditText
+		return st.PreeditText()
 	}
 	// 各动态属性 getter（对齐原插槽语义）。
 	border := func() string {
@@ -313,13 +313,13 @@ pub func Input(props InputProps) *scene.Instance {
 		if hasIcon {
 			off += 19 // 图标 15px + 与文本间距 4px
 		}
-		return fmt.Sprintf("%.2f", off+windowedCaretPx(props.Value()))
+		return fmt.Sprintf("%.2f", off+st.WindowedCaretPx(props.Value()))
 	}
 
 	// 审计修复：overflow=hidden 是 Input 默认行为——超长文字裁剪在框内。
 	// 三段式光标：before / caret-mid / after + 首尾 caret 兼容旧位置语义。
-	inPreedit := func() bool { return focused() && preeditText != "" }
-	col := func() int { return effectiveCaret(props.Value()) }
+	inPreedit := func() bool { return focused() && st.PreeditText() != "" }
+	col := func() int { return st.EffectiveCaret(props.Value()) }
 	colLen := func() int { return len([]rune(props.Value())) }
 	caretWidthStart := func() string {
 		if focused() && col() == 0 && !inPreedit() {
@@ -343,10 +343,10 @@ pub func Input(props InputProps) *scene.Instance {
 	// 因字体测量误差累积出的间隙（长前缀时误差按字符数放大，肉眼可见"假空格"）。
 	displayText := func() string {
 		if inPreedit() {
-			return windowedText(props.Value())
+			return st.WindowedText(props.Value())
 		}
 		if v := props.Value(); v != "" {
-			return windowedText(v)
+			return st.WindowedText(v)
 		}
 		return props.Placeholder()
 	}
@@ -460,7 +460,7 @@ pub func Input(props InputProps) *scene.Instance {
 		// 完整文本 span
 		func() any { return FontBody },
 		func() any { return textColor() },
-		func() any { return windowedSelRange(props.Value()) },
+		func() any { return st.WindowedSelRange(props.Value()) },
 		func() any { return inputSelStyle() },
 		func() any { return displayText() },
 		// caret-mid left / width / bg
@@ -508,22 +508,24 @@ pub func IsInput(n *scene.Node) bool {
 pub func Focus(n *scene.Node) {
 	if !IsInput(n) {
 		focusToken = ""
-		preeditText = "" // 失焦即结束组字，避免残留串被下一个输入框读到
 		return
 	}
 	id := fmt.Sprint(n.Props["gx-input-id"])
-	// 切换到不同输入框时清掉旧组字串；同一输入框重设焦点则保留（IME 组字中重绘不丢串）。
+	// 切换焦点只改 focusToken；任何实例的光标/选区/组字都不动——
+	// 各自保留在自己的 InputState 里，切回时自然恢复（实例化的核心目标）。
 	if id != focusToken {
-		preeditText = ""
-		caretPinned = false // 切换输入框：解除光标显式定位
-		selAnchor = -1      // 切换输入框：取消选区
 		inputScrollLeft = 0
 	}
 	focusToken = id
 }
 
-// Blur 清空焦点并结束组字。
-pub func Blur() { focusToken = ""; preeditText = ""; caretPinned = false; selAnchor = -1 }
+// Blur 清空焦点；当前实例的组字态收敛，但光标/选区保留（切回可恢复）。
+pub func Blur() {
+	if s := focusedState(); s != nil {
+		s.clearPreedit()
+	}
+	focusToken = ""
+}
 
 // Focused 返回当前是否有聚焦输入框。
 pub func Focused() bool { return focusToken != "" }
@@ -599,12 +601,16 @@ pub func InputPreedit(n *scene.Node, text string) bool {
 	if !IsInput(n) || !Focused() {
 		return false
 	}
-	preeditText = text
+	stateOfNode(n).SetPreedit(text)
 	return true
 }
 
-// ClearPreedit 清空组字态。IME 上屏、取消组字或失焦时调用。
-pub func ClearPreedit() { preeditText = "" }
+// ClearPreedit 清空当前焦点实例的组字态。IME 上屏、取消组字或失焦时调用。
+pub func ClearPreedit() {
+	if s := focusedState(); s != nil {
+		s.clearPreedit()
+	}
+}
 
 // InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
 pub func InputChar(n *scene.Node, ch rune) bool {
@@ -786,23 +792,22 @@ pub func SetInputMetrics(narrow, wide float64) {
 // 导致窗口偏窄、文本提前截断、右侧留白。
 pub func InputNarrowWidth() float64 { return inputNarrowW }
 
-// CaretColumn 返回当前光标列（rune 索引）。
-pub func CaretColumn() int { return caretCol }
+// CaretColumn 返回当前焦点实例的光标列（rune 索引）。
+pub func CaretColumn() int { return focusState().CaretCol() }
 
 // EffectiveCaretOf 导出 effectiveCaret：装配层做滚动锚定计算用。
-pub func EffectiveCaretOf(text string) int { return effectiveCaret(text) }
+pub func EffectiveCaretOf(text string) int { return focusState().EffectiveCaret(text) }
 
 // SetCaretColumn 设置光标列（显式定位），自动 clamp 到 [0, len(text)]。
 pub func SetCaretColumn(text string, col int) {
-	caretCol = clampCaret(text, col)
-	selAnchor = -1 // 显式定位光标即收起选区
-	caretPinned = true
+	st := focusState()
+	st.SetCaretColumn(text, col)
 	fireInputSync(text)
 }
 
 // UnpinCaret 解除显式定位，让光标回到「跟随文本末尾」的默认语义。
 // 装配层在整体替换文本（setInputText：粘贴整段/剪切）后调用。
-pub func UnpinCaret() { caretPinned = false }
+pub func UnpinCaret() { focusState().UnpinCaret() }
 
 // caretCell 返回单个 rune 占用的「格数」：CJK/全角 2 格，其余 1 格。
 // 与 widgets/editor.go 的 runeCells 同口径；这里独立实现避免 editor 的内部
@@ -875,76 +880,39 @@ func clampCaret(text string, col int) int {
 	return col
 }
 
-// effectiveCaret 返回当前生效的光标列：未显式定位时跟随文本末尾（旧语义），
-// 已定位（点击/编辑）时返回 clamp 后的 caretCol。
-func effectiveCaret(text string) int {
-	if !caretPinned {
-		return len([]rune(text))
-	}
-	return clampCaret(text, caretCol)
-}
+// effectiveCaret 返回当前焦点实例生效的光标列：未显式定位时跟随文本末尾。
+// 语义上作用于当前焦点输入框；内部委托给 InputState 方法（见 input_state.go）。
+func effectiveCaret(text string) int { return focusState().EffectiveCaret(text) }
 
 // ---------- 选区（selection）模型：anchor/head 单行的 anchor 列，head 即光标列 ----------
 
-// HasSelection 报告当前是否有非空选区。
-pub func HasSelection() bool {
-	return selAnchor >= 0
-}
+// HasSelection 报告当前焦点实例是否有非空选区。
+pub func HasSelection() bool { return focusState().HasSelection() }
 
-// SelectionRange 返回当前选区的 [start,end) rune 区间（左小右大）。
+// SelectionRange 返回当前焦点实例选区的 [start,end) rune 区间（左小右大）。
 // 无选区时返回 head==start==end。
-pub func SelectionRange(text string) (start, end int) {
-	head := effectiveCaret(text)
-	a := selAnchor
-	if a < 0 {
-		return head, head
-	}
-	a = clampCaret(text, a)
-	if a <= head {
-		return a, head
-	}
-	return head, a
-}
+pub func SelectionRange(text string) (start, end int) { return focusState().SelectionRange(text) }
 
 // SelectionRangeProp 返回供后端 selection-range 协议的 "start:end" 串；无选区返回空串。
-pub func SelectionRangeProp(text string) string {
-	s, e := SelectionRange(text)
-	if e <= s {
-		return ""
-	}
-	return fmt.Sprintf("%d:%d", s, e)
-}
+pub func SelectionRangeProp(text string) string { return focusState().SelectionRangeProp(text) }
 
-// SelectedText 返回当前选中的文本（Ctrl+C / Ctrl+X 用）。
-pub func SelectedText(text string) string {
-	s, e := SelectionRange(text)
-	if e <= s {
-		return ""
-	}
-	rs := []rune(text)
-	return string(rs[s:e])
-}
+// SelectedText 返回当前焦点实例选中的文本（Ctrl+C / Ctrl+X 用）。
+pub func SelectedText(text string) string { return focusState().SelectedText(text) }
 
-// SetSelection 设置选区锚点与光标列（拖选/Shift+方向键用）。
+// SetSelection 设置当前焦点实例的选区锚点与光标列（拖选/Shift+方向键用）。
 pub func SetSelection(text string, anchor, head int) {
-	caretCol = clampCaret(text, head)
-	selAnchor = clampCaret(text, anchor)
-	caretPinned = true
+	focusState().SetSelection(text, anchor, head)
 	fireInputSync(text)
 }
 
-// SelectAllInput 全选整个文本框内容。
+// SelectAllInput 全选当前焦点实例整个文本框内容。
 pub func SelectAllInput(text string) {
-	Signal.batch(func() {
-		selAnchor = 0
-		caretCol = len([]rune(text))
-		caretPinned = true
-	})
+	focusState().SelectAll(text)
 	fireInputSync(text)
 }
 
-// ClearSelection 取消选区，保留光标列。
-pub func ClearSelection() { selAnchor = -1 }
+// ClearSelection 取消当前焦点实例选区，保留光标列。
+pub func ClearSelection() { focusState().clearSelection() }
 
 // caretVisibleOn(value) 判断光标是否落在该段文本——供三段式光标决定显示位置。
 func caretAtStart(value string) bool { return effectiveCaret(value) == 0 }
@@ -953,8 +921,7 @@ func caretAtEnd(value string) bool   { return effectiveCaret(value) >= len([]run
 // caretLeftPx 返回光标相对文本起点的文档像素偏移（绝对定位光标用）。
 // 容器统一施加 scroll-left 平移整棵子树，故这里用文档坐标、不再单独减滚动。
 func caretLeftPx(value string) float64 {
-	n := effectiveCaret(value)
-	return caretPrefixWidth(value, n)
+	return focusState().CaretLeftPx(value)
 }
 
 // InputCaretPx 导出光标相对文本起点的像素偏移（装配层算滚动/窗口用）。
@@ -964,36 +931,7 @@ pub func InputCaretPx(value string) float64 { return caretLeftPx(value) }
 // 窗口容量由装配层按框宽/字宽注入。cap<=0（未注入/短框）返回全串。
 // 光标靠近尾部时窗口右移，让输入超长 URL 时尾部与光标始终可见。
 func inputWindowBounds(value string) (start, end int) {
-	rs := []rune(value)
-	n := len(rs)
-	// 拖选覆盖：窗口起始被 ScrollSelectionWindow 锁定，窗口从该列向后填满预算，
-	// 不再跟随光标——这样选区 head 能越过当前窗口边界、实现边缘自动滚动。
-	if ov := inputWindowStartOverride; ov >= 0 {
-		return windowBoundsFromStart(rs, ov)
-	}
-	// 像素预算路径：按真实累计 advance 截断，窗口显示宽度 <= 预算，
-	// 光标必在窗口内。根治固定字宽估算导致的「留白/溢出」反复。
-	if budget := inputBudgetPx; budget > 0 {
-		return windowBoundsByBudget(rs, effectiveCaret(value), budget)
-	}
-	capN := inputWindowCap
-	if capN <= 0 || n <= capN {
-		return 0, n
-	}
-	caret := effectiveCaret(value)
-	// 让光标落在窗口内且尽量靠右（保留左侧少量上下文）。
-	start = caret - capN + 3 // 光标左侧保留 3 字符
-	if start < 0 {
-		start = 0
-	}
-	if start > n-capN {
-		start = n - capN
-	}
-	end = start + capN
-	if end > n {
-		end = n
-	}
-	return start, end
+	return focusState().WindowBounds(value)
 }
 
 // windowBoundsByBudget 按真实逐 rune advance 计算窗口 [start,end)：
@@ -1099,82 +1037,24 @@ func windowTailStart(rs []rune) int {
 // 从而让拖选能选中原本被截断在窗口外的内容。返回窗口是否发生移动。
 // 仅供装配层在 UI 线程经 signal.Safe 调用。
 pub func ScrollSelectionWindow(text string, dir, step int) bool {
-	rs := []rune(text)
-	n := len(rs)
-	if n == 0 || step <= 0 {
-		return false
+	moved := focusState().ScrollSelectionWindow(text, dir, step)
+	if moved {
+		fireInputSync(text)
 	}
-	oldStart := InputWindowStart(text)
-	start := oldStart
-	if dir < 0 {
-		start -= step
-		if start < 0 {
-			start = 0
-		}
-	} else {
-		start += step
-		// 向后滚的上限是"贴尾窗口的起始列"：超过它窗口只剩尾部少量字符、
-		// 会肉眼可见地收缩成窄条。到该列即停，窗口始终贴尾保持满宽。
-		maxStart := windowTailStart(rs)
-		if start > maxStart {
-			start = maxStart
-		}
-	}
-	if start == oldStart {
-		return false
-	}
-	inputWindowStartOverride = start
-	newStart, newEnd := windowBoundsFromStart(rs, start)
-	// head 延伸到窗口新暴露的那一端；anchor 保持拖选起点不变。
-	a := selAnchor
-	if a < 0 {
-		a = oldStart
-	}
-	head := newEnd - 1
-	if dir < 0 {
-		head = newStart
-	}
-	caretCol = clampCaret(text, head)
-	selAnchor = clampCaret(text, a)
-	caretPinned = true
-	fireInputSync(text)
-	return true
+	return moved
 }
 
 // ClearInputWindowOverride 解除拖选锁定的窗口起始，恢复窗口自动跟随光标。
-pub func ClearInputWindowOverride() { inputWindowStartOverride = -1 }
+pub func ClearInputWindowOverride() { focusState().SetWindowStart(-1) }
 
 // windowedText 返回窗口内的显示子串（光标超长时只渲染可见部分）。
-func windowedText(value string) string {
-	s, e := inputWindowBounds(value)
-	return string([]rune(value)[s:e])
-}
+func windowedText(value string) string { return focusState().WindowedText(value) }
 
 // windowedCaretPx 返回光标相对窗口起点（显示子串首字符）的像素偏移，供绝对定位光标使用。
-func windowedCaretPx(value string) float64 {
-	s, _ := inputWindowBounds(value)
-	return caretPrefixWidth(value, effectiveCaret(value)) - caretPrefixWidth(value, s)
-}
+func windowedCaretPx(value string) float64 { return focusState().WindowedCaretPx(value) }
 
-// windowedSelRange 把全局选区 [gs,ge) 换算到显示子串内的 rune 区间。
-func windowedSelRange(value string) string {
-	gs, ge := SelectionRange(value)
-	if ge <= gs {
-		return ""
-	}
-	s, e := inputWindowBounds(value)
-	a, b := gs-s, ge-s
-	if a < 0 {
-		a = 0
-	}
-	if b > e-s {
-		b = e - s
-	}
-	if b <= a {
-		return ""
-	}
-	return fmt.Sprintf("%d:%d", a, b)
-}
+// windowedSelRange 把选区 [gs,ge) 换算到显示子串内的 rune 区间。
+func windowedSelRange(value string) string { return focusState().WindowedSelRange(value) }
 
 // SetInputWindowCap 装配层按「框内容宽 / 窄字符宽」注入窗口容量（rune 数）。
 pub func SetInputWindowCap(n int) {
@@ -1288,9 +1168,7 @@ func fullSelRange(value string) string {
 // caretPickGlobal 把「相对可见窗口起点」的 x 像素换算为全文 rune 列。
 // 点击落在显示子串上，先在该子串上定位列，再加窗口起始列。
 func caretPickGlobal(text string, localX float64) int {
-	s, _ := inputWindowBounds(text)
-	sub := string([]rune(text)[s:])
-	return clampCaret(text, s+caretPickColumn(sub, localX))
+	return focusState().CaretPickGlobal(text, localX)
 }
 
 // FocusAt 聚焦输入框并把光标定位到点击处。
@@ -1307,12 +1185,12 @@ pub func FocusAt(n *scene.Node, localX float64) bool {
 		return false
 	}
 	Focus(n)
-	inputWindowStartOverride = -1 // 新点击定位：解除上次拖选锁定的窗口
+	st := stateOfNode(n)
+	st.SetWindowStart(-1) // 新点击定位：解除上次拖选锁定的窗口
 	text := inputValue(n)
-	col := caretPickGlobal(text, localX)
-	caretCol = col
-	selAnchor = -1 // 普通点击落光标即取消选区；拖选起点由 SelectAtPoint 负责
-	caretPinned = true
+	st.SetCaretCol(st.CaretPickGlobal(text, localX))
+	st.SetSelAnchor(-1) // 普通点击落光标即取消选区；拖选起点由 SelectAtPoint 负责
+	st.SetCaretPinned(true)
 	fireInputSync(text)
 	return true
 }
@@ -1323,10 +1201,10 @@ pub func SelectAtPoint(n *scene.Node, localX float64) bool {
 		return false
 	}
 	Focus(n)
-	inputWindowStartOverride = -1 // 新拖选起点：解除上次锁定的窗口
+	st := stateOfNode(n)
+	st.SetWindowStart(-1) // 新拖选起点：解除上次锁定的窗口
 	text := inputValue(n)
-	col := caretPickGlobal(text, localX)
-	SetSelection(text, col, col)
+	st.SetSelection(text, st.CaretPickGlobal(text, localX), st.CaretPickGlobal(text, localX))
 	return true
 }
 
@@ -1335,13 +1213,14 @@ pub func ExtendSelectionToPoint(n *scene.Node, localX float64) bool {
 	if !IsInput(n) {
 		return false
 	}
+	st := stateOfNode(n)
 	text := inputValue(n)
-	col := caretPickGlobal(text, localX)
-	a := selAnchor
+	col := st.CaretPickGlobal(text, localX)
+	a := st.SelAnchor()
 	if a < 0 {
-		a = effectiveCaret(text)
+		a = st.EffectiveCaret(text)
 	}
-	SetSelection(text, a, col)
+	st.SetSelection(text, a, col)
 	return true
 }
 
@@ -1351,15 +1230,16 @@ pub func InputCharAt(n *scene.Node, ch rune) bool {
 	if !IsInput(n) {
 		return false
 	}
+	st := stateOfNode(n)
 	rs := []rune(inputValue(n))
-	s, e := SelectionRange(string(rs))
+	s, e := st.SelectionRange(string(rs))
 	next := string(rs[:s]) + string(ch) + string(rs[e:])
 	if !dispatchText(n, next) {
 		return false
 	}
-	caretCol = s + 1
-	selAnchor = -1
-	caretPinned = true
+	st.SetCaretCol(s + 1)
+	st.SetSelAnchor(-1)
+	st.SetCaretPinned(true)
 	fireInputSync(next)
 	return true
 }
@@ -1370,20 +1250,21 @@ pub func InputBackspaceAt(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
+	st := stateOfNode(n)
 	rs := []rune(inputValue(n))
-	if s, e := SelectionRange(string(rs)); e > s {
+	if s, e := st.SelectionRange(string(rs)); e > s {
 		// 有选区：退格删掉整个选区
 		next := string(rs[:s]) + string(rs[e:])
 		if !dispatchText(n, next) {
 			return false
 		}
-		caretCol = s
-		selAnchor = -1
-		caretPinned = true
+		st.SetCaretCol(s)
+		st.SetSelAnchor(-1)
+		st.SetCaretPinned(true)
 		fireInputSync(next)
 		return true
 	}
-	col := effectiveCaret(string(rs))
+	col := st.EffectiveCaret(string(rs))
 	if col == 0 {
 		return false
 	}
@@ -1391,8 +1272,8 @@ pub func InputBackspaceAt(n *scene.Node) bool {
 	if !dispatchText(n, next) {
 		return false
 	}
-	caretCol = col - 1
-	caretPinned = true
+	st.SetCaretCol(col - 1)
+	st.SetCaretPinned(true)
 	fireInputSync(next)
 	return true
 }
@@ -1402,20 +1283,21 @@ pub func InputDeleteAt(n *scene.Node) bool {
 	if !IsInput(n) {
 		return false
 	}
+	st := stateOfNode(n)
 	rs := []rune(inputValue(n))
-	if s, e := SelectionRange(string(rs)); e > s {
+	if s, e := st.SelectionRange(string(rs)); e > s {
 		// 有选区：Delete 删掉整个选区
 		next := string(rs[:s]) + string(rs[e:])
 		if !dispatchText(n, next) {
 			return false
 		}
-		caretCol = s
-		selAnchor = -1
-		caretPinned = true
+		st.SetCaretCol(s)
+		st.SetSelAnchor(-1)
+		st.SetCaretPinned(true)
 		fireInputSync(next)
 		return true
 	}
-	col := effectiveCaret(string(rs))
+	col := st.EffectiveCaret(string(rs))
 	if col >= len(rs) {
 		return false
 	}
@@ -1423,15 +1305,15 @@ pub func InputDeleteAt(n *scene.Node) bool {
 	if !dispatchText(n, next) {
 		return false
 	}
-	selAnchor = -1
-	caretPinned = true
+	st.SetSelAnchor(-1)
+	st.SetCaretPinned(true)
 	fireInputSync(next)
 	return true
 }
 
 // DeleteSelection 删除当前选区（Ctrl+X 的"剪"半边 / 显式删除键）。
 pub func DeleteSelection(n *scene.Node) bool {
-	if !IsInput(n) || !HasSelection() {
+	if !IsInput(n) || !stateOfNode(n).HasSelection() {
 		return false
 	}
 	return InputDeleteAt(n)
@@ -1442,16 +1324,17 @@ pub func InputPasteAt(n *scene.Node, text string) bool {
 	if !IsInput(n) || text == "" {
 		return false
 	}
+	st := stateOfNode(n)
 	rs := []rune(inputValue(n))
-	s, e := SelectionRange(string(rs))
+	s, e := st.SelectionRange(string(rs))
 	ins := []rune(text)
 	next := string(rs[:s]) + string(ins) + string(rs[e:])
 	if !dispatchText(n, next) {
 		return false
 	}
-	caretCol = s + len(ins)
-	selAnchor = -1
-	caretPinned = true
+	st.SetCaretCol(s + len(ins))
+	st.SetSelAnchor(-1)
+	st.SetCaretPinned(true)
 	fireInputSync(next)
 	return true
 }
@@ -1463,19 +1346,20 @@ pub func MoveCaret(n *scene.Node, delta int, extend bool) bool {
 	if !IsInput(n) {
 		return false
 	}
+	st := stateOfNode(n)
 	text := inputValue(n)
-	head := effectiveCaret(text)
+	head := st.EffectiveCaret(text)
 	col := clampCaret(text, head+delta)
 	if extend {
-		a := selAnchor
+		a := st.SelAnchor()
 		if a < 0 {
 			a = head
 		}
-		SetSelection(text, a, col)
+		st.SetSelection(text, a, col)
 	} else {
-		caretCol = col
-		selAnchor = -1
-		caretPinned = true
+		st.SetCaretCol(col)
+		st.SetSelAnchor(-1)
+		st.SetCaretPinned(true)
 		fireInputSync(text)
 	}
 	return true
@@ -1486,19 +1370,20 @@ pub func MoveCaretTo(n *scene.Node, col int, extend bool) bool {
 	if !IsInput(n) {
 		return false
 	}
+	st := stateOfNode(n)
 	text := inputValue(n)
-	head := effectiveCaret(text)
+	head := st.EffectiveCaret(text)
 	col = clampCaret(text, col)
 	if extend {
-		a := selAnchor
+		a := st.SelAnchor()
 		if a < 0 {
 			a = head
 		}
-		SetSelection(text, a, col)
+		st.SetSelection(text, a, col)
 	} else {
-		caretCol = col
-		selAnchor = -1
-		caretPinned = true
+		st.SetCaretCol(col)
+		st.SetSelAnchor(-1)
+		st.SetCaretPinned(true)
 		fireInputSync(text)
 	}
 	return true
