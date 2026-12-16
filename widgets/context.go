@@ -20,11 +20,11 @@ import (
 
 // Context 是一个带类型的响应式上下文句柄。零值不可用，请用 NewContext 创建。
  type Context[T any] struct {
-	def Signal.Signal[T] // 无 Provider 时的默认值通道（Set 写它）
+	 def Signal.Signal[T] // 无 Provider 时的默认值通道（Set 写它）
 }
 
 // NewContext 创建一个默认值为 def 的 Context。
-func NewContext[T any](def T) *Context[T] {
+ func NewContext[T any](def T) *Context[T] {
 	return &Context[T]{def: Signal.New(def)}
 }
 
@@ -58,7 +58,7 @@ func NewContext[T any](def T) *Context[T] {
 // Set 写入默认值通道，触发所有「不在 Provider 内」的 Use 消费者重绘。
 // 子树内有 Provider 时，请用 Provider 的 value getter 驱动更新——Provider 的
 // 值只由它自己决定（React 语义），Set 不会穿透覆盖子树。
- func (c *Context[T]) Set(v T) { c.def( v )}
+ func (c *Context[T]) Set(v T) { c.def(v) }
 
 // Value 立即读取当前作用域的值（非响应式，供事件 handler 等一次性读取）。
 // 处于 Provider 子树内时读该 Provider 的值，否则读默认值。
@@ -103,7 +103,7 @@ type valueCell[T any] struct {
 
 	// 用一层透明容器承载子树，便于测试/调试识别 Provider 边界；
 	// 子树实例原样嫁接，不复制、不重建，保住其局部状态与响应式接线。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"context-provider",Key:"gx-role",},scene.Op{Code:scene.OpDynChild,Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return inst })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"context-provider",Key:"gx-role",},scene.Op{Code:scene.OpDynChild,Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,},func() any{return inst})
 }
 
 // makeCell 把 Provider 的 value prop 规整成响应式 valueCell。

@@ -24,14 +24,14 @@ import (
 // 多实例隔离：每个 TerminalState 互不共享，可在同一 App 内并存多个。
 
  type TerminalState struct {
-	text Signal.Signal[string]
+	      text Signal.Signal[string]
 	onOutput func(string)
 	maxLines int
 }
 
 // NewTerminal 创建一个终端实例。
  func NewTerminal() *TerminalState {
-	return &TerminalState{maxLines: 500, text: Signal.New("")}
+	return &TerminalState{maxLines: 500, text:Signal.New("")}
 }
 
 // OnOutput 注册输出钩子（非响应式：注册发生在建树前，不参与渲染）。
@@ -41,20 +41,20 @@ import (
 }
 
 // Print 追加文本（不自动换行）。触发面板刷新与输出钩子。
- func (s *TerminalState) Print(text string) {
-	if text == "" {
+ func (s *TerminalState) Print(Text string) {
+	if Text == "" {
 		return
 	}
-	s.text( s.text() + text)
+	s.text(s.text() + Text)
 	s.trim()
 	if s.onOutput != nil {
-		s.onOutput(text)
+		s.onOutput(Text)
 	}
 }
 
 // Println 追加一行。
- func (s *TerminalState) Println(text string) {
-	s.Print(text + "\n")
+ func (s *TerminalState) Println(Text string) {
+	s.Print(Text + "\n")
 }
 
 // Printf 按 fmt 语义格式化后追加：%v/%d/%s/%t 按 %v 规则展开（fmt.Sprintf）。
@@ -69,7 +69,7 @@ import (
 
 // Clear 清屏。
  func (s *TerminalState) Clear() {
-	s.text( "")
+	s.text("")
 }
 
 // Text 返回当前缓冲全文（测试/导出用）。
@@ -106,7 +106,7 @@ func (s *TerminalState) trim() {
 		if idx < 0 {
 			return
 		}
-		s.text( s.text()[idx+1:])
+		s.text(s.text()[idx+1:])
 	}
 }
 
@@ -133,9 +133,9 @@ func indexNthNewline(s string, nth int) int {
 //	title  string          标题（默认 "Console"）
 //	collapsed bool         初始收起（只显示标题栏）
  type TerminalProps struct {
-	 State Signal.Signal[*TerminalState]
-	 Height Signal.Signal[string] 
-	 Title Signal.Signal[string] 
+	  State Signal.Signal[*TerminalState]
+	  Height Signal.Signal[string]  
+	  Title Signal.Signal[string]  
 }
 
  func Terminal(props TerminalProps) *scene.Instance {
@@ -161,7 +161,7 @@ func indexNthNewline(s string, nth int) int {
 		}
 		return ""
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"#3a3f4b",Key:"border",},scene.Op{Code:scene.OpAttr,Arg:"0 1 4 rgba(0,0,0,0.25)",Key:"box-shadow",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"6 10",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"#2a2e37",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"size",},scene.Op{Code:scene.OpAttr,Arg:"#ff5f57",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"size",},scene.Op{Code:scene.OpAttr,Arg:"#febc2e",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"size",},scene.Op{Code:scene.OpAttr,Arg:"#28c840",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"#8b919e",Key:"color",},scene.Op{Code:scene.OpDynChild,Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"#5d6470",Key:"color",},scene.Op{Code:scene.OpDynChild,Slot:6,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"#1d2129",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"8 10",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"auto",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"pre",Key:"white-space",},scene.Op{Code:scene.OpDynAttr,Key:"font-family",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:9,},scene.Op{Code:scene.OpAttr,Arg:"#a8d8b9",Key:"color",},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:11,}, func() any{ return RadiusCard }, func() any{ return CornerStyleContinuous }, func() any{ return HairlineWidth }, func() any{ return FontFootnote }, func() any{ return t }, func() any{ return FontFootnote }, func() any{ return linesText() }, func() any{ return h }, func() any{ return terminalFontFamily }, func() any{ return FontFootnote }, func() any{ return bodyText() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"#3a3f4b",Key:"border",},scene.Op{Code:scene.OpAttr,Arg:"0 1 4 rgba(0,0,0,0.25)",Key:"box-shadow",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"6 10",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"#2a2e37",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"size",},scene.Op{Code:scene.OpAttr,Arg:"#ff5f57",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"size",},scene.Op{Code:scene.OpAttr,Arg:"#febc2e",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"size",},scene.Op{Code:scene.OpAttr,Arg:"#28c840",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"border-radius",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"#8b919e",Key:"color",},scene.Op{Code:scene.OpDynChild,Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"#5d6470",Key:"color",},scene.Op{Code:scene.OpDynChild,Slot:6,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"#1d2129",Key:"bg",},scene.Op{Code:scene.OpAttr,Arg:"8 10",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"auto",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"pre",Key:"white-space",},scene.Op{Code:scene.OpDynAttr,Key:"font-family",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:9,},scene.Op{Code:scene.OpAttr,Arg:"#a8d8b9",Key:"color",},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:11,},func() any{return RadiusCard},func() any{return CornerStyleContinuous},func() any{return HairlineWidth},func() any{return FontFootnote},func() any{return t},func() any{return FontFootnote},func() any{return linesText ( )},func() any{return h},func() any{return terminalFontFamily},func() any{return FontFootnote},func() any{return bodyText ( )})
 }
 
 // 终端面板的动态槽位（与 Terminal 中的 ops 序列严格对应）。

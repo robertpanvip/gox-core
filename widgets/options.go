@@ -79,22 +79,22 @@ func asOption(v any) (Option, bool) {
 	case string:
 		return Option{Label: x, Value: x}, true
 	case map[string]any:
-		label, _ := x["label"].(string)
-		value, _ := x["value"].(string)
-		if label == "" {
-			label, _ = x["Label"].(string)
+		Label, _ := x["label"].(string)
+		Value, _ := x["value"].(string)
+		if Label == "" {
+			Label, _ = x["Label"].(string)
 		}
-		if value == "" {
-			value, _ = x["Value"].(string)
+		if Value == "" {
+			Value, _ = x["Value"].(string)
 		}
-		disabled, _ := x["disabled"].(bool)
-		if value == "" {
-			value = label
+		Disabled, _ := x["disabled"].(bool)
+		if Value == "" {
+			Value = Label
 		}
-		if label == "" {
-			label = value
+		if Label == "" {
+			Label = Value
 		}
-		return Option{Label: label, Value: value, Disabled: disabled}, label != "" || value != ""
+		return Option{Label: Label, Value: Value, Disabled: Disabled}, Label != "" || Value != ""
 	default:
 		return Option{}, false
 	}

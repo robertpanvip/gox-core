@@ -69,13 +69,13 @@ type pickerFavorite struct {
 // AppleFilePickerState 持有文件选择器的响应式状态与导航历史。
 // sig 字段读时建依赖、写时经 Signal.batch 触发重绘；entries/history 是普通缓存。
  type AppleFilePickerState struct {
-	isOpen Signal.Signal[bool]
-	dir Signal.Signal[string]
-	query Signal.Signal[string]
-	selected Signal.Signal[string]   // 主选中项（单选结果 / 多选锚点，Shift 范围起点）
-	selectedPaths Signal.Signal[[]string] // 多选集合；单选模式下恒为 0 或 1 项
-	scrollTop Signal.Signal[float64]
-	rev Signal.Signal[float64] // 数据版本号：scan 后 +1，驱动 Entries/Dir/Selected getter 重算
+	 isOpen       Signal.Signal[bool]
+	 dir          Signal.Signal[string]
+	 query        Signal.Signal[string]
+	 selected     Signal.Signal[string]   // 主选中项（单选结果 / 多选锚点，Shift 范围起点）
+	 selectedPaths Signal.Signal[[]string] // 多选集合；单选模式下恒为 0 或 1 项
+	 scrollTop    Signal.Signal[float64]
+	 rev          Signal.Signal[float64] // 数据版本号：scan 后 +1，驱动 Entries/Dir/Selected getter 重算
 
 	entries  []pickerEntry
 	history  []string
@@ -104,13 +104,13 @@ type pickerFavorite struct {
 	// sig 字段必须在字面量里初始化（GX 编译器包装成 Signal.New）；
 	// 后置赋值会变成对 nil Signal 的调用而 panic。
 	s := &AppleFilePickerState{
-		isOpen:       Signal.New(false),
-		dir:          Signal.New(abs),
-		query:        Signal.New(""),
-		selected:     Signal.New(""),
-		selectedPaths: Signal.New([]string{}),
-		scrollTop:    Signal.New(0.0),
-		rev:          Signal.New(0.0),
+		isOpen:Signal.New(false),
+		dir:Signal.New(abs),
+		query:Signal.New(""),
+		selected:Signal.New(""),
+		selectedPaths:Signal.New([]string{}),
+		scrollTop:Signal.New(0.0),
+		rev:Signal.New(0.0),
 		opts:         opts,
 		history:      []string{abs},
 		histPos:      0,
@@ -160,20 +160,20 @@ type pickerFavorite struct {
 
 // ---- 写操作（事件回调中调用）----
 
- func (s *AppleFilePickerState) Show() { Signal.Batch(func() { s.isOpen( true )}) }
- func (s *AppleFilePickerState) Close() { Signal.Batch(func() { s.isOpen( false )}) }
+ func (s *AppleFilePickerState) Show() { Signal.Batch(func() { s.isOpen(true) }) }
+ func (s *AppleFilePickerState) Close() { Signal.Batch(func() { s.isOpen(false) }) }
 
  func (s *AppleFilePickerState) SetQuery(q string) {
-	s.query( q)
+	s.query(q)
 	s.scan()
-	Signal.Batch(func() { s.rev( s.rev() + 1); s.scrollTop( 0 )})
+	Signal.Batch(func() { s.rev(s.rev() + 1); s.scrollTop(0) })
 }
 
 // SetSelected 设置主选中项。单选模式即唯一结果；多选模式为"普通单击替换选择"，
 // 同时把集合收缩为仅此项，并把它设为 Shift 范围锚点。
  func (s *AppleFilePickerState) SetSelected(target string) {
 	if !s.opts.Multiple {
-		Signal.Batch(func() { s.selected( target )})
+		Signal.Batch(func() { s.selected(target) })
 		return
 	}
 	next := []string{}
@@ -181,8 +181,8 @@ type pickerFavorite struct {
 		next = append(next, target)
 	}
 	Signal.Batch(func() {
-		s.selected( target)
-		s.selectedPaths( next)
+		s.selected(target)
+		s.selectedPaths(next)
 	})
 }
 
@@ -206,8 +206,8 @@ type pickerFavorite struct {
 		next = append(next, target)
 	}
 	Signal.Batch(func() {
-		s.selectedPaths( next)
-		s.selected( target)
+		s.selectedPaths(next)
+		s.selected(target)
 	})
 }
 
@@ -261,11 +261,11 @@ type pickerFavorite struct {
 			}
 		}
 	}
-	Signal.Batch(func() { s.selectedPaths( next )})
+	Signal.Batch(func() { s.selectedPaths(next) })
 }
 
  func (s *AppleFilePickerState) SetScrollTop(v float64) {
-	Signal.Batch(func() { s.scrollTop( v )})
+	Signal.Batch(func() { s.scrollTop(v) })
 }
 
 // Navigate 进入目录并记入历史（截断前进分支）。
@@ -285,9 +285,9 @@ type pickerFavorite struct {
 		s.history = append(s.history, abs)
 		s.histPos = len(s.history) - 1
 	}
-	s.dir( abs)
+	s.dir(abs)
 	s.scan()
-	Signal.Batch(func() { s.rev( s.rev() + 1); s.selected( ""); s.selectedPaths( []string{}); s.scrollTop( 0 )})
+	Signal.Batch(func() { s.rev(s.rev() + 1); s.selected(""); s.selectedPaths([]string{}); s.scrollTop(0) })
 }
 
  func (s *AppleFilePickerState) Back() {
@@ -310,24 +310,24 @@ func (s *AppleFilePickerState) applyHist() {
 	if s.histPos < 0 || s.histPos >= len(s.history) {
 		return
 	}
-	s.dir( s.history[s.histPos])
+	s.dir(s.history[s.histPos])
 	s.scan()
-	Signal.Batch(func() { s.rev( s.rev() + 1); s.selected( ""); s.selectedPaths( []string{}); s.scrollTop( 0 )})
+	Signal.Batch(func() { s.rev(s.rev() + 1); s.selected(""); s.selectedPaths([]string{}); s.scrollTop(0) })
 }
 
 // scan 真实读盘：目录优先、按名排序（os.ReadDir 已排序，两遍扫描分目录/文件），
 // 跳过隐藏文件，应用 Directory 模式、扩展名过滤与搜索词过滤。
 func (s *AppleFilePickerState) scan() {
 	out := []pickerEntry{}
-	entries, err := os.ReadDir(s.dir())
+	Entries, err := os.ReadDir(s.dir())
 	if err != nil {
 		s.entries = out
 		return
 	}
 	q := strings.ToLower(s.query())
 	for pass := 0; pass < 2; pass = pass + 1 {
-		for i := 0; i < len(entries); i = i + 1 {
-			e := entries[i]
+		for i := 0; i < len(Entries); i = i + 1 {
+			e := Entries[i]
 			name := e.Name()
 			if len(name) > 0 && name[0] == '.' {
 				continue
@@ -345,15 +345,15 @@ func (s *AppleFilePickerState) scan() {
 				continue
 			}
 			full := filepath.Join(s.dir(), name)
-			size, mod := "", ""
+			Size, mod := "", ""
 			info, ierr := e.Info()
 			if ierr == nil && info != nil {
 				if !e.IsDir() {
-					size = fpFormatSize(info.Size())
+					Size = fpFormatSize(info.Size())
 				}
 				mod = info.ModTime().Format("2006-01-02")
 			}
-			out = append(out, pickerEntry{Name: name, Path: full, IsDir: e.IsDir(), Size: size, Mod: mod})
+			out = append(out, pickerEntry{Name: name, Path: full, IsDir: e.IsDir(), Size: Size, Mod: mod})
 		}
 	}
 	s.entries = out
@@ -481,10 +481,10 @@ func fpFavorites() []pickerFavorite {
 		return []pickerFavorite{}
 	}
 	return []pickerFavorite{
-		pickerFavorite{Icon: "house", Label: "主目录", Path: home},
-		pickerFavorite{Icon: "folder", Label: "桌面", Path: filepath.Join(home, "Desktop")},
-		pickerFavorite{Icon: "folder", Label: "文稿", Path: filepath.Join(home, "Documents")},
-		pickerFavorite{Icon: "download", Label: "下载", Path: filepath.Join(home, "Downloads")},
+		{Icon: "house", Label: "主目录", Path: home},
+		{Icon: "folder", Label: "桌面", Path: filepath.Join(home, "Desktop")},
+		{Icon: "folder", Label: "文稿", Path: filepath.Join(home, "Documents")},
+		{Icon: "download", Label: "下载", Path: filepath.Join(home, "Downloads")},
 	}
 }
 
@@ -500,7 +500,7 @@ func fpNavButton(icon string, enabled bool, onClick func(scene.EventContext)) *s
 		opacity = "0.35"
 	}
 	NavIcon := func(scene.Props) *scene.Instance { return iconNode(icon, 15, "text") }
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-nav",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:4,},scene.Op{Code:scene.OpComp,Arg:"NavIcon",Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return RadiusSmall }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeFill }, func() any{ return opacity }, func() any{ return onClick }, func() any{ return NavIcon(scene.Props{}) })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-nav",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:4,},scene.Op{Code:scene.OpComp,Arg:"NavIcon",Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,},func() any{return RadiusSmall},func() any{return CornerStyleContinuous},func() any{return ThemeFill},func() any{return opacity},func() any{return onClick},func() any{return NavIcon(scene.Props{})})
 }
 
 // fpSearchBox —— macOS Finder 风格搜索框：胶囊圆角 + 左侧放大镜 + 聚焦蓝框 +
@@ -537,8 +537,8 @@ func fpSearchBox(st *AppleFilePickerState) *scene.Instance {
 	onClear := func(scene.EventContext) { st.SetQuery("") }
 	SearchIcon := func(scene.Props) *scene.Instance { return iconNode("search", 13, "muted") }
 	ClearIcon := func(scene.Props) *scene.Instance { return iconNode("xmark", 10, "onaccent") }
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"input",},scene.Op{Code:scene.OpAttr,Arg:"fp-search",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"fp-search",Key:"gx-input-id",},scene.Op{Code:scene.OpDynAttr,Key:"value",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onInput",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"200",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:6,},scene.Op{Code:scene.OpComp,Arg:"SearchIcon",Slot:7,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:9,},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpBranch,Slot:11,},scene.Op{Code:scene.OpClose,},},N:12,}, func() any{ return st.Query() }, func() any{ return BindInput(func(s string) { st.SetQuery(s) }) }, func() any{ return ControlHeight }, func() any{ return pillOf() }, func() any{ return inputOf() }, func() any{ return borderOf() }, func() any{ return borderWidthOf() }, func() any{ return SearchIcon(scene.Props{}) }, func() any{ return FontCallout }, func() any{ return textColorOf() }, func() any{ return queryText(st) }, scene.BranchGetter(func() int{if st.Query() != "" { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"fp-search-clear-hit",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"20",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"20",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:0,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"fp-search-clear",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"999",Key:"border-radius",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpComp,Arg:"ClearIcon",Slot:2,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return onClear }, func() any{ return faintOf() }, func() any{ return ClearIcon(scene.Props{}) }) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"input",},scene.Op{Code:scene.OpAttr,Arg:"fp-search",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"fp-search",Key:"gx-input-id",},scene.Op{Code:scene.OpDynAttr,Key:"value",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onInput",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"200",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:6,},scene.Op{Code:scene.OpComp,Arg:"SearchIcon",Slot:7,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:9,},scene.Op{Code:scene.OpDynChild,Slot:10,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpBranch,Slot:11,},scene.Op{Code:scene.OpClose,},},N:12,},func() any{return st . Query ( )},func() any{return BindInput(func(s string) { st.SetQuery(s) })},func() any{return ControlHeight},func() any{return pillOf ( )},func() any{return inputOf ( )},func() any{return borderOf ( )},func() any{return borderWidthOf ( )},func() any{return SearchIcon(scene.Props{})},func() any{return FontCallout},func() any{return textColorOf ( )},func() any{return queryText ( st )},scene.BranchGetter(func() int{ if st . Query ( ) != "" {return 0}
+return -1},func() *scene.Instance {return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"fp-search-clear-hit",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"20",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"20",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:0,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"fp-search-clear",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"999",Key:"border-radius",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpComp,Arg:"ClearIcon",Slot:2,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:3,},func() any{return onClear},func() any{return faintOf ( )},func() any{return ClearIcon(scene.Props{})})}))
 }
 
 func queryText(st *AppleFilePickerState) string {
@@ -551,7 +551,7 @@ func queryText(st *AppleFilePickerState) string {
 func fpTitleBar(st *AppleFilePickerState, title string, closeFn func(scene.EventContext)) *scene.Instance {
 	textOf := tkText()
 	subtleOf := tkMuted()
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"44",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynChild,Slot:1,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpDynChild,Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-close",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:8,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:10,},scene.Op{Code:scene.OpChildText,Arg:"×",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:11,}, func() any{ return ThemePanel }, func() any{ return fpTrafficLights() }, func() any{ return FontHeadline }, func() any{ return textOf() }, func() any{ return title }, func() any{ return RadiusSmall }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeFill }, func() any{ return closeFn }, func() any{ return FontBody }, func() any{ return subtleOf() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"44",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynChild,Slot:1,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpDynChild,Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-close",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:8,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:10,},scene.Op{Code:scene.OpChildText,Arg:"×",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:11,},func() any{return ThemePanel},func() any{return fpTrafficLights ( )},func() any{return FontHeadline},func() any{return textOf ( )},func() any{return title},func() any{return RadiusSmall},func() any{return CornerStyleContinuous},func() any{return ThemeFill},func() any{return closeFn},func() any{return FontBody},func() any{return subtleOf ( )})
 }
 
 func fpToolbar(st *AppleFilePickerState) *scene.Instance {
@@ -569,13 +569,13 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 		return base
 	}
 	textOf := tkText()
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"48",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynChild,Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-path",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:7,},scene.Op{Code:scene.OpDynChild,Slot:8,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpClose,},},N:10,}, func() any{ return ThemeBg }, func() any{ return fpNavButton("chevron-left", st.CanBack(), onBack) }, func() any{ return fpNavButton("chevron-right", st.CanForward(), onForward) }, func() any{ return RadiusSmall }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeInputBg }, func() any{ return FontCallout }, func() any{ return textOf() }, func() any{ return pathText() }, func() any{ return fpSearchBox(st) })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"48",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynChild,Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-path",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:7,},scene.Op{Code:scene.OpDynChild,Slot:8,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpClose,},},N:10,},func() any{return ThemeBg},func() any{return fpNavButton ( "chevron-left" , st . CanBack ( ) , onBack )},func() any{return fpNavButton ( "chevron-right" , st . CanForward ( ) , onForward )},func() any{return RadiusSmall},func() any{return CornerStyleContinuous},func() any{return ThemeInputBg},func() any{return FontCallout},func() any{return textOf ( )},func() any{return pathText ( )},func() any{return fpSearchBox ( st )})
 }
 
 func fpSidebar(st *AppleFilePickerState) *scene.Instance {
 	favs := fpFavorites()
 	subtleOf := tkMuted()
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-sidebar",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"180",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-right",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-right-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpChildText,Arg:"收藏",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontFootnote }, func() any{ return subtleOf() }, scene.ForGetterOfSignal[pickerFavorite](func() []pickerFavorite { return favs },func(f pickerFavorite) any { return f.Path },func(f func() pickerFavorite) *scene.Instance { return fpFavoriteRow(f(), st) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-sidebar",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"180",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-right",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-right-width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpChildText,Arg:"收藏",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,},func() any{return ThemePanel},func() any{return ThemeBorder},func() any{return HairlineWidth},func() any{return FontFootnote},func() any{return subtleOf ( )},scene.ForGetterOfSignal[pickerFavorite](func() []pickerFavorite {return favs},func(f pickerFavorite) any {return f . Path},func(f func() pickerFavorite) *scene.Instance {return fpFavoriteRow(f(),st)}))
 }
 
 func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
@@ -604,12 +604,12 @@ func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
 	}
 	// concentric：收藏项是面板内 sidebar(padding 8) 的嵌套表面，圆角按 r_parent − inset 推导，
 	// 与外层面板同心，避免 pinched 角；比旧值 RadiusSmall(6) 更圆，符合 HIG。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-fav",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"30",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:3,},scene.Op{Code:scene.OpComp,Arg:"FavIcon",Slot:4,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpDynChild,Slot:7,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:8,}, func() any{ return ConcentricRadius(RadiusModal, ConcentricInsetM) }, func() any{ return CornerStyleContinuous }, func() any{ return bg() }, func() any{ return onClick }, func() any{ return FavIcon(scene.Props{}) }, func() any{ return FontCallout }, func() any{ return fg() }, func() any{ return f.Label })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-fav",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"30",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:3,},scene.Op{Code:scene.OpComp,Arg:"FavIcon",Slot:4,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpDynChild,Slot:7,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:8,},func() any{return ConcentricRadius ( RadiusModal , ConcentricInsetM )},func() any{return CornerStyleContinuous},func() any{return bg ( )},func() any{return onClick},func() any{return FavIcon(scene.Props{})},func() any{return FontCallout},func() any{return fg ( )},func() any{return f . Label})
 }
 
 func fpColumnHeader() *scene.Instance {
 	headOf := tkMuted()
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-colhead",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom-width",Slot:2,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"width",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"240",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpChildText,Arg:"名称",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"120",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpChildText,Arg:"修改日期",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:8,},scene.Op{Code:scene.OpChildText,Arg:"大小",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:9,}, func() any{ return ThemeBg }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontFootnote }, func() any{ return headOf() }, func() any{ return FontFootnote }, func() any{ return headOf() }, func() any{ return FontFootnote }, func() any{ return headOf() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-colhead",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom-width",Slot:2,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"width",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"240",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpChildText,Arg:"名称",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"120",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:6,},scene.Op{Code:scene.OpChildText,Arg:"修改日期",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:8,},scene.Op{Code:scene.OpChildText,Arg:"大小",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:9,},func() any{return ThemeBg},func() any{return ThemeBorder},func() any{return HairlineWidth},func() any{return FontFootnote},func() any{return headOf ( )},func() any{return FontFootnote},func() any{return headOf ( )},func() any{return FontFootnote},func() any{return headOf ( )})
 }
 
 func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
@@ -669,16 +669,16 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 		}
 		confirm(ctx)
 	}
-	icon, tone := fpFileIcon(e.Name, e.IsDir)
+	Icon, tone := fpFileIcon(e.Name, e.IsDir)
 	// 彩色卡片图标自带不透明底色，选中行（强调色背景）上依然清晰，
 	// 故不覆盖成 onaccent；仅文字用 onaccent。tone 保持 fpFileIcon 的 "original"。
-	RowIcon := func(scene.Props) *scene.Instance { return iconNode(icon, 16, tone) }
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-row",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"34",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpEvent,Key:"onDblClick",Slot:2,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"width",},scene.Op{Code:scene.OpComp,Arg:"RowIcon",Slot:3,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"240",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:5,},scene.Op{Code:scene.OpDynChild,Slot:6,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"120",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:8,},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:13,}, func() any{ return bg() }, func() any{ return onClick }, func() any{ return onDblClick }, func() any{ return RowIcon(scene.Props{}) }, func() any{ return FontBody }, func() any{ return fg() }, func() any{ return e.Name }, func() any{ return FontCallout }, func() any{ return fg() }, func() any{ return e.Mod }, func() any{ return FontCallout }, func() any{ return fg() }, func() any{ return e.Size })
+	RowIcon := func(scene.Props) *scene.Instance { return iconNode(Icon, 16, tone) }
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-row",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"34",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpEvent,Key:"onDblClick",Slot:2,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"16",Key:"width",},scene.Op{Code:scene.OpComp,Arg:"RowIcon",Slot:3,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"240",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:5,},scene.Op{Code:scene.OpDynChild,Slot:6,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"120",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:8,},scene.Op{Code:scene.OpDynChild,Slot:9,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:13,},func() any{return bg ( )},func() any{return onClick},func() any{return onDblClick},func() any{return RowIcon(scene.Props{})},func() any{return FontBody},func() any{return fg ( )},func() any{return e . Name},func() any{return FontCallout},func() any{return fg ( )},func() any{return e . Mod},func() any{return FontCallout},func() any{return fg ( )},func() any{return e . Size})
 }
 
 func fpFileList(st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
 	scrollTop := func() string { return strconv.FormatFloat(st.ScrollTop(), 'f', 0, 64) }
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-list",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpFor,Slot:3,},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return ThemeBg }, func() any{ return scrollTop() }, func() any{ return fpColumnHeader() }, scene.ForGetterOfSignal[pickerEntry](func() []pickerEntry { return st.Entries() },func(e pickerEntry) any { return e.Path },func(e func() pickerEntry) *scene.Instance { return fpRow(e(), st, confirm) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-list",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpFor,Slot:3,},scene.Op{Code:scene.OpClose,},},N:4,},func() any{return ThemeBg},func() any{return scrollTop ( )},func() any{return fpColumnHeader ( )},scene.ForGetterOfSignal[pickerEntry](func() []pickerEntry {return st . Entries ( )},func(e pickerEntry) any {return e . Path},func(e func() pickerEntry) *scene.Instance {return fpRow(e(),st,confirm)}))
 }
 
 func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)) *scene.Instance {
@@ -693,7 +693,7 @@ func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)
 		}
 		return "已选择 " + strconv.Itoa(len(paths)) + " 项"
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-footer",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"space-between",Key:"justify-content",},scene.Op{Code:scene.OpAttr,Arg:"56",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-top",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-top-width",Slot:2,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-cancel",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:11,},scene.Op{Code:scene.OpChildText,Arg:"取消",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-confirm",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:13,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:15,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:16,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:17,},scene.Op{Code:scene.OpChildText,Arg:"打开",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:18,}, func() any{ return ThemePanel }, func() any{ return ThemeBorder }, func() any{ return HairlineWidth }, func() any{ return FontCallout }, func() any{ return hintOf() }, func() any{ return hint() }, func() any{ return RadiusSmall }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeFill }, func() any{ return ThemeText }, func() any{ return FontBody }, func() any{ return cancel }, func() any{ return RadiusSmall }, func() any{ return CornerStyleContinuous }, func() any{ return ThemeAccent }, func() any{ return ThemeOnAccent }, func() any{ return FontBody }, func() any{ return confirm })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-footer",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"space-between",Key:"justify-content",},scene.Op{Code:scene.OpAttr,Arg:"56",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border-top",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-top-width",Slot:2,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"gap",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-cancel",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:11,},scene.Op{Code:scene.OpChildText,Arg:"取消",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"fp-confirm",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"28",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:13,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:14,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:15,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:16,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:17,},scene.Op{Code:scene.OpChildText,Arg:"打开",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:18,},func() any{return ThemePanel},func() any{return ThemeBorder},func() any{return HairlineWidth},func() any{return FontCallout},func() any{return hintOf ( )},func() any{return hint ( )},func() any{return RadiusSmall},func() any{return CornerStyleContinuous},func() any{return ThemeFill},func() any{return ThemeText},func() any{return FontBody},func() any{return cancel},func() any{return RadiusSmall},func() any{return CornerStyleContinuous},func() any{return ThemeAccent},func() any{return ThemeOnAccent},func() any{return FontBody},func() any{return confirm})
 }
 
 // AppleFilePicker 构造苹果 Finder 风格文件选择器。
@@ -827,6 +827,6 @@ func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)
 		}
 		return "none"
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"apple-filepicker",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpOptAttr,Key:"align-items",Slot:0,},scene.Op{Code:scene.OpOptAttr,Key:"justify-content",Slot:1,},scene.Op{Code:scene.OpBranch,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:3,},scene.Op{Code:scene.OpOptAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpOptAttr,Key:"flex-grow",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:6,},scene.Op{Code:scene.OpOptAttr,Key:"border-radius",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:8,},scene.Op{Code:scene.OpOptAttr,Key:"border",Slot:9,},scene.Op{Code:scene.OpOptAttr,Key:"border-width",Slot:10,},scene.Op{Code:scene.OpOptAttr,Key:"box-shadow",Slot:11,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"pointer-events",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"opacity 180ms ease",Key:"transition",},scene.Op{Code:scene.OpDynChild,Slot:14,},scene.Op{Code:scene.OpDynChild,Slot:15,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynChild,Slot:16,},scene.Op{Code:scene.OpDynChild,Slot:17,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:18,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:19,}, func() any{ return rootAlign() }, func() any{ return rootJustify() }, scene.BranchGetter(func() int{if !isWindow() { return 0 }
-return -1 }, func() *scene.Instance { return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"pointer-events",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"opacity 180ms ease",Key:"transition",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return ThemeScrim }, func() any{ return onScrim }, func() any{ return panelOpacity() }, func() any{ return panelPointer() }) }), func() any{ return panelWidth() }, func() any{ return panelHeight() }, func() any{ return panelGrow() }, func() any{ return ThemeBg }, func() any{ return panelRadius() }, func() any{ return CornerStyleContinuous }, func() any{ return panelBorder() }, func() any{ return panelBorderWidth() }, func() any{ return panelShadow() }, func() any{ return panelOpacity() }, func() any{ return panelPointer() }, func() any{ return fpTitleBar(st, t, cancel) }, func() any{ return fpToolbar(st) }, func() any{ return fpSidebar(st) }, func() any{ return fpFileList(st, confirm) }, func() any{ return fpFooter(st, confirm, cancel) })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"apple-filepicker",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpOptAttr,Key:"align-items",Slot:0,},scene.Op{Code:scene.OpOptAttr,Key:"justify-content",Slot:1,},scene.Op{Code:scene.OpBranch,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"modal",Key:"gx-role",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:3,},scene.Op{Code:scene.OpOptAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpOptAttr,Key:"flex-grow",Slot:5,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:6,},scene.Op{Code:scene.OpOptAttr,Key:"border-radius",Slot:7,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:8,},scene.Op{Code:scene.OpOptAttr,Key:"border",Slot:9,},scene.Op{Code:scene.OpOptAttr,Key:"border-width",Slot:10,},scene.Op{Code:scene.OpOptAttr,Key:"box-shadow",Slot:11,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:12,},scene.Op{Code:scene.OpDynAttr,Key:"pointer-events",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"opacity 180ms ease",Key:"transition",},scene.Op{Code:scene.OpDynChild,Slot:14,},scene.Op{Code:scene.OpDynChild,Slot:15,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"flex-grow",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynChild,Slot:16,},scene.Op{Code:scene.OpDynChild,Slot:17,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpDynChild,Slot:18,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:19,},func() any{return rootAlign ( )},func() any{return rootJustify ( )},scene.BranchGetter(func() int{ if ! isWindow ( ) {return 0}
+return -1},func() *scene.Instance {return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"#frag",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"scrim",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"pointer-events",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"opacity 180ms ease",Key:"transition",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:4,},func() any{return ThemeScrim},func() any{return onScrim},func() any{return panelOpacity ( )},func() any{return panelPointer ( )})}),func() any{return panelWidth ( )},func() any{return panelHeight ( )},func() any{return panelGrow ( )},func() any{return ThemeBg},func() any{return panelRadius ( )},func() any{return CornerStyleContinuous},func() any{return panelBorder ( )},func() any{return panelBorderWidth ( )},func() any{return panelShadow ( )},func() any{return panelOpacity ( )},func() any{return panelPointer ( )},func() any{return fpTitleBar ( st , t , cancel )},func() any{return fpToolbar ( st )},func() any{return fpSidebar ( st )},func() any{return fpFileList ( st , confirm )},func() any{return fpFooter ( st , confirm , cancel )})
 }

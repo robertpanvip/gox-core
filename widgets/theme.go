@@ -304,9 +304,9 @@ func syncLegacyThemeTokens(t Theme) {
 // UseToken 返回一个 getter，读取当前主题里指定语义令牌的颜色/尺寸值。
 // name 支持字段名（"accent"/"bg"/"radius-card"/"space-2" 等，大小写不敏感）。
 // 便于组件写 dynAttr("bg", slot) + UseToken("panel") 而不必解构整个 Theme。
- func UseToken(name string) func() string {
+ func UseToken(Name string) func() string {
 	use := themeCtx.Use()
-	return func() string { return themeToken(use(), name) }
+	return func() string { return themeToken(use(), Name) }
 }
 
 // themeToken 从主题中按名取令牌；未知名回退空串（调用方可自行兜底）。
@@ -532,9 +532,9 @@ func toneToken(t Theme, name string) string {
 
 // UseTone 返回一个 getter，读取当前主题下 tone 对应的颜色。
 // 组件用 dynAttr 插槽接它，主题切换时强调色自动重绘。
- func UseTone(name string) func() string {
+ func UseTone(Name string) func() string {
 	use := themeCtx.Use()
-	return func() string { return toneToken(use(), name) }
+	return func() string { return toneToken(use(), Name) }
 }
 
 // normalizeToken 归一化令牌名：去掉连字符/下划线/空格并转小写。

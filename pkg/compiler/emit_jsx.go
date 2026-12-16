@@ -100,7 +100,7 @@ func (e *Emitter) emitJsx(n *Node, b *strings.Builder) {
 			continue
 		}
 		b.WriteString(",func() any{return ")
-		b.WriteString(e.jsxExprTextHint(g.expr, ctxNode, g.valueType))
+		b.WriteString(e.jsxExprTextEval(g.expr, ctxNode, g.valueType))
 		b.WriteString("}")
 	}
 	b.WriteString(")")
@@ -260,6 +260,131 @@ func (e *Emitter) jsxExprText(text string, ctxNode *Node) string {
 
 // jsxExprTextHint 同 jsxExprText，额外接受 lambda 首参类型提示（来自事件/handler 契约）。
 func (e *Emitter) jsxExprTextHint(text string, ctxNode *Node, paramHint string) string {
+	return e.jsxExprTextHintEx(text, ctxNode, paramHint, false)
+}
+
+// jsxExprTextEval 用于原生元素求值 getter（func() any{return expr}）：其中 sig
+// 字段 selector 读必须补 () 取当前值。与组件 sig prop 三档（透传 getter 本身、
+// Computed 内部）共用同一 token 改写逻辑，但用 evalSig 显式区分，避免靠 hasCall
+// 这类文本启发式猜测——纯 props.size（两级 selector、无 '('）也必须补 ()。
+func (e *Emitter) jsxExprTextEval(text string, ctxNode *Node, paramHint string) string {
+	// 治本路径：把 {expr} parse 成真正的表达式子树，投影 View、用主树 resolver
+	// 回填绑定（含 selector 尾段字段类型绑定），再走 emitNode —— sig selector 读
+	// 由主路径 isSigSelectorRead 自动补 ()，与组件 sig prop 三档共用同一套 AST
+	// + Binding 判定，彻底摆脱 token 流里 rawSeq/n>=2/hasCall 这类文本启发式。
+	// 含箭头函数/函数字面量的插值由 jsxFuncViaAst 在 HintEx 内处理，这里只接管
+	// 纯值/表达式插值，职责边界清晰、零交叉影响。
+	if out, ok := e.jsxExprAstEval(text, ctxNode); ok {
+		return out
+	}
+	return e.jsxExprTextHintEx(text, ctxNode, paramHint, true)
+}
+
+// jsxExprAstEval 把原生元素求值 getter 的插值文本走完整 AST 降级：
+// parseExprFragmentForJsx → annotate（投影 SelectorView/CallView）→ 用主树 resolver
+// 回填绑定 → emitNode。回填口径与主树 resolveRefs 一致：
+//   - 裸标识符：LookupFrom(ctxNode, name)（遮蔽/跨作用域同口径）；
+//   - selector 尾段字段：MemberBinding(typeNameOf(base), field)，让 isSigRef 命中 sig 字段；
+//   - For item 参数：合成 sig 绑定（读补 ()），源码已显式写 o()（作为 Call callee）时不补。
+//
+// 只接管不含函数的纯表达式；含 lambda/func lit 时返回 false，交 jsxFuncViaAst。
+// 任何一步解析失败也返回 false，回退 token 流兜底。
+func (e *Emitter) jsxExprAstEval(text string, ctxNode *Node) (string, bool) {
+	if strings.TrimSpace(text) == "" || e.ctx.resolver == nil {
+		return "", false
+	}
+	frag := parseExprFragmentForJsx(text)
+	if frag == nil {
+		return "", false
+	}
+	// 含函数字面量的插值不在本路径职责内。
+	hasFunc := false
+	walk(frag, func(n *Node) bool {
+		if n.Kind == NLambda || n.Kind == NFuncLit {
+			hasFunc = true
+		}
+		return true
+	})
+	if hasFunc {
+		return "", false
+	}
+	annotate(frag)
+	r := e.ctx.resolver
+	sigBind := &Binding{Name: "", Kind: BSig, Sig: true}
+	sigReads := 0
+	walk(frag, func(n *Node) bool {
+		if n.Kind != NIdent || n.Name == "" || n.Bind != nil {
+			return true
+		}
+		// selector 尾段字段：按 receiver 静态类型查成员表（与主树 resolveRefs 同口径）。
+		if n.Parent != nil {
+			if sel, ok := n.Parent.View.(*SelectorView); ok && sel.Field == n {
+				// 显式调用 u.title() 的 callee 不绑定 sig，避免 emitNode 再补成 u.Title()()。
+				if !jsxCalledCallee(n.Parent) {
+					base := sel.Base
+					if base != nil && base.Kind == NIdent && base.Bind == nil {
+						if b := r.LookupFrom(ctxNode, base.Name); b != nil {
+							base.Bind = b
+						}
+					}
+					if base != nil {
+						if b := r.MemberBinding(r.typeNameOf(base), n.Name); b != nil {
+							n.Bind = b
+							if b.Sig {
+								sigReads++
+							}
+						}
+					}
+				}
+				return true
+			}
+		}
+		// For item getter：读它补 ()；源码已写 o()（本节点是 Call callee）时不补。
+		if e.forItemParam != "" && n.Name == e.forItemParam {
+			if !jsxCalledCallee(n) {
+				n.Bind = sigBind
+				sigReads++
+			}
+			return true
+		}
+		if b := r.LookupFrom(ctxNode, n.Name); b != nil {
+			n.Bind = b
+			if b.IsSig() {
+				sigReads++
+			}
+		}
+		return true
+	})
+	// 无 sig 读的纯表达式走原 token 流：既有格式断言（如 "e . Label"、
+	// "scene . Style { }"）依赖 token 间空格，AST 发射会改成紧凑格式。
+	// 只有确实需要 sig 取值 () 的插值才用 AST 路径，把回归面压到最小。
+	if sigReads == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	e.emitNode(frag, &b)
+	out := b.String()
+	if strings.TrimSpace(out) == "" {
+		return "", false
+	}
+	return out, true
+}
+
+// jsxCalledCallee 报告 n 是否作为某 NCall 的 callee（即源码显式写了 n(...)）。
+// 用于避免给显式调用的 callee 再补 ()（sig 读调用化只补一次）。
+func jsxCalledCallee(n *Node) bool {
+	if n == nil || n.Parent == nil {
+		return false
+	}
+	if cv, ok := n.Parent.View.(*CallView); ok && cv.Callee == n {
+		return true
+	}
+	return false
+}
+
+// jsxExprTextHintEx 是 jsxExprTextHint / jsxExprTextEval 的共享实现。
+// evalSig=true 时，按静态类型精确命中的 sig selector 读无条件补 ()。
+func (e *Emitter) jsxExprTextHintEx(text string, ctxNode *Node, paramHint string, evalSig bool) string {
 	if strings.TrimSpace(text) == "" {
 		return "nil"
 	}
@@ -273,7 +398,7 @@ func (e *Emitter) jsxExprTextHint(text string, ctxNode *Node, paramHint string) 
 	toks := syntaxapi.New(text).AllTokens()
 	var parts []string
 	var rawSeq []string // 已输出有效 token 的原始文本，用于 selector 大小写还原判据
-	for _, t := range toks {
+	for ti, t := range toks {
 		if t.Kind == syntaxapi.EOF || t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {
 			continue
 		}
@@ -281,14 +406,27 @@ func (e *Emitter) jsxExprTextHint(text string, ctxNode *Node, paramHint string) 
 			// <For> render body 的 item 参数是 func() T getter：读它必须补 ()，
 			// 让子树 getter 登记对 item sig 的依赖（对齐 syntax.forItemParam）。
 			if e.forItemParam != "" && t.Text == e.forItemParam {
-				parts = append(parts, t.Text+"()")
+				// 源码可能已显式写了 o()（For getter 约定里 item 是 func() T，
+				// 取值需调用）。此时不能再补一次 ()，否则产出 o()()。
+				if nextTokenText(toks, ti) == "(" {
+					parts = append(parts, t.Text)
+				} else {
+					parts = append(parts, t.Text+"()")
+				}
 				rawSeq = append(rawSeq, t.Text)
 				continue
 			}
 			if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil {
 				mapped := t.Text
-				if m, ok := e.ctx.nameCase[t.Text]; ok {
-					mapped = m
+				// nameCase 是全局「书写名→产物名」映射，同一书写名可能既是 pub 字段
+				// （如 TextProps.size → Size）又是函数内局部变量（Avatar 里的 size）。
+				// 只有绑定到 pub 声明时才用它提升；局部/私有绑定保持书写名，
+				// 否则 size/label 这类局部变量会被错误大写为 Size/Label。
+				boundPub := b.Decl != nil && b.Decl.IsPub
+				if boundPub {
+					if m, ok := e.ctx.nameCase[t.Text]; ok {
+						mapped = m
+					}
 				}
 				if b.IsSig() {
 					mapped += "()"
@@ -306,11 +444,25 @@ func (e *Emitter) jsxExprTextHint(text string, ctxNode *Node, paramHint string) 
 			// 本文件私有字段（privateFields）保持书写：它们本就是小写可见，不可大写。
 			mapped := t.Text
 			n := len(rawSeq)
-			_, hasNC := e.ctx.nameCase[t.Text]
 			_, isPrivate := e.ctx.privateFields[t.Text]
-			if !hasNC && !isPrivate && isLowerStartFront(t.Text) &&
-				n >= 2 && rawSeq[n-1] == "." {
+			// selector 右侧小写字段一律还原为 Go 导出名，除非它是本文件私有字段。
+			// 不能再用 !hasNC 排除 nameCase 里的名字：本文件 pub 字段（如 card.gx 的
+			// `pub padding`）书写名小写、nameCase[padding]=Padding，正是需要大写的对象；
+			// 旧判据 `!hasNC` 会把它们错误排除，产出 props.padding 无法编译。
+			// upperFirst 对已大写幂等，安全。
+			isSelectorField := n >= 2 && rawSeq[n-1] == "."
+			if !isPrivate && isLowerStartFront(t.Text) && isSelectorField {
 				mapped = upperFirst(t.Text)
+			}
+			// 原生元素求值 getter（evalSig=true）里的 sig 字段 selector 读须补 ()
+			// 取值——这是「读 sig 字段即解包」规则在 JSX attr/子节点上的落地，与是否
+			// 含函数调用无关。纯 props.size（两级 selector）也必须补成 props.Size()。
+			// 组件 sig prop 透传档走 jsxExprText（evalSig=false），内部刻意不补 ()，
+			// 透传的是 getter 本身，故两条路径用 evalSig 显式分流，不再靠 hasCall 猜。
+			// 按 base 静态类型精确查 Binding，避免同名普通字段（o.Value/f.Label）误伤。
+			if evalSig && isSelectorField && n >= 2 &&
+				e.jsxSelectorFieldIsSig(ctxNode, rawSeq[n-2], t.Text) {
+				mapped += "()"
 			}
 			parts = append(parts, mapped)
 			rawSeq = append(rawSeq, t.Text)
@@ -525,4 +677,37 @@ func jsxHandlerParamType(valueType string) string {
 		return p
 	}
 	return "scene.EventContext"
+}
+
+// nextTokenText 返回 toks 中 idx 之后第一个非空白/注释 token 的文本，越界返回空串。
+// 用于判断 For item 参数后是否已显式写了 "("（即源码已有 o()）。
+func nextTokenText(toks []syntaxapi.Token, idx int) string {
+	for i := idx + 1; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Kind {
+		case syntaxapi.Space, syntaxapi.Newline, syntaxapi.Comment:
+			continue
+		}
+		return t.Text
+	}
+	return ""
+}
+
+// jsxSelectorFieldIsSig 精确判断 base.field 里的 field 是否为 sig 字段。
+// 走 resolver：先按 base 名字查其绑定静态类型，再按类型查 field 的 Binding.Sig。
+// 避免用全局字段名字集合误伤同名的普通字段（o.Value / f.Label 等）。
+func (e *Emitter) jsxSelectorFieldIsSig(ctxNode *Node, baseName, fieldName string) bool {
+	if e.ctx.resolver == nil || baseName == "" || fieldName == "" {
+		return false
+	}
+	b := e.ctx.resolver.LookupFrom(ctxNode, baseName)
+	if b == nil {
+		return false
+	}
+	typeName := derefTypeName(b.Type)
+	if typeName == "" {
+		return false
+	}
+	fb := e.ctx.resolver.FieldBinding(typeName, fieldName)
+	return fb != nil && fb.Sig
 }

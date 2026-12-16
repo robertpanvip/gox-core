@@ -38,24 +38,24 @@ const (
 // EditorState 是一个编辑器实例的全部可变状态。每个实例互不共享，
 // 可在同一 App 内并存多个，或被不同 App 分别持有（多 App 隔离）。
  type EditorState struct {
-    sourceCode Signal.Signal[string]
+     sourceCode    Signal.Signal[string]
     doc           *Rope.Rope        // 文本权威：持久 Rope 根，编辑走 O(log N)；sourceCode 是它的字符串派生
     textDirty     bool              // sourceCode 落后于 doc：Text() 首次读取时惰性 O(N) 序列化一次
-    textRevision  uint64            // 文档内容版本号：仅内容真变化递增，供 onChange 零成本比对（光标移动不变）
-    cursorLine Signal.Signal[int]
-    cursorCol Signal.Signal[int]
-    selAnchorLine Signal.Signal[int]
-    selAnchorCol Signal.Signal[int]
-    focused Signal.Signal[bool]
-    lineCount Signal.Signal[int]
-    scrollTop Signal.Signal[float64] // 受控滚动偏移（虚拟滚动的窗口起点）
-    viewH Signal.Signal[int]     // 视口高度（px），默认 editorViewportHeight；宿主可运行时调整（IDE 布局随终端伸缩）
+    textRevision  uint64            // 文档内容版本号：仅内容真变化递增，供 onChange 零成本比对
+     cursorLine    Signal.Signal[int]
+     cursorCol     Signal.Signal[int]
+     selAnchorLine Signal.Signal[int]
+     selAnchorCol  Signal.Signal[int]
+     focused       Signal.Signal[bool]
+     lineCount     Signal.Signal[int]
+     scrollTop     Signal.Signal[float64] // 受控滚动偏移（虚拟滚动的窗口起点）
+     viewH         Signal.Signal[int]     // 视口高度（px），默认 editorViewportHeight；宿主可运行时调整（IDE 布局随终端伸缩）
     scrollTopVal  float64     // scrollTop 的非响应式镜像：供 effect 读而不订阅（避免跟随回环）
     programmaticScroll bool   // 程序化写 scrollTop 期间为 true：屏蔽 VirtualList on-scroll 的锚定回写，避免旧值把新值覆盖
-    charWidth Signal.Signal[float64]
-    wideWidth Signal.Signal[float64]
-    caretSettled Signal.Signal[bool]
-    preedit Signal.Signal[string] // 输入法组字态（未上屏的临时串）；不进 doc，只在光标处叠加显示
+     charWidth     Signal.Signal[float64]
+     wideWidth     Signal.Signal[float64]
+     caretSettled  Signal.Signal[bool]
+     preedit       Signal.Signal[string] // 输入法组字态（未上屏的临时串）；不进 doc，只在光标处叠加显示
 
     rowVers *Signal.Vec[int] // 每行的独立版本信号（细粒度订阅）
     undoStack []editSnapshot
@@ -76,20 +76,20 @@ const (
     doc := Rope.Of(source) // 只构造一次：LineCount 与文本权威共用同一棵根
     lc := doc.LineCount()
     st := &EditorState{
-        sourceCode:    Signal.New(source),
+        sourceCode:Signal.New(source),
         doc:           doc, // 单次构造：LineCount 与文本权威共用同一棵根
-        cursorLine:    Signal.New(0),
-        cursorCol:     Signal.New(0),
-        selAnchorLine: Signal.New(0),
-        selAnchorCol:  Signal.New(0),
-        focused:       Signal.New(false),
-        lineCount:     Signal.New(lc),
-        scrollTop:     Signal.New(0.0),
-        viewH:         Signal.New(editorViewportHeight),
-        charWidth:     Signal.New(7.83),
-        wideWidth:     Signal.New(13.02),
-        caretSettled:  Signal.New(true),
-        preedit:       Signal.New(""),
+        cursorLine:Signal.New(0),
+        cursorCol:Signal.New(0),
+        selAnchorLine:Signal.New(0),
+        selAnchorCol:Signal.New(0),
+        focused:Signal.New(false),
+        lineCount:Signal.New(lc),
+        scrollTop:Signal.New(0.0),
+        viewH:Signal.New(editorViewportHeight),
+        charWidth:Signal.New(7.83),
+        wideWidth:Signal.New(13.02),
+        caretSettled:Signal.New(true),
+        preedit:Signal.New(""),
         rowVers:       Signal.NewVec(vers),
     }
     // 惰性解析：不再全文 tokenize。缓存切片按行数预留（nil 元素 = 该行未解析），
@@ -213,11 +213,11 @@ func (s *EditorState) cellPx(r rune) float64 {
 }
 
 // PrefixWidth 返回一行前 col 个 rune 的像素宽度（caret 水平偏移来源）。
- func (s *EditorState) PrefixWidth(str string, col int) float64 {
+ func (s *EditorState) PrefixWidth(str string, Col int) float64 {
     rs := []rune(str)
     acc := 0.0
-    if col > len(rs) { col = len(rs) }
-    for i := 0; i < col; i = i + 1 { acc = acc + s.cellPx(rs[i]) }
+    if Col > len(rs) { Col = len(rs) }
+    for i := 0; i < Col; i = i + 1 { acc = acc + s.cellPx(rs[i]) }
     return acc
 }
 
@@ -323,9 +323,8 @@ func removeRange(v string, fl int, fc int, tl int, tc int) string {
 
 // ropeInsertText 在 (ln,col) 插入 ins，返回新根与新列。
 // 「删选区+插入+光标落点」的决策走共享原语 editInsertRope（与单行 Input 同一份
-// planInsert 语义）；这里只负责二维 (ln,col) ↔ 一维 offset 的换算。注：本函数的
-// GX 意图源在 editor.gx（因编译器对 editor 的切片/sig 字段映射有历史缺陷，
-// editor.go 一直由手工同步落地，不做整体重生成）。
+// planInsert 语义）；这里只负责把二维 (ln,col) 换成一维 offset 传入、再把返回的
+// 新光标 offset 换回二维列号。边界保护与返回契约保持不变。
 func ropeInsertText(r *Rope.Rope, ln int, col int, ins string) (*Rope.Rope, int) {
     if r == nil { r = Rope.Of("") }
     if ln < 0 { ln = 0 }
@@ -351,8 +350,7 @@ func ropeDeleteRange(r *Rope.Rope, fl int, fc int, tl int, tc int) *Rope.Rope {
 }
 
 // ropeBackspaceAt 在 (ln,col) 退格：行内删一个 rune；行首则并入上一行。
-// 返回新根、新行、新列。
-// 决策走共享原语 editBackspaceRope（planBackspace），二维换算保持不变。
+// 返回新根、新行、新列。决策走共享原语 editBackspaceRope（planBackspace）。
 func ropeBackspaceAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
@@ -377,7 +375,7 @@ func ropeNewlineAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
 }
 
 // ropeDeleteForward 删除光标后一个 rune：行尾则并入下一行。返回新根与新列。
-// 决策走共享原语 editDeleteForwardRope（planDeleteForward），二维换算保持不变。
+// 决策走共享原语 editDeleteForwardRope（planDeleteForward）。
 func ropeDeleteForward(r *Rope.Rope, ln int, col int) (*Rope.Rope, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
@@ -423,7 +421,7 @@ func (s *EditorState) deleteSelectionInner() {
     nl, nc := nr.OffsetToLineCol(caretOff)
     Signal.Batch(func() {
         s.applyRopeDelta(nr, dirtyLinesFromDelete(fl, tl))
-        s.cursorLine( nl); s.cursorCol( nc); s.selAnchorLine( nl); s.selAnchorCol( nc)
+        s.cursorLine(nl); s.cursorCol(nc); s.selAnchorLine(nl); s.selAnchorCol(nc)
     })
 }
 
@@ -448,8 +446,8 @@ func (s *EditorState) restore(st editSnapshot) {
     } else {
         s.setSource(st.Text)
     }
-    s.cursorLine( st.Ln); s.cursorCol( st.Col); s.selAnchorLine( st.Ln); s.selAnchorCol( st.Col)
-    s.focused( true)
+    s.cursorLine(st.Ln); s.cursorCol(st.Col); s.selAnchorLine(st.Ln); s.selAnchorCol(st.Col)
+    s.focused(true)
 }
 
 // Undo 撤销上一步编辑；无历史时什么也不做。
@@ -495,12 +493,12 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
 // 这样组字每敲一键都不会污染文档与撤销历史。
 
 // SetPreedit 更新组字串；text 为空等价于 ClearPreedit。
- func (s *EditorState) SetPreedit(text string) {
-    s.preedit( text)
+ func (s *EditorState) SetPreedit(Text string) {
+    s.preedit(Text)
 }
 
 // ClearPreedit 清空组字态（IME 取消组字 / 失焦 / 正式编辑前调用）。
- func (s *EditorState) ClearPreedit() { s.preedit( "" )}
+ func (s *EditorState) ClearPreedit() { s.preedit("") }
 
 // HasPreedit 报告当前是否有未上屏的组字串。
  func (s *EditorState) HasPreedit() bool { return s.preedit() != "" }
@@ -513,7 +511,7 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
  func (s *EditorState) CommitPreedit() {
     text := s.preedit()
     if text == "" { return }
-    s.preedit( "")
+    s.preedit("")
     s.Insert(text)
 }
 
@@ -530,7 +528,7 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
     nr, c := ropeInsertText(r, ln, col, v)
     Signal.Batch(func() {
         s.applyRopeDelta(nr, dirty)
-        s.cursorLine( ln); s.cursorCol( c); s.selAnchorLine( ln); s.selAnchorCol( c); s.focused( true)
+        s.cursorLine(ln); s.cursorCol(c); s.selAnchorLine(ln); s.selAnchorCol(c); s.focused(true)
     })
 }
 
@@ -542,7 +540,7 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
     dirty := []int{ln}
     Signal.Batch(func() {
         s.applyRopeDelta(nr, dirty)
-        s.cursorLine( ln); s.cursorCol( c); s.selAnchorLine( ln); s.selAnchorCol( c)
+        s.cursorLine(ln); s.cursorCol(c); s.selAnchorLine(ln); s.selAnchorCol(c)
     })
 }
 
@@ -557,7 +555,7 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
     nr, nl, c := ropeNewlineAt(r, ln, col)
     Signal.Batch(func() {
         s.applyRopeDelta(nr, []int{ln, nl})
-        s.cursorLine( nl); s.cursorCol( c); s.selAnchorLine( nl); s.selAnchorCol( c)
+        s.cursorLine(nl); s.cursorCol(c); s.selAnchorLine(nl); s.selAnchorCol(c)
     })
 }
 
@@ -570,7 +568,7 @@ func (s *EditorState) moveCursorRel(dln int, dcol int) {
     c := s.cursorCol() + dcol
     if c < 0 { c = 0 }
     if c > lineRunes { c = lineRunes }
-    s.cursorLine( ln); s.cursorCol( c)
+    s.cursorLine(ln); s.cursorCol(c)
 }
 
 // Move 方向移动：有选区时先折叠再移动（左/上收到选区起点，右/下放到终点）。
@@ -578,13 +576,13 @@ func (s *EditorState) moveCursorRel(dln int, dcol int) {
     Signal.Batch(func() {
         if s.HasSelection() {
             fl, fc := s.selFrom(); tl, tc := s.selTo()
-            if dln < 0 || (dln == 0 && dcol < 0) { s.cursorLine( fl); s.cursorCol( fc )} else { s.cursorLine( tl); s.cursorCol( tc )}
-            s.selAnchorLine( s.cursorLine())
-            s.selAnchorCol( s.cursorCol())
+            if dln < 0 || (dln == 0 && dcol < 0) { s.cursorLine(fl); s.cursorCol(fc) } else { s.cursorLine(tl); s.cursorCol(tc) }
+            s.selAnchorLine(s.cursorLine())
+            s.selAnchorCol(s.cursorCol())
         }
         s.moveCursorRel(dln, dcol)
-        s.selAnchorLine( s.cursorLine())
-        s.selAnchorCol( s.cursorCol())
+        s.selAnchorLine(s.cursorLine())
+        s.selAnchorCol(s.cursorCol())
     })
 }
 
@@ -593,8 +591,8 @@ func (s *EditorState) moveCursorRel(dln int, dcol int) {
     if !shift { s.Move(dln, dcol); return }
     Signal.Batch(func() {
         if !s.HasSelection() {
-            s.selAnchorLine( s.cursorLine())
-            s.selAnchorCol( s.cursorCol())
+            s.selAnchorLine(s.cursorLine())
+            s.selAnchorCol(s.cursorCol())
         }
         s.moveCursorRel(dln, dcol)
     })
@@ -606,18 +604,18 @@ func (s *EditorState) moveCursorRel(dln int, dcol int) {
     Signal.Batch(func() {
         s.setSource(v)
         l, c := s.clampLineCol(s.cursorLine(), s.cursorCol())
-        s.cursorLine( l); s.cursorCol( c); s.selAnchorLine( l); s.selAnchorCol( c)
+        s.cursorLine(l); s.cursorCol(c); s.selAnchorLine(l); s.selAnchorCol(c)
         // 整体替换文本后滚动偏移失效：显式归零，避免旧文档残留的 scrollTop
         // 让新文档顶部被滚掉（短文档尤其明显）。
-        s.scrollTopVal = 0; s.scrollTop( 0)
+        s.scrollTopVal = 0; s.scrollTop(0)
     })
 }
 
 // Home 一次性把光标归位。
  func (s *EditorState) Home() {
     Signal.Batch(func() {
-        s.cursorLine( 0); s.cursorCol( 0); s.selAnchorLine( 0); s.selAnchorCol( 0)
-        s.scrollTopVal = 0; s.scrollTop( 0)
+        s.cursorLine(0); s.cursorCol(0); s.selAnchorLine(0); s.selAnchorCol(0)
+        s.scrollTopVal = 0; s.scrollTop(0)
     })
 }
 
@@ -632,15 +630,15 @@ func (s *EditorState) clampLineCol(ln int, col int) (int, int) {
 }
 
 // SetCursor 把光标定位到指定行/列，并折叠选区。
- func (s *EditorState) SetCursor(ln int, col int) {
+ func (s *EditorState) SetCursor(ln int, Col int) {
     Signal.Batch(func() {
-        l, c := s.clampLineCol(ln, col)
-        s.cursorLine( l); s.cursorCol( c); s.selAnchorLine( l); s.selAnchorCol( c); s.focused( true)
+        l, c := s.clampLineCol(ln, Col)
+        s.cursorLine(l); s.cursorCol(c); s.selAnchorLine(l); s.selAnchorCol(c); s.focused(true)
     })
 }
 
-// isWordRune / wordRunAt 已下沉到共享层 text_editing.go（Editor 与 Input 共用同一
-// 词边界口径），本文件不再定义，调用点跨文件解析到共享层同名函数。
+// isWordRune / wordRunAt 已下沉到共享层 text_editing.gx（Editor 与 Input 共用同一
+// 词边界口径），本文件不再定义，调用点跨文件解析到共享层同名小写函数。
 
 func firstNonSpace(rs []rune) int {
     for i, r := range rs { if r != ' ' && r != '\t' { return i } }
@@ -650,24 +648,24 @@ func firstNonSpace(rs []rune) int {
 // ClearSelection 折叠选区到光标处。
  func (s *EditorState) ClearSelection() {
     Signal.Batch(func() {
-        s.selAnchorLine( s.cursorLine())
-        s.selAnchorCol( s.cursorCol())
+        s.selAnchorLine(s.cursorLine())
+        s.selAnchorCol(s.cursorCol())
     })
 }
 
 // SetSelect 拖拽/程序式定位：锚点与光标同时落到 (ln, col)。
- func (s *EditorState) SetSelect(ln int, col int) {
+ func (s *EditorState) SetSelect(ln int, Col int) {
     Signal.Batch(func() {
-        l, c := s.clampLineCol(ln, col)
-        s.cursorLine( l); s.cursorCol( c); s.selAnchorLine( l); s.selAnchorCol( c); s.focused( true)
+        l, c := s.clampLineCol(ln, Col)
+        s.cursorLine(l); s.cursorCol(c); s.selAnchorLine(l); s.selAnchorCol(c); s.focused(true)
     })
 }
 
 // ExtendTo 拖拽移动 / Shift+点击：只移动光标，锚点保持原位。
- func (s *EditorState) ExtendTo(ln int, col int) {
+ func (s *EditorState) ExtendTo(ln int, Col int) {
     Signal.Batch(func() {
-        l, c := s.clampLineCol(ln, col)
-        s.cursorLine( l); s.cursorCol( c); s.focused( true)
+        l, c := s.clampLineCol(ln, Col)
+        s.cursorLine(l); s.cursorCol(c); s.focused(true)
     })
 }
 
@@ -677,13 +675,13 @@ func firstNonSpace(rs []rune) int {
         if !shift {
             if s.HasSelection() {
                 fl, fc := s.selFrom(); tl, tc := s.selTo()
-                if dir < 0 { s.cursorLine( fl); s.cursorCol( fc )} else { s.cursorLine( tl); s.cursorCol( tc )}
-                s.selAnchorLine( s.cursorLine())
-                s.selAnchorCol( s.cursorCol())
+                if dir < 0 { s.cursorLine(fl); s.cursorCol(fc) } else { s.cursorLine(tl); s.cursorCol(tc) }
+                s.selAnchorLine(s.cursorLine())
+                s.selAnchorCol(s.cursorCol())
             }
         } else if !s.HasSelection() {
-            s.selAnchorLine( s.cursorLine())
-            s.selAnchorCol( s.cursorCol())
+            s.selAnchorLine(s.cursorLine())
+            s.selAnchorCol(s.cursorCol())
         }
         lc := s.doc.LineCount()
         ln := s.cursorLine()
@@ -698,10 +696,10 @@ func firstNonSpace(rs []rune) int {
             for c > 0 && !isWordRune(rs[c-1]) { c = c - 1 }
             for c > 0 && isWordRune(rs[c-1]) { c = c - 1 }
         }
-        s.cursorCol( c)
+        s.cursorCol(c)
         if !shift {
-            s.selAnchorLine( s.cursorLine())
-            s.selAnchorCol( s.cursorCol())
+            s.selAnchorLine(s.cursorLine())
+            s.selAnchorCol(s.cursorCol())
         }
     })
 }
@@ -710,17 +708,17 @@ func firstNonSpace(rs []rune) int {
  func (s *EditorState) KeyHome(shift bool) {
     Signal.Batch(func() {
         if shift && !s.HasSelection() {
-            s.selAnchorLine( s.cursorLine())
-            s.selAnchorCol( s.cursorCol())
+            s.selAnchorLine(s.cursorLine())
+            s.selAnchorCol(s.cursorCol())
         }
         rs := []rune(s.lineText(s.cursorLine()))
         target := 0
         fns := firstNonSpace(rs)
         if s.cursorCol() > fns { target = fns }
-        s.cursorCol( target)
+        s.cursorCol(target)
         if !shift {
-            s.selAnchorLine( s.cursorLine())
-            s.selAnchorCol( s.cursorCol())
+            s.selAnchorLine(s.cursorLine())
+            s.selAnchorCol(s.cursorCol())
         }
     })
 }
@@ -729,13 +727,13 @@ func firstNonSpace(rs []rune) int {
  func (s *EditorState) KeyEnd(shift bool) {
     Signal.Batch(func() {
         if shift && !s.HasSelection() {
-            s.selAnchorLine( s.cursorLine())
-            s.selAnchorCol( s.cursorCol())
+            s.selAnchorLine(s.cursorLine())
+            s.selAnchorCol(s.cursorCol())
         }
-        s.cursorCol( len([]rune(s.lineText(s.cursorLine()))))
+        s.cursorCol(len([]rune(s.lineText(s.cursorLine()))))
         if !shift {
-            s.selAnchorLine( s.cursorLine())
-            s.selAnchorCol( s.cursorCol())
+            s.selAnchorLine(s.cursorLine())
+            s.selAnchorCol(s.cursorCol())
         }
     })
 }
@@ -748,7 +746,7 @@ func firstNonSpace(rs []rune) int {
     nr, c := ropeDeleteForward(s.doc, ln, col)
     Signal.Batch(func() {
         s.applyRopeDelta(nr, []int{ln})
-        s.cursorLine( ln); s.cursorCol( c); s.selAnchorLine( ln); s.selAnchorCol( c)
+        s.cursorLine(ln); s.cursorCol(c); s.selAnchorLine(ln); s.selAnchorCol(c)
     })
 }
 
@@ -757,20 +755,20 @@ func firstNonSpace(rs []rune) int {
     Signal.Batch(func() {
         lc := s.doc.LineCount()
         last := lc - 1
-        s.selAnchorLine( 0); s.selAnchorCol( 0)
-        s.cursorLine( last); s.cursorCol( runeLen(s.doc.Line(last)))
-        s.focused( true)
+        s.selAnchorLine(0); s.selAnchorCol(0)
+        s.cursorLine(last); s.cursorCol(runeLen(s.doc.Line(last)))
+        s.focused(true)
     })
 }
 
 // SelectWord 双击选词：锚点落词首、光标落词尾。
- func (s *EditorState) SelectWord(ln int, col int) {
+ func (s *EditorState) SelectWord(ln int, Col int) {
     Signal.Batch(func() {
-        l, c := s.clampLineCol(ln, col)
-        s.cursorLine( l)
+        l, c := s.clampLineCol(ln, Col)
+        s.cursorLine(l)
         start, end := wordRunAt(s.lineText(l), c)
-        if start == end { s.selAnchorLine( l); s.selAnchorCol( c); s.cursorCol( c )} else { s.selAnchorLine( l); s.selAnchorCol( start); s.cursorCol( end )}
-        s.focused( true)
+        if start == end { s.selAnchorLine(l); s.selAnchorCol(c); s.cursorCol(c) } else { s.selAnchorLine(l); s.selAnchorCol(start); s.cursorCol(end) }
+        s.focused(true)
     })
 }
 
@@ -781,9 +779,9 @@ func firstNonSpace(rs []rune) int {
         l := ln
         if l < 0 { l = 0 }
         if l >= lc { l = lc - 1 }
-        s.selAnchorLine( l); s.selAnchorCol( 0)
-        if l < lc-1 { s.cursorLine( l + 1); s.cursorCol( 0 )} else { s.cursorLine( l); s.cursorCol( runeLen(s.doc.Line(l)) )}
-        s.focused( true)
+        s.selAnchorLine(l); s.selAnchorCol(0)
+        if l < lc-1 { s.cursorLine(l + 1); s.cursorCol(0) } else { s.cursorLine(l); s.cursorCol(runeLen(s.doc.Line(l))) }
+        s.focused(true)
     })
 }
 
@@ -809,10 +807,11 @@ func firstNonSpace(rs []rune) int {
 // Paste 粘贴（可含 \n 的多行文本）：有选区先删，再整体插入。
 // Rope 的 Insert 原生接受含 '\n' 的文本，新光标 = 插入起点偏移 + 插入 rune 数，
 // 经 OffsetToLineCol 换算成 (行,列)——与原 string 版逐字节等价，且 O(log N)。
- // 决策走共享原语 editInsertRope（有选区一次完成「删选区+插入」，与单行 Input 粘贴同一份语义）。
  func (s *EditorState) Paste(v string) {
     if v == "" { return }
     s.pushUndo()
+    // 决策走共享原语 editInsertRope（有选区时一次完成「删选区+插入」，
+    // 与单行 Input 粘贴同一份 planInsert 语义）。
     off := s.doc.LineColToOffset(s.cursorLine(), s.cursorCol())
     selStart := off; selEnd := off
     anchorLn := s.cursorLine()
@@ -827,34 +826,33 @@ func firstNonSpace(rs []rune) int {
     dirty := dirtyLinesFromInsert(anchorLn, v)
     Signal.Batch(func() {
         s.applyRopeDelta(nr, dirty)
-        s.cursorLine( nl); s.cursorCol( nc); s.selAnchorLine( nl); s.selAnchorCol( nc); s.focused( true)
+        s.cursorLine(nl); s.cursorCol(nc); s.selAnchorLine(nl); s.selAnchorCol(nc); s.focused(true)
     })
 }
 
 // Focus / Blur 焦点状态。
- func (s *EditorState) Focus()  { Signal.Batch(func() { s.focused( true )}) }
- func (s *EditorState) Blur()   { Signal.Batch(func() { s.focused( false )}) }
- func (s *EditorState) Settle() { Signal.Batch(func() { s.caretSettled( true )}) }
- func (s *EditorState) Idle()   { Signal.Batch(func() { s.caretSettled( false )}) }
+ func (s *EditorState) Focus()  { Signal.Batch(func() { s.focused(true) }) }
+ func (s *EditorState) Blur()   { Signal.Batch(func() { s.focused(false) }) }
+ func (s *EditorState) Settle() { Signal.Batch(func() { s.caretSettled(true) }) }
+ func (s *EditorState) Idle()   { Signal.Batch(func() { s.caretSettled(false) }) }
 
 // SetCharWidth / SetWideWidth 由装配层在启动时用 canvas 实测注入。
- func (s *EditorState) SetCharWidth(w float64)  { Signal.Batch(func() { s.charWidth( w )}) }
- func (s *EditorState) SetWideWidth(w float64) { Signal.Batch(func() { s.wideWidth( w )}) }
+ func (s *EditorState) SetCharWidth(w float64)  { Signal.Batch(func() { s.charWidth(w) }) }
+ func (s *EditorState) SetWideWidth(w float64) { Signal.Batch(func() { s.wideWidth(w) }) }
 
 // Line / Col / Text 读取当前光标与源码（非响应式，供 handler 一次性读取）。
  func (s *EditorState) Line() int { return s.cursorLine() }
  func (s *EditorState) Col() int  { return s.cursorCol() }
 
-// TextRevision 返回文档内容版本号：仅在文本真变化时递增（光标/选区/组字移动不变）。
-// 供 ConnectedEditor 零成本比对是否需要对 change 回调，避免纯导航时 O(N) 序列化全文。
+// Text 返回整篇文本。sourceCode 是 doc 的惰性字符串投影：编辑只写 doc（O(log N)），
+// TextRevision 返回文档内容版本号；connected_editor 等装配层用它做 onChange 零成本去重。
  func (s *EditorState) TextRevision() uint64 { return s.textRevision }
 
-// Text 返回整篇文本。sourceCode 是 doc 的惰性字符串投影：编辑只写 doc（O(log N)），
 // 标 textDirty；只有真正有人读全文时（导出/诊断/测试）才 O(N) 序列化一次，
 // 并在连续读取间复用。视图渲染从不走这里——它按行读 lineTextCache。
  func (s *EditorState) Text() string {
     if s.textDirty {
-        Signal.Batch(func() { s.sourceCode( s.doc.String() )})
+        Signal.Batch(func() { s.sourceCode(s.doc.String()) })
         s.textDirty = false
     }
     return s.sourceCode()
@@ -907,7 +905,7 @@ func (s *EditorState) caretTopVisible() float64 { return s.caretTop() - s.scroll
     // 程序化写入期间屏蔽 VirtualList 的 on-scroll 锚定回写：否则它用旧 scrollTop
     // 覆盖新值，表现为「光标停在文末时滚轮滚不动」（实测 390 -> 0 被拉回 390）。
     s.programmaticScroll = true
-    Signal.Batch(func() { s.scrollTop( v )})
+    Signal.Batch(func() { s.scrollTop(v) })
     s.programmaticScroll = false
 }
 
@@ -926,7 +924,7 @@ func (s *EditorState) clampScrollToContent() {
 // 建树期订阅 viewH，增量帧会随高度变化重排。
  func (s *EditorState) SetViewportHeight(h int) {
     if h < editorRowHeight { h = editorRowHeight }
-    Signal.Batch(func() { s.viewH( h )})
+    Signal.Batch(func() { s.viewH(h) })
     // 视口变高会缩小 maxScroll（内容高 - 视口高）。若原 scrollTop 越过新底部，
     // 代码区会滚出空白、行号消失（IDE 拖动终端分隔条时可见）。重新夹紧。
     maxScroll := float64(s.lineCount() * editorRowHeight) - float64(h)
@@ -1262,8 +1260,8 @@ func (s *EditorState) setSourceFromRope(r *Rope.Rope, text string) {
         // 先扩容 Vec（>64 自动切 pvector 大后端），再 bump——否则新增行的 bumpRow 越界被跳过。
         s.rowVers.SetLen(len(newLines))
         for _, i := range changed { s.bumpRow(i) }
-        s.lineCount( len(newLines))
-        if !s.textDirty { s.sourceCode( text )} // 已缓存最新全文时同步写回
+        s.lineCount(len(newLines))
+        if !s.textDirty { s.sourceCode(text) } // 已缓存最新全文时同步写回
     })
     s.clampScrollToContent()
 }
@@ -1288,7 +1286,7 @@ func (s *EditorState) applyRopeDelta(r *Rope.Rope, dirty []int) {
     Signal.Batch(func() {
         s.rowVers.SetLen(newCount)
         for _, i := range dirty { s.bumpRow(i) }
-        s.lineCount( newCount)
+        s.lineCount(newCount)
     })
     s.clampScrollToContent()
 }
@@ -1342,11 +1340,11 @@ func (s *EditorState) rowHeight(idx int) int {
 var editorRowIDs = indices(24)
 
 func (s *EditorState) lineView(idx int) *scene.Instance {
-    return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-editor-row",Key:"class",},scene.Op{Code:scene.OpDynAttr,Key:"data-line",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"flex-shrink",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"42",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"22px",Key:"line-height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"margin-right",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"flex-shrink",},scene.Op{Code:scene.OpAttr,Arg:"right",Key:"text-align",},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"gx-code-line",Key:"class",},scene.Op{Code:scene.OpDynAttr,Key:"data-code",Slot:6,},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"gradient-text",},scene.Op{Code:scene.OpDynAttr,Key:"font-family",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"pre",Key:"white-space",},scene.Op{Code:scene.OpAttr,Arg:"14",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"22px",Key:"line-height",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"flex-shrink",},scene.Op{Code:scene.OpAttr,Arg:"relative",Key:"position",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"z-index",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"rich-text",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"selection-range",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"style",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:13,}, func() any{ return strconv.Itoa(idx) }, func() any{ return s.lineRowBg(idx) }, func() any{ return s.rowHeight(idx) }, func() any{ return s.lineGutterColor(idx) }, func() any{ return s.color("gutter") }, func() any{ return s.lineNumber(idx) }, func() any{ return s.lineText(idx) }, func() any{ return editorCodeFont }, func() any{ return s.lineCodeGradient(idx) }, func() any{ return s.lineRichText(idx) }, func() any{ return s.lineSelRange(idx) }, func() any{ return scene.Style{Selection:&scene.Style{Bg:s.color("selectSolid"),Color:s.color("selectFg"),},} }, func() any{ return s.lineText(idx) })
+    return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-editor-row",Key:"class",},scene.Op{Code:scene.OpDynAttr,Key:"data-line",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"flex-shrink",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"42",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"13",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"22px",Key:"line-height",},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"margin-right",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"flex-shrink",},scene.Op{Code:scene.OpAttr,Arg:"right",Key:"text-align",},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"gx-code-line",Key:"class",},scene.Op{Code:scene.OpDynAttr,Key:"data-code",Slot:6,},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"gradient-text",},scene.Op{Code:scene.OpDynAttr,Key:"font-family",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"pre",Key:"white-space",},scene.Op{Code:scene.OpAttr,Arg:"14",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"22px",Key:"line-height",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"flex-shrink",},scene.Op{Code:scene.OpAttr,Arg:"relative",Key:"position",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"z-index",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:8,},scene.Op{Code:scene.OpDynAttr,Key:"rich-text",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"selection-range",Slot:10,},scene.Op{Code:scene.OpDynAttr,Key:"style",Slot:11,},scene.Op{Code:scene.OpDynChild,Slot:12,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:13,},func() any{return strconv . Itoa ( idx )},func() any{return s . lineRowBg ( idx )},func() any{return s . rowHeight ( idx )},func() any{return s . lineGutterColor ( idx )},func() any{return s . color ( "gutter" )},func() any{return s . lineNumber ( idx )},func() any{return s . lineText ( idx )},func() any{return editorCodeFont},func() any{return s . lineCodeGradient ( idx )},func() any{return s . lineRichText ( idx )},func() any{return s . lineSelRange ( idx )},func() any{return scene . Style { Selection : & scene . Style { Bg : s . color ( "selectSolid" ) , Color : s . color ( "selectFg" ) , } , }},func() any{return s . lineText ( idx )})
 }
 
 func (s *EditorState) selectionView(idx int) *scene.Instance {
-    return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-sel",Key:"class",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"z-index",},scene.Op{Code:scene.OpClose,},},N:4,}, func() any{ return s.selRectTop(idx) }, func() any{ return s.selRectLeft(idx) }, func() any{ return s.selRectWidth(idx) }, func() any{ return s.selRectBg(idx) })
+    return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-sel",Key:"class",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"1",Key:"z-index",},scene.Op{Code:scene.OpClose,},},N:4,},func() any{return s . selRectTop ( idx )},func() any{return s . selRectLeft ( idx )},func() any{return s . selRectWidth ( idx )},func() any{return s . selRectBg ( idx )})
 }
 
 // Editor 构造整个编辑器视图。每次建树时建立主题色 palette（UseToken 依赖建树期
@@ -1371,7 +1369,7 @@ func (s *EditorState) selectionView(idx int) *scene.Instance {
     })
     // 光标跟随：建树期订阅光标行/行数，移出视口时自动滚动（见 ensureCursorVisible）。
     st.installCursorFollow()
-    return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-editor",Key:"class",},scene.Op{Code:scene.OpAttr,Arg:"text",Key:"cursor",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"border-radius",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"relative",Key:"position",},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-preedit",Key:"class",},scene.Op{Code:scene.OpAttr,Arg:"none",Key:"pointer-events",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"underline",Key:"text-decoration-line",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"font-family",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"pre",Key:"white-space",},scene.Op{Code:scene.OpAttr,Arg:"14",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"22px",Key:"line-height",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"5",Key:"z-index",},scene.Op{Code:scene.OpDynChild,Slot:8,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-caret",Key:"class",},scene.Op{Code:scene.OpAttr,Arg:"none",Key:"pointer-events",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"animation",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:11,},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:12,},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"z-index",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:14,}, func() any{ return st.color("bg") }, func() any{ return strconv.Itoa(st.viewH() + 12) }, func() any{ return list }, func() any{ return st.preeditOpacity() }, func() any{ return st.color("caret") }, func() any{ return editorCodeFont }, func() any{ return st.preeditLeft() }, func() any{ return st.caretTopVisible() }, func() any{ return st.preedit() }, func() any{ return st.caretOpacity() }, func() any{ return st.caretAnimation() }, func() any{ return st.caretLeft() }, func() any{ return st.caretTopVisible() }, func() any{ return st.color("caret") })
+    return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-editor",Key:"class",},scene.Op{Code:scene.OpAttr,Arg:"text",Key:"cursor",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"8",Key:"border-radius",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"column",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"0",Key:"gap",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"relative",Key:"position",},scene.Op{Code:scene.OpAttr,Arg:"hidden",Key:"overflow",},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-preedit",Key:"class",},scene.Op{Code:scene.OpAttr,Arg:"none",Key:"pointer-events",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:3,},scene.Op{Code:scene.OpAttr,Arg:"underline",Key:"text-decoration-line",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:4,},scene.Op{Code:scene.OpDynAttr,Key:"font-family",Slot:5,},scene.Op{Code:scene.OpAttr,Arg:"pre",Key:"white-space",},scene.Op{Code:scene.OpAttr,Arg:"14",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpAttr,Arg:"22px",Key:"line-height",},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:6,},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:7,},scene.Op{Code:scene.OpAttr,Arg:"5",Key:"z-index",},scene.Op{Code:scene.OpDynChild,Slot:8,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"gx-caret",Key:"class",},scene.Op{Code:scene.OpAttr,Arg:"none",Key:"pointer-events",},scene.Op{Code:scene.OpDynAttr,Key:"opacity",Slot:9,},scene.Op{Code:scene.OpDynAttr,Key:"animation",Slot:10,},scene.Op{Code:scene.OpAttr,Arg:"absolute",Key:"position",},scene.Op{Code:scene.OpDynAttr,Key:"left",Slot:11,},scene.Op{Code:scene.OpDynAttr,Key:"top",Slot:12,},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"22",Key:"height",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:13,},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"z-index",},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:14,},func() any{return st . color ( "bg" )},func() any{return strconv.Itoa(st.viewH() + 12)},func() any{return list},func() any{return st . preeditOpacity ( )},func() any{return st . color ( "caret" )},func() any{return editorCodeFont},func() any{return st . preeditLeft ( )},func() any{return st . caretTopVisible ( )},func() any{return st.preedit()},func() any{return st . caretOpacity ( )},func() any{return st . caretAnimation ( )},func() any{return st . caretLeft ( )},func() any{return st . caretTopVisible ( )},func() any{return st . color ( "caret" )})
 }
 
 // Status 返回编辑器状态栏文本（行列 + 行数），供 playground 头部展示。

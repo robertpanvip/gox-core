@@ -241,7 +241,7 @@ var debugLastWindow = ""
 			}
 		}
 		if child == nil {
-			child = scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"100",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,}, func() any{ return fmt.Sprintf("%g", itemHeight) })
+			child = scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"100",Key:"width",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,},func() any{return fmt . Sprintf ( "%g" , itemHeight )})
 		}
 
 		// 自动测量：订阅该项根节点的回流。For 在 per-item Owner 下调 render，
@@ -275,7 +275,7 @@ var debugLastWindow = ""
 
 	// 外层：固定视口高度 + overflow:scroll；scroll-top 用 effectiveScroll（含锚定补偿）。
 	// spacer：高度 = 可见首项之前的累计高度（自动测量下随实测收敛）。
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return fmt.Sprintf("%g", viewportHeight) }, func() any{ return vpWidth }, func() any{ return vpBg }, func() any{ return scrollTop() }, func() any{ return spacerHeight() }, scene.ForGetterOfSignalTyped[int,int](func() []int { return visibleIndices() },func(i int) int { return i },func(i func() int) *scene.Instance { return render(i()) }))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"scroll",Key:"overflow",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:1,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"scroll-top",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:4,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpFor,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,},func() any{return fmt . Sprintf ( "%g" , viewportHeight )},func() any{return vpWidth},func() any{return vpBg},func() any{return scrollTop ( )},func() any{return spacerHeight ( )},scene.ForGetterOfSignalTyped[int,int](func() []int {return visibleIndices ( )},func(i int) int {return i},func(i func() int) *scene.Instance {return render(i())}))
 }
 
 // measureSnap 与 scene.measureEpsilon 对齐：小于此高度的回填变化视为无变化。

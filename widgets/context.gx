@@ -24,7 +24,7 @@ pub type Context[T any] struct {
 }
 
 // NewContext 创建一个默认值为 def 的 Context。
-func NewContext[T any](def T) *Context[T] {
+pub func NewContext[T any](def T) *Context[T] {
 	return &Context[T]{def: Signal.new(def)}
 }
 

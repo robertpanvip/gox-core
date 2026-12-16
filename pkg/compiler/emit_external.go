@@ -27,15 +27,19 @@ func isLowerStartFront(s string) bool {
 
 // collectExternalPrivateFields 收集本文件「会出现在 selector 右侧」的私有符号：
 // struct 字段名 + 方法名（有接收者的 func 名）。大小写口径对齐 compiler.collectPrivate
-// 的 addField：只要小写开头、非 Go 关键字的字段名/方法名；已在 nameCase 的（pub 提升
-// 或非 pub 大写降级的声明）不再收录，避免误保护外部同名字段。
+// 的 addField：只要小写开头、非 Go 关键字的字段名/方法名。
+//
+// 关键：不能仅因 nameCase 里有同名映射就排除。GX 允许「私有 sig 字段 scrollTop」与
+// 「pub 方法 scrollTop」同名——pub 方法把 nameCase[scrollTop] 提升成 ScrollTop，若据此
+// 排除该名字，私有字段的读写就失去保护，被误改成 ScrollTop 而与 pub 方法撞名。
+// 因此改为看声明节点自身的）：
+//   - 字段：名字叶绑定声明非 pub（或该 NField 无 pub 修饰）→ 私有，收录；
+//   - 方法：仅非 pub 的接收者方法收录（pub 方法由 nameCase 提升，不收）；
+//   - nameCase 仅作兜底：无绑定信息时，沿用旧口径（已在 nameCase 则不收）。
 func collectExternalPrivateFields(root *Node, nameCase map[string]string) map[string]bool {
 	out := map[string]bool{}
 	add := func(name string) {
 		if name == "" || !isLowerStartFront(name) {
-			return
-		}
-		if _, mapped := nameCase[name]; mapped {
 			return
 		}
 		out[name] = true
@@ -48,17 +52,34 @@ func collectExternalPrivateFields(root *Node, nameCase map[string]string) map[st
 		case NField:
 			if v, ok := n.View.(*FieldView); ok {
 				for _, nm := range v.Names {
+					// 字段自身 pub → 由 nameCase 提升，不收；否则（含同名 pub 方法污染
+					// nameCase 的情形）按私有收录。
+					fieldPub := n.IsPub
+					if nm.Bind != nil && nm.Bind.Decl != nil {
+						fieldPub = nm.Bind.Decl.IsPub
+					}
+					if fieldPub {
+						continue
+					}
 					add(nm.Name)
 				}
 			}
-			// 无 View 时回退：struct 字段行的每个小写开头 NIdent 叶（排除类型名/关键字）。
 		case NFunc:
 			if v, ok := n.View.(*FuncView); ok && v.Recv != nil && v.Name != nil {
-				add(v.Name.Name) // 方法名（有接收者）
+				// 非 pub 的接收者方法才是私有符号；pub 方法走 nameCase 提升。
+				methodPub := n.IsPub
+				if v.Name.Bind != nil && v.Name.Bind.Decl != nil {
+					methodPub = v.Name.Bind.Decl.IsPub
+				}
+				if !methodPub {
+					add(v.Name.Name)
+				}
 			}
 		}
 		return true
 	})
+	// 与旧口径对齐：privateFields 里若存在与 pub 提升名冲突、但确实有私有声明的，
+	// 保留；其余不动。nameCase 不再作为排除条件。
 	return out
 }
 
@@ -294,7 +315,14 @@ func (e *Emitter) emitGenericInstSelector(n *Node, b *strings.Builder) {
 		if len(x.Children) == 0 {
 			if x.Kind == NIdent && !baseDone {
 				baseDone = true
-				b.WriteString(e.externalFieldName(x, nil))
+				// 泛型实例化的 base 是类型名：本文件已声明的类型（有 Bind，如
+				// valueCell[T]）用 identName 保持书写名；无绑定的外部包类型按
+				// external 还原。否则私有泛型类型 valueCell 被误写成 ValueCell。
+				if x.Bind != nil && x.Bind.Decl != nil {
+					b.WriteString(e.identName(x))
+				} else {
+					b.WriteString(e.externalFieldName(x, nil))
+				}
 			} else {
 				e.emitNode(x, b)
 			}

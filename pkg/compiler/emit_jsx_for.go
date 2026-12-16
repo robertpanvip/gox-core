@@ -233,7 +233,7 @@ func rootIdentOf(expr string) string {
 func (e *Emitter) jsxForRenderBody(body, paramName string, ctxNode *Node) string {
 	toks := syntaxapi.New(body).AllTokens()
 	var b strings.Builder
-	for _, t := range toks {
+	for ti, t := range toks {
 		if t.Kind == syntaxapi.EOF {
 			continue
 		}
@@ -249,8 +249,14 @@ func (e *Emitter) jsxForRenderBody(body, paramName string, ctxNode *Node) string
 		}
 		if t.Kind == syntaxapi.Ident && t.Text == paramName {
 			// item 参数 sig 化：读 u → u()（对齐 syntax.forItemParam 改写）。
-			b.WriteString(paramName)
-			b.WriteString("()")
+			// 源码若已显式写了 u()（item 是 func() T 的取值调用），不再补 ()，
+			// 否则产出 u()()（值类型不可调用）。
+			if nextTokenText(toks, ti) == "(" {
+				b.WriteString(paramName)
+			} else {
+				b.WriteString(paramName)
+				b.WriteString("()")
+			}
 			continue
 		}
 		if t.Kind == syntaxapi.Space || t.Kind == syntaxapi.Newline || t.Kind == syntaxapi.Comment {

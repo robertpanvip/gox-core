@@ -60,6 +60,10 @@ type EmitCtx struct {
 	// 中的 pub/降级名），供 external 大小写还原保护 selector 右侧的自身私有符号。
 	privateFields map[string]bool
 
+	// sigFields 是本文件所有 sig 字段的书写名集合（来自组件契约的 props struct）。
+	// JSX 插值里的 `props.xxx` 若为 sig 字段，emit 需补 getter 调用 `()`。
+	sigFields map[string]bool
+
 	// signalAlias 是源码已 import 的 runtime/signal 包别名（可能带别名或默认 signal）。
 	// 对齐 syntax.ReconcileImports：源码已导入该路径则复用其别名、不重复注入 import；
 	// 否则用占位名 Signal 并注入 signalImportLine。空串表示源码未导入。
@@ -116,6 +120,7 @@ func NewEmitCtxWithSnapshot(root *Node, snap *syntaxapi.ContractSnapshot) *EmitC
 	// 跨文件组件契约：把兄弟文件的 comp/props struct/sig 字段并入（本文件优先）。
 	mergeContractSnapshot(c.comps, snap)
 	c.privateFields = collectExternalPrivateFields(root, c.nameCase)
+	c.sigFields = collectSigFields(c.comps)
 	c.signalAlias = collectSignalAlias(root)
 	c.rootImports = collectRootImports(root)
 	c.collectDefaults(root)
@@ -797,11 +802,43 @@ func (e *Emitter) identName(n *Node) string {
 		if mapped, ok := e.ctx.enumTypes[n.Name]; ok {
 			return mapped
 		}
+		// 私有字段保护：nameCase 是全局「书写名→产物名」单值映射，当同一书写名
+		// 既用作私有 struct 字段（如 `sig scrollTop`）又用作 pub 方法（如
+		// `pub func scrollTop()`）时，pub 声明会把 nameCase[scrollTop] 提升为
+		// ScrollTop，进而污染私有字段的声明/读/写，产出「字段与方法同名」的非法
+		// Go。此处按标识符自身的绑定声明判名：绑定到非 pub 的字段/声明时保持
+		// 书写名，不受被 pub 同名声明污染的全局映射影响。
+		if e.boundPrivateName(n) {
+			return n.Name
+		}
 		if mapped, ok := e.ctx.nameCase[n.Name]; ok {
 			return mapped
 		}
 	}
 	return n.Name
+}
+
+// boundPrivateName 判断标识符是否绑定到一个「非 pub 的本地声明」，其书写名
+// 不应被全局 nameCase（可能被同名 pub 声明污染）改写。
+// 仅对「存在同名 pub 提升冲突」的名字生效，避免改变正常 pub 降级/提升行为。
+func (e *Emitter) boundPrivateName(n *Node) bool {
+	b := n.Bind
+	if b == nil || b.Decl == nil || b.Decl.IsPub {
+		return false
+	}
+	// 只有该书写名确实被全局映射【提升为大写导出名】时才保护私有绑定。
+	// 关键：不能保护「大写无 pub 被降级为 p_ 名」的情形——那是正常的私有化，
+	// 声明处必须输出 p_ 名（如 Name → p_Name），保护会错误地让它保持 Name。
+	mapped, ok := e.ctx.nameCase[n.Name]
+	if !ok || mapped == n.Name || !isUpperStartName(mapped) {
+		return false
+	}
+	// 字段 / 局部变量 / 参数 / sig 等私有绑定保持书写名；import 别名豁免。
+	switch b.Kind {
+	case BField, BVar, BSig, BParam, BRecv, BResult, BConst:
+		return true
+	}
+	return false
 }
 
 // hasTopEq 判断声明节点是否有顶层 '=' 赋值符。
@@ -866,7 +903,31 @@ func (e *Emitter) emitTypeText(t string) string {
 	if strings.Contains(t, "|") {
 		return "any"
 	}
-	return t
+	// 类型文本走字符串路径（如 lambda 参数/结果类型），不经过 NSelector 的
+	// external 大小写还原。GX 源用小写书写外部包导出类型（Signal.owner →
+	// Signal.Owner），这里按 import 包别名把 `.` 右侧小写标识符还原为大写。
+	toks := syntaxapi.New(t).AllTokens()
+	var b strings.Builder
+	prevDot := false
+	lastIdent := ""
+	for _, tk := range toks {
+		txt := tk.Text
+		if tk.Kind == syntaxapi.Ident && prevDot && isLowerStartFront(txt) && e.ctx.importPkgs[lastIdent] {
+			txt = upperFirst(txt)
+		}
+		b.WriteString(txt)
+		if tk.Kind != syntaxapi.Space && tk.Kind != syntaxapi.Newline && tk.Kind != syntaxapi.Comment {
+			if txt == "." {
+				prevDot = true
+			} else {
+				if tk.Kind == syntaxapi.Ident {
+					lastIdent = txt
+				}
+				prevDot = false
+			}
+		}
+	}
+	return b.String()
 }
 
 // ---------- destructure：{ a, b } := rhs → a := rhs.a; b := rhs.b ----------

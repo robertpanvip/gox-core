@@ -233,6 +233,12 @@ func (c *EmitCtx) genApplyDefaultFunc(lay *structDefaultLayout, fnName string) s
 }
 
 func (c *EmitCtx) emittedFieldName(typeName, field string) string {
+	// 私有字段保护：若该名字是本文件的私有字段声明（可能与同名 pub 方法/声明
+	// 共用 nameCase 映射），保持小写书写名，不用被 pub 污染的全局映射。
+	// 注意：只对「确实存在私有字段声明」的名字生效——补全字段、pub 字段不受影响。
+	if c.privateFields[field] {
+		return field
+	}
 	// 字段 pub 降级：大写字段若被 nameCase 映射则用映射名。
 	if mapped, ok := c.nameCase[field]; ok {
 		return mapped
@@ -288,6 +294,16 @@ func (e *Emitter) emitCompositeLitWithDefaults(n *Node, b *strings.Builder) bool
 	// 用局部 builder 构造字面量本体（不能写全局 b——genD 包裹时不能 Reset 全局输出）。
 	var lit strings.Builder
 	lit.WriteString(lay.EmittedType)
+	// 泛型实例化类型 valueCell[T]{}：typeNode 是 valueCell 名字叶，类型实参 [T]
+	// 是它之后、'{' 之前的散叶。lay.EmittedType 只含类型名，需把 [T] 原样补上，
+	// 否则产出 valueCell{}（丢失实例化，无法编译）。
+	for i := 1; i < openIdx; i++ {
+		c := n.Children[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		lit.WriteString(c.Text())
+	}
 	// 显式字段区：逐字段 emit，sig 字段值做包装。
 	e.emitLitFieldsWithSigWrap(n, openIdx, closeIdx, lay, &lit)
 	// 补全缺失字段：按声明顺序。
@@ -396,11 +412,29 @@ func (e *Emitter) emitSigFieldValue(vals []*Node, b *strings.Builder) {
 	}
 	text := strings.TrimSpace(expr.String())
 	// 透传档：已是 Signal.New / Computed / 裸 sig 标识符调用。
-	if strings.Contains(text, ".New(") || strings.Contains(text, ".Computed(") {
+	// GX 源用小写书写外部符号（Signal.new / Signal.computed），emit 时由 external
+	// 口径还原为大写（.New/.Computed）；必须在【原始文本】上同时识别小写形式，
+	// 否则小写 new 会被误判为普通字面量，二次包装成 Signal.New(Signal.new(...))。
+	if strings.Contains(text, ".New(") || strings.Contains(text, ".Computed(") ||
+		strings.Contains(text, ".new(") || strings.Contains(text, ".computed(") {
 		for _, v := range vals {
 			e.emitNode(v, b)
 		}
 		return
+	}
+	// 裸 sig 标识符透传：值就是单个 sig 变量（如 `sig open=...; return &S{open:open}`），
+	// 该变量本身就是 Signal 对象，直接透传；若走 computed 档会包成
+	// Signal.Computed(func() any{return open()})，类型变 Signal[any] 与字段
+	// Signal[T] 不符（见 modal/popover 的 newXState）。
+	// 用 text 判定形态（vals 可能含 trivia 叶）：去空白后是单个标识符，且它
+	// 绑定为 sig 变量，才透传其 Signal 对象。
+	if isBareIdent(text) {
+		for _, v := range vals {
+			if v.Kind == NIdent && v.Bind != nil && v.Bind.IsSig() {
+				b.WriteString(e.identName(v))
+				return
+			}
+		}
 	}
 	// computed 档：表达式里含 sig 读（Bind 指向 sig 的标识符）。
 	if e.exprHasSigReadNodes(vals) {
@@ -450,3 +484,17 @@ func (e *Emitter) writeFieldAssign(b *strings.Builder, name string, lay *structD
 // ---------------------------------------------------------------------------
 // adaptPtrCompositeArgs：期望 *T 而实参写作裸 T{...} 时补 '&'
 // ---------------------------------------------------------------------------
+
+// isBareIdent 判断文本是否为单个 Go 标识符（字母/下划线开头，后续字母数字下划线）。
+func isBareIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		if r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}

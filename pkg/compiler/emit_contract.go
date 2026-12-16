@@ -190,3 +190,17 @@ func isSigProp(cc *CompContract, field string) bool {
 	}
 	return false
 }
+
+// collectSigFields 汇总所有组件 props struct 里的 sig 字段书写名。
+// 供 JSX 插值路径判断 `props.xxx` 是否 sig getter（读需补 ()）。
+func collectSigFields(comps map[string]*CompContract) map[string]bool {
+	out := map[string]bool{}
+	for _, cc := range comps {
+		for name, f := range cc.Fields {
+			if f.Sig {
+				out[name] = true
+			}
+		}
+	}
+	return out
+}

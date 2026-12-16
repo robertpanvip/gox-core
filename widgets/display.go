@@ -17,11 +17,11 @@ import (
 //	weight normal/bold（默认 normal）
 //	align  left/center/right
  type TextProps struct {
-	 Value Signal.Signal[string]
-	 Tone Signal.Signal[string]
-	 Size Signal.Signal[string] 
-	 Weight Signal.Signal[string] 
-	 Align Signal.Signal[string]
+	  Value Signal.Signal[string]
+	  Tone Signal.Signal[string]
+	  Size Signal.Signal[string]  
+	  Weight Signal.Signal[string]  
+	  Align Signal.Signal[string]
 }
 
  func Text(props TextProps) *scene.Instance {
@@ -31,7 +31,7 @@ import (
 		}
 		return ThemeText
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"weight",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:2,},scene.Op{Code:scene.OpOptAttr,Key:"text-align",Slot:3,},scene.Op{Code:scene.OpDynChild,Slot:4,},scene.Op{Code:scene.OpClose,},},N:5,}, func() any{ return props.Size() }, func() any{ return props.Weight() }, func() any{ return textColor() }, func() any{ return props.Align() }, func() any{ return props.Value() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"weight",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:2,},scene.Op{Code:scene.OpOptAttr,Key:"text-align",Slot:3,},scene.Op{Code:scene.OpDynChild,Slot:4,},scene.Op{Code:scene.OpClose,},},N:5,},func() any{return props.Size()},func() any{return props.Weight()},func() any{return textColor ( )},func() any{return props.Align()},func() any{return props.Value()})
 }
 
 // resolveColor 把 tone 名解析为颜色；已是 #rrggbb/#rrggbbaa 的原样返回。
@@ -64,9 +64,9 @@ func resolveColor(tone string) string {
 
 // Heading 预制标题。props: value, level(1/2/3), tone。
  type HeadingProps struct {
-	 Value Signal.Signal[string]
-	 Level Signal.Signal[int]
-	 Tone Signal.Signal[string]
+	  Value Signal.Signal[string]
+	  Level Signal.Signal[int]
+	  Tone Signal.Signal[string]
 }
 
  func Heading(props HeadingProps) *scene.Instance {
@@ -85,7 +85,7 @@ func resolveColor(tone string) string {
 		}
 		return ThemeText
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return sz }, func() any{ return textColor() }, func() any{ return props.Value() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:1,},scene.Op{Code:scene.OpDynChild,Slot:2,},scene.Op{Code:scene.OpClose,},},N:3,},func() any{return sz},func() any{return textColor ( )},func() any{return props.Value()})
 }
 
 // Avatar 预制头像（首字母圆形色块）。props:
@@ -117,7 +117,7 @@ func resolveColor(tone string) string {
 		}
 		return n[:1]
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"avatar",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:5,},scene.Op{Code:scene.OpDynChild,Slot:6,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:7,}, func() any{ return d }, func() any{ return d }, func() any{ return fmtNum(size / 2) }, func() any{ return bg() }, func() any{ return fmtNum(size * 0.4) }, func() any{ return ThemeOnAccent }, func() any{ return label() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"avatar",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:2,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:3,},scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:5,},scene.Op{Code:scene.OpDynChild,Slot:6,},scene.Op{Code:scene.OpClose,},scene.Op{Code:scene.OpClose,},},N:7,},func() any{return d},func() any{return d},func() any{return fmtNum ( size / 2 )},func() any{return bg ( )},func() any{return fmtNum ( size * 0.4 )},func() any{return ThemeOnAccent},func() any{return label ( )})
 }
 
 // Stat 预制统计卡：大数字 + 说明 + 可选变化量。props:
@@ -128,11 +128,11 @@ func resolveColor(tone string) string {
 //	tone    主数值/变化量颜色
 //	width   宽度
  type StatProps struct {
-	 Value Signal.Signal[string]
-	 Label Signal.Signal[string]
-	 Delta Signal.Signal[string]
-	 Tone Signal.Signal[string]
-	 Width Signal.Signal[string]
+	  Value Signal.Signal[string]
+	  Label Signal.Signal[string]
+	  Delta Signal.Signal[string]
+	  Tone Signal.Signal[string]
+	  Width Signal.Signal[string]
 }
 
  func Stat(props StatProps) *scene.Instance {
@@ -176,9 +176,9 @@ func resolveColor(tone string) string {
 //
 //	label string, tone 颜色, outline bool（描边风格）
  type TagProps struct {
-	 Label Signal.Signal[string]
-	 Tone Signal.Signal[string]
-	 Outline Signal.Signal[bool]
+	  Label Signal.Signal[string]
+	  Tone Signal.Signal[string]
+	  Outline Signal.Signal[bool]
 }
 
  func Tag(props TagProps) *scene.Instance {
@@ -194,7 +194,7 @@ func resolveColor(tone string) string {
 		}
 		return ThemeOnAccent
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"tag",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"border-radius",},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,}, func() any{ return CornerStyleContinuous }, func() any{ return bg() }, func() any{ return color() }, func() any{ return toneColor(props.Tone()) }, func() any{ return HairlineWidth }, func() any{ return props.Label() })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"tag",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"border-radius",},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"4",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"12",Key:"font-size",},scene.Op{Code:scene.OpAttr,Arg:"bold",Key:"weight",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,},func() any{return CornerStyleContinuous},func() any{return bg ( )},func() any{return color ( )},func() any{return toneColor(props.Tone())},func() any{return HairlineWidth},func() any{return props.Label()})
 }
 
 // Spinner 预制加载指示器。props: size(直径,默认 24), tone。
@@ -211,5 +211,5 @@ func resolveColor(tone string) string {
 	}
 	// OpComp 插槽，语义对齐原 opComp（SpinnerIcon）。
 	SpinnerIcon := func(scene.Props) *scene.Instance { return iconNode("reload", size*0.85, toneName) }
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"spinner",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpComp,Arg:"SpinnerIcon",Slot:2,},scene.Op{Code:scene.OpClose,},},N:3,}, func() any{ return fmtNum(size) }, func() any{ return fmtNum(size) }, func() any{ return SpinnerIcon(scene.Props{}) })
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"span",},scene.Op{Code:scene.OpAttr,Arg:"spinner",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpComp,Arg:"SpinnerIcon",Slot:2,},scene.Op{Code:scene.OpClose,},},N:3,},func() any{return fmtNum ( size )},func() any{return fmtNum ( size )},func() any{return SpinnerIcon(scene.Props{})})
 }

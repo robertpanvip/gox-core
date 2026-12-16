@@ -845,6 +845,9 @@ pub func (s *EditorState) line() int { return s.cursorLine }
 pub func (s *EditorState) col() int  { return s.cursorCol }
 
 // Text 返回整篇文本。sourceCode 是 doc 的惰性字符串投影：编辑只写 doc（O(log N)），
+// TextRevision 返回文档内容版本号；connected_editor 等装配层用它做 onChange 零成本去重。
+pub func (s *EditorState) TextRevision() uint64 { return s.textRevision }
+
 // 标 textDirty；只有真正有人读全文时（导出/诊断/测试）才 O(N) 序列化一次，
 // 并在连续读取间复用。视图渲染从不走这里——它按行读 lineTextCache。
 pub func (s *EditorState) text() string {
@@ -1482,7 +1485,7 @@ pub func (s *EditorState) debugInfo() string {
 }
 
 // LineText 导出给装配层诊断/集成用：读第 idx 行第 slot 个 token 文本。
-pub func (s *EditorState) lineText(idx int, slot int) string {
+pub func (s *EditorState) LineText(idx int, slot int) string {
     _ = s.rowVersion(idx)
     if idx < 0 || idx >= len(s.tokenCache) { return "" }
     s.ensureLineParsed(idx)

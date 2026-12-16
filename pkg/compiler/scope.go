@@ -1083,6 +1083,16 @@ func (r *Resolver) resolveRefs(root *Node) {
 			}
 			return true
 		}
+		// 散叶 selector 尾部：switch tag / for range 头等位置的控制头表达式未建成
+		// NSelector，selector 只是父节点下的散叶（s / . / preedit）。这里按同样的
+		// 「前一有效兄弟是 '.'，再前是 base」识别，按 base 静态类型查成员表绑定，
+		// 使 sig 字段读能被 emit 识别并补 ()。不改树结构，不影响 Print 恒等。
+		if n.Bind == nil {
+			if b := r.bindLooseSelectorField(n); b != nil {
+				n.Bind = b
+				return true
+			}
+		}
 		// 复合字面量键：Person{Name: v} 的 Name 住在 Person 的字段作用域，
 		// 不在词法链上。按字面量类型名查字段表（非按名字全局扫描）。
 		if b := r.compositeKeyBinding(n); b != nil {
@@ -1157,4 +1167,48 @@ func (r *Resolver) typeNameOf(n *Node) string {
 		}
 	}
 	return ""
+}
+
+// bindLooseSelectorField 为「散叶 selector」的尾部标识符绑定成员 Binding。
+// 控制头（switch tag / for range）里的 selector 未建成 NSelector，只有一个
+// NIdent('.') 把 base 与字段分开、三者都是父节点的散叶。识别形态 [base, '.', n]
+// （跳过 trivia），按 base 的静态类型查字段/方法表，绑定返回给 n。
+// 只在本文件成员表能明确命中时返回，避免误绑外部/未知符号。
+func (r *Resolver) bindLooseSelectorField(n *Node) *Binding {
+	if n == nil || n.Parent == nil || n.Kind != NIdent || n.Name == "" {
+		return nil
+	}
+	kids := n.Parent.Children
+	at := -1
+	for i, c := range kids {
+		if c == n {
+			at = i
+			break
+		}
+	}
+	if at < 2 {
+		return nil
+	}
+	// 前一个有效兄弟必须是 '.'
+	j := at - 1
+	for j >= 0 && kids[j].Kind == NTrivia {
+		j--
+	}
+	if j < 0 || kids[j].Kind != NPunct || kids[j].Tok.Text != "." {
+		return nil
+	}
+	// 再前一个是 base（标识符）
+	k := j - 1
+	for k >= 0 && kids[k].Kind == NTrivia {
+		k--
+	}
+	if k < 0 || kids[k].Kind != NIdent {
+		return nil
+	}
+	base := kids[k]
+	typeName := r.typeNameOf(base)
+	if typeName == "" {
+		return nil
+	}
+	return r.MemberBinding(typeName, n.Name)
 }
