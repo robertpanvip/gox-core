@@ -418,13 +418,22 @@ func (e *Emitter) jsxExprTextHintEx(text string, ctxNode *Node, paramHint string
 			}
 			if b := e.ctx.resolver.LookupFrom(ctxNode, t.Text); b != nil {
 				mapped := t.Text
-				// nameCase 是全局「书写名→产物名」映射，同一书写名可能既是 pub 字段
-				// （如 TextProps.size → Size）又是函数内局部变量（Avatar 里的 size）。
-				// 只有绑定到 pub 声明时才用它提升；局部/私有绑定保持书写名，
-				// 否则 size/label 这类局部变量会被错误大写为 Size/Label。
-				boundPub := b.Decl != nil && b.Decl.IsPub
-				if boundPub {
-					if m, ok := e.ctx.nameCase[t.Text]; ok {
+				// nameCase 是全局「书写名→产物名」映射，有两类映射必须区分对待：
+				//  1) 大写提升（size → Size）：pub 小写字段的提升结果。同一书写名可能
+				//     既是 pub 字段又是函数内局部变量（Avatar 里的 size），只有绑定到
+				//     pub 声明时才应用，否则局部变量 size/label 会被错误大写。
+				//  2) 小写降级（C_TEXT → p_C_TEXT）：大写无 pub 的私有声明（常量/变量/
+				//     函数）。这类绑定恰恰【需要】应用 nameCase 才能降级为 p_ 名；
+				//     若用 boundPub 门控一起挡掉，会产出未定义的裸 C_TEXT（见 vidpeek）。
+				// 口径与主路径 identName/boundPrivateName 一致：大写提升需 pub，小写降级无条件。
+				if m, ok := e.ctx.nameCase[t.Text]; ok {
+					if isUpperStartName(m) {
+						// 大写提升：仅 pub 绑定应用，防局部变量误大写。
+						if b.Decl != nil && b.Decl.IsPub {
+							mapped = m
+						}
+					} else {
+						// 小写降级（p_ 前缀等）：私有声明本就该产出该名字。
 						mapped = m
 					}
 				}
