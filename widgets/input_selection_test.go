@@ -64,6 +64,9 @@ func TestInputSelectionDelete(t *testing.T) {
 	if got := v(); got != "aef" {
 		t.Errorf("删除选区后应为 aef, got %q", got)
 	}
+	if got := stateForID("sel-del").CaretCol(); got != 1 {
+		t.Errorf("删除选区后光标应落选区起点 1, got %d", got)
+	}
 }
 
 // TestInputSelectionPaste 验证选区存在时粘贴替换选区内容。

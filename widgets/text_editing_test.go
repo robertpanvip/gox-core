@@ -3,6 +3,7 @@ package widgets
 import (
 	"testing"
 
+	Rope "github.com/robertpanvip/gox-core/runtime/rope"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
@@ -119,9 +120,45 @@ func TestEditPlanDecisions(t *testing.T) {
 	if next, _, changed := editDeleteForwardString("abc", 9, 9, 9); changed || next != "abc" {
 		t.Errorf("delete OOB = (%q,%v)", next, changed)
 	}
+	// 选区删除：删中间选区，光标落选区起点
+	if next, caret, changed := editDeleteSelectionString("abcdef", 1, 4); next != "aef" || caret != 1 || !changed {
+		t.Errorf("deleteSelection = (%q,%d,%v)", next, caret, changed)
+	}
+	// 选区删除：无选区 no-op
+	if next, caret, changed := editDeleteSelectionString("abc", 2, 2); changed || next != "abc" || caret != 0 {
+		t.Errorf("deleteSelection no-sel = (%q,%d,%v)", next, caret, changed)
+	}
+	// 选区删除：越界夹紧到 [0,n]
+	if next, _, changed := editDeleteSelectionString("abc", -3, 99); !changed || next != "" {
+		t.Errorf("deleteSelection OOB = (%q,%v)", next, changed)
+	}
 	// 全选区间
 	if a, h := planSelectAll(5); a != 0 || h != 5 {
 		t.Errorf("selectAll = (%d,%d)", a, h)
+	}
+}
+
+// TestEditDeleteSelectionRope 验证 Rope 版选区删除与 String 版同源同结果。
+func TestEditDeleteSelectionRope(t *testing.T) {
+	cases := []struct {
+		value, want string
+		s, e        int
+		wantCaret   int
+		wantChanged bool
+	}{
+		{"abcdef", "aef", 1, 4, 1, true},
+		{"abc\ndef", "abef", 2, 5, 2, true}, // 跨行选区：删 "c\nd"
+		{"abc", "abc", 2, 2, 0, false},      // 无选区 no-op
+	}
+	for _, c := range cases {
+		r := Rope.Of(c.value)
+		nr, caret := editDeleteSelectionRope(r, Rope.Of(c.value).RuneLen(), c.s, c.e)
+		if got := nr.String(); got != c.want {
+			t.Errorf("deleteSelectionRope(%q,%d,%d) = %q, want %q", c.value, c.s, c.e, got, c.want)
+		}
+		if c.wantChanged && caret != c.wantCaret {
+			t.Errorf("caret = %d, want %d", caret, c.wantCaret)
+		}
 	}
 }
 
@@ -246,5 +283,46 @@ func TestEditorCommandsUseSharedDecisions(t *testing.T) {
 	}
 	if st.Line() != 0 || st.Col() != 4 {
 		t.Errorf("粘贴 cursor want (0,4), got (%d,%d)", st.Line(), st.Col())
+	}
+
+	// 选区删除：Ctrl+X / Backspace(有选区) / DeleteForward(有选区) 三入口共用
+	// planDeleteSelection，删除范围与光标落点（选区起点）保持一致。
+	delCases := []struct {
+		name, value, want string
+		fl, fc, tl, tc    int
+		invoke            string
+		wantLn, wantCol   int
+	}{
+		{"Ctrl+X 单行", "abcdef", "aef", 0, 1, 0, 4, "delete", 0, 1},
+		{"退格带选区", "abcdef", "aef", 0, 1, 0, 4, "backspace", 0, 1},
+		{"前向删带选区", "abcdef", "aef", 0, 1, 0, 4, "forward", 0, 1},
+		{"跨行选区", "abc\ndef", "abef", 0, 2, 1, 1, "delete", 0, 2},
+	}
+	for _, c := range delCases {
+		t.Run("选区删除-"+c.name, func(t *testing.T) {
+			st := NewEditorState(c.value)
+			st.SetSelect(c.fl, c.fc)
+			st.ExtendTo(c.tl, c.tc)
+			switch c.invoke {
+			case "delete":
+				st.DeleteSelection()
+			case "backspace":
+				st.Backspace()
+			case "forward":
+				st.DeleteForward()
+			}
+			if got := st.Text(); got != c.want {
+				t.Errorf("text want %q, got %q", c.want, got)
+			}
+			if st.Line() != c.wantLn || st.Col() != c.wantCol {
+				t.Errorf("cursor want (%d,%d), got (%d,%d)", c.wantLn, c.wantCol, st.Line(), st.Col())
+			}
+		})
+	}
+	// 无选区：Ctrl+X 是 no-op。
+	stNo := NewEditorState("abc")
+	stNo.DeleteSelection()
+	if got := stNo.Text(); got != "abc" {
+		t.Errorf("无选区 DeleteSelection 应 no-op, got %q", got)
 	}
 }

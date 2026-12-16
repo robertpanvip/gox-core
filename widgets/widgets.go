@@ -1174,11 +1174,27 @@ func caretPickGlobal(text string, localX float64) int {
 }
 
 // DeleteSelection 删除当前选区（Ctrl+X 的"剪"半边 / 显式删除键）。
+// 决策直走共享原语 editDeleteSelectionString（planDeleteSelection），与 EditorState.DeleteSelection
+// 同源；不再借道 InputDeleteAt（planDeleteForward 的选区分支），消除选区删除的重复决策。
  func DeleteSelection(n *scene.Node) bool {
 	if !IsInput(n) || !stateOfNode(n).HasSelection() {
 		return false
 	}
-	return InputDeleteAt(n)
+	st := stateOfNode(n)
+	value := inputValue(n)
+	s, e := st.SelectionRange(value)
+	next, caret, changed := editDeleteSelectionString(value, s, e)
+	if !changed {
+		return false
+	}
+	if !dispatchText(n, next) {
+		return false
+	}
+	st.SetCaretCol(caret)
+	st.SetSelAnchor(-1)
+	st.SetCaretPinned(true)
+	fireInputSync(next)
+	return true
 }
 
 // InputPasteAt 在光标列插入任意文本（Ctrl+V），光标移到插入串末尾。

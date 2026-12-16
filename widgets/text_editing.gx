@@ -203,6 +203,14 @@ func editDeleteForwardString(value string, selStart int, selEnd int, caret int) 
 	return applyPlanToString(value, p), p.caret, p.changed
 }
 
+// editDeleteSelectionString 删除当前选区（Ctrl+X 剪半边）：返回新文本与新光标。
+// 与 Input 的 DeleteSelection / Editor 的 deleteSelection 共用同一份 planDeleteSelection 决策；
+// 无选区时 changed=false、文本与光标保持不变。
+func editDeleteSelectionString(value string, selStart int, selEnd int) (string, int, bool) {
+	p := planDeleteSelection(len([]rune(value)), selStart, selEnd)
+	return applyPlanToString(value, p), p.caret, p.changed
+}
+
 // ---- Rope 应用器（Editor 侧共用同一份 plan 决策）----
 
 // applyPlanToRope 把决策应用到 Rope：先删 [delStart,delEnd)，再在 delStart 插入 insert。
@@ -236,6 +244,14 @@ func editBackspaceRope(r *Rope.Rope, n int, selStart int, selEnd int, caret int)
 // editDeleteForwardRope 前向删（Rope 版）：返回新 Rope 与新光标 offset。
 func editDeleteForwardRope(r *Rope.Rope, n int, selStart int, selEnd int, caret int) (*Rope.Rope, int) {
 	p := planDeleteForward(n, selStart, selEnd, caret)
+	return applyPlanToRope(r, p)
+}
+
+// editDeleteSelectionRope 删除当前选区（Rope 版）：返回新 Rope 与新光标 offset。
+// Editor 的 deleteSelection / backspace(有选区) / deleteForward(有选区) 共用此路径，
+// 与单行 Input 的 editDeleteSelectionString 同源于 planDeleteSelection。
+func editDeleteSelectionRope(r *Rope.Rope, n int, selStart int, selEnd int) (*Rope.Rope, int) {
+	p := planDeleteSelection(n, selStart, selEnd)
 	return applyPlanToRope(r, p)
 }
 

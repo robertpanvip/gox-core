@@ -412,10 +412,16 @@ func (s *EditorState) selTo() (int, int) {
 func (s *EditorState) deleteSelectionInner() {
     fl, fc := s.selFrom()
     tl, tc := s.selTo()
-    nr := ropeDeleteRange(s.doc, fl, fc, tl, tc)
+    // 决策走共享原语 editDeleteSelectionRope（planDeleteSelection），与单行 Input 的
+    // DeleteSelection 同源。这里只把二维选区换算成 rune offset 传入、再把返回的新光标
+    // offset 换回二维；删除范围、光标落点（选区起点）与脏行集合保持不变。
+    start := s.doc.LineColToOffset(fl, fc)
+    end := s.doc.LineColToOffset(tl, tc)
+    nr, caretOff := editDeleteSelectionRope(s.doc, s.doc.RuneLen(), start, end)
+    nl, nc := nr.OffsetToLineCol(caretOff)
     Signal.batch(() => {
         s.applyRopeDelta(nr, dirtyLinesFromDelete(fl, tl))
-        s.cursorLine = fl; s.cursorCol = fc; s.selAnchorLine = fl; s.selAnchorCol = fc
+        s.cursorLine = nl; s.cursorCol = nc; s.selAnchorLine = nl; s.selAnchorCol = nc
     })
 }
 
