@@ -1,0 +1,184 @@
+// text_editing.gx — Input 与 Editor 共享的编辑决策原语（GX 权威源）。
+//
+// 设计目标（见 gox-input-instance-audit.md §3/§4）：
+// Input 的 InputCharAt/InputBackspaceAt/InputDeleteAt/InputPasteAt 与 EditorState 的
+// Insert/Backspace/DeleteForward/Paste 是「同一套编辑语义的两份实现」——Input 用
+// string 切片、Editor 用 Rope。本文件把「删哪段、插什么、光标去哪」这份**决策**
+// 抽成与存储无关的纯函数；「应用决策」才由各自适配（string splice / Rope delta）。
+//
+// 坐标统一：全部用一维 rune offset。Input 的 caretCol 本身就是 rune 列；Editor 的
+// 二维 (line,col) 经 Rope.LineColToOffset / OffsetToLineCol 无损换算（Editor 侧适配时）。
+//
+// 跨文件约定：GX 编译器对 struct 字段「定义侧大写→p_ 私有化 / 访问侧小写→首字母大写化」，
+// 两侧无法对齐。因此 editPlan 只在**本文件内**用小写字段访问，对外一律通过端到端
+// 小写函数暴露（小写函数名跨 .gx 文件原名可见），调用方不直接碰 editPlan 字段。
+package widgets
+
+import Rope "github.com/robertpanvip/gox-core/runtime/rope"
+
+// editPlan 是一次编辑的纯决策结果（文件内私有，不跨文件暴露字段）：
+//   - 删除 [delStart, delEnd) rune 区间；
+//   - 在该区间原位插入 insert；
+//   - 编辑后光标落到 caret（rune offset）。
+type editPlan struct {
+	delStart int
+	delEnd   int
+	caret    int
+	insert   string
+	changed  bool
+}
+
+// clampEdit 把列号夹到 [0,n]。
+func clampEdit(n int, v int) int {
+	if n < 0 {
+		n = 0
+	}
+	if v < 0 {
+		return 0
+	}
+	if v > n {
+		return n
+	}
+	return v
+}
+
+// planInsert 在选区（或光标）处插入文本：有选区先替换选区，光标落在插入串末尾。
+func planInsert(n int, selStart int, selEnd int, text string) editPlan {
+	if text == "" {
+		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
+	}
+	s := clampEdit(n, selStart)
+	e := clampEdit(n, selEnd)
+	if e < s {
+		t := s
+		s = e
+		e = t
+	}
+	caret := s + len([]rune(text))
+	return editPlan{delStart: s, delEnd: e, caret: caret, insert: text, changed: true}
+}
+
+// planBackspace 退格：有选区删选区，否则删光标左侧一个 rune（列 0 无动作）。
+func planBackspace(n int, selStart int, selEnd int, caret int) editPlan {
+	s := clampEdit(n, selStart)
+	e := clampEdit(n, selEnd)
+	if e > s {
+		return editPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
+	}
+	c := clampEdit(n, caret)
+	if c == 0 {
+		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
+	}
+	return editPlan{delStart: c - 1, delEnd: c, caret: c - 1, insert: "", changed: true}
+}
+
+// planDeleteForward 前向删（Delete 键）：有选区删选区，否则删光标处一个 rune（末尾无动作）。
+func planDeleteForward(n int, selStart int, selEnd int, caret int) editPlan {
+	s := clampEdit(n, selStart)
+	e := clampEdit(n, selEnd)
+	if e > s {
+		return editPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
+	}
+	c := clampEdit(n, caret)
+	if c >= n {
+		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
+	}
+	return editPlan{delStart: c, delEnd: c + 1, caret: c, insert: "", changed: true}
+}
+
+// planDeleteSelection 删除当前选区（Ctrl+X 剪半边）；无选区无动作。
+func planDeleteSelection(n int, selStart int, selEnd int) editPlan {
+	s := clampEdit(n, selStart)
+	e := clampEdit(n, selEnd)
+	if e <= s {
+		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
+	}
+	return editPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
+}
+
+// planSelectAll 全选：返回 [0,n] 区间的锚点与光标。
+func planSelectAll(n int) (int, int) {
+	if n < 0 {
+		n = 0
+	}
+	return 0, n
+}
+
+// applyPlanToString 把决策应用到 string：删除 [delStart,delEnd) 再插入 insert。
+func applyPlanToString(text string, p editPlan) string {
+	if !p.changed {
+		return text
+	}
+	rs := []rune(text)
+	n := len(rs)
+	s := clampEdit(n, p.delStart)
+	e := clampEdit(n, p.delEnd)
+	if e < s {
+		e = s
+	}
+	return string(rs[:s]) + p.insert + string(rs[e:])
+}
+
+// ---- 对外端到端函数：返回 (next 文本, 新光标, 是否变更) ----
+// Input 侧只调这些函数，不碰 editPlan 字段；决策逻辑仍然只有这一份。
+
+// editInsertString 插入/粘贴：在选区处插入 text，返回新文本与新光标。
+func editInsertString(value string, selStart int, selEnd int, text string) (string, int, bool) {
+	p := planInsert(len([]rune(value)), selStart, selEnd, text)
+	return applyPlanToString(value, p), p.caret, p.changed
+}
+
+// editBackspaceString 退格：返回新文本与新光标。
+func editBackspaceString(value string, selStart int, selEnd int, caret int) (string, int, bool) {
+	p := planBackspace(len([]rune(value)), selStart, selEnd, caret)
+	return applyPlanToString(value, p), p.caret, p.changed
+}
+
+// editDeleteForwardString 前向删：返回新文本与新光标。
+func editDeleteForwardString(value string, selStart int, selEnd int, caret int) (string, int, bool) {
+	p := planDeleteForward(len([]rune(value)), selStart, selEnd, caret)
+	return applyPlanToString(value, p), p.caret, p.changed
+}
+
+// ---- Rope 应用器（Editor 侧共用同一份 plan 决策）----
+
+// applyPlanToRope 把决策应用到 Rope：先删 [delStart,delEnd)，再在 delStart 插入 insert。
+// 返回 (新 Rope, 新光标 rune offset)。Rope 的 Delete/Insert 均为一维 rune offset，
+// 自带越界夹紧，与 string 应用器同口径。
+func applyPlanToRope(r *Rope.Rope, p editPlan) (*Rope.Rope, int) {
+	nr := r
+	if p.changed {
+		if p.delEnd > p.delStart {
+			nr = nr.Delete(p.delStart, p.delEnd-p.delStart)
+		}
+		if p.insert != "" {
+			nr = nr.Insert(p.delStart, p.insert)
+		}
+	}
+	return nr, p.caret
+}
+
+// editInsertRope 插入/粘贴（Rope 版）：有选区先删，再插入，返回新 Rope 与新光标 offset。
+func editInsertRope(r *Rope.Rope, n int, selStart int, selEnd int, text string) (*Rope.Rope, int) {
+	p := planInsert(n, selStart, selEnd, text)
+	return applyPlanToRope(r, p)
+}
+
+// editBackspaceRope 退格（Rope 版）：返回新 Rope 与新光标 offset。
+func editBackspaceRope(r *Rope.Rope, n int, selStart int, selEnd int, caret int) (*Rope.Rope, int) {
+	p := planBackspace(n, selStart, selEnd, caret)
+	return applyPlanToRope(r, p)
+}
+
+// editDeleteForwardRope 前向删（Rope 版）：返回新 Rope 与新光标 offset。
+func editDeleteForwardRope(r *Rope.Rope, n int, selStart int, selEnd int, caret int) (*Rope.Rope, int) {
+	p := planDeleteForward(n, selStart, selEnd, caret)
+	return applyPlanToRope(r, p)
+}
+
+// textEditing 是文本访问抽象：Editor 用 Rope 适配，Input 用 string 适配。
+// 作为编译期契约保留；编辑决策已解耦到 editPlan，不依赖此接口的具体方法集。
+type textEditing interface {
+	len() int
+	text() string
+}
