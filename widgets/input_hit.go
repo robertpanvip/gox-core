@@ -40,6 +40,12 @@ type InputHitCommand struct {
 	// Detail 是连击计数：1=单击定位 2=双击选词 3=三击选行。
 	// 由装配层的连击 tracker（400ms 同点位）产生；>=3 一律按选行处理。
 	Detail int
+
+	// HitProbed 表示本次 pointer 由渲染层做过字级命中探测（新后端恒 true）。
+	// true 且反查不到 Input（命中的是普通 Text/空白）时，ApplyInputHit 返回 false，
+	// 不回退当前焦点——避免"点旁边的普通 Text 却改了焦点 Input 光标"。
+	// false 表示老 wire 未提供命中信息，才回退到当前焦点 Input（兼容）。
+	HitProbed bool
 }
 
 const (
@@ -89,13 +95,23 @@ func InputNodeAtHit(root *scene.Node, hitNodeID string) *scene.Node {
 
 // ApplyInputHit 应用一条 Input 命中命令，返回是否命中了 Input。
 //
-// 目标实例：优先用 HitNodeID 反查（跨框安全）；未提供时回退到当前聚焦实例。
+// 目标实例：
+//   - HitProbed=true（新后端做过字级命中）→ 必须用 HitNodeID 反查到 Input；
+//     反查不到（命中的是普通 Text/空白）直接返回 false，绝不回退当前焦点——
+//     否则"点旁边的普通文本"会错误改动焦点 Input 的光标/选区。
+//   - HitProbed=false（老 wire 未提供命中信息）→ 才回退到当前聚焦实例（兼容）。
+//
 // 光标列：优先用 CharIndex（字级精准，经 CaretFromCharIndex 加窗口起点）；
 //         charIndex<0 回退 caretPickGlobal 两档几何估算（用命令带的 X）。
 func ApplyInputHit(root *scene.Node, cmd InputHitCommand) bool {
 	n := InputNodeAtHit(root, cmd.HitNodeID)
 	if n == nil {
-		// 命中 id 缺失/失效：回退到当前聚焦实例（老 wire 兼容）。
+		if cmd.HitProbed {
+			// 新后端明确做过命中探测却没落到 Input：本次点击不属于任何输入框，
+			// 不能回退到焦点框（侧边普通文本 / 空白点击场景）。
+			return false
+		}
+		// 老 wire 未提供命中信息：回退当前聚焦实例（兼容旧后端）。
 		n = FocusedInputIn(root)
 	}
 	if n == nil || !IsInput(n) {

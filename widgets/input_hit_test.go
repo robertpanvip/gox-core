@@ -216,3 +216,63 @@ func TestApplyInputHit_TripleClickSelectsAll(t *testing.T) {
 		}
 	}
 }
+
+// TestApplyInputHit_NoFallbackOnNonInputHit（P1-A 回归）验证：新后端 HitProbed=true
+// 且命中节点不是 Input（命中的是旁边的普通 Text）时，不得回退到当前焦点 Input——
+// 否则"点普通文本却改了焦点输入框光标"是错误行为。老 wire（HitProbed=false）才回退。
+func TestApplyInputHit_NoFallbackOnNonInputHit(t *testing.T) {
+	resetInputWindow(t)
+	Blur()
+	defer Blur()
+
+	// 聚焦 Input A，先定位一个已知光标列（=4）。
+	inpA, boxA, _ := hitTestInput(t, "fallback-A", "abcdefgh")
+	Focus(boxA)
+	stA := stateOfNode(boxA)
+	stA.SetCaretColumn("abcdefgh", 4)
+	if got := stA.EffectiveCaret("abcdefgh"); got != 4 {
+		t.Fatalf("前置：A 光标应为 4，实际 %d", got)
+	}
+
+	// 造一个"普通文本节点"（不在任何 Input 祖先链里），id=9999，挂到 A 的场景根下。
+	plainText := &scene.Node{Kind: "span", ID: 9999, Text: "some label"}
+	root := inpA.Root()
+	root.Children = append(root.Children, plainText)
+
+	// 场景 1：新后端命中普通 Text（HitProbed=true，HitNodeID=普通文本）→ 返回 false，
+	// A 光标保持 4 不变。
+	hit := InputHitCommand{
+		Kind: InputHitDown, HitNodeID: "9999", CharIndex: 2,
+		HitProbed: true, Detail: 1,
+	}
+	if ApplyInputHit(root, hit) {
+		t.Fatal("命中普通 Text（HitProbed=true）不应消费为 Input 命中")
+	}
+	if got := stA.EffectiveCaret("abcdefgh"); got != 4 {
+		t.Fatalf("命中普通 Text 后 A 光标应保持 4，实际 %d（错误回退焦点）", got)
+	}
+
+	// 场景 2：点击空白（HitProbed=true，HitNodeID 为空）→ 同样返回 false，不回退。
+	blank := InputHitCommand{
+		Kind: InputHitDown, HitNodeID: "", CharIndex: -1, X: 999,
+		HitProbed: true, Detail: 1,
+	}
+	if ApplyInputHit(root, blank) {
+		t.Fatal("点击空白（HitProbed=true）不应消费为 Input 命中")
+	}
+	if got := stA.EffectiveCaret("abcdefgh"); got != 4 {
+		t.Fatalf("点击空白后 A 光标应保持 4，实际 %d（错误回退焦点）", got)
+	}
+
+	// 场景 3：老 wire（HitProbed=false，无 HitNodeID）→ 回退到焦点 A，列按几何/字级定位。
+	oldWire := InputHitCommand{
+		Kind: InputHitDown, HitNodeID: "", CharIndex: 6,
+		HitProbed: false, Detail: 1,
+	}
+	if !ApplyInputHit(root, oldWire) {
+		t.Fatal("老 wire（HitProbed=false）应回退到焦点 Input")
+	}
+	if got := stA.EffectiveCaret("abcdefgh"); got != 6 {
+		t.Fatalf("老 wire 回退应定位 A 光标到 6，实际 %d", got)
+	}
+}
