@@ -295,16 +295,18 @@ func TestInputBackspaceAtDeletesBeforeCaret(t *testing.T) {
 }
 
 // TestCaretCJKWidth 验证 CJK 宽字符命中换算（2 格宽度）与 ASCII 不同。
+// 命中逻辑现由 InputState 的实例方法承载（caretPickColumnState），
+// 与旧 widgets.gx 的 caretPickColumn 同源同口径。
 func TestCaretCJKWidth(t *testing.T) {
 	SetInputMetrics(7.15, 13.0)
 	// "中a"：第 1 列边界在 6.5px（宽字符一半），第 2 列边界在 13+3.575=16.575px。
-	if got := caretPickColumn("中a", 6.0); got != 0 {
+	if got := caretPickColumnState("中a", 6.0); got != 0 {
 		t.Errorf("x=6 应落在列 0, got %d", got)
 	}
-	if got := caretPickColumn("中a", 10.0); got != 1 {
+	if got := caretPickColumnState("中a", 10.0); got != 1 {
 		t.Errorf("x=10 应落在列 1(宽字符后), got %d", got)
 	}
-	if got := caretPickColumn("中a", 20.0); got != 2 {
+	if got := caretPickColumnState("中a", 20.0); got != 2 {
 		t.Errorf("x=20 应落在列 2(末尾), got %d", got)
 	}
 }

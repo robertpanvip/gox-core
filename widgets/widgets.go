@@ -845,66 +845,7 @@ func propToStyleString(v any) (string, bool) {
 // 装配层在整体替换文本（setInputText：粘贴整段/剪切）后调用。
  func UnpinCaret() { focusState().UnpinCaret() }
 
-// caretCell 返回单个 rune 占用的「格数」：CJK/全角 2 格，其余 1 格。
-// 与 widgets/editor.go 的 runeCells 同口径；这里独立实现避免 editor 的内部
-// 符号耦合（editor.gx 产物可能随版本变化）。
-func caretCell(r rune) int {
-	if r >= 0x1100 && (r <= 0x115f || // Hangul Jamo
-		r == 0x2329 || r == 0x232a ||
-		(r >= 0x2e80 && r <= 0xa4cf && r != 0x303f) ||
-		(r >= 0xac00 && r <= 0xd7a3) ||
-		(r >= 0xf900 && r <= 0xfaff) ||
-		(r >= 0xfe10 && r <= 0xfe19) ||
-		(r >= 0xfe30 && r <= 0xfe6f) ||
-		(r >= 0xff00 && r <= 0xff60) ||
-		(r >= 0xffe0 && r <= 0xffe6)) {
-		return 2
-	}
-	return 1
-}
-
-func caretRunePx(r rune) float64 {
-	// 装配层实测的逐 rune advance 优先（与渲染同源）。未命中（如未测字符）回退
-	// 按格数估算，保证任何字符都有正宽度。
-	if w, ok := inputRuneW()[r]; ok && w > 0 {
-		return w
-	}
-	if caretCell(r) == 2 {
-		return inputWideW()
-	}
-	return inputNarrowW()
-}
-
-// caretPrefixWidth 返回 text 前 col 个 rune 的像素宽度。
-func caretPrefixWidth(text string, col int) float64 {
-	rs := []rune(text)
-	if col > len(rs) {
-		col = len(rs)
-	}
-	acc := 0.0
-	for i := 0; i < col; i += 1 {
-		acc += caretRunePx(rs[i])
-	}
-	return acc
-}
-
-// caretPickColumn 是 caretPrefixWidth 的逆：给定行内 x 像素，返回最近的 rune 边界。
-func caretPickColumn(text string, x float64) int {
-	if x <= 0 {
-		return 0
-	}
-	acc := 0.0
-	rs := []rune(text)
-	for i, r := range rs {
-		w := caretRunePx(r)
-		if x < acc+w/2 {
-			return i
-		}
-		acc += w
-	}
-	return len(rs)
-}
-
+// clampCaret 把列号夹到 [0, 文本 rune 长度]。
 func clampCaret(text string, col int) int {
 	n := len([]rune(text))
 	if col < 0 {
@@ -968,103 +909,6 @@ func caretLeftPx(value string) float64 {
 // 光标靠近尾部时窗口右移，让输入超长 URL 时尾部与光标始终可见。
 func inputWindowBounds(value string) (start, end int) {
 	return focusState().WindowBounds(value)
-}
-
-// windowBoundsByBudget 按真实逐 rune advance 计算窗口 [start,end)：
-// 以光标为锚，向左尽量多带上下文、向右尽量填满预算，使显示子串总宽 <= budget。
-// 光标在末尾时窗口贴住文本末尾（不留白也不溢出），光标在中间时光标左侧始终可见。
-func windowBoundsByBudget(rs []rune, caret int, budget float64) (start, end int) {
-	n := len(rs)
-	if n == 0 {
-		return 0, 0
-	}
-	if caret < 0 {
-		caret = 0
-	}
-	if caret > n {
-		caret = n
-	}
-	prefix := make([]float64, n+1)
-	for i, r := range rs {
-		prefix[i+1] = prefix[i] + caretRunePx(r)
-	}
-	// 默认窗口贴住文本末尾（输入超长 URL 时看到尾部），左端最早使宽度 <= budget。
-	end = n
-	start = 0
-	for start < end && prefix[end]-prefix[start] > budget {
-		start += 1
-	}
-	// 光标在窗口左侧之外（光标位于文本中部靠前）：改以光标为左端，向右填满预算，
-	// 保证光标始终可见、且窗口内是从光标开始能放下的最多字符。
-	if caret < start {
-		start = caret
-		end = caret
-		for end < n && prefix[end+1]-prefix[start] <= budget {
-			end += 1
-		}
-	}
-	return start, end
-}
-
-// windowBoundsFromStart 从锁定的起始 rune 列 start 开始，按真实累计 advance
-// 向后填满预算，返回窗口 [start,end)。用于拖选边缘滚动：窗口不再跟随光标，
-// 而是由 ScrollSelectionWindow 主动平移。回退到 capN 路径时按 rune 数填满。
-func windowBoundsFromStart(rs []rune, start int) (int, int) {
-	n := len(rs)
-	if n == 0 {
-		return 0, 0
-	}
-	if start < 0 {
-		start = 0
-	}
-	if start > n-1 {
-		start = n - 1
-	}
-	if budget := inputBudgetPx(); budget > 0 {
-		prefix := make([]float64, n+1)
-		for i, r := range rs {
-			prefix[i+1] = prefix[i] + caretRunePx(r)
-		}
-		end := start + 1
-		for end < n && prefix[end+1]-prefix[start] <= budget {
-			end += 1
-		}
-		return start, end
-	}
-	capN := inputWindowCap()
-	if capN <= 0 {
-		return start, n
-	}
-	end := start + capN
-	if end > n {
-		end = n
-	}
-	return start, end
-}
-
-// windowTailStart 返回窗口贴住文本末尾（显示最后一段）时的起始 rune 列。
-// 它是向后滚动的上限：超过后窗口只剩尾部不足一个满屏的字符、会收缩成窄条。
-func windowTailStart(rs []rune) int {
-	n := len(rs)
-	if n == 0 {
-		return 0
-	}
-	if budget := inputBudgetPx(); budget > 0 {
-		prefix := make([]float64, n+1)
-		for i, r := range rs {
-			prefix[i+1] = prefix[i] + caretRunePx(r)
-		}
-		start := n
-		for start > 0 && prefix[n]-prefix[start-1] <= budget {
-			start -= 1
-		}
-		return start
-	}
-	capN := inputWindowCap()
-	if capN > 0 && n > capN {
-		return n - capN
-	}
-	return 0
 }
 
 // ScrollSelectionWindow 在拖选过程中按 dir 平移窗口（dir<0 向前/左，dir>0 向后/右），
@@ -1423,14 +1267,6 @@ func caretSplitText(value, placeholder string) (before, after string) {
 	rs := []rune(value)
 	col := effectiveCaret(value)
 	return string(rs[:col]), string(rs[col:])
-}
-
-// caretVisible 报告光标是否应显示（聚焦 + 闪烁亮 + 状态有效）。
-func caretVisible() bool { return Focused() && blinkOn() }
-
-// caretOffset 返回光标相对文本起点的像素偏移（供可选绝对定位渲染路径）。
-func caretOffset(value string) float64 {
-	return caretPrefixWidth(value, effectiveCaret(value))
 }
 
 // InputHasIcon 报告输入框是否带前置矢量图标（Icon props 非空）。

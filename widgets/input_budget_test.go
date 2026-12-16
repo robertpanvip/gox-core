@@ -40,7 +40,7 @@ func windowTextOf(text string) string {
 func textWidth(text string) float64 {
 	w := 0.0
 	for _, r := range text {
-		w += caretRunePx(r)
+		w += caretRunePxState(r)
 	}
 	return w
 }

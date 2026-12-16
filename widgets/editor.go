@@ -204,23 +204,11 @@ func (s *EditorState) color(name string) string {
 }
 
 // ---- 字符度量（点击换算与光标渲染共用同一套）----
-
-func runeCells(r rune) int {
-    if r >= 0x1100 && (r <= 0x115f || r == 0x2329 || r == 0x232a ||
-        (r >= 0x2e80 && r <= 0xa4cf && r != 0x303f) ||
-        (r >= 0xac00 && r <= 0xd7a3) ||
-        (r >= 0xf900 && r <= 0xfaff) ||
-        (r >= 0xfe10 && r <= 0xfe19) ||
-        (r >= 0xfe30 && r <= 0xfe6f) ||
-        (r >= 0xff00 && r <= 0xff60) ||
-        (r >= 0xffe0 && r <= 0xffe6)) {
-        return 2
-    }
-    return 1
-}
+// 全角判断走共享口径（text_editing.gx 的 runeCellCount），
+// 与 Input 宽度估算统一；过去本文件独立维护一份 runeCells。
 
 func (s *EditorState) cellPx(r rune) float64 {
-    if runeCells(r) == 2 { return s.wideWidth() }
+    if runeCellCount(r) == 2 { return s.wideWidth() }
     return s.charWidth()
 }
 
@@ -647,7 +635,7 @@ func (s *EditorState) clampLineCol(ln int, col int) (int, int) {
 
 func isWordRune(r rune) bool {
     if r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') { return true }
-    return runeCells(r) == 2
+    return runeCellCount(r) == 2
 }
 
 func wordRunAt(line string, col int) (int, int) {
