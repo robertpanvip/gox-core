@@ -35,6 +35,47 @@ func runeCellCount(r rune) int {
 	return 1
 }
 
+// isWordRune 判断一个 rune 是否属于"词字符"：ASCII 字母数字、下划线，以及全角
+// （CJK 等 runeCellCount==2 的字符）。这是双击选词的统一词边界口径——过去定义在
+// editor.gx，Input 的 input_hit.go 跨文件借用（归属错位），现下沉到共享层，
+// Editor 与 Input 都从此取。小写函数名跨 .gx 文件原名可见。
+func isWordRune(r rune) bool {
+	if r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+		return true
+	}
+	return runeCellCount(r) == 2
+}
+
+// wordRunAt 返回 col 所在"词"的 [start,end) rune 区间（双击选词用）。
+// 边界策略：落在词尾空格上时优先取左侧词；无词字符时返回 [col,col+1)。
+func wordRunAt(line string, col int) (int, int) {
+	rs := []rune(line)
+	if len(rs) == 0 {
+		return 0, 0
+	}
+	at := col
+	if at > len(rs) {
+		at = len(rs)
+	}
+	pick := at
+	if at > 0 && (at == len(rs) || !isWordRune(rs[at])) {
+		pick = at - 1
+	}
+	if at < len(rs) && isWordRune(rs[at]) {
+		pick = at
+	}
+	word := isWordRune(rs[pick])
+	start := pick
+	for start > 0 && isWordRune(rs[start-1]) == word {
+		start = start - 1
+	}
+	end := pick + 1
+	for end < len(rs) && isWordRune(rs[end]) == word {
+		end = end + 1
+	}
+	return start, end
+}
+
 // editPlan 是一次编辑的纯决策结果（文件内私有，不跨文件暴露字段）：
 //   - 删除 [delStart, delEnd) rune 区间；
 //   - 在该区间原位插入 insert；

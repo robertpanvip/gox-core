@@ -125,6 +125,38 @@ func TestEditPlanDecisions(t *testing.T) {
 	}
 }
 
+// TestWordBoundarySharedByEditorAndInput 锁定已下沉到共享层的词边界函数：
+// Editor（SelectWord）与单行 Input（双击选词）都调这两个函数，口径必须一致。
+func TestWordBoundarySharedByEditorAndInput(t *testing.T) {
+	// 词字符口径：ASCII 字母数字/下划线 + CJK 全角。
+	for _, r := range []rune{'a', 'Z', '0', '_', '中', '你'} {
+		if !isWordRune(r) {
+			t.Errorf("isWordRune(%q) 应为 true", r)
+		}
+	}
+	for _, r := range []rune{' ', '.', '\n'} {
+		if isWordRune(r) {
+			t.Errorf("isWordRune(%q) 应为 false", r)
+		}
+	}
+	// 英文词区间：落在词内任一点取整个词。
+	if s, e := wordRunAt("hello world foo", 8); s != 6 || e != 11 {
+		t.Errorf("wordRunAt(world) = (%d,%d) want (6,11)", s, e)
+	}
+	// 词尾空格优先取左侧词。
+	if s, e := wordRunAt("hello world foo", 11); s != 6 || e != 11 {
+		t.Errorf("wordRunAt(词尾空格) = (%d,%d) want (6,11)", s, e)
+	}
+	// CJK 连续串算一个词。
+	if s, e := wordRunAt("你好 world", 1); s != 0 || e != 2 {
+		t.Errorf("wordRunAt(CJK) = (%d,%d) want (0,2)", s, e)
+	}
+	// 空串。
+	if s, e := wordRunAt("", 0); s != 0 || e != 0 {
+		t.Errorf("wordRunAt(空) = (%d,%d) want (0,0)", s, e)
+	}
+}
+
 // TestEditorCommandsUseSharedDecisions 是 Editor 切到共享原语后的行为断言。
 // 直接构造 EditorState、下公开命令、断言文本与光标——不依赖任何 rope helper
 // （它们内部已改走共享原语，对拍会退化成自己和自己比）。这些期望值来自切换前的

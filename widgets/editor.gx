@@ -631,26 +631,8 @@ pub func (s *EditorState) setCursor(ln int, col int) {
     })
 }
 
-func isWordRune(r rune) bool {
-    if r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') { return true }
-    return runeCellCount(r) == 2
-}
-
-func wordRunAt(line string, col int) (int, int) {
-    rs := []rune(line)
-    if len(rs) == 0 { return 0, 0 }
-    at := col
-    if at > len(rs) { at = len(rs) }
-    pick := at
-    if at > 0 && (at == len(rs) || !isWordRune(rs[at])) { pick = at - 1 }
-    if at < len(rs) && isWordRune(rs[at]) { pick = at }
-    word := isWordRune(rs[pick])
-    start := pick
-    for start > 0 && isWordRune(rs[start-1]) == word { start = start - 1 }
-    end := pick + 1
-    for end < len(rs) && isWordRune(rs[end]) == word { end = end + 1 }
-    return start, end
-}
+// isWordRune / wordRunAt 已下沉到共享层 text_editing.gx（Editor 与 Input 共用同一
+// 词边界口径），本文件不再定义，调用点跨文件解析到共享层同名小写函数。
 
 func firstNonSpace(rs []rune) int {
     for i, r := range rs { if r != ' ' && r != '\t' { return i } }
