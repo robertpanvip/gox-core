@@ -423,20 +423,35 @@ func (p *parser) parseConst() *Node {
 	p.eatTrivia(n)
 	if !p.atEnd() && p.cur().Text == "(" {
 		p.eatText(n, "(", NPunct)
-		for !p.atEnd() && p.cur().Text != ")" {
-			if isTrivia(p.cur()) {
-				n.Add(Leaf(NTrivia, p.cur(), p.pos))
+		// 深度跟踪：分组内 `const ( A = f() )` 的 f() 的 ')'、复合字面量
+		// `T{}` 的 '}' 都是嵌套边界，只有深度 0 的 ')' 才是分组结束。
+		depth := 0
+		for !p.atEnd() {
+			t := p.cur()
+			if depth == 0 && t.Text == ")" {
+				break
+			}
+			if isTrivia(t) {
+				n.Add(Leaf(NTrivia, t, p.pos))
 				p.pos++
 				continue
+			}
+			switch t.Text {
+			case "(", "[", "{":
+				depth++
+			case ")", "]", "}":
+				if depth > 0 {
+					depth--
+				}
 			}
 			// const 分组内的前导 pub 是导出修饰符，需建成 NKeyword 才能被
 			// emit 层 leafEmitted 的 `NKeyword && "pub"` 规则剥离；若按
 			// classifyTok 建成 NIdent 会原样输出，污染 Go 产物（历史 regression）。
-			k := classifyTok(p.cur())
-			if k == NIdent && p.cur().Text == "pub" {
+			k := classifyTok(t)
+			if k == NIdent && t.Text == "pub" {
 				k = NKeyword
 			}
-			n.Add(Leaf(k, p.cur(), p.pos))
+			n.Add(Leaf(k, t, p.pos))
 			p.pos++
 		}
 		if !p.atEnd() {
@@ -445,13 +460,30 @@ func (p *parser) parseConst() *Node {
 		return n
 	}
 	// 单行 const：名字 + 可选类型 + '=' 表达式，逐叶保序（const 在切片里不做语义降级）。
-	for !p.atEnd() && p.cur().Text != "\n" && p.cur().Text != "}" && p.cur().Kind != syntaxapi.EOF {
-		k := classifyTok(p.cur())
-		leaf := Leaf(k, p.cur(), p.pos)
+	// 深度跟踪：值里的复合字面量 `T{}`/`map[K]V{}`/`[]T{}` 及其调用/索引括号必须
+	// 完整纳入 NConst，只有深度 0 的 '}'（函数体闭合）或换行才是声明边界。
+	// 此前遇任意 '}' 即停，`const n = len(B{}.arr)` 会在 B{ 后提前结束，
+	// } 被 parseBlock 当函数体闭合，后续 for 的 ++ 散成游离叶 → 括号表达式误报。
+	depth := 0
+	for !p.atEnd() && p.cur().Kind != syntaxapi.EOF {
+		t := p.cur()
+		if depth == 0 && (t.Text == "\n" || t.Text == "}") {
+			break
+		}
+		switch t.Text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			if depth > 0 {
+				depth--
+			}
+		}
+		k := classifyTok(t)
+		leaf := Leaf(k, t, p.pos)
 		if k == NIdent {
-			leaf.Name = p.cur().Text
+			leaf.Name = t.Text
 			if n.Name == "" {
-				n.Name = p.cur().Text
+				n.Name = t.Text
 			}
 		}
 		n.Add(leaf)

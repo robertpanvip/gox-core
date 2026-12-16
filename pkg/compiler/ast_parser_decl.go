@@ -525,7 +525,10 @@ func classifyTok(t syntaxapi.Token) NodeKind {
 
 // isTypeStart 判断当前 token 是否可能是类型起始（受控子集认标识符/切片/指针）。
 func (p *parser) isTypeStart(t syntaxapi.Token) bool {
-	return (t.Kind == syntaxapi.Ident || t.Text == "[" || t.Text == "*") && !isStmtBoundary(t)
+	// '<-' 是 receive-only channel 类型起始（func f() <-chan T）。
+	// 此前只认 Ident/[/*，导致 `func (g *G) M(...) <-chan Result {` 的返回类型
+	// 未被解析、函数体 '{' 及之后全部散成顶层叶子（singleflight DoChan）。
+	return (t.Kind == syntaxapi.Ident || t.Text == "[" || t.Text == "*" || t.Text == "<-") && !isStmtBoundary(t)
 }
 
 func isStmtBoundary(t syntaxapi.Token) bool {
@@ -578,18 +581,31 @@ func (p *parser) parseFunc() *Node {
 		}
 	}
 	// 参数列表
+	hadNewlineAfterParams := false
 	if !p.atEnd() && p.cur().Text == "(" {
 		n.Add(p.parseParenGroup())
+		paramEnd := p.pos
 		p.eatTrivia(n)
+		// Go 自动分号插入：')' 结尾的换行是语句边界，下一行开启新声明。
+		// 无体函数声明（`func signalWaitUntilIdle()`，由汇编实现）后若跨行，
+		// 下一行的 `func process(...)` 关键字（Ident kind）不得被误判为返回类型，
+		// 否则 process 的整个签名被吞进前一函数的 resultlist、散成非法叶子。
+		for i := paramEnd; i < p.pos; i++ {
+			if p.toks[i].Kind == syntaxapi.Newline {
+				hadNewlineAfterParams = true
+				break
+			}
+		}
 	}
 	// 返回类型：单个类型 / 联合类型 / 括号元组 (T, error)。
 	// 单类型也包进 NResultList（无括号，printer 无输出），使签名收集统一。
+	// 参数 ')' 后跨行时按分号边界处理，不吃下一行 token 作返回类型。
 	hasResult := false
-	if !p.atEnd() && p.cur().Text == "(" {
+	if !hadNewlineAfterParams && !p.atEnd() && p.cur().Text == "(" {
 		n.Add(p.parseResultList())
 		p.eatTrivia(n)
 		hasResult = true
-	} else if !p.atEnd() && p.isTypeStart(p.cur()) {
+	} else if !hadNewlineAfterParams && !p.atEnd() && p.isTypeStart(p.cur()) {
 		rl := &Node{Kind: NResultList}
 		rl.Add(p.parseType())
 		n.Add(rl)

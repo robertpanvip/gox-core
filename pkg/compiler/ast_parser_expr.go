@@ -12,9 +12,18 @@ import (
 func (p *parser) parseExpr(minPrec int) *Node {
 	left := p.parseUnary()
 	for !p.atEnd() {
-		// 跳过 trivia 观察运算符，但要保留：先记录位置
+		// 跳过 trivia 观察运算符，但要保留：先记录位置。
+		// 同时记录是否跨越换行（含换行块注释）：Go 自动分号插入规则要求，
+		// 若左侧表达式以「可结束语句的 token」收尾，换行即语句边界，不得把
+		// 下一行行首的运算符当作本表达式的延续。典型 bug：`g()` 后的 `*n++`
+		// 被跨行吞成 `g() * n++`（一元 '*' 误判为二元乘号，n++ 落到表达式位）。
 		saved := p.pos
+		crossedNewline := false
 		for !p.atEnd() && isTrivia(p.cur()) {
+			tk := p.cur()
+			if tk.Kind == syntaxapi.Newline || (tk.Kind == syntaxapi.Comment && strings.ContainsAny(tk.Text, "\n\r")) {
+				crossedNewline = true
+			}
 			p.pos++
 		}
 		if p.atEnd() {
@@ -33,6 +42,13 @@ func (p *parser) parseExpr(minPrec int) *Node {
 		}
 		prec, ok := binaryPrec(op.Text)
 		if !ok || prec < minPrec {
+			p.pos = saved
+			break
+		}
+		// Go 自动分号插入：若跳过 trivia 时跨越了换行，且换行前的左表达式
+		// 以可结束语句的 token 收尾，则该运算符属于下一行，不在本表达式内。
+		// 回退到 saved（换行前），让 parseBlock 从下一行开启新语句。
+		if crossedNewline && leftEndsStatement(p.toks, saved) {
 			p.pos = saved
 			break
 		}
@@ -94,6 +110,31 @@ func binaryPrec(s string) (int, bool) {
 		return 0, false
 	}
 	return info.prec, true
+}
+
+// leftEndsStatement 判断从下标 end（不含）往前最近的非 trivia token 是否是
+// Go 自动分号插入的触发 token。Go 规范：行尾若是标识符、字面量、break/
+// continue/fallthrough/return、或 ++ -- ) ] }，换行处插入分号。
+// 用于 parseExpr 跨越换行观察二元运算符时判定「运算符属于下一行」。
+func leftEndsStatement(toks []syntaxapi.Token, end int) bool {
+	for i := end - 1; i >= 0; i-- {
+		t := toks[i]
+		if isTrivia(t) {
+			continue
+		}
+		switch t.Kind {
+		case syntaxapi.Ident, syntaxapi.Number, syntaxapi.String, syntaxapi.Rune, syntaxapi.Template, syntaxapi.JSX:
+			return true
+		}
+		switch t.Text {
+		case ")", "]", "}", "++", "--":
+			return true
+		case "break", "continue", "fallthrough", "return":
+			return true
+		}
+		return false
+	}
+	return false
 }
 
 // parseUnary 解析一元运算与 primary 及后缀（调用、选择器、索引、类型断言、++ --）。
@@ -210,9 +251,13 @@ func (p *parser) parsePrimary() *Node {
 				base.Name = t.Text
 				p.pos++
 			}
-		} else if (t.Text == "struct" || t.Text == "interface") && !p.atEnd() && p.toks[p.pos+1].Text == "{" {
+		} else if (t.Text == "struct" || t.Text == "interface") && p.keywordBraceAhead(p.pos) {
 			// 匿名 struct/interface 复合字面量 `struct{...}{...}`：
 			// 先用 parseTypeAtom 建成 NStructType/NInterfaceType，若其后紧跟 '{' 则包成 NCompositeLit。
+			// 关键字与 '{' 之间允许 trivia（空格/换行/注释）：`struct {`（带空格）在
+			// 函数实参 `f(struct { A int }{...})` 里此前因只看 p.pos+1 恰为空格而漏判，
+			// 被当成名为 struct 的普通标识符，类型体与值体拆成两个 compositelit，
+			// emit 阶段把实参期望类型重复注入，生成 `}struct{ A int }{...}` 非法 Go。
 			typeNode := p.parseTypeAtom()
 			if comp := p.finishCompositeFromType(typeNode); comp != nil {
 				base = comp
