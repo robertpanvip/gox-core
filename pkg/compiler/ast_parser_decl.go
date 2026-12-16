@@ -243,8 +243,15 @@ scanLoop:
 	}
 
 	// 1) 前缀 pub / sig。
+	// 注意：`pub`/`sig` 也是合法 Go 标识符。多名字字段 `pub, priv any` / `sig, x int`
+	// 里第一个名字恰好叫 pub/sig，其后紧跟 ','，此时是字段名而非修饰符。
+	// 只有 pub/sig 后面不是 ','（即后面接类型或单名字独占）才算前缀修饰符。
 	k := 0
 	for k < len(sig) && (p.toks[sig[k]].Text == "pub" || p.toks[sig[k]].Text == "sig") {
+		nextIsComma := k+1 < len(sig) && p.toks[sig[k+1]].Text == ","
+		if nextIsComma {
+			break // 作为多名字字段的首名，不是修饰符
+		}
 		if p.toks[sig[k]].Text == "pub" {
 			f.IsPub = true
 		} else {

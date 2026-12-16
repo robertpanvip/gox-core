@@ -12,6 +12,7 @@
 package compiler
 
 import (
+	goparser "go/parser"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,16 @@ const (
 	fmtImportLine     = `import "fmt"`
 	strconvImportLine = `import "strconv"`
 )
+
+// isValidGoExpr 判断文本是否为合法 Go 表达式。用于识别 raw string 里
+// 非表达式的 ${...} 片段（如 "${/}"、"${:}"），避免误降级为字符串拼接。
+func isValidGoExpr(s string) bool {
+	if s == "" {
+		return false
+	}
+	_, err := goparser.ParseExpr(s)
+	return err == nil
+}
 
 // isTemplateLit 判断叶子是否为反引号模板字面量。
 func isTemplateLit(n *Node) bool {
@@ -43,7 +54,12 @@ func (e *Emitter) emitTemplate(n *Node, b *strings.Builder) {
 			// 一次 tokenize 同时得到改写文本与 int 判定（原先 templateExprText /
 			// templateExprIsInt 对同一文本各词法化一遍）。
 			expr, isInt := e.emitTemplateExpr(p.text, n)
-			if expr == "" {
+			// 插值内容必须是合法 Go 表达式。Go raw string 中 "${/}"、"${:}" 之类
+			// 是普通文本（如 cmd/go script 测试模板里的占位符），并非 JS 模板插值；
+			// 若当作表达式会生成 fmt.Sprint(/) 等非法 Go（scriptreadme_test.go 踩中）。
+			// 改写后仍是非法表达式时，把整个 ${...} 作为字面文本原样输出。
+			if expr == "" || !isValidGoExpr(expr) {
+				segs = append(segs, strconv.Quote("${"+p.text+"}"))
 				continue
 			}
 			if isInt {

@@ -640,10 +640,22 @@ func (e *Emitter) emitNode(n *Node, b *strings.Builder) {
 		return
 	}
 	// 默认：递归 Children（叶子横切在 leafEmitted 生效）。
-	for _, c := range n.Children {
-		// 调用参数括号跨行时，Go 要求末参后有尾逗号。compiler 保留源码换行
-		// trivia，若末参（如 lambda/func 字面量）后无逗号则在 ')' 前补一个。
-		if n.Kind == NCall && c.Kind == NParen {
+	// 调用参数括号跨行时，Go 要求末参后有尾逗号。只有【最后一个】NParen 子节点
+	// 才是实参括号（如 f(x)/obj.f(x)/(((((callee))))(x)）；callee 自身也可能是
+	// NParen（多重括号表达式 `((((panic))))(0)`、类型转换调用
+	// `(*(*func())(unsafe.Pointer(&x)))()`），这类括号内的 ')' 不参与尾逗号逻辑。
+	// 此前对所有 NParen 子节点一律 emitCallParen，导致 callee 括号里第一个 ')' 之后
+	// 的闭括号被吞（`((((panic))))` → `((((panic)`，生成非法 Go）。
+	callParenIdx := -1
+	if n.Kind == NCall {
+		for i, c := range n.Children {
+			if c.Kind == NParen {
+				callParenIdx = i
+			}
+		}
+	}
+	for ci, c := range n.Children {
+		if ci == callParenIdx {
 			e.emitCallParen(c, b)
 			continue
 		}
@@ -698,6 +710,26 @@ func (e *Emitter) emitCallParen(paren *Node, b *strings.Builder) {
 //
 // 这样 sig 变量 `sig Count` 的读会生成 `p_Count()`：pub 改名与 sig 读都生效，
 // 与规则顺序无关——这正是单一分发要消除的问题。
+// identFollowedByComma 判断标识符后（跳 trivia）紧跟 ','。
+// 用于区分字段名的 pub（`pub, priv T`）与 pub 修饰符。
+func identFollowedByComma(n *Node) bool {
+	if n.Parent == nil {
+		return false
+	}
+	seen := false
+	for _, sib := range n.Parent.Children {
+		if sib == n {
+			seen = true
+			continue
+		}
+		if !seen || sib.Kind == NTrivia {
+			continue
+		}
+		return sib.Kind == NPunct && sib.Tok.Text == ","
+	}
+	return false
+}
+
 func (e *Emitter) leafEmitted(n *Node) string {
 	// 默认值声明处的 `= expr` 段：编译后剥离（stripDefaults / collectAndStripFieldDefaults），
 	// 只跳过输出、不改树，Print 恒等。
@@ -730,8 +762,10 @@ func (e *Emitter) leafEmitted(n *Node) string {
 		return false
 	}
 	if n.Kind == NIdent {
-		if text == "pub" && n.Parent != nil && n.Parent.Kind == NField {
-			return "" // 字段 pub 修饰符
+		if text == "pub" && n.Parent != nil && n.Parent.Kind == NField && !identFollowedByComma(n) {
+			// 字段 pub 修饰符。但 `pub, priv any` 中 pub 是字段名（后跟 ','），
+			// 是合法 Go 标识符，不能当修饰符剥离（曾生成非法的 `, priv any`）。
+			return ""
 		}
 		// 散叶 selector 右侧（箭头 block lambda body 等平铺 token 流）：
 		// 先按 external 口径还原大小写，与真正的 NSelector 分支等价。
