@@ -464,7 +464,26 @@ func injectImportsTracked(body string, imports []string) (string, int, int) {
 		return body, 0, 0
 	}
 	imports = sortedImports(imports)
-	pkgIdx := strings.Index(body, "package ")
+	// 不能用 strings.Index(body, "package ")：包注释里常出现小写
+	// `package syscall` 之类文字，会把 import 插进注释块中间，生成非法 Go。
+	// 只接受行首（允许缩进）的真实 package 子句。
+	pkgIdx := -1
+	for off := 0; off < len(body); {
+		line := body[off:]
+		nl := strings.IndexByte(line, '\n')
+		seg := line
+		next := len(body)
+		if nl >= 0 {
+			seg = line[:nl]
+			next = off + nl + 1
+		}
+		trimmed := strings.TrimLeft(seg, " \t")
+		if strings.HasPrefix(trimmed, "package ") || strings.HasPrefix(trimmed, "package\t") || trimmed == "package" {
+			pkgIdx = off + (len(seg) - len(trimmed))
+			break
+		}
+		off = next
+	}
 	if pkgIdx < 0 {
 		return body, 0, 0
 	}

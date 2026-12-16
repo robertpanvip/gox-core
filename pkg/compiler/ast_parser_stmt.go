@@ -195,7 +195,7 @@ func (p *parser) parseSwitchStmt() *Node {
 	hTo := p.pos
 	for !p.atEnd() {
 		t := p.cur()
-		if depth == 0 && t.Text == "{" && !isCompositeLitBraceAt(p.toks, hFrom, p.pos) {
+		if depth == 0 && t.Text == "{" && !isCompositeLitBraceInControlHeader(p.toks, hFrom, p.pos) {
 			break
 		}
 		switch t.Text {
@@ -665,7 +665,7 @@ func (p *parser) parseForStmt() *Node {
 		t := p.cur()
 		// 【P1-1】深度 0 的 '{' 可能是复合字面量体（range []int{..} / map[K]V{..}），
 		// 而非循环体起始。此时连同配对 '}' 一起纳入 header，继续扫描直到真正的 body '{'。
-		if depth == 0 && t.Text == "{" && !isCompositeLitBraceAt(p.toks, hFrom, p.pos) {
+		if depth == 0 && t.Text == "{" && !isCompositeLitBraceInControlHeader(p.toks, hFrom, p.pos) {
 			break
 		}
 		switch t.Text {

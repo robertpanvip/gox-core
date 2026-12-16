@@ -441,17 +441,23 @@ func (p *parser) finishCompositeFromType(typeNode *Node) *Node {
 }
 
 // isCompositeLitBraceAt 判断 token 流中 brace 处的 '{' 是否为「复合字面量的体」
-// （[]T{...} / map[K]V{...} / T{...} / pkg.T{...} / struct{...}{...}），
-// 供 for header 扫描区分字面量体与循环体起始。
-//
-// 判据（纯词法，不改 p.pos）：
-//   - '{' 前必须是类型尾部形态：标识符、`]`（数组/切片/map 下标闭合）或 `}`（struct 类型体闭合）。
-//   - 取 brace 前最近的值位置锚点（range / := / = / , / ;）之后到 brace 的片段，
-//     片段须「纯类型 token」（不含比较/算术等表达式运算符）。
-//   - 片段含复合类型标志（[ ] map . * struct interface chan）→ 字面量。
-//   - 裸标识符片段（如 T{）须紧贴 brace，且配对 '}' 之后紧跟另一个 '{'（循环体），
-//     以此区分 `range MySlice{...} {`（字面量）与 `range ch {`（body）。
+// （[]T{...} / map[K]V{...} / T{...} / pkg.T{...} / struct{...}{...}）。
+// 这是词法辅助的宽松判据，供独立 token 片段使用；for/switch header 扫描必须
+// 走 isCompositeLitBraceInControlHeader，避免把 selector/index 值表达式后的
+// body '{' 误判成复合字面量体。
 func isCompositeLitBraceAt(toks []syntaxapi.Token, from, brace int) bool {
+	return isCompositeLitBraceAtMode(toks, from, brace, false)
+}
+
+// isCompositeLitBraceInControlHeader 是 for/switch 头部专用的严格判据。
+// 与宽松版不同，它不把裸 `.` / `[` / `]` 当成字面量标志：这些 token 更常见于
+// `range t.M`、`switch runtime.GOOS`、`switch s[i]` 这类值表达式，后面的 '{'
+// 是循环体 / switch body。字面量体仅由赋值锚点或配对 '}' 后的 body '{' 确认。
+func isCompositeLitBraceInControlHeader(toks []syntaxapi.Token, from, brace int) bool {
+	return isCompositeLitBraceAtMode(toks, from, brace, true)
+}
+
+func isCompositeLitBraceAtMode(toks []syntaxapi.Token, from, brace int, controlHeader bool) bool {
 	if brace <= from || brace >= len(toks) {
 		return false
 	}
@@ -468,8 +474,9 @@ func isCompositeLitBraceAt(toks []syntaxapi.Token, from, brace int) bool {
 		// struct{X int}{...} / interface{...}{...}：配对 '{' 前是 struct/interface。
 		return braceHasTypeKeywordBefore(toks, from, prev)
 	}
-	if pt.Kind != syntaxapi.Ident && pt.Text != "]" {
-		return false // 表达式以字面量/运算符/`)` 结尾 → 循环体
+	if pt.Kind != syntaxapi.Ident && !(!controlHeader && pt.Text == "]") {
+		// 控制头里 ']' 结尾几乎必是索引值表达式（switch s[i] { ... }），不是类型尾。
+		return false
 	}
 	// 取最近值位置锚点之后的片段，并记录锚点种类。
 	seg, anchor := from, ""
@@ -499,9 +506,17 @@ func isCompositeLitBraceAt(toks []syntaxapi.Token, from, brace int) bool {
 		}
 		switch t.Text {
 		case ".":
-			selectorMark = true
+			// selector 也可能是值表达式（switch runtime.GOOS / range t.M），
+			// 控制头模式下交给配对 '}' 后的 token 判定。
+			if !controlHeader {
+				selectorMark = true
+			}
 		case "[", "]", "map", "struct", "interface", "chan", "<-", "func", "~":
-			strongMark = true
+			// [ / ] 也可能是 index 值表达式（switch s[i]），控制头模式下
+			// 不直接判为字面量，仍交给配对 '}' 后的 token 判定。
+			if !controlHeader {
+				strongMark = true
+			}
 		case "range", ":=", "=", ",", ";",
 			"+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "!":
 			pureType = false
@@ -514,29 +529,38 @@ func isCompositeLitBraceAt(toks []syntaxapi.Token, from, brace int) bool {
 	if !pureType {
 		return false
 	}
-	if strongMark {
-		return true
+	if !controlHeader {
+		if strongMark {
+			return true
+		}
+		// selector 判别（宽松词法模式）：
+		//   - 无锚点（独立表达式 pkg.T{..}）→ 复合字面量；
+		//   - range 锚点后的 selector（range t.C）→ 遍历表达式，brace 为 body；
+		//   - 赋值/逗号锚点已在上方 prev+1==brace 分支处理。
+		if selectorMark {
+			return anchor != "range"
+		}
 	}
-	// selector 判别：
-	//   - 无锚点（独立表达式 pkg.T{..}）→ 复合字面量，true；
-	//   - range 锚点后的 selector（如 `range t.C {`）→ 遍历表达式，brace 为循环体，false；
-	//   - 赋值/逗号锚点已在上方 prev+1==brace 分支处理（i := pkg.T{..}）。
-	if selectorMark {
-		return anchor != "range"
-	}
-	// 裸标识符片段：必须紧贴 brace，且配对 '}' 之后紧跟 '{'（循环体）。
+	// 控制头 / 裸标识符片段：必须紧贴 brace，且配对 '}' 之后紧跟 '{'（body），
+	// 或紧跟 '.'（形如 `switch T{}.Field { ... }` 的字面量选择器续接）。
 	if prev+1 != brace {
 		return false
 	}
 	close := matchDelim(toks, brace, "{", "}")
-	if close < 0 || close+1 >= len(toks) {
+	if close < 0 {
 		return false
 	}
 	j := close + 1
 	for j < len(toks) && isTrivia(toks[j]) {
 		j++
 	}
-	return j < len(toks) && toks[j].Text == "{"
+	if j >= len(toks) {
+		return false
+	}
+	if toks[j].Text == "{" {
+		return true
+	}
+	return controlHeader && toks[j].Text == "."
 }
 
 // braceHasTypeKeywordBefore 判断 closeIdx 处的 '}' 是 struct/interface 类型体闭合：
