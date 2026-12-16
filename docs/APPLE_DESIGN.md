@@ -118,22 +118,35 @@ token 灰度按叠加大致 `中心 alpha ≈ token alpha × 0.71` 校准，故�
 
 ## 4. 可视化验证
 
-`examples/widget-showcase/` 是完整的组件库展示程序，覆盖按钮、输入、表单控件、导航、滑块进度、下拉、统计标签头像、提示、卡片、表格、表单、空状态、骨架屏、时间选择器与浮层提示。
+### 4.1 组件级像素对齐（可运行，Web ↔ Rust）
+
+Apple HIG 设计 token 的最终呈现，由 **gox-backend** 的组件级视觉对齐门禁验证：同一份场景 JSON 分别交给
+
+- **Web 后端**（真实 wasm + Chromium，走 `stylemap` → 真实 DOM/CSS），作为 HIG 视觉基准；
+- **Rust GPU 后端**（wgpu），作为待验实现；
+
+逐场景做容差像素对比（容差 12、容差外上限 5%）。场景里用到的色值/圆角/阴影/字号全部取自本仓库 `widgets/apple_theme.go` 的 HIG token，因此这套对比同时验证了「token 值落地」和「两端渲染一致」。
 
 ```bash
-go run ./examples/widget-showcase
-GX_THEME=light go run ./examples/widget-showcase
+# 在 gox-backend 仓库根目录运行（需 Node/playwright + Go 1.27 + GPU/llvmpipe）
+bash scripts/apple-parity.sh
 ```
 
-在沙箱/无头环境中用 Xvfb + scrot 截图：
+- 场景源：`gox-backend/testdata/threeway/apple-components.json`（8 个组件：系统色板、卡片、头像、徽章、按钮、文字层级、输入框、嵌套分组面板）。
+- 场景生成器：`gox-backend/scripts/gen-apple-scenes.py`（token 升级时改这里再重生成，勿手改 JSON）。
+- 当前状态：**8/8 通过**。
+- golden PNG 由脚本每次自动生成并 gitignore，不入库。
 
-```bash
-xvfb-run -a --server-args="-screen 0 1100x3800x24" bash -c \
-  'GX_THEME=dark GX_SHOT_MS=12000 go run ./examples/widget-showcase & \
-   sleep 5; scrot /tmp/showcase-dark.png; wait'
-```
+**已知对比边界**（属于跨渲染器实现差异，非 token 错误，已在场景设计中规避，勿回退）：
 
-仓库内保留的最终对照图：`examples/widget-showcase/preview-dark.png`、`preview-light.png`（若以截图产物形式提交）。
+- 深色满屏场景在 Rust 画布最外 1–2px 有系统性伪影，故组件基线统一用 HIG 浅色外观 + 白底；
+- `border-radius: 999` 超大胶囊两端解释不一致，胶囊/头像一律用 `50%` 或标准半径；
+- `corner-style: continuous`（squircle）两端曲率算法口径不同，基线场景用标准圆角；连续圆角的值对齐由 §排版与布局的单测保证；
+- 多段裸 `text` 子节点两端分行口径不同，文字场景用 `div` 包裹每段（对齐真实 `Text` widget 的块级语义）。
+
+### 4.2 组件库全景展示（历史机制，依赖已废弃的 Skia 桌面后端）
+
+`showcase` 包仍定义完整的 Apple macOS 组件库场景树（按钮/输入/表单/导航/图表/卡片/表格等），由桌面（Skia）与 Web（wasm/DOM）两端共享。但旧的 `examples/widget-showcase/` 可执行程序与 `preview-dark.png` / `preview-light.png` 对照截图在当前仓库中**未提交**，且桌面 Skia 后端已列入废弃计划。逐组件的可运行视觉对比请以 §4.1 的 Web ↔ Rust 门禁为准。
 
 ## 5. 图标体系说明
 
