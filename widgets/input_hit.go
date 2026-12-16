@@ -37,8 +37,8 @@ type InputHitCommand struct {
 	// Shift 表示扩展选区（Shift+点击 / 拖拽），保留锚点。
 	Shift bool
 
-	// Detail 是连击计数：1=单击定位 2=选词 3=选行。单行 Input 暂只区分单击/扩展，
-	// 未来如需双击选词可在此扩展（字段先预留，避免 breaking change）。
+	// Detail 是连击计数：1=单击定位 2=双击选词 3=三击选行。
+	// 由装配层的连击 tracker（400ms 同点位）产生；>=3 一律按选行处理。
 	Detail int
 }
 
@@ -116,13 +116,22 @@ func ApplyInputHit(root *scene.Node, cmd InputHitCommand) bool {
 	switch cmd.Kind {
 	case InputHitDown:
 		st.SetWindowStart(-1) // 新点击定位：解除上次拖选锁定的窗口
-		if cmd.Shift {
+		switch {
+		case cmd.Detail >= 3:
+			// 三击选行：单行 Input 无换行概念，"整行"即整个 value，等价全选。
+			st.SelectAll(value)
+		case cmd.Detail == 2:
+			// 双击选词：复用 Editor 的词边界（wordRunAt），锚点落词首、光标落词尾。
+			start, end := wordRunAt(value, col)
+			st.SetSelection(value, start, end)
+		case cmd.Shift:
+			// Shift+单击：扩展选区，保留锚点。
 			a := st.SelAnchor()
 			if a < 0 {
 				a = st.EffectiveCaret(value)
 			}
 			st.SetSelection(value, a, col)
-		} else {
+		default:
 			st.SetCaretColumn(value, col)
 			st.SetSelAnchor(-1)
 			st.SetCaretPinned(true)

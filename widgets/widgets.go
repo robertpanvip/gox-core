@@ -938,9 +938,8 @@ func windowedSelRange(value string) string { return focusState().WindowedSelRang
 
 // SetInputWindowCap 装配层按「框内容宽 / 窄字符宽」注入窗口容量（rune 数）。
  func SetInputWindowCap(n int) {
-	if n > 0 {
-		inputWindowCap(n)
-	}
+	// <=0 关闭 rune 数截断（与注释契约一致；装配层可用 0 复位）。
+	inputWindowCap(n)
 }
 
 // SetInputRuneWidths 装配层注入与渲染同源的逐 rune 实测 advance（px）。

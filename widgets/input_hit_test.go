@@ -7,6 +7,18 @@ import (
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
+// resetInputWindow 清零包级窗口预算/容量，确保字级命中测试在「窗口起点=0」
+// 的确定条件下运行（其它测试注入的 budget/cap 是包级全局，需显式隔离）。
+func resetInputWindow(t *testing.T) {
+	t.Helper()
+	SetInputBudgetPx(0)
+	SetInputWindowCap(0)
+	t.Cleanup(func() {
+		SetInputBudgetPx(0)
+		SetInputWindowCap(0)
+	})
+}
+
 // hitTestInput 造一个受控 Input，返回场景根、input 容器节点、文本 span 节点。
 // 文本 span 的 id 模拟渲染层字级命中回传的文本节点 nid。
 func hitTestInput(t *testing.T, id, value string) (*scene.Instance, *scene.Node, *scene.Node) {
@@ -140,5 +152,67 @@ func TestCaretFromCharIndex_WindowOffset(t *testing.T) {
 	// -1 表示未提供 → 回退信号。
 	if got := st.CaretFromCharIndex("0123456789abcdefghij", -1); got != -1 {
 		t.Fatalf("charIndex<0 应返回 -1 回退信号，实际 %d", got)
+	}
+}
+
+// TestApplyInputHit_DoubleClickSelectsWord 双击选词：锚点落词首、光标落词尾，
+// 与 Editor 的 SelectWord 语义一致（复用同一个 wordRunAt）。
+func TestApplyInputHit_DoubleClickSelectsWord(t *testing.T) {
+	resetInputWindow(t)
+	Blur()
+	defer Blur()
+	inp, box, span := hitTestInput(t, "hit-dbl", "hello world foo")
+	if !ApplyInputHit(inp.Root(), InputHitCommand{
+		Kind: InputHitDown, HitNodeID: span.ID.String(),
+		CharIndex: 8, Detail: 2, // 落在 world 的 'r' 上
+	}) {
+		t.Fatal("双击命中 Input 应成功")
+	}
+	st := stateOfNode(box)
+	s, e := st.SelectionRange("hello world foo")
+	if s != 6 || e != 11 {
+		t.Fatalf("双击应选词 world=[6,11)，实际 [%d,%d)", s, e)
+	}
+}
+
+// TestApplyInputHit_DoubleClickAtWordEdge 词尾空格上双击优先选左侧词，
+// 与 Editor 的 wordRunAt 边界语义一致。
+func TestApplyInputHit_DoubleClickAtWordEdge(t *testing.T) {
+	resetInputWindow(t)
+	Blur()
+	defer Blur()
+	inp, box, span := hitTestInput(t, "hit-edge", "hello world foo")
+	if !ApplyInputHit(inp.Root(), InputHitCommand{
+		Kind: InputHitDown, HitNodeID: span.ID.String(),
+		CharIndex: 11, Detail: 2, // world 后的空格
+	}) {
+		t.Fatal("双击命中 Input 应成功")
+	}
+	st := stateOfNode(box)
+	s, e := st.SelectionRange("hello world foo")
+	if s != 6 || e != 11 {
+		t.Fatalf("词尾空格双击应优先选左侧词 world=[6,11)，实际 [%d,%d)", s, e)
+	}
+}
+
+// TestApplyInputHit_TripleClickSelectsAll 三击选行：单行 Input 无换行概念，
+// "整行"即整个 value，等价全选；Detail>=3 一律按选行处理。
+func TestApplyInputHit_TripleClickSelectsAll(t *testing.T) {
+	resetInputWindow(t)
+	Blur()
+	defer Blur()
+	inp, box, span := hitTestInput(t, "hit-triple", "hello world")
+	for _, detail := range []int{3, 4} {
+		if !ApplyInputHit(inp.Root(), InputHitCommand{
+			Kind: InputHitDown, HitNodeID: span.ID.String(),
+			CharIndex: 3, Detail: detail,
+		}) {
+			t.Fatalf("Detail=%d 命中 Input 应成功", detail)
+		}
+		st := stateOfNode(box)
+		s, e := st.SelectionRange("hello world")
+		if s != 0 || e != 11 {
+			t.Fatalf("Detail=%d 应全选 [0,11)，实际 [%d,%d)", detail, s, e)
+		}
 	}
 }
