@@ -101,6 +101,17 @@ func (p *parser) parseParenGroup() *Node {
 				n.Add(p.parseExpr(0))
 				continue
 			}
+			// 操作数位置 + 二元运算符也是值表达式，不是 union 类型：
+			// 标识符紧邻左括号/逗号/运算符（即它是表达式的操作数，如
+			// `&^ q | (s-low)`、`(a|b)`、`x + y*2`）时，其后的 '|' 是位或，
+			// 不是 union 分隔符。若此处走 parseType，'q|(s-low)' 被建成 NUnion
+			// 并 emit 成 `any`，生成非法 Go（fasthttp/swar.go 的 SWAR 位运算踩中）。
+			// 关键：union guard 参数 `x int|string` 中 'int' 前面是参数名 'x'
+			// （Ident），不满足操作数前置条件，仍走 parseType 建 union，守卫不受影响。
+			if p.identOperandThenBinary(idx) {
+				n.Add(p.parseExpr(0))
+				continue
+			}
 			n.Add(p.parseTypeSafe())
 			continue
 		}
@@ -167,6 +178,52 @@ func (p *parser) identIndexThenBinary(from int) bool {
 	}
 	_, isBinary := binaryPrec(p.toks[k].Text)
 	return isBinary
+}
+
+// identOperandThenBinary 判断 from 处的标识符是否处于「运算符操作数」位置且其后
+// 紧跟二元运算符。典型：`&^ q | (s-low)`、`+ x * 2`、`(a|b)` 里的 q/x/a——
+// 它们紧邻一个运算符或左括号，是值表达式的操作数，其后的 '|' 是位或而非 union
+// 分隔符。与之相对，union guard 参数 `x int|string` 中 'int' 前面是参数名（Ident），
+// 不属于操作数位置，继续走 parseType 建 union，守卫语义不受影响。
+//
+// 这是 identIndexThenBinary（只覆盖「索引后跟二元」）的补充：后者无法覆盖
+// 「裸标识符操作数后跟二元」这类位运算（fasthttp/swar.go 的 SWAR 表达式踩中）。
+func (p *parser) identOperandThenBinary(from int) bool {
+	if from >= len(p.toks) || p.toks[from].Kind != syntaxapi.Ident {
+		return false
+	}
+	// 前一个非 trivia token：必须是运算符 / '(' / ',' / return 等，
+	// 表明当前标识符是表达式操作数而非「参数名 类型」里的类型起始。
+	j := from - 1
+	for j >= 0 && isTrivia(p.toks[j]) {
+		j--
+	}
+	if j >= 0 {
+		prev := p.toks[j]
+		// 前面是标识符/字面量/右括号/右方括号 → 更像类型位置（如 `x int|string`
+		// 中 int 前面是参数名 x），不在此处判定为操作数。
+		switch prev.Kind {
+		case syntaxapi.Ident, syntaxapi.Number, syntaxapi.String, syntaxapi.Rune, syntaxapi.Template:
+			return false
+		}
+		if prev.Text == ")" || prev.Text == "]" || prev.Text == "}" {
+			return false
+		}
+		// 前面是 return 关键字时，return 后的标识符是值表达式操作数。
+		// （其余运算符/'('/','/':' 等均视为操作数位置，继续判断后置二元运算符。）
+	}
+	// 后面（跳 trivia）紧跟 '|' 才算。只针对 '|'：union 类型唯一的分隔符就是
+	// '|'，本函数只为阻止值表达式里的位或被误建成 union。不能用任意二元运算符——
+	// '*'/'&' 在 receiver/参数 `t *T` 里是一元指针类型标记，若当二元会破坏
+	// receiver AST（TestReceiverTypeNameOfProjection 等踩中）。
+	k := from + 1
+	for k < len(p.toks) && isTrivia(p.toks[k]) {
+		k++
+	}
+	if k >= len(p.toks) {
+		return false
+	}
+	return p.toks[k].Text == "|"
 }
 
 // parseTypeSafe 是 parseType 的防御包装：畸形输入（如未闭合的 func(A|func(A|...）
