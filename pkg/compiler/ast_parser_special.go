@@ -487,15 +487,21 @@ func isCompositeLitBraceAt(toks []syntaxapi.Token, from, brace int) bool {
 	if (anchor == ":=" || anchor == "=" || anchor == ",") && prev+1 == brace {
 		return true
 	}
-	compositeMark, pureType := false, true
+	pureType := true
+	// strongMark: []/map/struct 等明确复合类型标记，无需紧贴校验即判为字面量。
+	// selectorMark: 仅含 '.'（selector），既可能是 pkg.T{..} 字面量，也可能是
+	// range 遍历的表达式 `range t.C {`（此时 brace 是循环体起始）。
+	strongMark, selectorMark := false, false
 	for i := seg; i < brace; i++ {
 		t := toks[i]
 		if isTrivia(t) {
 			continue
 		}
 		switch t.Text {
-		case "[", "]", "map", ".", "struct", "interface", "chan", "<-", "func", "~":
-			compositeMark = true
+		case ".":
+			selectorMark = true
+		case "[", "]", "map", "struct", "interface", "chan", "<-", "func", "~":
+			strongMark = true
 		case "range", ":=", "=", ",", ";",
 			"+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "!":
 			pureType = false
@@ -508,8 +514,15 @@ func isCompositeLitBraceAt(toks []syntaxapi.Token, from, brace int) bool {
 	if !pureType {
 		return false
 	}
-	if compositeMark {
+	if strongMark {
 		return true
+	}
+	// selector 判别：
+	//   - 无锚点（独立表达式 pkg.T{..}）→ 复合字面量，true；
+	//   - range 锚点后的 selector（如 `range t.C {`）→ 遍历表达式，brace 为循环体，false；
+	//   - 赋值/逗号锚点已在上方 prev+1==brace 分支处理（i := pkg.T{..}）。
+	if selectorMark {
+		return anchor != "range"
 	}
 	// 裸标识符片段：必须紧贴 brace，且配对 '}' 之后紧跟 '{'（循环体）。
 	if prev+1 != brace {

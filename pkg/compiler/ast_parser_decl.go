@@ -466,11 +466,27 @@ func (p *parser) parseVarGroupBody(group *Node) {
 		}
 		if t.Kind == syntaxapi.Ident {
 			decl := &Node{Kind: NVar}
+			// var 分组内的前导 pub 是导出修饰符，建成 NKeyword 让 emit 层
+			// leafEmitted 的 `NKeyword && "pub"` 规则剥离；否则它会被当成
+			// 变量名，把真正的名字挤成类型，最终 pub 残留污染 Go 产物。
+			if t.Text == "pub" {
+				decl.IsPub = true
+				decl.Add(Leaf(NKeyword, t, p.pos))
+				decl.From, decl.To = p.pos, p.pos+1
+				p.pos++
+				p.eatTrivia(decl)
+				if p.atEnd() || p.cur().Kind != syntaxapi.Ident {
+					group.Add(decl)
+					decl.Parent = group
+					continue
+				}
+				t = p.cur()
+			}
 			id := Leaf(NIdent, t, p.pos)
 			id.Name = t.Text
 			decl.Name = t.Text
 			decl.Add(id)
-			decl.From, decl.To = p.pos, p.pos+1
+			decl.To = p.pos + 1
 			p.pos++
 			p.eatTrivia(decl)
 			if !p.atEnd() && p.isTypeStart(p.cur()) {

@@ -39,6 +39,18 @@ func TestEmitterPub(t *testing.T) {
 			want:    []string{"type T struct", "Name string", "p_Age int"},
 			notWant: []string{"pub Name"},
 		},
+		{
+			name:    "var分组内pub",
+			src:     "package p\nvar (\n\tpub ThemeBg = \"#fff\"\n\tThemeText = \"#000\"\n)\n",
+			want:    []string{"var (", "ThemeBg = \"#fff\"", "p_ThemeText = \"#000\""},
+			notWant: []string{"pub ThemeBg"},
+		},
+		{
+			name:    "const分组内pub",
+			src:     "package p\nconst (\n\tpub LightBlue = \"#0088FF\"\n\tDarkBlue = \"#0091FF\"\n)\n",
+			want:    []string{"const (", "LightBlue = \"#0088FF\"", "DarkBlue = \"#0091FF\""},
+			notWant: []string{"pub LightBlue", "p_LightBlue", "p_DarkBlue"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

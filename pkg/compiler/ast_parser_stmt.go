@@ -429,7 +429,14 @@ func (p *parser) parseConst() *Node {
 				p.pos++
 				continue
 			}
-			n.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos))
+			// const 分组内的前导 pub 是导出修饰符，需建成 NKeyword 才能被
+			// emit 层 leafEmitted 的 `NKeyword && "pub"` 规则剥离；若按
+			// classifyTok 建成 NIdent 会原样输出，污染 Go 产物（历史 regression）。
+			k := classifyTok(p.cur())
+			if k == NIdent && p.cur().Text == "pub" {
+				k = NKeyword
+			}
+			n.Add(Leaf(k, p.cur(), p.pos))
 			p.pos++
 		}
 		if !p.atEnd() {

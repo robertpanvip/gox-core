@@ -26,6 +26,10 @@ func TestIsCompositeLitBraceAt(t *testing.T) {
 		{"body-after-ident", "x", false}, // for x {  → 单 ident 无 '{'，构造见下
 		{"body-cond", "i < n", false},
 		{"body-range-var", "range ch", false},
+		// 回归：range 遍历 selector 表达式 `range t.C {` 的首个 '{' 是循环体，
+		// 不是 pkg.T{..} 复合字面量（selector 的 '.' 曾误触 strongMark 判定）。
+		{"body-range-selector", "range t.C {", false},
+		{"body-range-selector-chain", "range a.b.c {", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

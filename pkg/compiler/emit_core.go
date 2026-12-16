@@ -199,7 +199,11 @@ func buildNameCase(root *Node, r *Resolver) map[string]string {
 		}
 		name := leaf.Name
 		upper := isUpperStartName(name)
-		if decl.IsPub {
+		// const/var 分组内，Resolver 只登记首个名字叶且 Decl 指向分组节点
+		// （IsPub 缺省）。分组内的 pub 是紧邻名字叶前的 NKeyword 兄弟，需在此
+		// 补判，否则 pub 常量会被误私有化为 p_ 名。
+		isPub := decl.IsPub || groupedLeafHasPubPrefix(leaf)
+		if isPub {
 			if !upper {
 				if _, exists := out[name]; !exists {
 					out[name] = upperFirst(name)
@@ -215,6 +219,35 @@ func buildNameCase(root *Node, r *Resolver) map[string]string {
 		// 无 pub 小写原样。
 	}
 	return out
+}
+
+// groupedLeafHasPubPrefix 判断 const/var 分组内的名字叶前面是否紧邻 pub 修饰符。
+// 分组声明（const (...)/var (...)）里 pub 以 NKeyword 兄弟挂在名字叶前，而
+// Resolver 登记的 Decl 指向分组节点（IsPub=false），故 buildNameCase 需由此
+// 补判，避免 pub 常量/变量被误私有化。仅看紧邻的非 trivia 前一个兄弟。
+func groupedLeafHasPubPrefix(leaf *Node) bool {
+	if leaf.Parent == nil {
+		return false
+	}
+	sibs := leaf.Parent.Children
+	idx := -1
+	for i, c := range sibs {
+		if c == leaf {
+			idx = i
+			break
+		}
+	}
+	if idx <= 0 {
+		return false
+	}
+	for i := idx - 1; i >= 0; i-- {
+		c := sibs[i]
+		if c.Kind == NTrivia {
+			continue
+		}
+		return c.Kind == NKeyword && c.Tok.Text == "pub"
+	}
+	return false
 }
 
 // isTopLevelDecl 判断声明是否在文件/包级（可导出/私有化）而非函数体内。
