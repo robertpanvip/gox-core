@@ -458,3 +458,14 @@ pub func (s *InputState) CaretPickGlobal(text string, localX float64) int {
 	sub := string([]rune(text)[st:])
 	return clampCaretState(text, st+caretPickColumnState(sub, localX))
 }
+
+// CaretFromCharIndex 把渲染层字级命中的行内 rune 列换算为全文 rune 列。
+// charIndex 是渲染层 cluster 表对「当前可见子串」二分出的 rune 列，故需加窗口起点。
+// charIndex < 0 表示未提供，返回 -1 让调用方回退几何命中（caretPickGlobal）。
+pub func (s *InputState) CaretFromCharIndex(value string, charIndex int) int {
+	if charIndex < 0 {
+		return -1
+	}
+	st, _ := s.WindowBounds(value)
+	return clampCaretState(value, st+charIndex)
+}
