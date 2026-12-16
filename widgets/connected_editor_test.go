@@ -259,3 +259,72 @@ func TestConnectedEditor_OnChangeNoTextScanOnNav(t *testing.T) {
 		t.Fatalf("内容变化应触发一次 onChange，实际 %d 次", calls)
 	}
 }
+
+// TestConnectedEditor_HitOwnerBinding 验证 Editor 的 NodeID+CharIndex 归属校验：
+// 新后端（HitProbed=true）下，字级列只有在命中文本所属行节点（HitOwnerID）与
+// 几何命中行盒 NodeID 一致时才被采信；命中旁边普通 Text / 别的编辑器 / 无 nid 时
+// 一律回退几何 PickColumn，绝不让不属于本行的字级命中移动本行光标。
+func TestConnectedEditor_HitOwnerBinding(t *testing.T) {
+	boxes := func() []LineBox {
+		// 行盒 nid=11，几何：点 x=0 落在列 0。
+		return []LineBox{{Line: 0, X: 0, Y: 0, W: 300, H: 22, NodeID: "11"}}
+	}
+	const src = "Hi你好"
+	newEd := func() *ConnectedEditor {
+		ed := NewConnectedEditor(src, boxes, TextCommandEnv{})
+		ed.State().SetText(src)
+		return ed
+	}
+	click := func(ed *ConnectedEditor, owner string, probed bool, charIndex int) {
+		ed.OnEvent(EditorCommand{
+			Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1,
+			CharIndex: charIndex, HitOwnerID: owner, HitProbed: probed,
+		})
+	}
+
+	t.Run("归属一致采信字级列", func(t *testing.T) {
+		ed := newEd()
+		click(ed, "11", true, 3) // 命中文本属于行盒 11 → 用 CharIndex=3
+		if col := ed.State().Col(); col != 3 {
+			t.Fatalf("owner 匹配应采信字级列 3，实际 col=%d", col)
+		}
+	})
+
+	t.Run("命中普通文本回退几何", func(t *testing.T) {
+		ed := newEd()
+		click(ed, "", true, 3) // 命中普通 Text（无 editor 行祖先）
+		if col := ed.State().Col(); col != 0 {
+			t.Fatalf("owner 为空应回退几何列 0，实际 col=%d", col)
+		}
+	})
+
+	t.Run("命中别行/别的编辑器回退几何", func(t *testing.T) {
+		ed := newEd()
+		click(ed, "999", true, 3) // 命中别的行节点
+		if col := ed.State().Col(); col != 0 {
+			t.Fatalf("owner 不匹配应回退几何列 0，实际 col=%d", col)
+		}
+	})
+
+	t.Run("未提供行盒nid回退几何", func(t *testing.T) {
+		ed := NewConnectedEditor(src, func() []LineBox {
+			return []LineBox{{Line: 0, X: 0, Y: 0, W: 300, H: 22}} // NodeID 空
+		}, TextCommandEnv{})
+		ed.State().SetText(src)
+		click(ed, "11", true, 3) // 无法比对 nid → 回退几何
+		if col := ed.State().Col(); col != 0 {
+			t.Fatalf("行盒无 nid 应回退几何列 0，实际 col=%d", col)
+		}
+	})
+
+	t.Run("老wire维持字级列", func(t *testing.T) {
+		ed := newEd()
+		// HitProbed=false（老后端/未升级装配层）：维持原行为，CharIndex>=0 直接用。
+		ed.OnEvent(EditorCommand{
+			Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1, CharIndex: 3,
+		})
+		if col := ed.State().Col(); col != 3 {
+			t.Fatalf("老 wire 应维持字级列 3，实际 col=%d", col)
+		}
+	})
+}

@@ -25,6 +25,12 @@ package widgets
 	 W           float64
 	 H           float64
 	 GutterWidth float64 // 行号槽宽度（左侧多少 px 映射为列 0）
+
+	// NodeID 是该行盒节点 id（gx-editor-row 的 nid，十进制串），与字级命中
+	// 带回的 EditorCommand.HitOwnerID 比对，验证字级列确实来自这一行——
+	// 防止旁边普通 Text / 别的编辑器的命中被误用到本行光标定位。
+	// 空串表示后端未提供（老 wire / 无法取 nid），此时归属校验降级为仅看命中。
+	 NodeID string
 }
 
 // LineBoxProvider 由渲染/装配层注入，返回当前帧的行盒快照。
@@ -46,6 +52,16 @@ package widgets
 	 Detail    int  // 连击计数：1=单击定位 2=选词 3=选行
 	 Shift     bool // Shift+点击 / 拖拽时扩展选区
 	 CharIndex int  // 字级命中：渲染层 cluster 表二分出的行内 rune 列；-1=未提供，回退几何命中
+
+	// 字级命中归属（与 CharIndex 成对，来自渲染层）——Editor 的 NodeID+CharIndex 绑定校验。
+	// HitNodeID：命中的文本节点 id（gx-code-line span 的后代）。
+	// HitOwnerID：命中文本沿祖先最近的编辑器行节点 id（gx-editor-row 的 nid）。
+	// HitProbed：本次 pointer 是否做过字级命中探测（新后端恒 true；老 wire=false）。
+	// 新后端下，HitOwnerID 必须与几何命中行盒的 NodeID 一致，字级列才被采信；
+	// 否则（命中普通 Text / 别的编辑器）忽略字级列，退回几何命中，绝不误改光标。
+	 HitNodeID  string
+	 HitOwnerID string
+	 HitProbed  bool
 
 	// 移动命令（方向键 / 按词移动）
 	 DLine, DCol int
@@ -177,7 +193,7 @@ func newConnectedEditor(st *EditorState, boxes LineBoxProvider, env TextCommandE
 
 // onPointerDown 处理按下：按连击数定位/选词/选行，Shift 时扩展选区（保留锚点）。
 func (e *ConnectedEditor) onPointerDown(cmd EditorCommand) bool {
-	line, col, ok := e.hitTest(cmd.X, cmd.Y, cmd.CharIndex)
+	line, col, ok := e.hitTest(cmd)
 	if !ok {
 		return false
 	}
@@ -197,7 +213,7 @@ func (e *ConnectedEditor) onPointerDown(cmd EditorCommand) bool {
 
 // onPointerMove 处理拖拽移动：保留按下时的锚点，把光标扩展到当前命中点。
 func (e *ConnectedEditor) onPointerMove(cmd EditorCommand) bool {
-	line, col, ok := e.hitTest(cmd.X, cmd.Y, cmd.CharIndex)
+	line, col, ok := e.hitTest(cmd)
 	if !ok {
 		return false
 	}
@@ -205,19 +221,36 @@ func (e *ConnectedEditor) onPointerMove(cmd EditorCommand) bool {
 	return true
 }
 
-// hitTest 命中行盒拿行号；列优先用渲染层回传的字级 CharIndex（rune 列），
-// 未命中（charIndex<0）才回退到几何 PickColumn 两档估算。
-// 行号仍走行盒几何命中——行盒是渲染层给的精确矩形，这一步本来就准，
-// 真正会错的是「点在第几个字」，那部分改由 Rust cluster 表负责。
-func (e *ConnectedEditor) hitTest(x, y float64, charIndex int) (line, col int, ok bool) {
+// hitTest 命中行盒拿行号 + 该行盒 nid；列优先用渲染层回传的字级 CharIndex（rune 列）。
+//
+// 归属校验（Editor 的 NodeID+CharIndex 绑定）：新后端 HitProbed=true 时，字级命中
+// 必须能证明「列来自当前几何命中的这一行」——即 HitOwnerID 非空且等于行盒 NodeID。
+// 否则（命中的是旁边普通 Text / 别的编辑器的文本，或命中文本无 editor 行祖先）
+// 忽略字级列、退回几何 PickColumn，绝不让不属于本行的命中结果移动本行光标。
+//
+// 老 wire（HitProbed=false）维持原行为：charIndex>=0 直接用（兼容未升级的装配层）。
+// 行号始终走行盒几何命中——行盒是渲染层给的精确矩形，这一步本来就准。
+func (e *ConnectedEditor) hitTest(cmd EditorCommand) (line, col int, ok bool) {
 	if e.boxes == nil {
 		return 0, 0, false
 	}
-	line, col, ok = HitTestLineBox(e.boxes(), x, y, e.state)
-	if ok && charIndex >= 0 {
-		col = charIndex // 字级命中优先，emoji/比例字体/混排全部精准
+	boxes := e.boxes()
+	line, col, nodeID, ok := hitTestLineBoxWithNode(boxes, cmd.X, cmd.Y, e.state)
+	if !ok {
+		return 0, 0, false
 	}
-	return line, col, ok
+	if cmd.CharIndex < 0 {
+		return line, col, true // 未提供字级列 → 几何 PickColumn
+	}
+	if cmd.HitProbed {
+		// 字级列来自渲染层「全场景最小文本命中」，需校验命中文本确实属于当前行盒。
+		// HitOwnerID 为空/"0" → 命中文本没有 editor 行祖先（普通 Text / 单行 Input）；
+		// 行盒 NodeID 为空 → 装配层未提供 nid，无法证明归属。两种都回退几何。
+		if cmd.HitOwnerID == "" || cmd.HitOwnerID == "0" || nodeID == "" || cmd.HitOwnerID != nodeID {
+			return line, col, true
+		}
+	}
+	return line, cmd.CharIndex, true // 归属校验通过或老 wire → 用字级列
 }
 
 // HitTestLineBox 纯函数：在一组行盒里找包含 (x,y) 且面积最小的行
@@ -225,6 +258,12 @@ func (e *ConnectedEditor) hitTest(x, y float64, charIndex int) (line, col int, o
 // 严格矩形命中：x/y 都必须落在盒内 [X,X+W)×[Y,Y+H)，盒外空白不命中。
 // 行号槽宽度由 LineBox.GutterWidth 注入；点行号槽等价列 0。
  func HitTestLineBox(boxes []LineBox, x, y float64, st *EditorState) (line, col int, ok bool) {
+	line, col, _, ok = hitTestLineBoxWithNode(boxes, x, y, st)
+	return line, col, ok
+}
+
+// hitTestLineBoxWithNode 同 HitTestLineBox，额外返回命中行盒的 NodeID 供归属校验。
+func hitTestLineBoxWithNode(boxes []LineBox, x, y float64, st *EditorState) (line, col int, nodeID string, ok bool) {
 	best := -1
 	bestArea := 0.0
 	for i, b := range boxes {
@@ -241,7 +280,7 @@ func (e *ConnectedEditor) hitTest(x, y float64, charIndex int) (line, col int, o
 		}
 	}
 	if best < 0 {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	b := boxes[best]
 	gutter := b.GutterWidth // <=0 视为无行号槽
@@ -252,7 +291,7 @@ func (e *ConnectedEditor) hitTest(x, y float64, charIndex int) (line, col int, o
 	if relX < 0 {
 		relX = 0
 	}
-	return b.Line, st.PickColumn(b.Line, relX), true
+	return b.Line, st.PickColumn(b.Line, relX), b.NodeID, true
 }
 
 // flushChange 在文档内容真变化时回调 onChange（对齐 Web onChange：仅内容变化触发，
