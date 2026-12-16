@@ -41,6 +41,7 @@ pub type EditorState struct {
     sig sourceCode    string
     doc           *Rope.Rope        // 文本权威：持久 Rope 根，编辑走 O(log N)；sourceCode 是它的字符串派生
     textDirty     bool              // sourceCode 落后于 doc：Text() 首次读取时惰性 O(N) 序列化一次
+    textRevision  uint64            // 文档内容版本号：仅内容真变化递增，供 onChange 零成本比对
     sig cursorLine    int
     sig cursorCol     int
     sig selAnchorLine int
@@ -1275,6 +1276,7 @@ func (s *EditorState) setSource(text string) {
 func (s *EditorState) setSourceFromRope(r *Rope.Rope, text string) {
     s.doc = r
     s.textDirty = true
+    s.textRevision++
     newLines := splitLines(text)
     changed := s.rebuildTokenCache(newLines)
     Signal.batch(() => {
@@ -1294,6 +1296,7 @@ func (s *EditorState) setSourceFromRope(r *Rope.Rope, text string) {
 func (s *EditorState) applyRopeDelta(r *Rope.Rope, dirty []int) {
     s.doc = r
     s.textDirty = true
+    s.textRevision++
     newCount := r.LineCount()
     // 只刷新受影响行的文本快照 + 失效其 token 缓存；新增行的缓存槽惰性创建。
     for _, i := range dirty {

@@ -41,6 +41,7 @@ const (
     sourceCode Signal.Signal[string]
     doc           *Rope.Rope        // 文本权威：持久 Rope 根，编辑走 O(log N)；sourceCode 是它的字符串派生
     textDirty     bool              // sourceCode 落后于 doc：Text() 首次读取时惰性 O(N) 序列化一次
+    textRevision  uint64            // 文档内容版本号：仅内容真变化递增，供 onChange 零成本比对（光标移动不变）
     cursorLine Signal.Signal[int]
     cursorCol Signal.Signal[int]
     selAnchorLine Signal.Signal[int]
@@ -869,6 +870,10 @@ func firstNonSpace(rs []rune) int {
  func (s *EditorState) Line() int { return s.cursorLine() }
  func (s *EditorState) Col() int  { return s.cursorCol() }
 
+// TextRevision 返回文档内容版本号：仅在文本真变化时递增（光标/选区/组字移动不变）。
+// 供 ConnectedEditor 零成本比对是否需要对 change 回调，避免纯导航时 O(N) 序列化全文。
+ func (s *EditorState) TextRevision() uint64 { return s.textRevision }
+
 // Text 返回整篇文本。sourceCode 是 doc 的惰性字符串投影：编辑只写 doc（O(log N)），
 // 标 textDirty；只有真正有人读全文时（导出/诊断/测试）才 O(N) 序列化一次，
 // 并在连续读取间复用。视图渲染从不走这里——它按行读 lineTextCache。
@@ -1275,6 +1280,7 @@ func (s *EditorState) setSource(text string) {
 func (s *EditorState) setSourceFromRope(r *Rope.Rope, text string) {
     s.doc = r
     s.textDirty = true
+    s.textRevision++
     newLines := splitLines(text)
     changed := s.rebuildTokenCache(newLines)
     Signal.Batch(func() {
@@ -1294,6 +1300,7 @@ func (s *EditorState) setSourceFromRope(r *Rope.Rope, text string) {
 func (s *EditorState) applyRopeDelta(r *Rope.Rope, dirty []int) {
     s.doc = r
     s.textDirty = true
+    s.textRevision++
     newCount := r.LineCount()
     // 只刷新受影响行的文本快照 + 失效其 token 缓存；新增行的缓存槽惰性创建。
     for _, i := range dirty {

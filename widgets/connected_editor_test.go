@@ -108,3 +108,133 @@ func TestConnectedEditor_Run(t *testing.T) {
 		t.Fatal("onRun 应被触发")
 	}
 }
+
+// TestHitTestLineBox_StrictRect 验证严格矩形命中：行盒右边界外空白不再误命中。
+func TestHitTestLineBox_StrictRect(t *testing.T) {
+	st := NewEditorState("abcdef\nghijkl")
+	boxes := []LineBox{
+		{Line: 0, X: 100, Y: 0, W: 200, H: 22, GutterWidth: 0},
+		{Line: 1, X: 100, Y: 22, W: 200, H: 22, GutterWidth: 0},
+	}
+	// x 恰在右边界外（X+W=300）→ 不命中
+	if _, _, ok := HitTestLineBox(boxes, 300, 10, st); ok {
+		t.Fatal("行盒右边界外不应命中")
+	}
+	// x 在右边界内一像素 → 命中
+	if _, _, ok := HitTestLineBox(boxes, 299, 10, st); !ok {
+		t.Fatal("行盒右边界内应命中")
+	}
+}
+
+// TestHitTestLineBox_GutterInjected 验证行号槽宽度由 LineBox 注入而非 core 硬编码。
+func TestHitTestLineBox_GutterInjected(t *testing.T) {
+	st := NewEditorState("abcdefghij")
+	// GutterWidth=20：x=X+25 落在槽外 5px → 列 >0
+	boxes := []LineBox{{Line: 0, X: 100, Y: 0, W: 200, H: 22, GutterWidth: 20}}
+	_, col1, _ := HitTestLineBox(boxes, 125, 10, st) // relX=5
+	// GutterWidth=100：同样 x=X+25 落在槽内 → 列 0
+	boxes[0].GutterWidth = 100
+	_, col2, _ := HitTestLineBox(boxes, 125, 10, st) // relX<0 → 0
+	if col1 <= 0 {
+		t.Fatalf("小 gutter 下 relX=5 应得到列>0，实际 %d", col1)
+	}
+	if col2 != 0 {
+		t.Fatalf("大 gutter 下应等价列 0，实际 %d", col2)
+	}
+}
+
+// TestConnectedEditor_PointerDragStateMachine 验证拖拽状态机：
+// down 起锚 → move 扩展选区 → up 复位；up 后的 move 不再扩展选区。
+func TestConnectedEditor_PointerDragStateMachine(t *testing.T) {
+	boxes := func() []LineBox {
+		return []LineBox{
+			{Line: 0, X: 0, Y: 0, W: 300, H: 22, GutterWidth: 0},
+			{Line: 1, X: 0, Y: 22, W: 300, H: 22, GutterWidth: 0},
+		}
+	}
+	// 两行各 3 字符：PickColumn 按字符宽度换算，用行首行尾做确定性断言
+	ce := NewConnectedEditor("aaa\nbbb", boxes, TextCommandEnv{})
+	ce.State().SetText("aaa\nbbb")
+	// down 在第一行行首（x=0,y=10）→ 光标 col 0，锚点 0
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1})
+	// move 到第二行行尾（x=299,y=30）→ 扩展选区跨两行
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointerSel, X: 299, Y: 30})
+	sel := ce.State().SelectedText()
+	if sel == "" {
+		t.Fatal("drag move 应扩展出非空选区")
+	}
+	// up 复位
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointerUp})
+	// 再次 move 时已非拖拽态：不应改变选区
+	before := ce.State().SelectedText()
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointerSel, X: 10, Y: 10})
+	after := ce.State().SelectedText()
+	if before != after {
+		t.Fatalf("pointer_up 后 move 不应再扩展选区，before=%q after=%q", before, after)
+	}
+}
+
+// TestConnectedEditor_ShiftClick 验证 Shift+点击扩展选区（保留锚点）。
+func TestConnectedEditor_ShiftClick(t *testing.T) {
+	boxes := func() []LineBox {
+		return []LineBox{
+			{Line: 0, X: 0, Y: 0, W: 300, H: 22, GutterWidth: 0},
+			{Line: 1, X: 0, Y: 22, W: 300, H: 22, GutterWidth: 0},
+		}
+	}
+	ce := NewConnectedEditor("aaa\nbbb", boxes, TextCommandEnv{})
+	ce.State().SetText("aaa\nbbb")
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 0, Y: 10, Detail: 1}) // 锚点在首位
+	ce.OnEvent(EditorCommand{Kind: EditorCmdPointer, X: 299, Y: 30, Detail: 1, Shift: true})
+	if ce.State().SelectedText() == "" {
+		t.Fatal("Shift+点击应扩展出非空选区")
+	}
+}
+
+// TestNewEmptyEditorState 验证空编辑器构造函数不填默认示例。
+func TestNewEmptyEditorState(t *testing.T) {
+	st := NewEmptyEditorState()
+	if got := st.Text(); got != "" {
+		t.Fatalf("NewEmptyEditorState 应为空文本，实际 %q", got)
+	}
+	// 对照：NewEditorState("") 仍是默认示例
+	if got := NewEditorState("").Text(); got == "" {
+		t.Fatal("NewEditorState(\"\") 应保持默认示例语义")
+	}
+}
+
+// TestEditorState_TextRevision 验证文本版本号只在内容真变化时递增。
+func TestEditorState_TextRevision(t *testing.T) {
+	st := NewEmptyEditorState()
+	r0 := st.TextRevision()
+	st.MoveEx(0, 1, false) // 纯光标移动
+	if st.TextRevision() != r0 {
+		t.Fatal("纯光标移动不应递增 textRevision")
+	}
+	st.SetCursor(0, 0)
+	st.Insert("x") // 内容变化
+	if st.TextRevision() != r0+1 {
+		t.Fatalf("插入应递增 textRevision 一次，r0=%d now=%d", r0, st.TextRevision())
+	}
+	st.Undo() // 撤销也是内容变化
+	if st.TextRevision() != r0+2 {
+		t.Fatalf("Undo 应再递增一次，now=%d", st.TextRevision())
+	}
+}
+
+// TestConnectedEditor_OnChangeNoTextScanOnNav 验证纯导航时不调用 Text()（用 revision 门控）。
+func TestConnectedEditor_OnChangeNoTextScanOnNav(t *testing.T) {
+	ed := NewConnectedEditorWithState(NewEmptyEditorState(), nil, TextCommandEnv{})
+	calls := 0
+	ed.SetOnChange(func(string) { calls++ })
+	// 纯导航：revision 不变 → onChange 不触发
+	ed.OnEvent(EditorCommand{Kind: EditorCmdMove, DCol: 1})
+	if calls != 0 {
+		t.Fatalf("纯导航不应触发 onChange，实际 %d 次", calls)
+	}
+	// 内容变化：触发一次
+	ed.OnEvent(EditorCommand{Kind: EditorCmdText, TextCommand: TextCommand{Kind: CmdCommit, Text: "a"}})
+	if calls != 1 {
+		t.Fatalf("内容变化应触发一次 onChange，实际 %d 次", calls)
+	}
+}
