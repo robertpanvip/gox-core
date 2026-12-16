@@ -639,7 +639,12 @@ func (p *parser) parseIfStmt() *Node {
 		for _, t := range et {
 			n.Add(t)
 		}
+		// else body 与 then body 一样：进入时恢复具名复合字面量能力，
+		// 否则 `else { return &T{...} }` 里的 &T{ 会被 noNamedComposite 守卫
+		// 挡下，拆成孤立的 &T 与 {..} 块（类型名丢失、生成非法 Go）。
+		p.noNamedComposite = false
 		n.Add(p.parseBlock())
+		p.noNamedComposite = true
 		return n
 	}
 	// 保守：else 后无 if/块，把 trivia 作为叶透传（切片外形态）。

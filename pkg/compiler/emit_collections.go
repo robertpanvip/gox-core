@@ -51,21 +51,39 @@ func detectCollections(root *Node) (bool, map[string]bool) {
 	if fv, ok := root.View.(*FileView); ok && strings.Contains(fv.Source, "gx:nocollections") {
 		return active, listVars // active 保持 false
 	}
-	var r *Resolver
+	// 第一遍：收集切片变量（bind 类型是 TSlice）。这些才可能承接 GX 集合链式调用。
 	walk(root, func(n *Node) bool {
-		if n.Kind == NSelector {
-			if v, ok := n.View.(*SelectorView); ok && v.Field != nil {
-				if _, isChain := gxChainMethods[v.Field.Text()]; isChain {
-					active = true
-				}
-			}
-		}
 		if n.Kind == NIdent && n.Bind != nil && n.Bind.Type.Kind == TSlice {
 			listVars[n.Name] = true
 		}
 		return true
 	})
-	_ = r
+	// 第二遍：只有「receiver 确实是切片」的 chain 方法调用才开启集合降级。
+	// 仅凭方法名字面匹配会把普通 Go 方法（如 dwctxt.find / os.Signal）误判成集合，
+	// 进而把整个文件的 []T 降级为 list.List[T]，在 range 等上下文生成非法 Go。
+	isSliceReceiver := func(base *Node) bool {
+		if base == nil {
+			return false
+		}
+		if base.Kind == NIdent && listVars[base.Name] {
+			return true
+		}
+		// []int{1,2}.len() 这类直接切片字面量 receiver。
+		if base.Kind == NCompositeLit && isSliceCompositeLit(base) {
+			return true
+		}
+		return false
+	}
+	walk(root, func(n *Node) bool {
+		if n.Kind == NSelector {
+			if v, ok := n.View.(*SelectorView); ok && v.Field != nil {
+				if _, isChain := gxChainMethods[v.Field.Text()]; isChain && isSliceReceiver(v.Base) {
+					active = true
+				}
+			}
+		}
+		return true
+	})
 	return active, listVars
 }
 
@@ -89,6 +107,13 @@ func (e *Emitter) emitSliceCompositeLit(n *Node, b *strings.Builder) {
 	// children: '[' [trivia] ']' [trivia] <type> '{' <elems> '}'。
 	// 先输出类型部分（']' 之后到 '{' 之前）到 list.List[...] 内，再原样输出 '{...}' 元素。
 	closed := false
+	// range 头部的复合字面量若含泛型实例化（list.List[T]{...}），Go 解析器会把
+	// 字面量的 '{' 与循环体 '{' 混淆，必须加括号消歧：`range (list.List[T]{...})`。
+	// 普通上下文不加括号，避免无谓改变生成形态。
+	needParen := hasForHeaderAncestor(n)
+	if needParen {
+		b.WriteString("(")
+	}
 	b.WriteString("list.List[")
 	for _, c := range n.Children {
 		if !closed {
@@ -115,6 +140,19 @@ func (e *Emitter) emitSliceCompositeLit(n *Node, b *strings.Builder) {
 		}
 		e.emitNode(c, b)
 	}
+	if needParen {
+		b.WriteString(")")
+	}
+}
+
+// hasForHeaderAncestor 判断节点是否位于 for/range 头部（NForHeader）之内。
+func hasForHeaderAncestor(n *Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Kind == NForHeader {
+			return true
+		}
+	}
+	return false
 }
 
 // emitSliceType 把 []T 降级为 list.List[T]（collectionsActive 时），并登记 list import。

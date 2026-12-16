@@ -622,6 +622,16 @@ func (p *parser) tryParseNamedCompositeLit() *Node {
 			k++
 			continue
 		}
+		// 泛型实例化 L[T] / pkg.L[T, U]：'[' 后配对到 ']'，整体作为类型名一部分。
+		// 支持 `for _, x := range L[string]{...}` 等泛型复合字面量（cmd/link dwarf.go）。
+		if !expectIdent && t.Text == "[" {
+			close := p.matchDelimAt(k, "[", "]")
+			if close < 0 {
+				return nil
+			}
+			k = close + 1
+			continue
+		}
 		break
 	}
 	if expectIdent || k >= len(toks) { // 必须以完整类型名结束

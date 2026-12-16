@@ -93,6 +93,14 @@ func (p *parser) parseParenGroup() *Node {
 			}
 		}
 		if depth == 1 && t.Kind == syntaxapi.Ident {
+			// 索引取值 + 二元运算符（如 `arg1[0] | arg1[1]`）是值表达式，不是
+			// 数组/切片类型：数组类型 `[N]T`/`[]T` 的 ']' 后必跟类型元素，不会
+			// 紧跟二元运算符。若误走类型解析，'arg1[0]' 会被当类型原子、'|' 被当
+			// union 分隔符，生成 `any` 而非位或（cmd/link dwarf.go 等真实代码踩中）。
+			if p.identIndexThenBinary(idx) {
+				n.Add(p.parseExpr(0))
+				continue
+			}
 			n.Add(p.parseTypeSafe())
 			continue
 		}
@@ -117,6 +125,48 @@ func (p *parser) parseParenGroup() *Node {
 		p.pos++
 	}
 	return n
+}
+
+// keywordBraceAhead 判断 pos 处的 struct/interface 关键字之后（跳过 trivia）是否
+// 紧跟 '{'。Go 在关键字后不插入分号，因此 `interface {`、`struct\n{` 都是合法的
+// 匿名类型写法；此前只检查紧邻 token，导致带空格/换行的匿名接口/结构体类型解析失败。
+func (p *parser) keywordBraceAhead(pos int) bool {
+	j := pos + 1
+	for j < len(p.toks) && isTrivia(p.toks[j]) {
+		j++
+	}
+	return j < len(p.toks) && p.toks[j].Text == "{"
+}
+
+// identIndexThenBinary 判断从 from 处的标识符开始，是否为「索引取值后紧跟二元
+// 运算符」的值表达式形态，例如 arg1[0] | arg1[1]、xs[i] + y。
+// 用于 parseParenGroup 区分值表达式与数组/切片类型：类型 [N]T / []T 的 ']' 后
+// 必跟类型元素（标识符/*/[/map 等），不会是二元运算符。
+func (p *parser) identIndexThenBinary(from int) bool {
+	j := from
+	if j >= len(p.toks) || p.toks[j].Kind != syntaxapi.Ident {
+		return false
+	}
+	j++ // 越过标识符
+	for j < len(p.toks) && isTrivia(p.toks[j]) {
+		j++
+	}
+	if j >= len(p.toks) || p.toks[j].Text != "[" {
+		return false
+	}
+	close := p.matchDelimAt(j, "[", "]")
+	if close < 0 {
+		return false
+	}
+	k := close + 1
+	for k < len(p.toks) && isTrivia(p.toks[k]) {
+		k++
+	}
+	if k >= len(p.toks) {
+		return false
+	}
+	_, isBinary := binaryPrec(p.toks[k].Text)
+	return isBinary
 }
 
 // parseTypeSafe 是 parseType 的防御包装：畸形输入（如未闭合的 func(A|func(A|...）
@@ -451,8 +501,9 @@ func (p *parser) parseTypeAtom() *Node {
 		return ft
 	}
 	// 匿名 struct 类型 struct{ fields }：建成 NStructType（区别于 type struct 声明 NType）。
-	// struct 在词法层是 Ident；后面紧跟 '{' 才是匿名类型（否则是名为 struct 的变量场景，极少）。
-	if !p.atEnd() && p.cur().Text == "struct" && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == "{" {
+	// struct 在词法层是 Ident；后面（可跨 trivia）是 '{' 才是匿名类型，否则是名为
+	// struct 的变量场景（极少）。关键字后不插分号，`struct {` / `struct\n{` 均合法。
+	if !p.atEnd() && p.cur().Text == "struct" && p.keywordBraceAhead(p.pos) {
 		st := &Node{Kind: NStructType}
 		p.eatText(st, "struct", NKeyword)
 		p.eatTrivia(st)
@@ -462,7 +513,7 @@ func (p *parser) parseTypeAtom() *Node {
 		return st
 	}
 	// 匿名 interface 类型 interface{ methods }：建成 NInterfaceType。
-	if !p.atEnd() && p.cur().Text == "interface" && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == "{" {
+	if !p.atEnd() && p.cur().Text == "interface" && p.keywordBraceAhead(p.pos) {
 		it := &Node{Kind: NInterfaceType}
 		p.eatText(it, "interface", NKeyword)
 		p.eatTrivia(it)

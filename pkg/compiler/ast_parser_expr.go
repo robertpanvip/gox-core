@@ -285,17 +285,33 @@ func (p *parser) parsePrimary() *Node {
 			continue
 		}
 		if t2.Text == "." {
-			// 类型断言 x.(T)：'.' 后紧跟 '('，读到匹配 ')' 建成 NTypeAssert。
-			if p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == "(" {
+			// Go 在 '.' 后不插入分号，因此 v.\n Field、v. /*c*/ Field 都是合法 selector。
+			// 先跨过 '.' 与下一 token 之间的 trivia（空格/换行/注释）再判定形态，
+			// 并把这些 trivia 挂进节点，保持 Print(Parse(src)) == src 无损。
+			dotIdx := p.pos
+			j := dotIdx + 1
+			for j < len(p.toks) && isTrivia(p.toks[j]) {
+				j++
+			}
+			nextIs := func(text string) bool {
+				return j < len(p.toks) && p.toks[j].Text == text
+			}
+			// 类型断言 x.(T)：'.'（跨 trivia）后是 '('。
+			if nextIs("(") {
 				base = p.parseTypeAssert(base)
 				continue
 			}
-			di := p.pos
+			di := dotIdx
 			dot := Leaf(NPunct, t2, di)
 			p.pos++
 			n := &Node{Kind: NSelector}
 			n.Add(base)
 			n.Add(dot)
+			// 消费 '.' 与字段名之间的 trivia 并挂到 n。
+			for !p.atEnd() && isTrivia(p.cur()) {
+				n.Add(Leaf(NTrivia, p.cur(), p.pos))
+				p.pos++
+			}
 			if !p.atEnd() && p.cur().Kind == syntaxapi.Ident {
 				ni := p.pos
 				id := Leaf(NIdent, p.cur(), ni)
@@ -374,6 +390,11 @@ func (p *parser) parseTypeAssert(base *Node) *Node {
 	n.Add(base)
 	n.Add(Leaf(NPunct, p.cur(), p.pos)) // '.'
 	p.pos++
+	// '.' 后的 trivia 挂到节点并跨过，再判定 '('（v.\n.(T) 等合法形态）。
+	for !p.atEnd() && isTrivia(p.cur()) {
+		n.Add(Leaf(NTrivia, p.cur(), p.pos))
+		p.pos++
+	}
 	if !p.atEnd() && p.cur().Text == "(" {
 		n.Add(Leaf(NPunct, p.cur(), p.pos))
 		p.pos++

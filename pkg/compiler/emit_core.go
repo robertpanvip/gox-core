@@ -708,6 +708,27 @@ func (e *Emitter) leafEmitted(n *Node) string {
 	if n.Kind == NKeyword && text == "pub" {
 		return ""
 	}
+	// followedByDot 判断标识符后（跳 trivia）紧跟 '.'。pkg.Type / map[chan<- pkg.T]
+	// 里的包名是散叶标识符，绝不能被 sig 读调用化成 pkg()（os/signal 的
+	// map[chan<- os.Signal] 曾因此生成 os().Signal）。真正的 sig 字段访问是
+	// NSelector 节点，走 emitSigSelector 分支，不经过裸标识符路径。
+	followedByDot := func(n *Node) bool {
+		if n.Parent == nil {
+			return false
+		}
+		seen := false
+		for _, sib := range n.Parent.Children {
+			if sib == n {
+				seen = true
+				continue
+			}
+			if !seen || sib.Kind == NTrivia {
+				continue
+			}
+			return sib.Kind == NPunct && sib.Tok.Text == "."
+		}
+		return false
+	}
 	if n.Kind == NIdent {
 		if text == "pub" && n.Parent != nil && n.Parent.Kind == NField {
 			return "" // 字段 pub 修饰符
@@ -721,7 +742,7 @@ func (e *Emitter) leafEmitted(n *Node) string {
 			return ext
 		}
 		base := e.identName(n)
-		if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) {
+		if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) && !followedByDot(n) {
 			base += "()"
 		}
 		return base

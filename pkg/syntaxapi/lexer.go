@@ -302,6 +302,9 @@ func (l *Lexer) next() Token {
 		if q == '\'' {
 			kind = Rune
 		}
+		// 字符串/rune 字面量可结束表达式：更新 prev，供后续 '<' 做 JSX/比较消歧。
+		// 此前遗漏导致 `"a" < b` / `'Z' < x` 的 '<' 被误判为 JSX 起点。
+		l.prev = string(q)
 		return Token{Kind: kind, Text: b.String(), Pos: p}
 	}
 	if c == '`' {
