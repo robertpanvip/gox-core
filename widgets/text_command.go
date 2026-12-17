@@ -25,6 +25,17 @@ import scene "github.com/robertpanvip/gox-core/runtime/scene"
 	 SessionID     uint64 // 聚焦会话 id（透传，供上层做乱序/过期过滤）
 	 Seq           uint64 // 会话内序号（透传）
 	 Revision      uint64 // 权威文本版本（透传）
+
+	// Preedit 区间信息（rune offset，相对 Text 所指的 preedit 串；-1 未提供）。
+	// 由后端把平台 UTF-8 byte offset 转成 rune offset 后填入，Core 内部统一 rune 口径。
+	// SelStart/SelEnd 是候选串内部光标/选中区间（winit Ime::Preedit 第二参）；
+	// MarkedStart/MarkedEnd 是文档级替换范围（-1=由 Core 维护，当前 preedit 叠加在光标处）。
+	 SelStart     int // preedit 内部选中起点；-1 无
+	 SelEnd       int // preedit 内部选中终点；-1 无
+	 MarkedStart  int // 文档级 marked 起点；-1 由 Core 维护
+	 MarkedEnd    int // 文档级 marked 终点；-1 由 Core 维护
+	 DeleteBefore int // DeleteSurroundingText：光标前删除 rune 数（预留）
+	 DeleteAfter  int // DeleteSurroundingText：光标后删除 rune 数（预留）
 }
 
 // 命令 kind 常量（与 Rust 统一文本输入协议对齐）。
@@ -93,6 +104,16 @@ const (
 		target.CommitText(cmd.Text)
 		return true
 	case CmdPreedit:
+		// 有候选选中区间且 target 支持时走 range 版本（preedit 内部光标/高亮）；
+		// 否则回退旧 SetPreedit，兼容未升级的 target。
+		if cmd.SelStart >= 0 && cmd.SelEnd >= 0 {
+			if rt, ok := target.(interface {
+				SetPreeditRange(text string, selStart, selEnd int)
+			}); ok {
+				rt.SetPreeditRange(cmd.Text, cmd.SelStart, cmd.SelEnd)
+				return true
+			}
+		}
 		target.SetPreedit(cmd.Text)
 		return true
 	case CmdBackspace:
@@ -184,6 +205,13 @@ var _ TextEditTarget = (*InputTarget)(nil)
  func (t *InputTarget) SetPreedit(text string) {
 	if t.Node != nil {
 		InputPreedit(t.Node, text)
+	}
+}
+// SetPreeditRange 更新组字串及其内部候选选中区间（rune offset，-1 无）。
+// 让 ApplyTextCommand 的 ime_preedit 能把 winit 候选光标透传到 InputState。
+ func (t *InputTarget) SetPreeditRange(text string, selStart, selEnd int) {
+	if t.Node != nil {
+		InputPreeditRange(t.Node, text, selStart, selEnd)
 	}
 }
 // ClearPreedit 作用于 target 绑定的 node 实例，而非全局焦点 fallback。

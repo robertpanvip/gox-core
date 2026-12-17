@@ -199,6 +199,70 @@ func TestInputTargetBindsToItsOwnNode(t *testing.T) {
 	}
 }
 
+// TestAdapterPreeditRange 验证 ime_preedit 的候选选中区间（winit Ime::Preedit
+// 第二参）经 ApplyTextCommand 贯通到 target：Editor 与 Input 两侧都要能读到。
+// 这是 preedit range 从协议到 Core 打通的核心断言。
+func TestAdapterPreeditRange(t *testing.T) {
+	t.Run("Editor-带sel", func(t *testing.T) {
+		st := NewEditorState("")
+		st.SetText("")
+		st.SetCursor(0, 0)
+		// "ni hao" 的候选选中 [2,5)（rune）——模拟用户选中某个候选词。
+		if !ApplyTextCommand(st, TextCommand{Kind: CmdPreedit, Text: "nihao", SelStart: 2, SelEnd: 5}, TextCommandEnv{}) {
+			t.Fatal("preedit 应被消费")
+		}
+		if st.PreeditText() != "nihao" {
+			t.Errorf("preedit 文本 want nihao, got %q", st.PreeditText())
+		}
+		a, b := st.PreeditSel()
+		if a != 2 || b != 5 {
+			t.Errorf("Editor PreeditSel want (2,5), got (%d,%d)", a, b)
+		}
+		if st.Text() != "" {
+			t.Errorf("preedit 不应进文档, got %q", st.Text())
+		}
+	})
+
+	t.Run("Editor-无sel回退", func(t *testing.T) {
+		st := NewEditorState("")
+		// 协议约定 -1=未提供（Rust 无 winit cursor 时明确发 -1）。
+		// 无 sel 走旧 SetPreedit，sel 保持 -1。
+		ApplyTextCommand(st, TextCommand{Kind: CmdPreedit, Text: "zhong", SelStart: -1, SelEnd: -1}, TextCommandEnv{})
+		a, b := st.PreeditSel()
+		if a != -1 || b != -1 {
+			t.Errorf("无 sel 时 PreeditSel want (-1,-1), got (%d,%d)", a, b)
+		}
+	})
+
+	t.Run("Editor-清空后sel复位", func(t *testing.T) {
+		st := NewEditorState("")
+		ApplyTextCommand(st, TextCommand{Kind: CmdPreedit, Text: "x", SelStart: 0, SelEnd: 1}, TextCommandEnv{})
+		ApplyTextCommand(st, TextCommand{Kind: CmdPreedit, Text: "", SelStart: -1, SelEnd: -1}, TextCommandEnv{})
+		a, b := st.PreeditSel()
+		if a != -1 || b != -1 {
+			t.Errorf("空 preedit 后 PreeditSel want (-1,-1), got (%d,%d)", a, b)
+		}
+	})
+
+	t.Run("Input-带sel", func(t *testing.T) {
+		Blur()
+		defer Blur()
+		_, box, _ := newSelInput(t, "cmd-preedit-range", "")
+		target := &InputTarget{Node: box, Value: func() string { return "" }}
+		if !ApplyTextCommand(target, TextCommand{Kind: CmdPreedit, Text: "nihao", SelStart: 2, SelEnd: 5}, TextCommandEnv{}) {
+			t.Fatal("preedit 应被消费")
+		}
+		st := stateOfNode(box)
+		if st.PreeditText() != "nihao" {
+			t.Errorf("preedit 文本 want nihao, got %q", st.PreeditText())
+		}
+		a, b := st.PreeditSel()
+		if a != 2 || b != 5 {
+			t.Errorf("Input PreeditSel want (2,5), got (%d,%d)", a, b)
+		}
+	})
+}
+
 // TestInputTargetNilNodeNoop 验证 Node 缺失时全方法安全 no-op。
 func TestInputTargetNilNodeNoop(t *testing.T) {
 	target := &InputTarget{}

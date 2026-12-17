@@ -29,11 +29,13 @@ import (
 
 // InputState 是单个 Input 实例的编辑焦点态。与 gx-input-id 一一绑定。
 pub type InputState struct {
-	sig caretCol    int    // 光标 rune 列
-	sig caretPinned bool   // 光标是否显式定位；false 时跟随文本末尾
-	sig preeditText string // IME 组字预览（未上屏）
-	sig selAnchor   int    // 选区锚点列；-1 表示无选区
-	sig windowStart int    // 拖选锁定的窗口起始 rune 列；-1 表示不覆盖
+	sig caretCol       int    // 光标 rune 列
+	sig caretPinned    bool   // 光标是否显式定位；false 时跟随文本末尾
+	sig preeditText    string // IME 组字预览（未上屏）
+	sig preeditSelStart int   // preedit 内部候选选中起点（rune）；-1 无
+	sig preeditSelEnd   int   // preedit 内部候选选中终点（rune）；-1 无
+	sig selAnchor      int    // 选区锚点列；-1 表示无选区
+	sig windowStart    int    // 拖选锁定的窗口起始 rune 列；-1 表示不覆盖
 
 	undoStack []inputEditSnapshot // 撤销栈：编辑前快照（含历史文本副本）
 	redoStack []inputEditSnapshot // 重做栈
@@ -52,11 +54,13 @@ type inputEditSnapshot struct {
 
 func newInputState() *InputState {
 	return &InputState{
-		caretCol:    0,
-		caretPinned: false,
-		preeditText: "",
-		selAnchor:   -1,
-		windowStart: -1,
+		caretCol:       0,
+		caretPinned:    false,
+		preeditText:    "",
+		preeditSelStart: -1,
+		preeditSelEnd:   -1,
+		selAnchor:      -1,
+		windowStart:    -1,
 	}
 }
 
@@ -130,7 +134,19 @@ pub func (s *InputState) CaretPinned() bool         { return s.caretPinned }
 pub func (s *InputState) SetCaretPinned(v bool)     { s.caretPinned = v }
 pub func (s *InputState) PreeditText() string       { return s.preeditText }
 pub func (s *InputState) SetPreeditText(v string)   { s.preeditText = v }
-pub func (s *InputState) SetPreedit(v string)       { s.preeditText = v }
+pub func (s *InputState) SetPreedit(v string) {
+	s.preeditText = v
+	s.preeditSelStart = -1
+	s.preeditSelEnd = -1
+}
+// SetPreeditRange 更新组字串及其内部候选选中区间（rune，开区间；-1 无）。
+pub func (s *InputState) SetPreeditRange(v string, selStart, selEnd int) {
+	s.preeditText = v
+	s.preeditSelStart = selStart
+	s.preeditSelEnd = selEnd
+}
+// PreeditSel 返回 preedit 内部候选选中区间（rune），-1 表示无。
+pub func (s *InputState) PreeditSel() (int, int) { return s.preeditSelStart, s.preeditSelEnd }
 pub func (s *InputState) SelAnchor() int            { return s.selAnchor }
 pub func (s *InputState) SetSelAnchor(v int)        { s.selAnchor = v }
 pub func (s *InputState) WindowStart() int          { return s.windowStart }
@@ -140,12 +156,18 @@ pub func (s *InputState) SetWindowStart(v int)      { s.windowStart = v }
 // 注意：旧实例的状态不在这里清零——它保留在自己的 state 里，切回时自然恢复。
 func (s *InputState) resetOnFocus() {
 	s.preeditText = ""
+	s.preeditSelStart = -1
+	s.preeditSelEnd = -1
 	s.caretPinned = false
 	s.selAnchor = -1
 	s.windowStart = -1
 }
 
-pub func (s *InputState) ClearPreedit()   { s.preeditText = "" }
+pub func (s *InputState) ClearPreedit() {
+	s.preeditText = ""
+	s.preeditSelStart = -1
+	s.preeditSelEnd = -1
+}
 pub func (s *InputState) ClearSelection() { s.selAnchor = -1 }
 
 // ---- 焦点态派生的纯计算（从 widgets.gx 搬来，参数显式带 state）----
@@ -544,5 +566,7 @@ pub func (s *InputState) restoreEdit(snap inputEditSnapshot) {
 	s.caretPinned = snap.CaretPinned
 	s.selAnchor = snap.SelAnchor
 	s.preeditText = ""
+	s.preeditSelStart = -1
+	s.preeditSelEnd = -1
 	s.windowStart = -1
 }

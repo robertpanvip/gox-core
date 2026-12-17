@@ -605,6 +605,22 @@ pub func InputPreedit(n *scene.Node, text string) bool {
 	return true
 }
 
+// InputPreeditRange 是组字态的节点级版本，额外携带 preedit 内部候选选中区间
+// （rune，开区间；-1 无）。供 InputTarget.SetPreeditRange 委托，把 winit
+// Ime::Preedit 第二参（候选光标/选中）透传到 InputState，供渲染层高亮。
+// 与 ClearPreeditAt 一样按节点绑定，不依赖全局焦点——target 持有稳定节点。
+pub func InputPreeditRange(n *scene.Node, text string, selStart int, selEnd int) bool {
+	if !IsInput(n) {
+		return false
+	}
+	st := stateOfNode(n)
+	if st == nil {
+		return false
+	}
+	st.SetPreeditRange(text, selStart, selEnd)
+	return true
+}
+
 // ClearPreedit 清空当前焦点实例的组字态。IME 上屏、取消组字或失焦时调用。
 pub func ClearPreedit() {
 	if s := focusedState(); s != nil {

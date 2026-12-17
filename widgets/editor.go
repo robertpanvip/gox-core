@@ -56,6 +56,8 @@ const (
      wideWidth     Signal.Signal[float64]
      caretSettled  Signal.Signal[bool]
      preedit       Signal.Signal[string] // 输入法组字态（未上屏的临时串）；不进 doc，只在光标处叠加显示
+     preeditSelStart Signal.Signal[int] // preedit 内部候选选中起点（rune）；-1 无
+     preeditSelEnd   Signal.Signal[int] // preedit 内部候选选中终点（rune）；-1 无
 
     rowVers *Signal.Vec[int] // 每行的独立版本信号（细粒度订阅）
     undoStack []editSnapshot
@@ -90,6 +92,8 @@ const (
         wideWidth:Signal.New(13.02),
         caretSettled:Signal.New(true),
         preedit:Signal.New(""),
+        preeditSelStart:Signal.New(-1),
+        preeditSelEnd:Signal.New(-1),
         rowVers:       Signal.NewVec(vers),
     }
     // 惰性解析：不再全文 tokenize。缓存切片按行数预留（nil 元素 = 该行未解析），
@@ -495,10 +499,24 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
 // SetPreedit 更新组字串；text 为空等价于 ClearPreedit。
  func (s *EditorState) SetPreedit(Text string) {
     s.preedit(Text)
+    s.preeditSelStart(-1)
+    s.preeditSelEnd(-1)
+}
+
+// SetPreeditRange 更新组字串及其内部候选选中区间（rune offset，-1 无）。
+// 实现 TextEditTarget 的可选扩展接口，让 ApplyTextCommand 透传 winit 候选光标。
+ func (s *EditorState) SetPreeditRange(Text string, selStart, selEnd int) {
+    s.preedit(Text)
+    s.preeditSelStart(selStart)
+    s.preeditSelEnd(selEnd)
 }
 
 // ClearPreedit 清空组字态（IME 取消组字 / 失焦 / 正式编辑前调用）。
- func (s *EditorState) ClearPreedit() { s.preedit("") }
+ func (s *EditorState) ClearPreedit() {
+    s.preedit("")
+    s.preeditSelStart(-1)
+    s.preeditSelEnd(-1)
+}
 
 // HasPreedit 报告当前是否有未上屏的组字串。
  func (s *EditorState) HasPreedit() bool { return s.preedit() != "" }
@@ -506,12 +524,15 @@ func dirtyLinesFromDelete(fl int, tl int) []int {
 // PreeditText 返回当前组字串。
  func (s *EditorState) PreeditText() string { return s.preedit() }
 
+// PreeditSel 返回 preedit 内部候选选中区间（rune，开区间）；-1 表示无。
+ func (s *EditorState) PreeditSel() (int, int) { return s.preeditSelStart(), s.preeditSelEnd() }
+
 // CommitPreedit 把组字串作为正式文本上屏并清空预览。
 // 走 Insert 统一落库（undo/选区/光标推进语义一致）。无组字时是 no-op。
  func (s *EditorState) CommitPreedit() {
     text := s.preedit()
     if text == "" { return }
-    s.preedit("")
+    s.ClearPreedit()
     s.Insert(text)
 }
 
