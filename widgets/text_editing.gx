@@ -14,7 +14,10 @@
 // 小写函数暴露（小写函数名跨 .gx 文件原名可见），调用方不直接碰 editPlan 字段。
 package widgets
 
-import Rope "github.com/robertpanvip/gox-core/runtime/rope"
+import (
+	uniseg "github.com/rivo/uniseg"
+	Rope "github.com/robertpanvip/gox-core/runtime/rope"
+)
 
 // runeCellCount 返回单个 rune 占用的显示格数：CJK/全角 2 格，其余 1 格。
 // 这是 Input 宽度估算与 Editor 点击换算/光标渲染共用的**统一口径**——
@@ -102,6 +105,70 @@ func clampEdit(n int, v int) int {
 	return v
 }
 
+// ---- grapheme cluster 边界（UAX#29，对齐浏览器退格/前删按字形簇）----
+//
+// 坐标统一为 rune offset，与 editPlan 一致。uniseg.StepString 按完整 UAX#29
+// 规则切分 grapheme cluster（emoji ZWJ 序列、带音标字符、区域指示符对等都不会被拆开）。
+// 关键性质：cluster 不跨换行符，故 Editor 只需传「当前行局部文本」即可精确算边界，
+// 避免对整篇 Rope 做 O(N) 展平；Input 为单行，直接传全文。
+
+// graphemeStartBefore 返回 pos（rune offset）左侧所在簇的起始 rune offset。
+// 退格时删除 [start, pos) 即删掉光标左侧一整个字形簇。
+// pos<=0 返回 0；pos 超长返回最后一个簇起点（夹到末尾簇）。
+func graphemeStartBefore(text string, pos int) int {
+	rs := []rune(text)
+	if len(rs) == 0 || pos <= 0 {
+		return 0
+	}
+	if pos > len(rs) {
+		pos = len(rs)
+	}
+	state := -1
+	rest := text
+	at := 0 // 当前簇在全文中的 rune 起点
+	for len(rest) > 0 {
+		cluster, next, _, newState := uniseg.StepString(rest, state)
+		state = newState
+		size := len([]rune(cluster))
+		// 簇覆盖 rune 区间 [at, at+size)。pos 落在簇内或簇末尾 => 该簇是左侧簇。
+		if pos <= at+size {
+			return at
+		}
+		at += size
+		rest = next
+	}
+	return at
+}
+
+// graphemeEndAfter 返回 pos（rune offset）右侧所在簇的结束 rune offset（开区间）。
+// 前删时删除 [pos, end) 即删掉光标右侧一整个字形簇。
+// pos>=len 返回 len；pos<0 返回 0。
+func graphemeEndAfter(text string, pos int) int {
+	rs := []rune(text)
+	n := len(rs)
+	if n == 0 || pos >= n {
+		return n
+	}
+	if pos < 0 {
+		return 0
+	}
+	state := -1
+	rest := text
+	at := 0
+	for len(rest) > 0 {
+		cluster, next, _, newState := uniseg.StepString(rest, state)
+		state = newState
+		size := len([]rune(cluster))
+		// 簇覆盖 [at, at+size)。pos 落在簇内（含起点）=> 该簇是右侧簇。
+		if pos < at+size {
+			return at + size
+		}
+		at += size
+		rest = next
+	}
+	return n
+}
+
 // planInsert 在选区（或光标）处插入文本：有选区先替换选区，光标落在插入串末尾。
 func planInsert(n int, selStart int, selEnd int, text string) editPlan {
 	if text == "" {
@@ -120,8 +187,10 @@ func planInsert(n int, selStart int, selEnd int, text string) editPlan {
 	return editPlan{delStart: s, delEnd: e, caret: caret, insert: text, changed: true}
 }
 
-// planBackspace 退格：有选区删选区，否则删光标左侧一个 rune（列 0 无动作）。
-func planBackspace(n int, selStart int, selEnd int, caret int) editPlan {
+// planBackspace 退格：有选区删选区，否则删光标左侧一个 grapheme 簇（列 0 无动作）。
+// clusterStart 是调用方按 UAX#29 算出的左侧簇起点（绝对 rune offset）；合法时用它
+// 替换默认的单 rune 回退。行首时 clusterStart==c，回退到 c-1 即删换行符合并上一行。
+func planBackspace(n int, selStart int, selEnd int, caret int, clusterStart int) editPlan {
 	s := clampEdit(n, selStart)
 	e := clampEdit(n, selEnd)
 	if e > s {
@@ -131,11 +200,17 @@ func planBackspace(n int, selStart int, selEnd int, caret int) editPlan {
 	if c == 0 {
 		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
 	}
-	return editPlan{delStart: c - 1, delEnd: c, caret: c - 1, insert: "", changed: true}
+	del := c - 1 // 单 rune 回退（跨行合并 / 调用方未提供合法簇边界时）
+	if clusterStart >= 0 && clusterStart < c {
+		del = clusterStart
+	}
+	return editPlan{delStart: del, delEnd: c, caret: del, insert: "", changed: true}
 }
 
-// planDeleteForward 前向删（Delete 键）：有选区删选区，否则删光标处一个 rune（末尾无动作）。
-func planDeleteForward(n int, selStart int, selEnd int, caret int) editPlan {
+// planDeleteForward 前向删（Delete 键）：有选区删选区，否则删光标右侧一个 grapheme 簇（末尾无动作）。
+// clusterEnd 是调用方按 UAX#29 算出的右侧簇终点（开区间绝对 rune offset）；合法时用它
+// 替换默认的单 rune 回退。行尾时 clusterEnd==c，回退到 c+1 即删换行符合并下一行。
+func planDeleteForward(n int, selStart int, selEnd int, caret int, clusterEnd int) editPlan {
 	s := clampEdit(n, selStart)
 	e := clampEdit(n, selEnd)
 	if e > s {
@@ -146,7 +221,11 @@ func planDeleteForward(n int, selStart int, selEnd int, caret int) editPlan {
 		// no-op：光标保持在调用方传入的位置（clamp 到 [0,n]），不要回退到 0。
 		return editPlan{delStart: c, delEnd: c, caret: c, insert: "", changed: false}
 	}
-	return editPlan{delStart: c, delEnd: c + 1, caret: c, insert: "", changed: true}
+	end := c + 1 // 单 rune 回退
+	if clusterEnd > c && clusterEnd <= n {
+		end = clusterEnd
+	}
+	return editPlan{delStart: c, delEnd: end, caret: c, insert: "", changed: true}
 }
 
 // planDeleteSelection 删除当前选区（Ctrl+X 剪半边）；无选区无动作。
@@ -191,15 +270,17 @@ func editInsertString(value string, selStart int, selEnd int, text string) (stri
 	return applyPlanToString(value, p), p.caret, p.changed
 }
 
-// editBackspaceString 退格：返回新文本与新光标。
+// editBackspaceString 退格：返回新文本与新光标。单行全文算簇，退格删左侧一整簇。
 func editBackspaceString(value string, selStart int, selEnd int, caret int) (string, int, bool) {
-	p := planBackspace(len([]rune(value)), selStart, selEnd, caret)
+	clusterStart := graphemeStartBefore(value, caret)
+	p := planBackspace(len([]rune(value)), selStart, selEnd, caret, clusterStart)
 	return applyPlanToString(value, p), p.caret, p.changed
 }
 
-// editDeleteForwardString 前向删：返回新文本与新光标。
+// editDeleteForwardString 前向删：返回新文本与新光标。单行全文算簇，前删删右侧一整簇。
 func editDeleteForwardString(value string, selStart int, selEnd int, caret int) (string, int, bool) {
-	p := planDeleteForward(len([]rune(value)), selStart, selEnd, caret)
+	clusterEnd := graphemeEndAfter(value, caret)
+	p := planDeleteForward(len([]rune(value)), selStart, selEnd, caret, clusterEnd)
 	return applyPlanToString(value, p), p.caret, p.changed
 }
 
@@ -235,15 +316,38 @@ func editInsertRope(r *Rope.Rope, n int, selStart int, selEnd int, text string) 
 	return applyPlanToRope(r, p)
 }
 
-// editBackspaceRope 退格（Rope 版）：返回新 Rope 与新光标 offset。
+// lineLocalClusterStart 在 Rope 的 caret 所在行内算「左侧簇起点」的绝对 rune offset。
+// 只取当前行文本（cluster 不跨 \n），避免对整篇 Rope 做 O(N) 展平。
+// caret 落在行首（col==0）时返回 caret 本身——planBackspace 据此回退到 c-1 删换行合并上一行。
+func lineLocalClusterStart(r *Rope.Rope, caret int) int {
+	line, col := r.OffsetToLineCol(caret)
+	lineStart := r.LineStart(line)
+	lineText := r.Line(line)
+	local := graphemeStartBefore(lineText, col)
+	return lineStart + local
+}
+
+// lineLocalClusterEnd 在 Rope 的 caret 所在行内算「右侧簇终点」的绝对 rune offset（开区间）。
+// caret 落在行尾（col==len(line)）时返回 caret 本身——planDeleteForward 据此回退到 c+1 删换行合并下一行。
+func lineLocalClusterEnd(r *Rope.Rope, caret int) int {
+	line, col := r.OffsetToLineCol(caret)
+	lineStart := r.LineStart(line)
+	lineText := r.Line(line)
+	local := graphemeEndAfter(lineText, col)
+	return lineStart + local
+}
+
+// editBackspaceRope 退格（Rope 版）：返回新 Rope 与新光标 offset。按行算簇整删。
 func editBackspaceRope(r *Rope.Rope, n int, selStart int, selEnd int, caret int) (*Rope.Rope, int) {
-	p := planBackspace(n, selStart, selEnd, caret)
+	clusterStart := lineLocalClusterStart(r, caret)
+	p := planBackspace(n, selStart, selEnd, caret, clusterStart)
 	return applyPlanToRope(r, p)
 }
 
-// editDeleteForwardRope 前向删（Rope 版）：返回新 Rope 与新光标 offset。
+// editDeleteForwardRope 前向删（Rope 版）：返回新 Rope 与新光标 offset。按行算簇整删。
 func editDeleteForwardRope(r *Rope.Rope, n int, selStart int, selEnd int, caret int) (*Rope.Rope, int) {
-	p := planDeleteForward(n, selStart, selEnd, caret)
+	clusterEnd := lineLocalClusterEnd(r, caret)
+	p := planDeleteForward(n, selStart, selEnd, caret, clusterEnd)
 	return applyPlanToRope(r, p)
 }
 

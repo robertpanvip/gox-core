@@ -349,8 +349,8 @@ func ropeDeleteRange(r *Rope.Rope, fl int, fc int, tl int, tc int) *Rope.Rope {
     return r.Delete(start, end-start)
 }
 
-// ropeBackspaceAt 在 (ln,col) 退格：行内删一个 rune；行首则并入上一行。
-// 返回新根、新行、新列。决策走共享原语 editBackspaceRope（planBackspace）。
+// ropeBackspaceAt 在 (ln,col) 退格：行内删一个 grapheme 簇；行首则并入上一行。
+// 返回新根、新行、新列。决策走共享原语 editBackspaceRope（planBackspace，按行算簇边界）。
 func ropeBackspaceAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
@@ -374,8 +374,8 @@ func ropeNewlineAt(r *Rope.Rope, ln int, col int) (*Rope.Rope, int, int) {
     return r.Insert(off, "\n"), ln + 1, 0
 }
 
-// ropeDeleteForward 删除光标后一个 rune：行尾则并入下一行。返回新根与新列。
-// 决策走共享原语 editDeleteForwardRope（planDeleteForward）。
+// ropeDeleteForward 删除光标后一个 grapheme 簇：行尾则并入下一行。返回新根与新列。
+// 决策走共享原语 editDeleteForwardRope（planDeleteForward，按行算簇边界）。
 func ropeDeleteForward(r *Rope.Rope, ln int, col int) (*Rope.Rope, int) {
     if r == nil { r = Rope.Of("") }
     lc := r.LineCount()
