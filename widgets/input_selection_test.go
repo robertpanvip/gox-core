@@ -46,6 +46,33 @@ func TestInputSelectAllAndReplace(t *testing.T) {
 	}
 }
 
+// TestLegacyInputAPIsUseSharedEditPlan 验证 InputChar/InputBackspace 这两个兼容别名
+// 已委托到共享编辑原语：存在选区时分别替换/删除选区，而非绕开旧实现直接拼串。
+// 旧实现 InputChar = inputValue+ch、InputBackspace = 删末尾 rune，均会无视选区。
+func TestLegacyInputAPIsUseSharedEditPlan(t *testing.T) {
+	Blur()
+	defer Blur()
+	inp, box, v := newSelInput(t, "legacy-api", "abcdef")
+	Focus(box)
+	inp.Update()
+
+	SetSelection(v(), 1, 4) // 选中 "bcd"
+	inp.Update()
+	InputChar(box, 'X') // 应替换选区为 "X"
+	inp.Update()
+	if got := v(); got != "aXef" {
+		t.Errorf("InputChar 应经共享原语替换选区得到 aXef, got %q", got)
+	}
+
+	SetSelection(v(), 1, 2) // 在 "aXef" 中选中 "X"
+	inp.Update()
+	InputBackspace(box) // 应删除选区 "X"
+	inp.Update()
+	if got := v(); got != "aef" {
+		t.Errorf("InputBackspace 应经共享原语删除选区得到 aef, got %q", got)
+	}
+}
+
 // TestInputSelectionDelete 验证选中区间后 Backspace/Delete 删除整段选区。
 func TestInputSelectionDelete(t *testing.T) {
 	Blur()

@@ -648,24 +648,20 @@ pub func ClearSelectionAt(n *scene.Node) {
 	}
 }
 
-// InputChar 把一个可打印字符追加到焦点输入框，返回是否处理。
+// InputChar 在目标输入框当前光标处插入一个可打印字符，返回是否处理。
+//
+// 它是 InputCharAt 的兼容别名：两者签名与语义完全相同。历史实现曾绕开共享原语
+// 直接拼串（inputValue(n)+string(ch)），既无视选区替换也不更新光标态；统一委托
+// 到 InputCharAt 后，IME 上屏与键盘输入走同一份 planInsert 决策与副作用。
+// 光标未显式定位时 EffectiveCaret 跟随文本末尾，故“追加到末尾”语义保持不变。
 pub func InputChar(n *scene.Node, ch rune) bool {
-	if !IsInput(n) {
-		return false
-	}
-	return dispatchText(n, inputValue(n)+string(ch))
+	return InputCharAt(n, ch)
 }
 
-// InputBackspace 删除焦点输入框末尾一个字符（按 rune），返回是否处理。
+// InputBackspace 删除目标输入框光标左侧一个字符（按 rune），返回是否处理。
+// 同 InputChar，委托到 InputBackspaceAt 走共享 planBackspace 决策，列 0 无动作。
 pub func InputBackspace(n *scene.Node) bool {
-	if !IsInput(n) {
-		return false
-	}
-	rs := []rune(inputValue(n))
-	if len(rs) == 0 {
-		return false
-	}
-	return dispatchText(n, string(rs[:len(rs)-1]))
+	return InputBackspaceAt(n)
 }
 
 // ---------- Card / Badge / Progress / Divider ----------
@@ -1067,10 +1063,8 @@ pub func FocusAt(n *scene.Node, localX float64) bool {
 	st := stateOfNode(n)
 	st.SetWindowStart(-1) // 新点击定位：解除上次拖选锁定的窗口
 	text := inputValue(n)
-	st.SetCaretCol(st.CaretPickGlobal(text, localX))
-	st.SetSelAnchor(-1) // 普通点击落光标即取消选区；拖选起点由 SelectAtPoint 负责
-	st.SetCaretPinned(true)
-	fireInputSync(text)
+	// 普通点击落光标即取消选区；拖选起点由 SelectAtPoint 负责。
+	settleCaret(st, text, st.CaretPickGlobal(text, localX))
 	return true
 }
 
@@ -1103,6 +1097,36 @@ pub func ExtendSelectionToPoint(n *scene.Node, localX float64) bool {
 	return true
 }
 
+// applyInputEdit 是单行 Input 编辑命令的统一「应用」出口。
+//
+// 五个编辑入口（InputCharAt/InputBackspaceAt/InputDeleteAt/DeleteSelection/InputPasteAt）
+// 的决策已全部下沉到 text_editing 共享原语，各自的差异只剩「算 next/caret」；
+// 应用副作用（派发新值 → 折叠光标并落列 → 触发装配层同步）完全同质，收敛到这里，
+// 避免每个入口各写一遍 SetCaretCol/SetSelAnchor/SetCaretPinned/fireInputSync。
+//
+// 语义：dispatchText 失败（节点无 onInput handler）时不改动焦点态、返回 false；
+// 成功时把光标落到 caret 列、清除选区、pin 住光标，并触发同步回调。
+func applyInputEdit(n *scene.Node, st *InputState, next string, caret int) bool {
+	if !dispatchText(n, next) {
+		return false
+	}
+	st.SetCaretCol(caret)
+	st.SetSelAnchor(-1) // 编辑后选区折叠为光标
+	st.SetCaretPinned(true)
+	fireInputSync(next)
+	return true
+}
+
+// settleCaret 把光标落到 col 并清除选区、pin 住、触发同步。
+// 供「光标已算好、无需派发文本」的定位类命令复用：MoveCaret/MoveCaretTo/FocusAt。
+// 与 applyInputEdit 共享同样的落列副作用，但不含 dispatchText。
+func settleCaret(st *InputState, text string, col int) {
+	st.SetCaretCol(col)
+	st.SetSelAnchor(-1)
+	st.SetCaretPinned(true)
+	fireInputSync(text)
+}
+
 // InputCharAt 在当前光标列插入一个可打印字符，光标后移一位。
 // 空光标列（0）等价于头部插入；末尾列等价于原有的尾部追加。
 pub func InputCharAt(n *scene.Node, ch rune) bool {
@@ -1114,14 +1138,7 @@ pub func InputCharAt(n *scene.Node, ch rune) bool {
 	s, e := st.SelectionRange(value)
 	// 编辑决策走共享原语（与 EditorState.Insert 同一套语义），仅「应用」用 string。
 	next, caret, _ := editInsertString(value, s, e, string(ch))
-	if !dispatchText(n, next) {
-		return false
-	}
-	st.SetCaretCol(caret)
-	st.SetSelAnchor(-1)
-	st.SetCaretPinned(true)
-	fireInputSync(next)
-	return true
+	return applyInputEdit(n, st, next, caret)
 }
 
 // InputBackspaceAt 删除光标左侧一个字符（按 rune），光标左移一位。
@@ -1139,14 +1156,7 @@ pub func InputBackspaceAt(n *scene.Node) bool {
 	if !changed {
 		return false
 	}
-	if !dispatchText(n, next) {
-		return false
-	}
-	st.SetCaretCol(caret)
-	st.SetSelAnchor(-1)
-	st.SetCaretPinned(true)
-	fireInputSync(next)
-	return true
+	return applyInputEdit(n, st, next, caret)
 }
 
 // InputDeleteAt 删除光标右侧一个字符（Delete 键），光标列不变。
@@ -1163,14 +1173,7 @@ pub func InputDeleteAt(n *scene.Node) bool {
 	if !changed {
 		return false
 	}
-	if !dispatchText(n, next) {
-		return false
-	}
-	st.SetCaretCol(caret)
-	st.SetSelAnchor(-1)
-	st.SetCaretPinned(true)
-	fireInputSync(next)
-	return true
+	return applyInputEdit(n, st, next, caret)
 }
 
 // DeleteSelection 删除当前选区（Ctrl+X 的"剪"半边 / 显式删除键）。
@@ -1187,14 +1190,7 @@ pub func DeleteSelection(n *scene.Node) bool {
 	if !changed {
 		return false
 	}
-	if !dispatchText(n, next) {
-		return false
-	}
-	st.SetCaretCol(caret)
-	st.SetSelAnchor(-1)
-	st.SetCaretPinned(true)
-	fireInputSync(next)
-	return true
+	return applyInputEdit(n, st, next, caret)
 }
 
 // InputPasteAt 在光标列插入任意文本（Ctrl+V），光标移到插入串末尾。
@@ -1207,14 +1203,7 @@ pub func InputPasteAt(n *scene.Node, text string) bool {
 	s, e := st.SelectionRange(value)
 	// 编辑决策走共享原语（与 EditorState.Paste 同一套语义）。
 	next, caret, _ := editInsertString(value, s, e, text)
-	if !dispatchText(n, next) {
-		return false
-	}
-	st.SetCaretCol(caret)
-	st.SetSelAnchor(-1)
-	st.SetCaretPinned(true)
-	fireInputSync(next)
-	return true
+	return applyInputEdit(n, st, next, caret)
 }
 
 // ---- 光标移动（方向键 / Home / End）----
@@ -1235,10 +1224,7 @@ pub func MoveCaret(n *scene.Node, delta int, extend bool) bool {
 		}
 		st.SetSelection(text, a, col)
 	} else {
-		st.SetCaretCol(col)
-		st.SetSelAnchor(-1)
-		st.SetCaretPinned(true)
-		fireInputSync(text)
+		settleCaret(st, text, col)
 	}
 	return true
 }
@@ -1259,10 +1245,7 @@ pub func MoveCaretTo(n *scene.Node, col int, extend bool) bool {
 		}
 		st.SetSelection(text, a, col)
 	} else {
-		st.SetCaretCol(col)
-		st.SetSelAnchor(-1)
-		st.SetCaretPinned(true)
-		fireInputSync(text)
+		settleCaret(st, text, col)
 	}
 	return true
 }
