@@ -23,11 +23,16 @@ type CardProps struct {
 }
 
 pub func Card(props CardProps) *scene.Instance {
-    return <div class="card"><h1>{props.title}</h1><span>{props.n}</span></div>
+    return <div class="card">
+        <h1>{props.title}</h1>
+        <span>{props.n}</span>
+    </div>
 }
 
 func main() {
     // 省略类型名：不写 CardProps，编译器从 Card 的签名推断并补全。
-    view := <div id="app"><Card title="Gox" n={42}/></div>
+    view := <div id="app">
+        <Card title="Gox" n={42} />
+    </div>
     fmt.Println(view)
 }

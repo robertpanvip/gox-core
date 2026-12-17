@@ -103,12 +103,21 @@ pub func Table(props scene.Props) *scene.Instance {
 				emitValue(h, ctx, strconv.itoa(index))
 			}
 		}
-		return <div gx-role="table-row" gx-row-index={strconv.itoa(index)}
-			flexDirection="row" alignItems="center" height={fmt.sprintf("%g", rowHeight)}
-			borderBottom={ThemeBorder2} borderWidth={HairlineWidth}
-			bg?={stripeBg()} onClick={onRowClick}>
-			<For each={items} key={(ci int) => ci}>{(ci int) => tableCell(cellText(row, ci()), cols[ci()], ci())}</For>
-		</div>
+		return <div
+            gx-role="table-row"
+            gx-row-index={strconv.itoa(index)}
+            flexDirection="row"
+            alignItems="center"
+            height={fmt.sprintf("%g", rowHeight)}
+            borderBottom={ThemeBorder2}
+            borderWidth={HairlineWidth}
+            bg?={stripeBg()}
+            onClick={onRowClick}
+        >
+            <For each={items} key={(ci int) => ci}>
+                {(ci int) => tableCell(cellText(row, ci()), cols[ci()], ci())}
+            </For>
+        </div>
 	}
 
 	list := VirtualList(scene.Props{
@@ -129,17 +138,32 @@ pub func Table(props scene.Props) *scene.Instance {
 	// macOS NSTableView：整表是一张带圆角与细描边的平面，overflow=hidden
 	// 让表头底与斑马纹都被圆角裁切，避免在四角溢出方角。不套阴影，
 	// 外层 group 已提供卡片层次。
-	return <div gx-role="table" flexDirection="column"
-		bg={ThemePanel} borderRadius={RadiusCard} corner-style={CornerStyleContinuous}
-		border={ThemeBorder2} borderWidth={HairlineWidth}
-		overflow="hidden" width?={width()}>
-		<div gx-role="table-head" flexDirection="row" alignItems="center"
-			height={fmt.sprintf("%g", rowHeight)} bg={ThemeFill}
-			borderBottom={ThemeBorder2} borderWidth={HairlineWidth}>
-			<For each={headItems} key={(ci int) => ci}>{(ci int) => tableHeadCell(cols[ci()], onSort())}</For>
-		</div>
-		<TableBody/>
-	</div>
+	return <div
+        gx-role="table"
+        flexDirection="column"
+        bg={ThemePanel}
+        borderRadius={RadiusCard}
+        corner-style={CornerStyleContinuous}
+        border={ThemeBorder2}
+        borderWidth={HairlineWidth}
+        overflow="hidden"
+        width?={width()}
+    >
+        <div
+            gx-role="table-head"
+            flexDirection="row"
+            alignItems="center"
+            height={fmt.sprintf("%g", rowHeight)}
+            bg={ThemeFill}
+            borderBottom={ThemeBorder2}
+            borderWidth={HairlineWidth}
+        >
+            <For each={headItems} key={(ci int) => ci}>
+                {(ci int) => tableHeadCell(cols[ci()], onSort())}
+            </For>
+        </div>
+        <TableBody />
+    </div>
 }
 
 // tableColumns 读取列定义，兼容 []TableColumn / func() []TableColumn / func() any。
@@ -258,6 +282,15 @@ func tableCell(text string, col TableColumn, colIndex int) *scene.Instance {
 	if colIndex == 0 {
 		textColor, weight = ThemeText, "bold"
 	}
-	return <div gx-role="table-cell" width={w} padding="8"
-		fontSize={FontBody} weight={weight} color={textColor} textAlign={align}>{text}</div>
+	return <div
+        gx-role="table-cell"
+        width={w}
+        padding="8"
+        fontSize={FontBody}
+        weight={weight}
+        color={textColor}
+        textAlign={align}
+    >
+        {text}
+    </div>
 }

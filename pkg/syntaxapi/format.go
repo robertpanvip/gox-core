@@ -73,62 +73,23 @@ func normalizeText(s string) string { return NormalizeText(s) }
 // AST，而 GX 含 JSX/语法糖不是合法 Go，无法直接套用。纯 Go 源码请用 gxcore.FormatGo。
 func Format(src string) string {
 	toks := New(src).AllTokens()
+
+	// 对齐 go 格式化（gofmt）：Go 片段用源码偏移原样拷贝，一个字符都不改——
+	// 行首缩进、tab、struct 字段列对齐、switch/case、注释、续行全部交给 gofmt。
+	// formatter 只做一件事：把内嵌的 JSX token 替换成按统一规则重排的 JSX。
+	// 这样既拿到 Prettier 风格 JSX，又绝不动 Go 排版（历史实现用简单花括号
+	// depth 重算 Go 缩进/合并行内空白，既违背 gofmt 又改坏注释对齐）。
 	var b strings.Builder
 	b.Grow(len(src))
-
-	depth := 0          // 花括号块层级
-	atLineStart := true // 是否处于行首（尚未写该行实质内容）
-	prevSpace := false  // 上一个输出是否为空白，用于合并行内连续空格
+	cursor := 0 // src 中已原样拷贝到的位置
+	depth := 0  // 花括号块层级，仅用于 JSX 内部缩进基准（每级 4 空格）
 
 	for _, t := range toks {
 		if t.Kind == EOF {
 			break
 		}
-
-		switch t.Kind {
-		case Newline:
-			b.WriteString("\n")
-			atLineStart = true
-			prevSpace = false
-			continue
-		case Space:
-			// 行首空白由缩进逻辑统一生成；行内连续空白合并为单个空格。
-			if !atLineStart && !prevSpace {
-				b.WriteString(" ")
-				prevSpace = true
-			}
-			continue
-		case JSX:
-			if atLineStart {
-				b.WriteString(indentSpaces(depth))
-				atLineStart = false
-			}
-			// 统一语法内核只做纯语法解析（不聚合条件指令），格式化保留源码原写法。
-			p := newJSXParser(t.Text, NoPos)
-			n := p.parseElement()
-			if n == nil {
-				b.WriteString(t.Text)
-			} else {
-				writeJSXNode(&b, n, depth*jsxFormatStep)
-			}
-			atLineStart = false
-			prevSpace = false
-			continue
-		}
-
-		// 实质 token：Ident / Number / String / Rune / Template / Comment / Operator。
-		if atLineStart {
-			d := depth
-			// 闭合花括号与 case/default 与块起始对齐，退一级。
-			if d > 0 && (t.Kind == Operator && t.Text == "}" ||
-				t.Kind == Ident && (t.Text == "case" || t.Text == "default")) {
-				d--
-			}
-			b.WriteString(indentSpaces(d))
-			atLineStart = false
-		}
-		b.WriteString(t.Text)
-		prevSpace = false
+		// 花括号进出只由独立 operator token 体现；JSX 内部的花括号属于 JSX
+		// token 原文，不计入 depth，故这里统计的是 JSX 所在的 Go 块层级。
 		if t.Kind == Operator {
 			if t.Text == "{" {
 				depth++
@@ -136,13 +97,29 @@ func Format(src string) string {
 				depth--
 			}
 		}
-	}
-	return b.String()
-}
+		if t.Kind != JSX {
+			continue
+		}
+		start := t.Pos.Offset
+		if start < cursor || start > len(src) {
+			continue // 位置异常：跳过，保守保留原文
+		}
+		// JSX 之前的 Go 源码（含缩进/空白/对齐）原样拷贝。
+		b.WriteString(src[cursor:start])
 
-// indentSpaces 返回 depth 级缩进（每级 jsxFormatStep 个空格），与 JSX 排版共用同一缩进宽度。
-func indentSpaces(depth int) string {
-	return jsxSpaces(depth * jsxFormatStep)
+		// JSX 内部用 depth 作为缩进基准，保持既有的 Prettier 观感（每级 4 空格）。
+		p := newJSXParser(t.Text, NoPos)
+		n := p.parseElement()
+		if n == nil {
+			b.WriteString(t.Text)
+		} else {
+			writeJSXNode(&b, n, depth*jsxFormatStep)
+		}
+		cursor = start + len(t.Text)
+	}
+	// 末尾剩余 Go 源码原样拷贝。
+	b.WriteString(src[cursor:])
+	return b.String()
 }
 
 const (
@@ -244,16 +221,17 @@ func writeJSXNode(b *strings.Builder, n *JSXNode, indent int) {
 	b.WriteString("</" + n.Name + ">")
 }
 
-// jsxWriteOpenTag 打印开始标签。selfClosing 为 true 时输出 `/>`。
+// jsxWriteOpenTag 打印开始标签。对齐 Prettier JSX 自闭合风格：单行用 ` />`
+// （斜杠前有空格），属性折行时 `>` / `/>` 独占一行（缩进已含，不再补前导空格）。
 func jsxWriteOpenTag(b *strings.Builder, name string, attrs []string, indent int, selfClosing bool, openOne string) {
-	tail := ">"
-	if selfClosing {
-		tail = "/>"
-	}
 	if len(attrs) == 0 || indent+len(openOne) <= jsxFormatWidth {
-		// openOne 以 '>' 结尾，替换成 tail。
-		b.WriteString(openOne[:len(openOne)-1])
-		b.WriteString(tail)
+		if selfClosing {
+			// openOne 以 '>' 结尾，去掉它换成 ` />`。
+			b.WriteString(openOne[:len(openOne)-1])
+			b.WriteString(" />")
+		} else {
+			b.WriteString(openOne)
+		}
 		return
 	}
 	b.WriteString("<" + name)
@@ -264,20 +242,31 @@ func jsxWriteOpenTag(b *strings.Builder, name string, attrs []string, indent int
 	}
 	b.WriteString("\n")
 	b.WriteString(jsxSpaces(indent))
-	b.WriteString(tail)
+	if selfClosing {
+		b.WriteString("/>")
+	} else {
+		b.WriteString(">")
+	}
 }
 
 func jsxFormatAttr(a JSXAttr, indent int) string {
+	// 可选属性 `name?={expr}`（OpOptAttr）：? 必须保留，否则降级成普通
+	// OpDynAttr，空值也会写入属性，语义改变。格式化器早期版本漏写 ?，
+	// 全仓重排时会静默改坏 12 个文件的可选属性语义。
+	mark := ""
+	if a.Optional {
+		mark = "?"
+	}
 	switch a.Kind {
 	case JSXAttrBool:
-		return a.Name
+		return a.Name + mark
 	case JSXAttrString:
-		return a.Name + "=" + a.Value
+		return a.Name + mark + "=" + a.Value
 	case JSXAttrExpr:
 		v := jsxFormatExpr(a.Value, indent)
-		return a.Name + "={" + jsxReindentExpr(v, indent) + "}"
+		return a.Name + mark + "={" + jsxReindentExpr(v, indent) + "}"
 	}
-	return a.Name
+	return a.Name + mark
 }
 
 // jsxReindentExpr 把多行插值表达式（典型是 style={{...}} 对象字面量）的内部
@@ -381,7 +370,8 @@ func jsxWriteCond(b *strings.Builder, c *JSXCond, indent int) {
 func jsxFormatText(s string) string { return NormalizeText(s) }
 
 // jsxFormatExpr 格式化插值表达式：整体是一个 JSX、或 lambda 的 `=>` 后是
-// 一个 JSX 时递归排版；其余表达式原样保留（避免改动 Go 代码语义）。
+// 一个 JSX 时递归排版；其余表达式走 jsxSpacedExpr 做 token 级空白规范化
+// （箭头/对象字面量/逗号间距对齐 Prettier），不改任何 token 文本与顺序。
 func jsxFormatExpr(expr string, indent int) string {
 	s := strings.TrimSpace(expr)
 	if s == "" {
@@ -399,14 +389,105 @@ func jsxFormatExpr(expr string, indent int) string {
 		if strings.HasPrefix(rest, "<") {
 			if n, ok := jsxSingleExpr(rest); ok {
 				var b strings.Builder
-				b.WriteString(strings.TrimSpace(s[:i]))
+				b.WriteString(jsxSpacedExpr(strings.TrimSpace(s[:i])))
 				b.WriteString(" => ")
 				writeJSXNode(&b, n, indent)
 				return b.String()
 			}
 		}
 	}
-	return expr
+	// 多行表达式原样保留：token 级空白规范化只处理单行，避免改动多行 Go 代码的
+	// 换行结构（真实 GX 源码里插值表达式均为单行）。
+	if strings.ContainsAny(expr, "\n\r") {
+		return expr
+	}
+	return jsxSpacedExpr(expr)
+}
+
+// jsxSpacedExpr 对单行 Go 插值表达式做 token 级空白规范化，对齐 Prettier JSX
+// 表达式的观感，同时严格保持 token 文本与顺序不变（故语义不变）。只改以下模式，
+// 其余 token 间的空白沿用源码（连续空白规范化为单个空格）：
+//   - 箭头 `=>` / 短声明 `:=`：两侧各留一个空格——`()=>foo()` → `() => foo()`，`x:=1` → `x := 1`
+//   - 逗号 `,`：前无空格、后一个空格——`foo(1,2)` → `foo(1, 2)`
+//   - 复合字面量 `{k:v}`：`{` 后 / `}` 前留空格，键值冒号后留空格——
+//     `{bg:"#fff",color:X}` → `{ bg: "#fff", color: X }`；空 `{}` 不加空格
+//   - Go 函数/方法字面量：`)` 与 `{` 之间留一个空格——`func(){}` → `func() {}`
+//
+// 安全性：用与编译器同源的词法器切 token；字符串/模板/rune/注释/嵌套 JSX 都是
+// 原子 token，内部（如 "a=>b"）不受影响。冒号是否属复合字面量靠花括号深度判断，
+// 方括号内的切片冒号（`a[1:3]`）与 `:=` 均不触发。多行表达式由调用方原样保留。
+func jsxSpacedExpr(expr string) string {
+	toks := New(expr).AllTokens()
+	// 切出有效 token，并记录每个 token 前源码里是否有空白（gap）。
+	type item struct {
+		t   Token
+		gap bool
+	}
+	items := make([]item, 0, len(toks))
+	gap := false
+	for _, t := range toks {
+		if t.Kind == EOF {
+			break
+		}
+		if t.Kind == Space || t.Kind == Newline {
+			gap = true
+			continue
+		}
+		items = append(items, item{t, gap})
+		gap = false
+	}
+
+	var b strings.Builder
+	b.Grow(len(expr) + 8)
+	brace, bracket := 0, 0
+
+	for i, it := range items {
+		txt := it.t.Text
+		if i > 0 {
+			prev := items[i-1].t
+			inLit := brace > 0 && bracket == 0
+			space := it.gap // 默认沿用源码空白
+			switch {
+			case txt == "=>" || prev.Text == "=>" || txt == ":=" || prev.Text == ":=":
+				space = true
+			case txt == ",":
+				space = false
+			case prev.Text == ",":
+				space = true
+			case txt == "}" && prev.Text == "{":
+				space = false // 空字面量 {}
+			case txt == "}":
+				space = true
+			case prev.Text == "{":
+				space = true
+			case txt == "{" && prev.Text == ")":
+				space = true // func(...) {...}
+			case inLit && txt == ":":
+				space = false
+			case inLit && prev.Text == ":":
+				space = true
+			}
+			if space {
+				b.WriteString(" ")
+			}
+		}
+		b.WriteString(txt)
+		switch txt {
+		case "{":
+			brace++
+		case "}":
+			if brace > 0 {
+				brace--
+			}
+		case "[":
+			bracket++
+		case "]":
+			if bracket > 0 {
+				bracket--
+			}
+		}
+	}
+	return b.String()
 }
 
 // jsxSingleExpr 判断 s 是否是「恰好一个 JSX 元素」，是则返回解析树。

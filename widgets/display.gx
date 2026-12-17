@@ -29,7 +29,9 @@ pub func Text(props TextProps) *scene.Instance {
 		}
 		return ThemeText
 	}
-	return <span fontSize={props.size} weight={props.weight} color={textColor()} textAlign?={props.align}>{props.value}</span>
+	return <span fontSize={props.size} weight={props.weight} color={textColor()} textAlign?={props.align}>
+        {props.value}
+    </span>
 }
 
 // resolveColor 把 tone 名解析为颜色；已是 #rrggbb/#rrggbbaa 的原样返回。
@@ -115,10 +117,17 @@ pub func Avatar(props scene.Props) *scene.Instance {
 		}
 		return n[:1]
 	}
-	return <div gx-role="avatar" width={d} height={d} borderRadius={fmtNum(size / 2)}
-		alignItems="center" justifyContent="center" bg={bg()}>
-		<span fontSize={fmtNum(size * 0.4)} weight="bold" color={ThemeOnAccent}>{label()}</span>
-	</div>
+	return <div
+        gx-role="avatar"
+        width={d}
+        height={d}
+        borderRadius={fmtNum(size / 2)}
+        alignItems="center"
+        justifyContent="center"
+        bg={bg()}
+    >
+        <span fontSize={fmtNum(size * 0.4)} weight="bold" color={ThemeOnAccent}>{label()}</span>
+    </div>
 }
 
 // Stat 预制统计卡：大数字 + 说明 + 可选变化量。props:
@@ -195,9 +204,20 @@ pub func Tag(props TagProps) *scene.Instance {
 		}
 		return ThemeOnAccent
 	}
-	return <span gx-role="tag" borderRadius="6" corner-style={CornerStyleContinuous} padding="4"
-		fontSize="12" weight="bold" bg={bg()} color={color()}
-		border={toneColor(props.tone)} borderWidth={HairlineWidth}>{props.label}</span>
+	return <span
+        gx-role="tag"
+        borderRadius="6"
+        corner-style={CornerStyleContinuous}
+        padding="4"
+        fontSize="12"
+        weight="bold"
+        bg={bg()}
+        color={color()}
+        border={toneColor(props.tone)}
+        borderWidth={HairlineWidth}
+    >
+        {props.label}
+    </span>
 }
 
 // Spinner 预制加载指示器。props: size(直径,默认 24), tone。
@@ -214,8 +234,13 @@ pub func Spinner(props scene.Props) *scene.Instance {
 	}
 	// OpComp 插槽，语义对齐原 opComp（SpinnerIcon）。
 	SpinnerIcon := func(scene.Props) *scene.Instance { return iconNode("reload", size*0.85, toneName) }
-	return <span gx-role="spinner" width={fmtNum(size)} height={fmtNum(size)}
-		alignItems="center" justifyContent="center">
-		<SpinnerIcon/>
-	</span>
+	return <span
+        gx-role="spinner"
+        width={fmtNum(size)}
+        height={fmtNum(size)}
+        alignItems="center"
+        justifyContent="center"
+    >
+        <SpinnerIcon />
+    </span>
 }

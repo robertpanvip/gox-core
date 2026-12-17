@@ -23,17 +23,28 @@ func main() {
     // global: 无 Provider，读全局默认。
     view := <div id="app">
         <section class="siblings">
-            <div class="a"><theme.Provide v="A"><theme.Label/></theme.Provide></div>
-            <div class="b"><theme.Provide v="B"><theme.Label/></theme.Provide></div>
+            <div class="a">
+                <theme.Provide v="A">
+                    <theme.Label />
+                </theme.Provide>
+            </div>
+            <div class="b">
+                <theme.Provide v="B">
+                    <theme.Label />
+                </theme.Provide>
+            </div>
         </section>
         <section class="nested">
             <theme.Provide v="OUT">
-                <span>outer:</span><theme.Label/>
-                <theme.Provide v="IN"><theme.Label/></theme.Provide>
+                <span>outer:</span>
+                <theme.Label />
+                <theme.Provide v="IN">
+                    <theme.Label />
+                </theme.Provide>
             </theme.Provide>
         </section>
         <section class="global">
-            <theme.Label/>
+            <theme.Label />
         </section>
     </div>
     view.BindReactive(signal.Effect)

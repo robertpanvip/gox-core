@@ -159,22 +159,36 @@ pub func Terminal(props TerminalProps) *scene.Instance {
 		}
 		return ""
 	}
-	return <div flexDirection="column" gap="0"
-		borderRadius={RadiusCard} corner-style={CornerStyleContinuous} overflow="hidden"
-		borderWidth={HairlineWidth} border="#3a3f4b"
-		boxShadow="0 1 4 rgba(0,0,0,0.25)">
-		<div flexDirection="row" gap="8" padding="6 10"
-			bg="#2a2e37" alignItems="center">
-			<div size="8" bg="#ff5f57" borderRadius="4"/>
-			<div size="8" bg="#febc2e" borderRadius="4"/>
-			<div size="8" bg="#28c840" borderRadius="4"/>
-			<span fontSize={FontFootnote} weight="bold" color="#8b919e">{t}</span>
-			<span fontSize={FontFootnote} color="#5d6470">{linesText()}</span>
-		</div>
-		<div bg="#1d2129" padding="8 10" height={h} overflow="auto"
-			whiteSpace="pre" fontFamily={terminalFontFamily}
-			fontSize={FontFootnote} color="#a8d8b9">{bodyText()}</div>
-	</div>
+	return <div
+        flexDirection="column"
+        gap="0"
+        borderRadius={RadiusCard}
+        corner-style={CornerStyleContinuous}
+        overflow="hidden"
+        borderWidth={HairlineWidth}
+        border="#3a3f4b"
+        boxShadow="0 1 4 rgba(0,0,0,0.25)"
+    >
+        <div flexDirection="row" gap="8" padding="6 10" bg="#2a2e37" alignItems="center">
+            <div size="8" bg="#ff5f57" borderRadius="4" />
+            <div size="8" bg="#febc2e" borderRadius="4" />
+            <div size="8" bg="#28c840" borderRadius="4" />
+            <span fontSize={FontFootnote} weight="bold" color="#8b919e">{t}</span>
+            <span fontSize={FontFootnote} color="#5d6470">{linesText()}</span>
+        </div>
+        <div
+            bg="#1d2129"
+            padding="8 10"
+            height={h}
+            overflow="auto"
+            whiteSpace="pre"
+            fontFamily={terminalFontFamily}
+            fontSize={FontFootnote}
+            color="#a8d8b9"
+        >
+            {bodyText()}
+        </div>
+    </div>
 }
 
 // 终端面板的动态槽位（与 Terminal 中的 ops 序列严格对应）。

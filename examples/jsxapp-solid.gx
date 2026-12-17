@@ -54,13 +54,18 @@ pub func Counter(props scene.Props) *scene.Instance {
         fmt.println("[", name(), "] unmounted")
     })
 
-    return <div class="counter"><span>{name()}: {count}</span><b>doubled={doubled}</b></div>
+    return <div class="counter">
+        <span>{name()}: {count}</span>
+        <b>doubled={doubled}</b>
+    </div>
 }
 
 func main() {
     // 注入内置 headless 后端；render 收建树函数 + 窗口配置，根 Owner 在内部建立。
     handle := app.use(app.HeadlessBackend())
-    _, err := handle.render(() => <div id="app"><Counter name="ticks"/></div>,
+    _, err := handle.render(() => <div id="app">
+        <Counter name="ticks" />
+    </div>,
         {title: "Solid Counter", width: 2, height: 2})
     if err != nil { panic(err) }
 

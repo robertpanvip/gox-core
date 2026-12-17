@@ -213,7 +213,7 @@ func sampleRowFg(i int) string {
 
 func sampleRow(i int) *scene.Instance {
     xs := samples()
-    if i >= len(xs) { return <div/> }
+    if i >= len(xs) { return <div /> }
     s := xs[i]
     return <div
         style={{
@@ -229,8 +229,10 @@ func sampleRow(i int) *scene.Instance {
         }}
         onClick={() => loadSample(i)}
     >
-        {widgets.Text(scene.Props{"value": s.name, "size": widgets.FontBody, "weight": "bold", "tone": sampleRowFg(i)})}
-        <div style={{ color: groupColor(s.group), fontSize: widgets.FontFootnote }}>{s.group + " · " + s.tag}</div>
+        {widgets.Text(scene.Props{ "value": s.name, "size": widgets.FontBody, "weight": "bold", "tone": sampleRowFg(i) })}
+        <div style={{ color: groupColor(s.group), fontSize: widgets.FontFootnote }}>
+            {s.group + " · " + s.tag}
+        </div>
     </div>
 }
 
@@ -258,7 +260,7 @@ func toolbar() *scene.Instance {
         {toolbarButton("下一个", "chevron-right", "secondary", nextSample)}
         {toolbarButton("运行", "play", "primary", TriggerRun)}
         {toolbarButton("主题", "moon", "secondary", ToggleTheme)}
-        {widgets.Text(scene.Props{"value": EditorStatus(), "size": widgets.FontFootnote, "tone": "muted"})}
+        {widgets.Text(scene.Props{ "value": EditorStatus(), "size": widgets.FontFootnote, "tone": "muted" })}
     </div>
 }
 
@@ -290,7 +292,7 @@ pub func Playground() *scene.Instance {
                 gap: 4,
             }}
         >
-            {widgets.Heading(scene.Props{"value": "GX Playground", "level": 2, "tone": "text"})}
+            {widgets.Heading(scene.Props{ "value": "GX Playground", "level": 2, "tone": "text" })}
             {widgets.Text(scene.Props{
                 "value": "用 GX 写 GX · 桌面与网页同源 · " + strconv.Itoa(n) + " 个示例 · 内建 LSP · Run 解释当前源码",
                 "size": widgets.FontCallout, "tone": "muted",
@@ -300,7 +302,7 @@ pub func Playground() *scene.Instance {
             <div
                 style={{ background: panelBg(), padding: 12, borderRadius: widgets.RadiusCard, width: 240, flexDirection: "column", gap: 8, borderWidth: widgets.HairlineWidth, border: borderColor(), boxShadow: cardShadow() }}
             >
-                {widgets.Text(scene.Props{"value": "示例  /  " + strconv.Itoa(n), "size": widgets.FontFootnote, "weight": "bold", "tone": "muted"})}
+                {widgets.Text(scene.Props{ "value": "示例  /  " + strconv.Itoa(n), "size": widgets.FontFootnote, "weight": "bold", "tone": "muted" })}
                 {sampleList()}
             </div>
             <div style={{ flexDirection: "column", gap: 8, width: 660 }}>
@@ -315,7 +317,9 @@ pub func Playground() *scene.Instance {
                 style={{ background: panelBg(), padding: 12, borderRadius: widgets.RadiusCard, width: 400, flexDirection: "column", gap: 8, borderWidth: widgets.HairlineWidth, border: borderColor(), boxShadow: cardShadow() }}
             >
                 <div style={{ flexDirection: "column", gap: 3 }}>
-                    <div style={{ color: accentColor(), fontSize: widgets.FontBody, weight: "bold" }}>
+                    <div
+                        style={{ color: accentColor(), fontSize: widgets.FontBody, weight: "bold" }}
+                    >
                         ⬤ 实时预览
                     </div>
                     {widgets.Text(scene.Props{
@@ -328,9 +332,11 @@ pub func Playground() *scene.Instance {
                 >
                     {demoPreview()}
                 </div>
-                <div style={{ color: RunInfoColor(), fontSize: widgets.FontFootnote }}>{RunInfo()}</div>
+                <div style={{ color: RunInfoColor(), fontSize: widgets.FontFootnote }}>
+                    {RunInfo()}
+                </div>
                 <div style={{ flexDirection: "column", gap: 4 }}>
-                    {widgets.Terminal(scene.Props{"state": consoleState, "height": "140", "title": "Console · println 输出"})}
+                    {widgets.Terminal(scene.Props{ "state": consoleState, "height": "140", "title": "Console · println 输出" })}
                 </div>
             </div>
         </div>

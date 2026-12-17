@@ -12,7 +12,10 @@ import (
 pub func Card(props scene.Props) *scene.Instance {
 	title := scene.Get[string](props, "title")
 	n := scene.Get[int](props, "n")
-	return <div class="card"><h1>{title()}</h1><span>{n()}</span></div>
+	return <div class="card">
+        <h1>{title()}</h1>
+        <span>{n()}</span>
+    </div>
 }
 
 func main() {
@@ -22,7 +25,9 @@ func main() {
 	// 用 JSX 组合复合组件：外层 div 里嵌一个 <Card/>。
 	// 编译后 Card 处是 OpComp 插槽 + 一次 Card(scene.Props{...}) 调用；
 	// 动态属性包成 getter，读的是变量本身而非快照。
-	view := <div id="app"><Card title={title} n={count}/></div>
+	view := <div id="app">
+        <Card title={title} n={count} />
+    </div>
 
 	// 首次渲染：clone 缓存骨架，挂载 Card 子树，得到常驻场景树
 	fmt.Println(view)

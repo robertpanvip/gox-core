@@ -65,13 +65,13 @@ func main() {
     // ThemeProvider 是包级函数，可直接 JSX 组件形式；子树单独用深色主题。
     darkPanel := <div class="panel">
         <widgets.ThemeProvider value={widgets.DarkTheme}>
-            <Swatch/>
+            <Swatch />
         </widgets.ThemeProvider>
     </div>
 
     view := <div id="app">
         <ScoreProvider v={bonus}>
-            <Score/>
+            <Score />
         </ScoreProvider>
         {darkPanel}
     </div>

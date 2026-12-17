@@ -154,18 +154,38 @@ pub func Popover(props scene.Props) *scene.Instance {
 	// 遮罩点击关闭（noScrim 模式跳过——顶部菜单条场景用全局点击收起，
 	// 不挡住相邻顶级菜单的点击切换，桌面语义）。
 	return <div gx-role="anchor" gx-anchor-id={uid} flexDirection="column">
-		<div onClick={onTriggerClick}><PopoverTrigger/></div>
-		<div gx-role="scrim" onClick={onScrimClick}
-			opacity={floatOpacity()} pointer-events={floatPointer()}
-			transition="opacity 160ms ease" if={!noScrim()}/>
-		<div gx-role="popover" gx-anchor={uid} gx-placement={floatPlacement()}
-			gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusCard}
-			corner-style={CornerStyleContinuous}
-			border={ThemeHairline} borderWidth={HairlineWidth}
-			boxShadow={ShadowFloat} flexDirection="column" padding="6" width?={width()}
-			opacity={floatOpacity()} pointer-events={floatPointer()}
-			transition="opacity 160ms ease">
-			<div><PopoverContent/></div>
-		</div>
-	</div>
+        <div onClick={onTriggerClick}>
+            <PopoverTrigger />
+        </div>
+        <div
+            gx-role="scrim"
+            onClick={onScrimClick}
+            opacity={floatOpacity()}
+            pointer-events={floatPointer()}
+            transition="opacity 160ms ease"
+            if={!noScrim()}
+        />
+        <div
+            gx-role="popover"
+            gx-anchor={uid}
+            gx-placement={floatPlacement()}
+            gx-offset={floatOffset()}
+            bg={ThemeMaterial}
+            borderRadius={RadiusCard}
+            corner-style={CornerStyleContinuous}
+            border={ThemeHairline}
+            borderWidth={HairlineWidth}
+            boxShadow={ShadowFloat}
+            flexDirection="column"
+            padding="6"
+            width?={width()}
+            opacity={floatOpacity()}
+            pointer-events={floatPointer()}
+            transition="opacity 160ms ease"
+        >
+            <div>
+                <PopoverContent />
+            </div>
+        </div>
+    </div>
 }

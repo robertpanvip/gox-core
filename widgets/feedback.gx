@@ -27,15 +27,22 @@ pub func Alert(props AlertProps) *scene.Instance {
 	iconName := alertIconName(toneName)
 	// OpComp 插槽，语义对齐原 opComp（AlertIcon）。
 	AlertIcon := func(scene.Props) *scene.Instance { return iconNode(iconName, 16, toneName) }
-	return <div gx-role="alert" bg={ThemePanel} borderRadius={RadiusCard}
-		corner-style={CornerStyleContinuous}
-		padding="12" flexDirection="column" gap="6" width?={props.width}>
-		<div flexDirection="row" alignItems="center" gap="8">
-			<AlertIcon/>
-			<span fontSize={FontHeadline} weight="bold" color={accent}>{props.title}</span>
-		</div>
-		<span fontSize={FontBody} color={ThemeMuted}>{props.message}</span>
-	</div>
+	return <div
+        gx-role="alert"
+        bg={ThemePanel}
+        borderRadius={RadiusCard}
+        corner-style={CornerStyleContinuous}
+        padding="12"
+        flexDirection="column"
+        gap="6"
+        width?={props.width}
+    >
+        <div flexDirection="row" alignItems="center" gap="8">
+            <AlertIcon />
+            <span fontSize={FontHeadline} weight="bold" color={accent}>{props.title}</span>
+        </div>
+        <span fontSize={FontBody} color={ThemeMuted}>{props.message}</span>
+    </div>
 }
 
 // alertIconName 把语义 tone 映射到内置矢量图标名。
@@ -74,12 +81,19 @@ pub func EmptyState(props EmptyStateProps) *scene.Instance {
 	}
 	// OpComp 插槽，语义对齐原 opComp（EmptyIcon）。
 	EmptyIcon := func(scene.Props) *scene.Instance { return iconNode(iconName(), 40, "muted") }
-	return <div gx-role="empty" flexDirection="column" alignItems="center"
-		justifyContent="center" gap="8" padding="28" width?={props.width}>
-		<EmptyIcon/>
-		<span fontSize={FontTitle2} weight="bold" color={ThemeText}>{props.title}</span>
-		<span fontSize={FontBody} color={ThemeMuted}>{props.description}</span>
-	</div>
+	return <div
+        gx-role="empty"
+        flexDirection="column"
+        alignItems="center"
+        justifyContent="center"
+        gap="8"
+        padding="28"
+        width?={props.width}
+    >
+        <EmptyIcon />
+        <span fontSize={FontTitle2} weight="bold" color={ThemeText}>{props.title}</span>
+        <span fontSize={FontBody} color={ThemeMuted}>{props.description}</span>
+    </div>
 }
 
 // Skeleton 骨架屏占位块。props: width, height, tone, radius。
@@ -102,5 +116,11 @@ pub func Skeleton(props SkeletonProps) *scene.Instance {
 		}
 		return fallback()
 	}
-	return <div gx-role="skeleton" bg={bg()} width?={props.width} height={props.height} borderRadius={props.radius}/>
+	return <div
+        gx-role="skeleton"
+        bg={bg()}
+        width?={props.width}
+        height={props.height}
+        borderRadius={props.radius}
+    />
 }

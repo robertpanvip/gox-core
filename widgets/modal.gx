@@ -206,29 +206,54 @@ pub func Modal(props scene.Props) *scene.Instance {
 		return "none"
 	}
 	return <div gx-modal-id={uid} flexDirection="column" flexGrow={panelGrow()}>
-		<div gx-role="scrim" bg={scrim} onClick={onScrimClick}
-			opacity={floatOpacity()} pointer-events={floatPointer()}
-			transition="opacity 180ms ease" if={!isWindow()}/>
-		<div gx-role="modal" width?={panelWidth()} flexGrow?={panelGrow()}
-			bg={ThemeMaterial}
-			borderRadius?={panelRadius()} corner-style={CornerStyleContinuous} border?={borderOf()}
-			borderWidth?={borderWidthOf()} boxShadow?={panelShadow()}
-			padding={Space6} flexDirection="column" gap={Space4}
-			opacity={floatOpacity()} pointer-events={floatPointer()}
-			transition="opacity 180ms ease">
-			<div flexDirection="row" alignItems="center" justifyContent="space-between">
-				<span fontSize={FontTitle2} weight="bold"
-					color={ThemeText}>{titleText()}</span>
-				<button gx-role="modal-close" width="26" height={ControlHeightSmall}
-					borderRadius={RadiusPill} bg={ThemeFill} color={ThemeMuted}
-					fontSize={FontBody} alignItems="center" justifyContent="center"
-					onClick={onCloseClick} opacity={closeOpacity()}>×</button>
-			</div>
-			<div flexDirection="column">{contentGet()}</div>
-			<div flexDirection="row" justifyContent="flex-end"
-				gap={Space2}>{actionsGet()}</div>
-		</div>
-	</div>
+        <div
+            gx-role="scrim"
+            bg={scrim}
+            onClick={onScrimClick}
+            opacity={floatOpacity()}
+            pointer-events={floatPointer()}
+            transition="opacity 180ms ease"
+            if={!isWindow()}
+        />
+        <div
+            gx-role="modal"
+            width?={panelWidth()}
+            flexGrow?={panelGrow()}
+            bg={ThemeMaterial}
+            borderRadius?={panelRadius()}
+            corner-style={CornerStyleContinuous}
+            border?={borderOf()}
+            borderWidth?={borderWidthOf()}
+            boxShadow?={panelShadow()}
+            padding={Space6}
+            flexDirection="column"
+            gap={Space4}
+            opacity={floatOpacity()}
+            pointer-events={floatPointer()}
+            transition="opacity 180ms ease"
+        >
+            <div flexDirection="row" alignItems="center" justifyContent="space-between">
+                <span fontSize={FontTitle2} weight="bold" color={ThemeText}>{titleText()}</span>
+                <button
+                    gx-role="modal-close"
+                    width="26"
+                    height={ControlHeightSmall}
+                    borderRadius={RadiusPill}
+                    bg={ThemeFill}
+                    color={ThemeMuted}
+                    fontSize={FontBody}
+                    alignItems="center"
+                    justifyContent="center"
+                    onClick={onCloseClick}
+                    opacity={closeOpacity()}
+                >
+                    ×
+                </button>
+            </div>
+            <div flexDirection="column">{contentGet()}</div>
+            <div flexDirection="row" justifyContent="flex-end" gap={Space2}>{actionsGet()}</div>
+        </div>
+    </div>
 }
 
 // Portal 构造一个"传送门"：子树被提升到浮层层，脱离父级 overflow 裁剪与 flex 流，
@@ -269,10 +294,20 @@ pub func Portal(props scene.Props) *scene.Instance {
 	}
 	// portal 子树铺满画布作为定位上下文：子树用 absolute + inset 相对它定位。
 	return <div gx-portal-id={uid} flexDirection="column">
-		<div gx-role="portal" position="absolute" top="0" left="0"
-			right="0" bottom="0" opacity={portalOpacity()}
-			pointer-events={portalPointer()} transition="opacity 160ms ease">{children()}</div>
-	</div>
+        <div
+            gx-role="portal"
+            position="absolute"
+            top="0"
+            left="0"
+            right="0"
+            bottom="0"
+            opacity={portalOpacity()}
+            pointer-events={portalPointer()}
+            transition="opacity 160ms ease"
+        >
+            {children()}
+        </div>
+    </div>
 }
 
 // modalSeqName 生成一个稳定 id（预留给需要锚点引用的扩展）。

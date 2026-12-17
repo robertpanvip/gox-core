@@ -209,13 +209,23 @@ func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string,
 		}
 		return ThemeBorder
 	}
-	return <div gx-role="time-segment" gx-anchor-id={anchorID} gx-time-segment={fmt.sprintf("%d", seg)}
-		width={width} height={ControlHeight}
-		borderWidth={HairlineWidth} borderRadius={RadiusControl} corner-style={CornerStyleContinuous}
-		alignItems="center" justifyContent="center"
-		bg={ThemeInputBg} border={borderColor()} onClick={onClick}>
-		<span fontSize={FontBody} color={textColor()}>{text()}</span>
-	</div>
+	return <div
+        gx-role="time-segment"
+        gx-anchor-id={anchorID}
+        gx-time-segment={fmt.sprintf("%d", seg)}
+        width={width}
+        height={ControlHeight}
+        borderWidth={HairlineWidth}
+        borderRadius={RadiusControl}
+        corner-style={CornerStyleContinuous}
+        alignItems="center"
+        justifyContent="center"
+        bg={ThemeInputBg}
+        border={borderColor()}
+        onClick={onClick}
+    >
+        <span fontSize={FontBody} color={textColor()}>{text()}</span>
+    </div>
 }
 
 // timePickerMenu 根据 openSeg 生成选项浮层。selector = openSeg（0 关闭）。
@@ -332,10 +342,20 @@ func menuWidth(segW string) string {
 
 func timeOptionItem(seg timeSegment, n int, emit func(scene.EventContext, timeSegment, int), tone string) *scene.Instance {
 	onClick := func(ctx scene.EventContext) { emit(ctx, seg, n) }
-	return <div gx-role="time-option" width="40" padding="6"
-		alignItems="center" justifyContent="center"
-		borderRadius={RadiusSmall} corner-style={CornerStyleContinuous} color={ThemeText} fontSize={FontBody}
-		onClick={onClick}>{fmt.sprintf("%02d", n)}</div>
+	return <div
+        gx-role="time-option"
+        width="40"
+        padding="6"
+        alignItems="center"
+        justifyContent="center"
+        borderRadius={RadiusSmall}
+        corner-style={CornerStyleContinuous}
+        color={ThemeText}
+        fontSize={FontBody}
+        onClick={onClick}
+    >
+        {fmt.sprintf("%02d", n)}
+    </div>
 }
 
 // segmentValues 返回某段可选值。小时段 12 小时制为 1..12，否则 0..23；分/秒 0..59。

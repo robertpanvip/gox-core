@@ -126,10 +126,22 @@ pub func FilePicker(props scene.Props) *scene.Instance {
 			h(withPaths(ctx, paths))
 		}
 	}
-	return <button gx-role="filepicker" variant="secondary" bg={ThemePanel}
-		border={ThemeBorder} borderWidth={HairlineWidth}
-		borderRadius={RadiusControl} corner-style={CornerStyleContinuous} padding="10" color={accent}
-		width?={width()} opacity?={dimOpacity()} onClick={onClick}>{l}</button>
+	return <button
+        gx-role="filepicker"
+        variant="secondary"
+        bg={ThemePanel}
+        border={ThemeBorder}
+        borderWidth={HairlineWidth}
+        borderRadius={RadiusControl}
+        corner-style={CornerStyleContinuous}
+        padding="10"
+        color={accent}
+        width?={width()}
+        opacity?={dimOpacity()}
+        onClick={onClick}
+    >
+        {l}
+    </button>
 }
 
 func withPaths(ctx scene.EventContext, paths []string) scene.EventContext {

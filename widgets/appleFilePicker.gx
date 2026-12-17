@@ -492,10 +492,10 @@ func fpFavorites() []pickerFavorite {
 
 func fpTrafficLights() *scene.Instance {
 	return <div flexDirection="row" gap="8" alignItems="center" width="70">
-		<div width="12" height="12" borderRadius="999" bg="#ff5f57"/>
-		<div width="12" height="12" borderRadius="999" bg="#febc2e"/>
-		<div width="12" height="12" borderRadius="999" bg="#28c840"/>
-	</div>
+        <div width="12" height="12" borderRadius="999" bg="#ff5f57" />
+        <div width="12" height="12" borderRadius="999" bg="#febc2e" />
+        <div width="12" height="12" borderRadius="999" bg="#28c840" />
+    </div>
 }
 
 func fpNavButton(icon string, enabled bool, onClick func(scene.EventContext)) *scene.Instance {
@@ -504,11 +504,20 @@ func fpNavButton(icon string, enabled bool, onClick func(scene.EventContext)) *s
 		opacity = "0.35"
 	}
 	NavIcon := func(scene.Props) *scene.Instance { return iconNode(icon, 15, "text") }
-	return <div gx-role="fp-nav" width="28" height="28" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
-		bg={ThemeFill} opacity={opacity} alignItems="center" justifyContent="center"
-		onClick={onClick}>
-		<NavIcon/>
-	</div>
+	return <div
+        gx-role="fp-nav"
+        width="28"
+        height="28"
+        borderRadius={RadiusSmall}
+        corner-style={CornerStyleContinuous}
+        bg={ThemeFill}
+        opacity={opacity}
+        alignItems="center"
+        justifyContent="center"
+        onClick={onClick}
+    >
+        <NavIcon />
+    </div>
 }
 
 // fpSearchBox —— macOS Finder 风格搜索框：胶囊圆角 + 左侧放大镜 + 聚焦蓝框 +
@@ -545,25 +554,46 @@ func fpSearchBox(st *AppleFilePickerState) *scene.Instance {
 	onClear := func(scene.EventContext) { st.setQuery("") }
 	SearchIcon := func(scene.Props) *scene.Instance { return iconNode("search", 13, "muted") }
 	ClearIcon := func(scene.Props) *scene.Instance { return iconNode("xmark", 10, "onaccent") }
-	return <input gx-role="fp-search" gx-input-id="fp-search"
-		value={st.Query()}
-		onInput={BindInput(func(s string) { st.SetQuery(s) })}
-		width="200" height={ControlHeight} borderRadius={pillOf()}
-		padding="6" gap="6" flexDirection="row" alignItems="center"
-		bg={inputOf()} border={borderOf()} borderWidth={borderWidthOf()}>
-		<SearchIcon/>
-		<span fontSize={FontCallout} color={textColorOf()}>{queryText(st)}</span>
-		// HIG macOS 最小点击目标 20×20pt：外层透明热区承载 onClick，
-		// 内层 16×16 保持视觉尺寸，避免放大圆点破坏观感。
-		<span gx-role="fp-search-clear-hit" width="20" height="20"
-			alignItems="center" justifyContent="center" onClick={onClear}
-			if={st.Query() != ""}>
-			<span gx-role="fp-search-clear" width="16" height="16" borderRadius="999"
-				bg={faintOf()} alignItems="center" justifyContent="center">
-				<ClearIcon/>
-			</span>
-		</span>
-	</input>
+	return <input
+        gx-role="fp-search"
+        gx-input-id="fp-search"
+        value={st.Query()}
+        onInput={BindInput(func(s string) { st.SetQuery(s) })}
+        width="200"
+        height={ControlHeight}
+        borderRadius={pillOf()}
+        padding="6"
+        gap="6"
+        flexDirection="row"
+        alignItems="center"
+        bg={inputOf()}
+        border={borderOf()}
+        borderWidth={borderWidthOf()}
+    >
+        <SearchIcon />
+        <span fontSize={FontCallout} color={textColorOf()}>{queryText(st)}</span>
+        <span
+            gx-role="fp-search-clear-hit"
+            width="20"
+            height="20"
+            alignItems="center"
+            justifyContent="center"
+            onClick={onClear}
+            if={st.Query() != ""}
+        >
+            <span
+                gx-role="fp-search-clear"
+                width="16"
+                height="16"
+                borderRadius="999"
+                bg={faintOf()}
+                alignItems="center"
+                justifyContent="center"
+            >
+                <ClearIcon />
+            </span>
+        </span>
+    </input>
 }
 
 func queryText(st *AppleFilePickerState) string {
@@ -576,15 +606,23 @@ func queryText(st *AppleFilePickerState) string {
 func fpTitleBar(st *AppleFilePickerState, title string, closeFn func(scene.EventContext)) *scene.Instance {
 	textOf := tkText()
 	subtleOf := tkMuted()
-	return <div flexDirection="row" alignItems="center" gap="12" height="44"
-		padding="12" bg={ThemePanel}>
-		{fpTrafficLights()}
-		<span fontSize={FontHeadline} weight="bold" color={textOf()} flexGrow="1">{title}</span>
-		<div gx-role="fp-close" width="28" height="28" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
-			bg={ThemeFill} alignItems="center" justifyContent="center" onClick={closeFn}>
-			<span fontSize={FontBody} color={subtleOf()}>×</span>
-		</div>
-	</div>
+	return <div flexDirection="row" alignItems="center" gap="12" height="44" padding="12" bg={ThemePanel}>
+        {fpTrafficLights()}
+        <span fontSize={FontHeadline} weight="bold" color={textOf()} flexGrow="1">{title}</span>
+        <div
+            gx-role="fp-close"
+            width="28"
+            height="28"
+            borderRadius={RadiusSmall}
+            corner-style={CornerStyleContinuous}
+            bg={ThemeFill}
+            alignItems="center"
+            justifyContent="center"
+            onClick={closeFn}
+        >
+            <span fontSize={FontBody} color={subtleOf()}>×</span>
+        </div>
+    </div>
 }
 
 func fpToolbar(st *AppleFilePickerState) *scene.Instance {
@@ -602,29 +640,44 @@ func fpToolbar(st *AppleFilePickerState) *scene.Instance {
 		return base
 	}
 	textOf := tkText()
-	return <div flexDirection="row" alignItems="center" gap="8" height="48"
-		padding="12" bg={ThemeBg}>
-		{fpNavButton("chevron-left", st.CanBack(), onBack)}
-		{fpNavButton("chevron-right", st.CanForward(), onForward)}
-		<div gx-role="fp-path" flexGrow="1" height="28" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
-			bg={ThemeInputBg} padding="8" justifyContent="center">
-			<span fontSize={FontCallout} color={textOf()}>{pathText()}</span>
-		</div>
-		{fpSearchBox(st)}
-	</div>
+	return <div flexDirection="row" alignItems="center" gap="8" height="48" padding="12" bg={ThemeBg}>
+        {fpNavButton("chevron-left", st.CanBack(), onBack)}
+        {fpNavButton("chevron-right", st.CanForward(), onForward)}
+        <div
+            gx-role="fp-path"
+            flexGrow="1"
+            height="28"
+            borderRadius={RadiusSmall}
+            corner-style={CornerStyleContinuous}
+            bg={ThemeInputBg}
+            padding="8"
+            justifyContent="center"
+        >
+            <span fontSize={FontCallout} color={textOf()}>{pathText()}</span>
+        </div>
+        {fpSearchBox(st)}
+    </div>
 }
 
 func fpSidebar(st *AppleFilePickerState) *scene.Instance {
 	favs := fpFavorites()
 	subtleOf := tkMuted()
-	return <div gx-role="fp-sidebar" width="180" bg={ThemePanel}
-		borderRight={ThemeBorder} borderRightWidth={HairlineWidth}
-		flexDirection="column" padding="8" gap="2" overflow="scroll">
-		<span fontSize={FontFootnote} color={subtleOf()} padding="8">收藏</span>
-		<For each={favs} key={(f pickerFavorite) => f.Path}>
-			{(f pickerFavorite) => fpFavoriteRow(f(), st)}
-		</For>
-	</div>
+	return <div
+        gx-role="fp-sidebar"
+        width="180"
+        bg={ThemePanel}
+        borderRight={ThemeBorder}
+        borderRightWidth={HairlineWidth}
+        flexDirection="column"
+        padding="8"
+        gap="2"
+        overflow="scroll"
+    >
+        <span fontSize={FontFootnote} color={subtleOf()} padding="8">收藏</span>
+        <For each={favs} key={(f pickerFavorite) => f.Path}>
+            {(f pickerFavorite) => fpFavoriteRow(f(), st)}
+        </For>
+    </div>
 }
 
 func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
@@ -653,24 +706,41 @@ func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
 	}
 	// concentric：收藏项是面板内 sidebar(padding 8) 的嵌套表面，圆角按 r_parent − inset 推导，
 	// 与外层面板同心，避免 pinched 角；比旧值 RadiusSmall(6) 更圆，符合 HIG。
-	return <div gx-role="fp-fav" flexDirection="row" alignItems="center" gap="8"
-		height="30" padding="8" borderRadius={ConcentricRadius(RadiusModal, ConcentricInsetM)} corner-style={CornerStyleContinuous} bg={bg()}
-		onClick={onClick}>
-		<FavIcon/>
-		<span fontSize={FontCallout} color={fg()}>{f.Label}</span>
-	</div>
+	return <div
+        gx-role="fp-fav"
+        flexDirection="row"
+        alignItems="center"
+        gap="8"
+        height="30"
+        padding="8"
+        borderRadius={ConcentricRadius(RadiusModal, ConcentricInsetM)}
+        corner-style={CornerStyleContinuous}
+        bg={bg()}
+        onClick={onClick}
+    >
+        <FavIcon />
+        <span fontSize={FontCallout} color={fg()}>{f.Label}</span>
+    </div>
 }
 
 func fpColumnHeader() *scene.Instance {
 	headOf := tkMuted()
-	return <div gx-role="fp-colhead" flexDirection="row" alignItems="center"
-		gap="8" height="28" padding="8" bg={ThemeBg} borderBottom={ThemeBorder}
-		borderBottomWidth={HairlineWidth}>
-		<span width="16"/>
-		<span width="240" fontSize={FontFootnote} color={headOf()}>名称</span>
-		<span width="120" fontSize={FontFootnote} color={headOf()}>修改日期</span>
-		<span fontSize={FontFootnote} color={headOf()}>大小</span>
-	</div>
+	return <div
+        gx-role="fp-colhead"
+        flexDirection="row"
+        alignItems="center"
+        gap="8"
+        height="28"
+        padding="8"
+        bg={ThemeBg}
+        borderBottom={ThemeBorder}
+        borderBottomWidth={HairlineWidth}
+    >
+        <span width="16" />
+        <span width="240" fontSize={FontFootnote} color={headOf()}>名称</span>
+        <span width="120" fontSize={FontFootnote} color={headOf()}>修改日期</span>
+        <span fontSize={FontFootnote} color={headOf()}>大小</span>
+    </div>
 }
 
 func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
@@ -734,25 +804,41 @@ func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventCont
 	// 彩色卡片图标自带不透明底色，选中行（强调色背景）上依然清晰，
 	// 故不覆盖成 onaccent；仅文字用 onaccent。tone 保持 fpFileIcon 的 "original"。
 	RowIcon := func(scene.Props) *scene.Instance { return iconNode(icon, 16, tone) }
-	return <div gx-role="fp-row" flexDirection="row" alignItems="center"
-		height="34" padding="8" gap="8" bg={bg()} onClick={onClick}
-		onDblClick={onDblClick}>
-		<span width="16"><RowIcon/></span>
-		<span width="240" fontSize={FontBody} color={fg()}>{e.Name}</span>
-		<span width="120" fontSize={FontCallout} color={fg()}>{e.Mod}</span>
-		<span fontSize={FontCallout} color={fg()}>{e.Size}</span>
-	</div>
+	return <div
+        gx-role="fp-row"
+        flexDirection="row"
+        alignItems="center"
+        height="34"
+        padding="8"
+        gap="8"
+        bg={bg()}
+        onClick={onClick}
+        onDblClick={onDblClick}
+    >
+        <span width="16">
+            <RowIcon />
+        </span>
+        <span width="240" fontSize={FontBody} color={fg()}>{e.Name}</span>
+        <span width="120" fontSize={FontCallout} color={fg()}>{e.Mod}</span>
+        <span fontSize={FontCallout} color={fg()}>{e.Size}</span>
+    </div>
 }
 
 func fpFileList(st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
 	scrollTop := func() string { return strconv.formatFloat(st.ScrollTop(), 'f', 0, 64) }
-	return <div gx-role="fp-list" flexGrow="1" flexDirection="column"
-		bg={ThemeBg} overflow="scroll" scrollTop={scrollTop()}>
-		{fpColumnHeader()}
-		<For each={st.Entries()} key={(e pickerEntry) => e.Path}>
-			{(e pickerEntry) => fpRow(e(), st, confirm)}
-		</For>
-	</div>
+	return <div
+        gx-role="fp-list"
+        flexGrow="1"
+        flexDirection="column"
+        bg={ThemeBg}
+        overflow="scroll"
+        scrollTop={scrollTop()}
+    >
+        {fpColumnHeader()}
+        <For each={st.Entries()} key={(e pickerEntry) => e.Path}>
+            {(e pickerEntry) => fpRow(e(), st, confirm)}
+        </For>
+    </div>
 }
 
 func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)) *scene.Instance {
@@ -767,19 +853,52 @@ func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)
 		}
 		return "已选择 " + strconv.itoa(len(paths)) + " 项"
 	}
-	return <div gx-role="fp-footer" flexDirection="row" alignItems="center"
-		justifyContent="space-between" height="56" padding="12" bg={ThemePanel}
-		borderTop={ThemeBorder} borderTopWidth={HairlineWidth}>
-		<span fontSize={FontCallout} color={hintOf()}>{hint()}</span>
-		<div flexDirection="row" gap="8">
-			<div gx-role="fp-cancel" height="28" padding="12" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
-				bg={ThemeFill} color={ThemeText} fontSize={FontBody}
-				alignItems="center" justifyContent="center" onClick={cancel}>取消</div>
-			<div gx-role="fp-confirm" height="28" padding="12" borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
-				bg={ThemeAccent} color={ThemeOnAccent} fontSize={FontBody} weight="bold"
-				alignItems="center" justifyContent="center" onClick={confirm}>打开</div>
-		</div>
-	</div>
+	return <div
+        gx-role="fp-footer"
+        flexDirection="row"
+        alignItems="center"
+        justifyContent="space-between"
+        height="56"
+        padding="12"
+        bg={ThemePanel}
+        borderTop={ThemeBorder}
+        borderTopWidth={HairlineWidth}
+    >
+        <span fontSize={FontCallout} color={hintOf()}>{hint()}</span>
+        <div flexDirection="row" gap="8">
+            <div
+                gx-role="fp-cancel"
+                height="28"
+                padding="12"
+                borderRadius={RadiusSmall}
+                corner-style={CornerStyleContinuous}
+                bg={ThemeFill}
+                color={ThemeText}
+                fontSize={FontBody}
+                alignItems="center"
+                justifyContent="center"
+                onClick={cancel}
+            >
+                取消
+            </div>
+            <div
+                gx-role="fp-confirm"
+                height="28"
+                padding="12"
+                borderRadius={RadiusSmall}
+                corner-style={CornerStyleContinuous}
+                bg={ThemeAccent}
+                color={ThemeOnAccent}
+                fontSize={FontBody}
+                weight="bold"
+                alignItems="center"
+                justifyContent="center"
+                onClick={confirm}
+            >
+                打开
+            </div>
+        </div>
+    </div>
 }
 
 // AppleFilePicker 构造苹果 Finder 风格文件选择器。
@@ -913,26 +1032,44 @@ pub func AppleFilePicker(props scene.Props) *scene.Instance {
 		}
 		return "none"
 	}
-	return <div gx-role="apple-filepicker" flexGrow="1"
-		flexDirection="column" alignItems?={rootAlign()} justifyContent?={rootJustify()}>
-		<div gx-role="scrim" bg={ThemeScrim} onClick={onScrim}
-			opacity={panelOpacity()} pointer-events={panelPointer()}
-			transition="opacity 180ms ease" if={!isWindow()}/>
-		<div gx-role="modal" width?={panelWidth()} height?={panelHeight()}
-			flexGrow?={panelGrow()} bg={ThemeBg}
-			borderRadius?={panelRadius()} corner-style={CornerStyleContinuous}
-			border?={panelBorder()}
-			borderWidth?={panelBorderWidth()} boxShadow?={panelShadow()}
-			overflow="hidden" flexDirection="column"
-			opacity={panelOpacity()} pointer-events={panelPointer()}
-			transition="opacity 180ms ease">
-			{fpTitleBar(st, t, cancel)}
-			{fpToolbar(st)}
-			<div flexGrow="1" flexDirection="row" overflow="hidden">
-				{fpSidebar(st)}
-				{fpFileList(st, confirm)}
-			</div>
-			{fpFooter(st, confirm, cancel)}
-		</div>
-	</div>
+	return <div
+        gx-role="apple-filepicker"
+        flexGrow="1"
+        flexDirection="column"
+        alignItems?={rootAlign()}
+        justifyContent?={rootJustify()}
+    >
+        <div
+            gx-role="scrim"
+            bg={ThemeScrim}
+            onClick={onScrim}
+            opacity={panelOpacity()}
+            pointer-events={panelPointer()}
+            transition="opacity 180ms ease"
+            if={!isWindow()}
+        />
+        <div
+            gx-role="modal"
+            width?={panelWidth()}
+            height?={panelHeight()}
+            flexGrow?={panelGrow()}
+            bg={ThemeBg}
+            borderRadius?={panelRadius()}
+            corner-style={CornerStyleContinuous}
+            border?={panelBorder()}
+            borderWidth?={panelBorderWidth()}
+            boxShadow?={panelShadow()}
+            overflow="hidden"
+            flexDirection="column"
+            opacity={panelOpacity()}
+            pointer-events={panelPointer()}
+            transition="opacity 180ms ease"
+        >
+            {fpTitleBar(st, t, cancel)}{fpToolbar(st)}
+            <div flexGrow="1" flexDirection="row" overflow="hidden">
+                {fpSidebar(st)}{fpFileList(st, confirm)}
+            </div>
+            {fpFooter(st, confirm, cancel)}
+        </div>
+    </div>
 }

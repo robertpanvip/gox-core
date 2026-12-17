@@ -98,7 +98,7 @@ pub func (c *Context[T]) Provider(props scene.Props) *scene.Instance {
 
 	if inst == nil {
 		// 无有效子树时仍返回一个空容器，保持组件契约（总是返回 *Instance）。
-		return <div gx-role="context-provider"/>
+		return <div gx-role="context-provider" />
 	}
 
 	// 用一层透明容器承载子树，便于测试/调试识别 Provider 边界；

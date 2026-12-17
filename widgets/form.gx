@@ -135,21 +135,32 @@ pub func Checkbox(props scene.Props) *scene.Instance {
 		return "0"
 	}
 
-	return <div
-		gx-role="checkbox"
-		flexDirection="row"
-		alignItems="center"
-		gap="8"
-		onClick={onClick}
-	>
-		<div width={box} height={box} borderRadius="4" borderWidth="1.5" position="relative"
-			flexDirection="row" alignItems="center" justifyContent="center"
-			bg={boxBg()} border={boxBorder()} transition="bg 160ms ease, border 160ms ease">
-			<span fontSize="14" weight="bold"
-				color={onAccentOf()} opacity={markOpacity()} transition="opacity 140ms ease">✓</span>
-		</div>
-		<span fontSize={FontBody} color={textOf()}>{label()}</span>
-	</div>
+	return <div gx-role="checkbox" flexDirection="row" alignItems="center" gap="8" onClick={onClick}>
+        <div
+            width={box}
+            height={box}
+            borderRadius="4"
+            borderWidth="1.5"
+            position="relative"
+            flexDirection="row"
+            alignItems="center"
+            justifyContent="center"
+            bg={boxBg()}
+            border={boxBorder()}
+            transition="bg 160ms ease, border 160ms ease"
+        >
+            <span
+                fontSize="14"
+                weight="bold"
+                color={onAccentOf()}
+                opacity={markOpacity()}
+                transition="opacity 140ms ease"
+            >
+                ✓
+            </span>
+        </div>
+        <span fontSize={FontBody} color={textOf()}>{label()}</span>
+    </div>
 }
 
 // ---------- Switch ----------
@@ -189,15 +200,27 @@ pub func Switch(props scene.Props) *scene.Instance {
 	}
 
 	return <div gx-role="switch" flexDirection="row" alignItems="center" gap="10" onClick={onClick}>
-		<div width={fmtNum(trackW)} height={fmtNum(trackH)} borderRadius={fmtNum(trackH / 2)}
-			position="relative" bg={trackBg()}>
-			<div position="absolute" top={fmtNum(pad)} width={fmtNum(thumb)} height={fmtNum(thumb)}
-				borderRadius={fmtNum(thumb / 2)} bg={thumbColor}
-				boxShadow="0 1px 3px 0 rgba(0,0,0,0.3)" transition="left 160ms ease"
-				left={thumbLeft()}/>
-		</div>
-		<span fontSize={FontBody} color={textOf()}>{label()}</span>
-	</div>
+        <div
+            width={fmtNum(trackW)}
+            height={fmtNum(trackH)}
+            borderRadius={fmtNum(trackH / 2)}
+            position="relative"
+            bg={trackBg()}
+        >
+            <div
+                position="absolute"
+                top={fmtNum(pad)}
+                width={fmtNum(thumb)}
+                height={fmtNum(thumb)}
+                borderRadius={fmtNum(thumb / 2)}
+                bg={thumbColor}
+                boxShadow="0 1px 3px 0 rgba(0,0,0,0.3)"
+                transition="left 160ms ease"
+                left={thumbLeft()}
+            />
+        </div>
+        <span fontSize={FontBody} color={textOf()}>{label()}</span>
+    </div>
 }
 
 // ---------- RadioGroup ----------
@@ -228,8 +251,10 @@ pub func RadioGroup(props scene.Props) *scene.Instance {
 	}
 
 	return <div gx-role="radiogroup" flexDirection={dir} gap={g}>
-		<For each={options()} key={(o Option) => o.Value}>{(o Option) => radioItem(o(), value, tone(), onChange())}</For>
-	</div>
+        <For each={options()} key={(o Option) => o.Value}>
+            {(o Option) => radioItem(o(), value, tone(), onChange())}
+        </For>
+    </div>
 }
 
 func radioItem(o Option, value func() string, tone string, onChange scene.Handler) *scene.Instance {
@@ -267,12 +292,20 @@ func radioItem(o Option, value func() string, tone string, onChange scene.Handle
 	}
 
 	return <div gx-role="radio" flexDirection="row" alignItems="center" gap="8" onClick={onClick}>
-		<div width="16" height="16" borderRadius="8" borderWidth="1.5"
-			alignItems="center" justifyContent="center" border={ringBorder()} transition="border 160ms ease">
-			<div width="8" height="8" borderRadius="4" bg={dotBg()} transition="bg 160ms ease"/>
-		</div>
-		<span fontSize={FontBody} color={labelColor()}>{optionLabel(o)}</span>
-	</div>
+        <div
+            width="16"
+            height="16"
+            borderRadius="8"
+            borderWidth="1.5"
+            alignItems="center"
+            justifyContent="center"
+            border={ringBorder()}
+            transition="border 160ms ease"
+        >
+            <div width="8" height="8" borderRadius="4" bg={dotBg()} transition="bg 160ms ease" />
+        </div>
+        <span fontSize={FontBody} color={labelColor()}>{optionLabel(o)}</span>
+    </div>
 }
 
 // ---------- Slider ----------
@@ -336,25 +369,54 @@ pub func Slider(props scene.Props) *scene.Instance {
 	valueText := func() string { return fmt.sprintf("%s  %s", label(), fmtNum(curValue())) }
 
 	return <div gx-role="slider" flexDirection="column" gap="8" width={fmtNum(width)}>
-		<span fontSize={FontCallout} color={mutedOf()} if={label() != ""}>{valueText()}</span>
-		<div position="relative" width={fmtNum(width)} height={fmtNum(trackH + 16)}>
-			<div position="absolute" top={fmtNum(8)} width={fmtNum(width)} height={fmtNum(trackH)}
-				borderRadius={fmtNum(trackH / 2)} bg={trackOf()}/>
-			<div position="absolute" top={fmtNum(8)} height={fmtNum(trackH)}
-				borderRadius={fmtNum(trackH / 2)} bg={toneOf()} width={fmtNum(pct() * width)}
-				transition="width 120ms linear"/>
-			<div position="absolute" top={fmtNum(3)} width={fmtNum(thumb)} height={fmtNum(thumb)}
-				borderRadius={fmtNum(thumb / 2)} bg={thumbColor}
-				boxShadow="0 1px 3px 0 rgba(0,0,0,0.35)" transition="left 120ms linear"
-				left={fmtNum(pct() * (width - thumb))}/>
-			<For each={segIdx} key={(i int) => i}>{(i int) => sliderHitSegment(i(), segW, trackH, clamp(lo+float64(i())*step, lo, hi), onChange())}</For>
-		</div>
-	</div>
+        <span fontSize={FontCallout} color={mutedOf()} if={label() != ""}>{valueText()}</span>
+        <div position="relative" width={fmtNum(width)} height={fmtNum(trackH + 16)}>
+            <div
+                position="absolute"
+                top={fmtNum(8)}
+                width={fmtNum(width)}
+                height={fmtNum(trackH)}
+                borderRadius={fmtNum(trackH / 2)}
+                bg={trackOf()}
+            />
+            <div
+                position="absolute"
+                top={fmtNum(8)}
+                height={fmtNum(trackH)}
+                borderRadius={fmtNum(trackH / 2)}
+                bg={toneOf()}
+                width={fmtNum(pct() * width)}
+                transition="width 120ms linear"
+            />
+            <div
+                position="absolute"
+                top={fmtNum(3)}
+                width={fmtNum(thumb)}
+                height={fmtNum(thumb)}
+                borderRadius={fmtNum(thumb / 2)}
+                bg={thumbColor}
+                boxShadow="0 1px 3px 0 rgba(0,0,0,0.35)"
+                transition="left 120ms linear"
+                left={fmtNum(pct() * (width - thumb))}
+            />
+            <For each={segIdx} key={(i int) => i}>
+                {(i int) => sliderHitSegment(i(), segW, trackH, clamp(lo+float64(i())*step, lo, hi), onChange())}
+            </For>
+        </div>
+    </div>
 }
 
 func sliderHitSegment(i int, segW, trackH, target float64, onChange scene.Handler) *scene.Instance {
 	left := float64(i) * segW
 	onClick := func(ctx scene.EventContext) { emitNumber(onChange, ctx, target) }
-	return <div gx-role="slider-hit" position="absolute" top="0" left={fmtNum(left)}
-		width={fmtNum(segW)} height={fmtNum(trackH + 16)} opacity="0" onClick={onClick}/>
+	return <div
+        gx-role="slider-hit"
+        position="absolute"
+        top="0"
+        left={fmtNum(left)}
+        width={fmtNum(segW)}
+        height={fmtNum(trackH + 16)}
+        opacity="0"
+        onClick={onClick}
+    />
 }

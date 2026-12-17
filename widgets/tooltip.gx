@@ -94,16 +94,30 @@ pub func Tooltip(props scene.Props) *scene.Instance {
 		return "0"
 	}
 	return <div gx-role="tooltip-anchor" gx-anchor-id={uid} flexDirection="column">
-		<div onMouseEnter={onEnter} onMouseLeave={onLeave}>
-			<TooltipTrigger/>
-		</div>
-		<div gx-role="tooltip" gx-anchor={uid} gx-placement={floatPlacement()}
-			gx-offset={floatOffset()} bg={ThemeMaterial} borderRadius={RadiusSmall} corner-style={CornerStyleContinuous}
-			border={ThemeHairline} borderWidth={HairlineWidth}
-			boxShadow={ShadowFloat} padding="6" flexDirection="column" width?={width()}
-			opacity={floatOpacity()} pointer-events="none"
-			transition="opacity 140ms ease">
-			<div><TooltipContent/></div>
-		</div>
-	</div>
+        <div onMouseEnter={onEnter} onMouseLeave={onLeave}>
+            <TooltipTrigger />
+        </div>
+        <div
+            gx-role="tooltip"
+            gx-anchor={uid}
+            gx-placement={floatPlacement()}
+            gx-offset={floatOffset()}
+            bg={ThemeMaterial}
+            borderRadius={RadiusSmall}
+            corner-style={CornerStyleContinuous}
+            border={ThemeHairline}
+            borderWidth={HairlineWidth}
+            boxShadow={ShadowFloat}
+            padding="6"
+            flexDirection="column"
+            width?={width()}
+            opacity={floatOpacity()}
+            pointer-events="none"
+            transition="opacity 140ms ease"
+        >
+            <div>
+                <TooltipContent />
+            </div>
+        </div>
+    </div>
 }
