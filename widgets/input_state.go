@@ -34,6 +34,20 @@ import (
 	 preeditText Signal.Signal[string] // IME 组字预览（未上屏）
 	 selAnchor   Signal.Signal[int]    // 选区锚点列；-1 表示无选区
 	 windowStart Signal.Signal[int]    // 拖选锁定的窗口起始 rune 列；-1 表示不覆盖
+
+	undoStack []inputEditSnapshot // 撤销栈：编辑前快照（含历史文本副本）
+	redoStack []inputEditSnapshot // 重做栈
+}
+
+// inputEditSnapshot 是一次编辑前的完整快照。文本权威在业务 value，InputState
+// 自身不持有当前文本，故撤销快照必须存一份历史文本副本（与 Editor 的 undoStack
+// 存历史 Doc 根同理）。撤销时把 Text 经 dispatchText 回写业务，再把光标/选区/组字
+// 恢复到快照值——不产生第二个文本权威。
+type inputEditSnapshot struct {
+	 Text        string
+	 Caret       int  // 编辑前的生效光标列（EffectiveCaret）
+	 SelAnchor   int  // 编辑前的选区锚点；-1 无选区
+	 CaretPinned bool // 编辑前光标是否显式定位
 }
 
 func newInputState() *InputState {
@@ -468,4 +482,67 @@ func caretPickColumnState(text string, x float64) int {
 	}
 	st, _ := s.WindowBounds(value)
 	return clampCaretState(value, st+charIndex)
+}
+
+// ---- 撤销 / 重做（与 EditorState 同构的状态机）----
+
+// snapshotEdit 捕获编辑前的快照。beforeText 为编辑前的完整文本，由调用方传入
+// （文本权威在业务 value，InputState 自身不存当前文本）；光标/选区/组字取自 state。
+func (s *InputState) snapshotEdit(beforeText string) inputEditSnapshot {
+	return inputEditSnapshot{
+		Text:        beforeText,
+		Caret:       s.EffectiveCaret(beforeText),
+		SelAnchor:   s.selAnchor(),
+		CaretPinned: s.caretPinned(),
+	}
+}
+
+// pushUndo 在一次文本变更前调用：把编辑前快照压入撤销栈，并清空重做栈
+// （新分支历史，与 EditorState.pushUndo 一致）。
+ func (s *InputState) PushUndo(beforeText string) {
+	s.undoStack = append(s.undoStack, s.snapshotEdit(beforeText))
+	s.redoStack = nil
+}
+
+// canUndo / canRedo 供装配层查询按钮可用态。
+ func (s *InputState) CanUndo() bool { return len(s.undoStack) > 0 }
+ func (s *InputState) CanRedo() bool { return len(s.redoStack) > 0 }
+
+// peekUndo / peekRedo 窥视栈顶快照但不改栈。
+// 分两段（peek → 回写文本 → commit）是为了保证「文本回写成功后才推进历史」：
+// dispatchText 可能失败（节点无 onInput handler），失败时历史栈保持原样。
+ func (s *InputState) PeekUndo() (snap inputEditSnapshot, ok bool) {
+	if len(s.undoStack) == 0 {
+		return snap, false
+	}
+	return s.undoStack[len(s.undoStack)-1], true
+}
+ func (s *InputState) PeekRedo() (snap inputEditSnapshot, ok bool) {
+	if len(s.redoStack) == 0 {
+		return snap, false
+	}
+	return s.redoStack[len(s.redoStack)-1], true
+}
+
+// commitUndo / commitRedo 在文本回写成功后推进历史栈。
+// currentText 必须是回写发生前读取的文本（压入对方栈的快照）。
+ func (s *InputState) CommitUndo(currentText string) {
+	n := len(s.undoStack) - 1
+	s.undoStack = s.undoStack[:n]
+	s.redoStack = append(s.redoStack, s.snapshotEdit(currentText))
+}
+ func (s *InputState) CommitRedo(currentText string) {
+	n := len(s.redoStack) - 1
+	s.redoStack = s.redoStack[:n]
+	s.undoStack = append(s.undoStack, s.snapshotEdit(currentText))
+}
+
+// restoreEdit 把光标/选区/组字恢复到快照值。文本本身由调用方经 dispatchText 回写。
+// 撤销后组字态清空（未上屏预览不参与历史），窗口锁定解除恢复正常跟随。
+ func (s *InputState) RestoreEdit(snap inputEditSnapshot) {
+	s.caretCol(snap.Caret)
+	s.caretPinned(snap.CaretPinned)
+	s.selAnchor(snap.SelAnchor)
+	s.preeditText("")
+	s.windowStart(-1)
 }

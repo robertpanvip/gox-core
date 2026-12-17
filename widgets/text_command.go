@@ -169,8 +169,8 @@ var _ TextEditTarget = (*EditorState)(nil)
 var _ TextEditTarget = (*InputTarget)(nil)
 
 // InputTarget 把单行 Input 的全局函数包装成 TextEditTarget，
-// 持有稳定焦点节点 n 与读值的 value getter。撤销/换行在单行预制件无对应
-// 能力，按语义取 no-op（不伪造行为）。
+// 持有稳定焦点节点 n 与读值的 value getter。撤销/重做委托给 InputState
+// 的历史栈（经 UndoInput/RedoInput 回写业务）；单行的换行仍为 no-op。
  type InputTarget struct {
 	 Node  *scene.Node
 	 Value func() string
@@ -233,6 +233,14 @@ func (t *InputTarget) valueOrEmpty() string {
 	}
 	return t.Value()
 }
- func (t *InputTarget) Undo()           {} // 单行预制件无撤销栈
- func (t *InputTarget) Redo()           {} // 单行预制件无重做栈
+ func (t *InputTarget) Undo() {
+	if t.Node != nil {
+		UndoInput(t.Node)
+	}
+}
+ func (t *InputTarget) Redo() {
+	if t.Node != nil {
+		RedoInput(t.Node)
+	}
+}
  func (t *InputTarget) Newline()        {} // 单行无换行；提交由应用层处理

@@ -1107,9 +1107,15 @@ pub func ExtendSelectionToPoint(n *scene.Node, localX float64) bool {
 // 语义：dispatchText 失败（节点无 onInput handler）时不改动焦点态、返回 false；
 // 成功时把光标落到 caret 列、清除选区、pin 住光标，并触发同步回调。
 func applyInputEdit(n *scene.Node, st *InputState, next string, caret int) bool {
+	// before 必须在 dispatchText 前读取：一旦派发，业务 signal 回写后
+	// inputValue(n) 就是新文本了。撤销快照要的是编辑前的文本。
+	before := inputValue(n)
 	if !dispatchText(n, next) {
 		return false
 	}
+	// pushUndo 同样要在改动光标/选区前调用——快照捕获编辑前的光标态。
+	// 所有改文本的编辑都收敛到这里，撤销历史因此自动覆盖全部编辑入口。
+	st.pushUndo(before)
 	st.SetCaretCol(caret)
 	st.SetSelAnchor(-1) // 编辑后选区折叠为光标
 	st.SetCaretPinned(true)
@@ -1125,6 +1131,76 @@ func settleCaret(st *InputState, text string, col int) {
 	st.SetSelAnchor(-1)
 	st.SetCaretPinned(true)
 	fireInputSync(text)
+}
+
+// UndoInput 撤销目标输入框的上一次文本编辑。
+//
+// 与 EditorState.undo 同构，但文本权威在业务 value：快照里的历史文本经
+// dispatchText 回写业务，成功后才推进历史栈并恢复光标/选区/组字。
+// 无历史或节点非输入框时返回 false、无副作用。
+pub func UndoInput(n *scene.Node) bool {
+	if !IsInput(n) {
+		return false
+	}
+	st := stateOfNode(n)
+	if st == nil {
+		return false
+	}
+	snap, ok := st.peekUndo()
+	if !ok {
+		return false
+	}
+	cur := inputValue(n) // 回写前的文本，供压入 redo 栈
+	if !dispatchText(n, snap.Text) {
+		return false // 回写失败：历史栈不动
+	}
+	st.commitUndo(cur)
+	st.restoreEdit(snap)
+	fireInputSync(snap.Text)
+	return true
+}
+
+// RedoInput 重做目标输入框的上一次被撤销编辑。语义与 UndoInput 对称。
+pub func RedoInput(n *scene.Node) bool {
+	if !IsInput(n) {
+		return false
+	}
+	st := stateOfNode(n)
+	if st == nil {
+		return false
+	}
+	snap, ok := st.peekRedo()
+	if !ok {
+		return false
+	}
+	cur := inputValue(n)
+	if !dispatchText(n, snap.Text) {
+		return false
+	}
+	st.commitRedo(cur)
+	st.restoreEdit(snap)
+	fireInputSync(snap.Text)
+	return true
+}
+
+// CanUndoInput / CanRedoInput 供装配层查询输入框的撤销/重做可用态。
+pub func CanUndoInput(n *scene.Node) bool {
+	if !IsInput(n) {
+		return false
+	}
+	if st := stateOfNode(n); st != nil {
+		return st.CanUndo()
+	}
+	return false
+}
+pub func CanRedoInput(n *scene.Node) bool {
+	if !IsInput(n) {
+		return false
+	}
+	if st := stateOfNode(n); st != nil {
+		return st.CanRedo()
+	}
+	return false
 }
 
 // InputCharAt 在当前光标列插入一个可打印字符，光标后移一位。
