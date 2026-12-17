@@ -409,6 +409,10 @@ func defaultOnInput(_ scene.EventContext) {}
 				dynAttr("font-size", 24),
 				attr("text-decoration-line", "underline"),
 				dynAttr("color", 25),
+				// 候选选中区间：selection-range 相对组字串（本 span 文本），配合
+				// &::selection 子表让三端高亮 preedit 内部正被选中的候选字。
+				dynAttr("selection-range", 30),
+				dynAttr("style", 31),
 				dynChild(26),
 				closeEl(),
 				el("span"),
@@ -424,7 +428,7 @@ func defaultOnInput(_ scene.EventContext) {}
 				closeEl(),
 				closeEl(),
 			},
-			N: 30,
+			N: 32,
 		},
 		func() any { return focusID },
 		func() any { return RadiusSmall },
@@ -475,6 +479,9 @@ func defaultOnInput(_ scene.EventContext) {}
 		func() any { return caretLeft() },
 		func() any { return caretWidthEnd() },
 		func() any { return cursorBg() },
+		// preedit 候选选中区间（slot 30）+ 选区配色（slot 31）
+		func() any { return preeditSelectionRange(st, focusID) },
+		func() any { return inputSelStyle() },
 	)
 }
 
@@ -1033,6 +1040,31 @@ func afterSelRange(value string) string {
 // inputSelStyle 返回选区配色的 style 子表（&::selection），供文本 span 声明。
 func inputSelStyle() scene.Style {
 	return scene.Style{Selection: &scene.Style{Bg: "#264f78", Color: "#ffffff"}}
+}
+
+// preeditSelectionRange 把 IME 候选选中区间映射成 selection-range 协议的
+// "start:end"（rune、相对组字串，半开区间）。PreeditSel() 存的就是相对
+// preedit 文本的 rune 偏移，与 preedit span 的文本同源，可直接夹紧后下传。
+// 无焦点 / 无组字 / 无有效区间时返回空串——后端不画高亮，外观与接线前一致。
+func preeditSelectionRange(st *InputState, focusID string) string {
+	if focusToken() != focusID {
+		return ""
+	}
+	s, e := st.PreeditSel()
+	if s < 0 || e < 0 || e <= s {
+		return ""
+	}
+	n := len([]rune(st.PreeditText()))
+	if s > n {
+		s = n
+	}
+	if e > n {
+		e = n
+	}
+	if e <= s {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", s, e)
 }
 
 // fullSelRange 返回选区在完整文本上的 rune 区间（单文本 span 渲染用）。

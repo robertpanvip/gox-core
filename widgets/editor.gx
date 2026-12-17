@@ -527,6 +527,19 @@ pub func (s *EditorState) preeditText() string { return s.preedit }
 // PreeditSel 返回 preedit 内部候选选中区间（rune，开区间）；-1 表示无。
 pub func (s *EditorState) PreeditSel() (int, int) { return s.preeditSelStart, s.preeditSelEnd }
 
+// preeditSelRange 把候选选中区间映射成 selection-range 协议的 "start:end"
+// （rune、相对组字串、半开区间），供 preedit overlay 高亮正被选中的候选字。
+// 无组字 / 无有效区间时返回空串——后端不画高亮，外观与接线前一致。
+func (s *EditorState) preeditSelRange() string {
+    a, b := s.preeditSelStart, s.preeditSelEnd
+    if a < 0 || b < 0 || b <= a { return "" }
+    n := runeLen(s.preedit)
+    if a > n { a = n }
+    if b > n { b = n }
+    if b <= a { return "" }
+    return strconv.itoa(a) + ":" + strconv.itoa(b)
+}
+
 // CommitPreedit 把组字串作为正式文本上屏并清空预览。
 // 走 Insert 统一落库（undo/选区/光标推进语义一致）。无组字时是 no-op。
 pub func (s *EditorState) commitPreedit() {
@@ -1460,6 +1473,8 @@ pub func Editor(st *EditorState) *scene.Instance {
             opacity={st.preeditOpacity()}
             textDecorationLine="underline"
             color={st.color("caret")}
+            selectionRange={st.preeditSelRange()}
+            style={{ selection: { bg: st.color("selectSolid"), color: st.color("selectFg") } }}
             fontFamily={editorCodeFont}
             whiteSpace="pre"
             fontSize="14"
