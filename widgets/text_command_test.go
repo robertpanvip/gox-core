@@ -244,6 +244,19 @@ func TestAdapterPreeditRange(t *testing.T) {
 		}
 	})
 
+	t.Run("Editor-多字节byte转rune", func(t *testing.T) {
+		st := NewEditorState("")
+		// preedit "A你😀"，wire 传 byte offset [1,5)：覆盖 "你"（byte 1..4，rune 1）。
+		// 经集中转换层 byte→rune 后，PreeditSel 应为 rune [1,2)。
+		if !ApplyTextCommand(st, TextCommand{Kind: CmdPreedit, Text: "A你😀", SelStart: 1, SelEnd: 5}, TextCommandEnv{}) {
+			t.Fatal("preedit 应被消费")
+		}
+		a, b := st.PreeditSel()
+		if a != 1 || b != 2 {
+			t.Errorf("byte[1,5) 应转 rune[1,2), got (%d,%d)", a, b)
+		}
+	})
+
 	t.Run("Input-带sel", func(t *testing.T) {
 		Blur()
 		defer Blur()

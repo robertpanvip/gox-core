@@ -26,16 +26,17 @@ pub type TextCommand struct {
 	pub Seq           uint64 // 会话内序号（透传）
 	pub Revision      uint64 // 权威文本版本（透传）
 
-	// Preedit 区间信息（rune offset，相对 Text 所指的 preedit 串；-1 未提供）。
-	// 由后端把平台 UTF-8 byte offset 转成 rune offset 后填入，Core 内部统一 rune 口径。
-	// SelStart/SelEnd 是候选串内部光标/选中区间（winit Ime::Preedit 第二参）；
+	// Preedit 区间信息（UTF-8 byte offset，与 wire 同口径；-1 未提供）。
+	// 口径统一在 wire 层：后端原样透传平台 byte offset，Core 唯一的集中转换层
+	// widgets/text_offset.gx 负责 byte→rune→utf16，禁止散落在适配层。
+	// SelStart/SelEnd 是候选串内部光标/选中区间，相对 Text（winit Ime::Preedit 第二参）；
 	// MarkedStart/MarkedEnd 是文档级替换范围（-1=由 Core 维护，当前 preedit 叠加在光标处）。
-	pub SelStart     int // preedit 内部选中起点；-1 无
-	pub SelEnd       int // preedit 内部选中终点；-1 无
-	pub MarkedStart  int // 文档级 marked 起点；-1 由 Core 维护
-	pub MarkedEnd    int // 文档级 marked 终点；-1 由 Core 维护
-	pub DeleteBefore int // DeleteSurroundingText：光标前删除 rune 数（预留）
-	pub DeleteAfter  int // DeleteSurroundingText：光标后删除 rune 数（预留）
+	pub SelStart     int // preedit 内部选中起点（byte）；-1 无
+	pub SelEnd       int // preedit 内部选中终点（byte）；-1 无
+	pub MarkedStart  int // 文档级 marked 起点（byte）；-1 由 Core 维护
+	pub MarkedEnd    int // 文档级 marked 终点（byte）；-1 由 Core 维护
+	pub DeleteBefore int // DeleteSurroundingText：光标前删除字节数（预留）
+	pub DeleteAfter  int // DeleteSurroundingText：光标后删除字节数（预留）
 }
 
 // 命令 kind 常量（与 Rust 统一文本输入协议对齐）。
@@ -104,13 +105,17 @@ pub func ApplyTextCommand(target TextEditTarget, cmd TextCommand, env TextComman
 		target.CommitText(cmd.Text)
 		return true
 	case CmdPreedit:
-		// 有候选选中区间且 target 支持时走 range 版本（preedit 内部光标/高亮）；
+		// 有候选选中区间且 target 支持时走 range 版本（preedit 内部光标/高亮）。
+		// wire 的 sel 是 UTF-8 byte offset；在此经集中转换层转 rune 后传给 target，
+		// 保证 Core 内部一律 rune 口径（架构评审 §3.3 决策点 1）。
 		// 否则回退旧 SetPreedit，兼容未升级的 target。
 		if cmd.SelStart >= 0 && cmd.SelEnd >= 0 {
 			if rt, ok := target.(interface {
 				SetPreeditRange(text string, selStart, selEnd int)
 			}); ok {
-				rt.SetPreeditRange(cmd.Text, cmd.SelStart, cmd.SelEnd)
+				rs := UTF8ByteToRune(cmd.Text, cmd.SelStart)
+				re := UTF8ByteToRune(cmd.Text, cmd.SelEnd)
+				rt.SetPreeditRange(cmd.Text, rs, re)
 				return true
 			}
 		}
