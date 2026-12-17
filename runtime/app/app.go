@@ -724,6 +724,11 @@ func (a *App) Close() error {
 		// signal 写入触发已关闭窗口的重绘。内部已隔离 owner/inst 两段，这里整体
 		// 再捕获一层，保证 panic 不跳过阶段 3/4。
 		caught = append(caught, runFuncSafely(a.teardownTree)...)
+		// 阶段 2.25：执行包级全局状态回收 hook（如 widgets 的 InputState 注册表）。
+		// 响应式树已销毁（阶段 2），不可能再有组件重建——这是唯一能区分"永久移除"
+		// 与"临时重建"的确定时点。widgets 经 RegisterCloseHook 注册，app 不反向依赖
+		// widgets；每个 hook 独立 panic 隔离，任一失败不阻断后续阶段与窗口关闭。
+		caught = append(caught, runCloseHooks()...)
 		// 阶段 2.5：取消所有在途下载任务。此时 runtime 已关闭（阶段 1），任务
 		// 的终态事件经 a.Dispatch 回投会被拒绝并安全跳过，不会触碰已销毁的树。
 		if a.downloadMgr != nil {
