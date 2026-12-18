@@ -1,0 +1,71 @@
+// 滚动手感物理模型：惯性滑行（fling）+ 边界橡皮筋（rubber-band）。
+// 与 spring.go 同属 scene 层的"权威数学"：三端（Rust/Web）按此移植并对拍，
+// 保证苹果式滚动手感在三端逐值一致。纯函数 / 无渲染依赖。
+package scene
+
+import "math"
+
+// FlingMotion 是惯性滑行：速度按指数衰减，位移用解析积分，帧率无关。
+//
+//	v(t) = v0 · e^(-t/τ)
+//	x(t) = from + v0·τ·(1 - e^(-t/τ))
+//
+// 渐近终点 x(∞) = from + v0·τ。用解析解而非逐帧积分，任意时刻打断都能
+// 从当前位置与速度无缝续接（与 SpringMotion 同样的 interruptible 语义）。
+type FlingMotion struct {
+	from   float64 // 起始位置（px）
+	v0     float64 // 起始速度（px/s）
+	tau    float64 // 衰减时间常数（s）
+	startS float64 // 起始时刻（s）
+}
+
+// DefaultFlingTau 是 iOS 风格减速的时间常数（秒）。
+// v0·tau 即一次轻扫的总滑行距离；0.33s 在"顺滑"与"不拖沓"之间取平衡。
+const DefaultFlingTau = 0.33
+
+// flingStopVel 是静止判定速度阈值（px/s）：低于此值视觉上已停止。
+const flingStopVel = 8.0
+
+// NewFlingMotion 创建一次惯性滑行。tau<=0 时回退到 DefaultFlingTau。
+func NewFlingMotion(from, v0, tau, startS float64) FlingMotion {
+	if tau <= 0 {
+		tau = DefaultFlingTau
+	}
+	return FlingMotion{from: from, v0: v0, tau: tau, startS: startS}
+}
+
+// Sample 返回 (位置, 速度, 是否已静止)。静止后固定在渐近终点，避免无限滑行。
+func (m FlingMotion) Sample(nowS float64) (float64, float64, bool) {
+	t := nowS - m.startS
+	if t < 0 {
+		t = 0
+	}
+	decay := math.Exp(-t / m.tau)
+	v := m.v0 * decay
+	if math.Abs(v) < flingStopVel {
+		return m.from + m.v0*m.tau, 0, true
+	}
+	pos := m.from + m.v0*m.tau*(1-decay)
+	return pos, v, false
+}
+
+// RubberConstant 是橡皮筋饱和系数（相对视口尺寸）。0.55 对应 iOS 常见的
+// 边界阻尼观感：越界位移在视口 55% 处渐近饱和，不会被拖到无穷远。
+const RubberConstant = 0.55
+
+// RubberBand 把越界位移 x（px，正值）压缩为显示位移。
+//
+//	f(x) = (c·x) / (c + x),  c = RubberConstant · extent
+//
+// 小 x 时近似线性（跟手），大 x 时渐近饱和到 c。x<=0 返回 0；extent<=0
+// 时按 1 处理，避免除零。纯函数，三端可逐值对拍。
+func RubberBand(x, extent float64) float64 {
+	if x <= 0 {
+		return 0
+	}
+	if extent <= 0 {
+		extent = 1
+	}
+	c := RubberConstant * extent
+	return (c * x) / (c + x)
+}
