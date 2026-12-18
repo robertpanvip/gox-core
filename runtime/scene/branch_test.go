@@ -252,3 +252,43 @@ func TestBranchStressNoLeak(t *testing.T) {
 		t.Fatalf("Dispose 应再清理当前分支 effect: before=%d after=%d", before, cleaned)
 	}
 }
+
+// TestBranchFragmentNodeType 回归：条件分支 builder（jsxCondBranchScene）用
+// OpElem Arg="#frag" 承载分支子树根。compile 必须把它标成 NodeFragment（透明节点），
+// 而不能当普通 NodeDiv——否则后端序列化为 Div、不摊平，分支内的
+// position:absolute 子节点会相对这个 #frag div 定位而跑偏（真实现象：Kanban
+// 拖拽浮动预览被排到 flex 流末尾、落到屏幕外，条件渲染预览"不显示"）。
+func TestBranchFragmentNodeType(t *testing.T) {
+	br := scene.NewBranch(
+		func() int { return 0 }, // 首帧即命中分支
+		func() *scene.Instance {
+			return scene.Render(scene.Template{Ops: []scene.Op{
+				{Code: scene.OpElem, Arg: "#frag"}, // 条件分支子树根
+				{Code: scene.OpElem, Arg: "div"},
+				{Code: scene.OpAttr, Arg: "absolute", Key: "position"},
+				{Code: scene.OpClose},
+				{Code: scene.OpClose},
+			}})
+		},
+	)
+	view := scene.Render(branchTpl(), func() any { return br })
+	view.BindReactive(signal.Effect)
+
+	found := false
+	var walk func(*scene.Node)
+	walk = func(n *scene.Node) {
+		if n.Kind == "#frag" {
+			found = true
+			if n.Type != scene.NodeFragment {
+				t.Errorf("Kind=#frag 节点 Type 应为 NodeFragment，实际 %v——后端会当 Div 不摊平，分支内 absolute 定位跑偏", n.Type)
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(view.Root())
+	if !found {
+		t.Fatal("场景树里应有 #frag 节点（条件分支子树根）")
+	}
+}

@@ -616,7 +616,17 @@ func compile(t Template) *compiledTemplate {
 			idx := childOfStack(cur)
 			n := cur.Children[idx]
 			n.Kind = op.Arg
-			n.Type = NodeDiv
+			// 内部透明节点（#root/#frag）必须是 NodeFragment：编译器为条件分支
+			// (jsxCondBranchScene) / keyed 列表 builder 生成的子树根用 OpElem Arg="#frag"
+			// 承载，若误标成 NodeDiv，后端序列化为 Div 便不会摊平——分支内的
+			// position:absolute 节点会相对这个 #frag div 定位而跑偏（Kanban 拖拽
+			// 预览曾因此落到屏幕外）。此处理应与 NodeType 契约（#root/#frag →
+			// NodeFragment）及 slot 包装节点、graftNode 的透明语义保持一致。
+			if op.Arg == "#frag" || op.Arg == "#root" {
+				n.Type = NodeFragment
+			} else {
+				n.Type = NodeDiv
+			}
 			n.Props = map[string]any{}
 			n.parent = cur
 			stack = append(stack, n)
