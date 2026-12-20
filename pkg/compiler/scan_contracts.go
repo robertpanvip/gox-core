@@ -17,11 +17,13 @@ import (
 // sources 的 key 为文件路径（仅诊断用，语义只取 value 源码）。
 func ScanPackageContracts(sources map[string]string) *syntaxapi.ContractSnapshot {
 	snap := &syntaxapi.ContractSnapshot{
-		Comps:     map[string]string{},
-		Structs:   map[string]*syntaxapi.ContractStruct{},
-		SigFields: map[string]map[string]string{},
-		AllFields: map[string]map[string]string{},
-		Defaults:  map[string]map[string]syntaxapi.ContractFieldDefault{},
+		Comps:       map[string]string{},
+		Structs:     map[string]*syntaxapi.ContractStruct{},
+		SigFields:   map[string]map[string]string{},
+		AllFields:   map[string]map[string]string{},
+		Defaults:    map[string]map[string]syntaxapi.ContractFieldDefault{},
+		PackageSigs: map[string]bool{},
+		NameCase:    map[string]string{},
 	}
 	for _, src := range sources {
 		root := Parse(src)
@@ -30,6 +32,32 @@ func ScanPackageContracts(sources map[string]string) *syntaxapi.ContractSnapshot
 		}
 		r := Resolve(root)
 		scanContractsTree(root, r, snap)
+		// 包级 sig 变量：sig 降级为包级 var，同包跨文件可见。
+		// r.File.Names 是文件(package)作用域，只含顶层声明；struct 字段 sig 不在此。
+		if r != nil && r.File != nil {
+			for name, b := range r.File.Names {
+				if b != nil && b.Kind == BSig {
+					snap.PackageSigs[name] = true
+				}
+			}
+		}
+		// 顶层 const/func 改名映射：跨文件引用大写 const（C_BG → p_C_BG）、
+		// 组件函数（Stage → p_Stage）时兜底。不收 BType——struct 类型名
+		// （如 PopoverProps）跨文件靠组件契约按原名匹配，降级会污染 genD 等
+		// 契约生成代码（见 TestCompileApiCrossFileDefaults）。BVar 同理排除。
+		if r != nil && r.File != nil {
+			nc := buildNameCase(root, r)
+			for name, b := range r.File.Names {
+				if b == nil || (b.Kind != BConst && b.Kind != BFunc) {
+					continue
+				}
+				if mapped, ok := nc[name]; ok {
+					if _, exists := snap.NameCase[name]; !exists {
+						snap.NameCase[name] = mapped
+					}
+				}
+			}
+		}
 	}
 	return snap
 }

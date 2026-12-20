@@ -352,6 +352,11 @@ func (e *Emitter) jsxExprAstEval(text string, ctxNode *Node) (string, bool) {
 			if b.IsSig() {
 				sigReads++
 			}
+		} else if e.ctx.packageSigs[n.Name] {
+			// 跨文件包级 sig：兄弟文件声明，本文件 resolver 查不到绑定。
+			// 同包共享符号表，挂合成 sig 绑定让 emitNode 补 ()。
+			n.Bind = sigBind
+			sigReads++
 		}
 		return true
 	})
@@ -444,6 +449,22 @@ func (e *Emitter) jsxExprTextHintEx(text string, ctxNode *Node, paramHint string
 				rawSeq = append(rawSeq, t.Text)
 				continue
 			}
+			// 跨文件兜底：本文件 resolver 查不到（由兄弟文件声明的顶层 const/var/func/sig）。
+			// Go 同包共享符号表，这些名字合法可见；需按快照补 nameCase 降级与 sig 读 ()。
+			// 只处理裸标识符（非 selector 右侧字段），遮蔽已达的局部名上面 LookupFrom 已命中。
+			crossSelector := len(rawSeq) >= 2 && rawSeq[len(rawSeq)-1] == "."
+			if !crossSelector {
+				mapped := t.Text
+				if m, ok := e.ctx.nameCase[t.Text]; ok {
+					mapped = m
+				}
+				if e.ctx.packageSigs[t.Text] {
+					mapped += "()"
+				}
+				parts = append(parts, mapped)
+				rawSeq = append(rawSeq, t.Text)
+				continue
+			}
 			// selector 大小写还原：selector 右侧小写字段须写 Go 导出名。
 			// 口径对齐主路径 externalFieldName：左邻是 '.'、小写开头、不在 nameCase、
 			// 且不是本文件私有字段（privateFields）→ upperFirst。
@@ -515,6 +536,9 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 		if n.Kind == NIdent && n.Name != "" && n.Bind == nil {
 			if b := e.ctx.resolver.LookupFrom(ctxNode, n.Name); b != nil {
 				n.Bind = b
+			} else if e.ctx.packageSigs[n.Name] {
+				// 跨文件包级 sig：兄弟文件声明，本文件 resolver 查不到绑定。
+				n.Bind = &Binding{Name: n.Name, Kind: BSig, Sig: true}
 			}
 		}
 	}

@@ -87,9 +87,15 @@ type EmitCtx struct {
 
 	// contractSnap 是同包兄弟文件契约快照（可选注入）。注入后：
 	//   - mergeContractSnapshot 把跨文件组件契约并入 comps（<Popover/> 命中 PopoverProps）；
-	//   - mergeFieldDefaultsSnapshot 把跨文件 struct 字段默认值并入 structLayouts。
+	//   - mergeFieldDefaultsSnapshot 把跨文件 struct 字段默认值并入 structLayouts；
+	//   - packageSigs 把跨文件包级 sig 名清单并入，供 isSigRef 在 Bind==nil 时兜底。
 	// nil 时完全等价 NewEmitCtx（单文件模式零回归）。
 	contractSnap *syntaxapi.ContractSnapshot
+
+	// packageSigs 是同包兄弟文件的包级 sig 名清单（来自 contractSnap.PackageSigs）。
+	// 仅在 isSigRef 发现本文件 Bind==nil（名字由兄弟文件声明）时查表补 ()；
+	// 本文件有声明（含遮蔽局部变量/参数）时 Bind 优先，不受影响。
+	packageSigs map[string]bool
 
 	// localCompParams 是本文件声明的组件函数 → 首参类型文本。空串表示无参数组件，
 	// JSX 调用应生成 Name()；用于校验跨文件契约是否与本文件签名一致。
@@ -112,8 +118,24 @@ func NewEmitCtxWithSnapshot(root *Node, snap *syntaxapi.ContractSnapshot) *EmitC
 		enumTypes: map[string]string{}, enumMembers: map[string]string{}, enumConsts: map[string]string{},
 		importPkgs:   collectImportPaths(root),
 		contractSnap: snap,
+		packageSigs:  map[string]bool{},
+	}
+	// 跨文件包级 sig：兄弟文件声明的 sig 在本文件 Bind 解析不到，靠此清单兜底。
+	if snap != nil {
+		for name := range snap.PackageSigs {
+			c.packageSigs[name] = true
+		}
 	}
 	c.nameCase = buildNameCase(root, r)
+	// 跨文件顶层声明改名：兄弟文件的 const/var/func（C_BG → p_C_BG）在本文件
+	// buildNameCase 收集不到，用快照兜底。本文件已有映射优先（遮蔽零回归）。
+	if snap != nil {
+		for name, mapped := range snap.NameCase {
+			if _, exists := c.nameCase[name]; !exists {
+				c.nameCase[name] = mapped
+			}
+		}
+	}
 	c.collectionsActive, c.listVars = detectCollections(root)
 	c.collectEnums(root)
 	c.comps = collectCompContracts(root, r)

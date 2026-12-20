@@ -65,7 +65,17 @@ func (c *EmitCtx) needSignalImport() {
 
 // isSigRef 判定标识符引用是否绑定到 sig（含 sig 字段），已正确处理遮蔽。
 func (c *EmitCtx) isSigRef(n *Node) bool {
-	return n != nil && n.Bind != nil && n.Bind.IsSig()
+	if n == nil {
+		return false
+	}
+	// 本文件解析到声明：Bind 优先（遮蔽的局部 var/param 以此保持非 sig，零回归）。
+	if n.Bind != nil {
+		return n.Bind.IsSig()
+	}
+	// 本文件无声明（Bind==nil）：名字可能由同包兄弟文件的包级 sig 声明。
+	// Go 同包所有文件共享符号表，sig 降级为包级 var，跨文件引用应读调用化。
+	// 仅注入了跨文件契约快照（-root/dist 模式）时清单非空，单文件模式零影响。
+	return c.packageSigs[n.Name]
 }
 
 // emitSigDecl 降级 sig 声明（对齐 syntax.signalExprEnd 三分支），右侧表达式走 emitNode

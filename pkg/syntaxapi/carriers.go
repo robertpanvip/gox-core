@@ -143,6 +143,15 @@ type ContractSnapshot struct {
 	SigFields map[string]map[string]string
 	AllFields map[string]map[string]string
 	Defaults  map[string]map[string]ContractFieldDefault
+	// PackageSigs 是同包兄弟文件的【包级 sig 变量】名清单。
+	// Go 同包所有文件共享符号表，sig 降级为包级 var，理应跨文件可见并读调用化。
+	// emit 的 isSigRef 在本文件 Bind 解析不到（Bind==nil，即该名字由兄弟文件声明）时
+	// 查此清单补 ()；本文件有声明（含遮蔽的局部 var/param）时 Bind 优先，零回归。
+	PackageSigs map[string]bool
+	// NameCase 是同包兄弟文件【顶层声明】的书写名→产物名改名映射（p_ 前缀/大小写还原）。
+	// 跨文件引用大写开头的 const/var/func（如 C_BG → p_C_BG）时，本文件看不到声明，
+	// buildNameCase 收集不到，需从此表兜底。本文件声明优先（buildNameCase 先写入）。
+	NameCase map[string]string
 }
 
 // ContractStruct 是一个具名 struct 的字段结构与声明顺序。
