@@ -34,7 +34,10 @@ func NewFlingMotion(from, v0, tau, startS float64) FlingMotion {
 	return FlingMotion{from: from, v0: v0, tau: tau, startS: startS}
 }
 
-// Sample 返回 (位置, 速度, 是否已静止)。静止后固定在渐近终点，避免无限滑行。
+// Sample 返回 (位置, 速度, 是否已静止)。速度低于阈值时报告静止，但位置仍取
+// 当前解析值而非直接跳到渐近终点——后者会在停止瞬间造成 v_stop*tau 的可见跳变。
+// 连续逼近保证位置单调、帧间连续，残差（渐近终点 - 当前位置 = v*tau）随衰减
+// 趋近 0，视觉上等同停住。
 func (m FlingMotion) Sample(nowS float64) (float64, float64, bool) {
 	t := nowS - m.startS
 	if t < 0 {
@@ -42,10 +45,10 @@ func (m FlingMotion) Sample(nowS float64) (float64, float64, bool) {
 	}
 	decay := math.Exp(-t / m.tau)
 	v := m.v0 * decay
-	if math.Abs(v) < flingStopVel {
-		return m.from + m.v0*m.tau, 0, true
-	}
 	pos := m.from + m.v0*m.tau*(1-decay)
+	if math.Abs(v) < flingStopVel {
+		return pos, 0, true
+	}
 	return pos, v, false
 }
 
@@ -67,5 +70,7 @@ func RubberBand(x, extent float64) float64 {
 		extent = 1
 	}
 	c := RubberConstant * extent
-	return (c * x) / (c + x)
+	// 等价变形 f(x)=c/(1+c/x)：x 极大时 c*x 会溢出成 +Inf，
+	// 而 1+c/x 中 c/x→0，结果稳定收敛到 c。
+	return c / (1 + c/x)
 }

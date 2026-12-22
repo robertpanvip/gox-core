@@ -21,9 +21,10 @@ func TestFlingMonotonicAndStops(t *testing.T) {
 	if !settled {
 		t.Errorf("长时间后未静止: p=%v v=%v", lastP, lastV)
 	}
-	// 渐近终点 = v0*tau = 330
-	if math.Abs(lastP-330) > 1e-6 {
-		t.Errorf("渐近终点错误: %v, want 330", lastP)
+	// 渐近终点 v0*tau = 330。连续逼近语义下，静止位置略低于渐近终点，
+	// 残差 = v*tau ≤ flingStopVel*tau（停止阈值对应的剩余滑行距离）。
+	if asymptote := 1000.0 * 0.33; lastP > asymptote+1e-6 || asymptote-lastP > flingStopVel*0.33+1e-6 {
+		t.Errorf("静止位置超出渐近终点残差范围: %v, asymptote=%v", lastP, asymptote)
 	}
 	if lastV != 0 {
 		t.Errorf("静止后速度应为 0: %v", lastV)

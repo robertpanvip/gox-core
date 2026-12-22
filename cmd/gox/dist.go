@@ -170,59 +170,111 @@ func runDist(f *distFlags, stdout, stderr io.Writer) error {
 		return fmt.Errorf("GX 语义检查未通过：未生成 dist")
 	}
 
-	// 到这里：项目扫描、GX 转译、语义检查全部通过，才清空 out 写盘。
-	// 此前任何失败都不会触碰旧产物（数据安全）。
-	if err := os.RemoveAll(outAbs); err != nil {
+	// 写盘前先定位 go.mod：这是写盘阶段的必要输入，提前到创建临时目录之前，
+	// 失败时连临时目录都不必建。
+	srcMod := findGoMod(rootAbs)
+	if srcMod == "" {
+		return fmt.Errorf("源码根 %s 下找不到 go.mod", rootAbs)
+	}
+
+	// 到这里：项目扫描、GX 转译、语义检查全部通过。
+	// 采用「同级临时目录 + 原子替换」提交，彻底保证数据安全：
+	//  - 在 out 的同级建唯一临时目录，所有写盘都落在它里面；
+	//  - 可选校验也在临时目录内跑；
+	//  - 全部通过后，旧 out 挪到备份、临时目录扶正为 out，最后删备份。
+	// 任一步失败都不触碰旧产物：扫描/转译/语义阶段本就没写盘；写盘/校验阶段在
+	// 临时目录进行；提交阶段有备份回滚。这覆盖了此前「写盘后才跑 -check，
+	// 失败时旧产物已被替换」的遗留边界。
+	tmpDir, err := os.MkdirTemp(filepath.Dir(outAbs), ".gox-dist-tmp-")
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(outAbs, 0755); err != nil {
+	defer os.RemoveAll(tmpDir) // 提交成功后 tmpDir 已不存在，RemoveAll 幂等。
+
+	// 所有产物写入 tmpDir。go.mod 的相对 replace 目标按最终 outAbs 计算；
+	// tmpDir 与 outAbs 同级，相对路径一致，故临时目录内的 -check 也能正确解析。
+	if err := writeDistTree(rootAbs, tmpDir, outAbs, files, srcMod, stdout); err != nil {
 		return err
 	}
 
-	// 按源码树结构重建 out。
-	// 1) 先镜像手写 .go（非 _test.go）——产物随后覆盖同名文件。
-	if err := mirrorHandwrittenGo(rootAbs, outAbs); err != nil {
+	// 可选：在临时目录里用真实 go build 校验（GOWORK=off 避免上层 workspace 干扰）。
+	// 此时若失败，旧 out 完全未被动过。
+	if f.check {
+		cmd := exec.Command("go", "build", "./...")
+		cmd.Dir = tmpDir
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if o, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("dist 构建检查失败：%v\n%s", err, o)
+		}
+		fmt.Fprintln(stdout, "dist 构建检查通过")
+	}
+
+	// 原子提交：旧 out → 备份，临时目录 → out，删备份；失败即回滚。
+	if err := os.MkdirAll(filepath.Dir(outAbs), 0755); err != nil {
+		return err
+	}
+	backup := ""
+	if _, statErr := os.Stat(outAbs); statErr == nil {
+		backup, err = os.MkdirTemp(filepath.Dir(outAbs), ".gox-dist-old-")
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(backup); err != nil { // 变成不存在的路径，供 rename 占用
+			return err
+		}
+		if err := os.Rename(outAbs, backup); err != nil {
+			_ = os.RemoveAll(backup)
+			return fmt.Errorf("备份旧 dist 失败: %w", err)
+		}
+	}
+	if err := os.Rename(tmpDir, outAbs); err != nil {
+		if backup != "" {
+			_ = os.Rename(backup, outAbs) // 回滚到旧产物
+		}
+		return fmt.Errorf("提交新 dist 失败: %w", err)
+	}
+	if backup != "" {
+		if err := os.RemoveAll(backup); err != nil {
+			// 新产物已就位；备份删除失败仅留垃圾，不影响正确性。
+			fmt.Fprintf(stderr, "警告：旧 dist 备份 %s 删除失败: %v\n", backup, err)
+		}
+	}
+	fmt.Fprintf(stdout, "dist 已生成到 %s（%d 个 .gx 产物）\n", filepath.ToSlash(f.out), len(files))
+	return nil
+}
+
+// writeDistTree 把 dist 产物写入 dir（调用方保证 dir 是 out 的同级临时目录）。
+// finalOut 是最终的 out 路径，用于计算 go.mod 相对 replace 目标——dir 与 finalOut
+// 同级，故相对路径在临时目录与最终 out 中一致。
+func writeDistTree(rootAbs, dir, finalOut string, files []*module.CompiledFile, srcMod string, stdout io.Writer) error {
+	// 1) 镜像手写 .go（非 _test.go）。排除临时目录自身（dir）与旧 out（finalOut），
+	//    避免把旧产物或正在写的临时内容当作手写源码复制。
+	if err := mirrorHandwrittenGo(rootAbs, dir, finalOut); err != nil {
 		return err
 	}
 	// 2) 写入编译产物，覆盖源码树里可能残留的同名旧 .go。
 	for _, cf := range files {
 		rel, _ := filepath.Rel(rootAbs, cf.SourcePath)
 		goRel := strings.TrimSuffix(rel, ".gx") + ".go"
-		if err := atomicWrite(filepath.Join(outAbs, goRel), []byte(cf.GoSource)); err != nil {
+		if err := atomicWrite(filepath.Join(dir, goRel), []byte(cf.GoSource)); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "已生成 %s\n", filepath.ToSlash(goRel))
 	}
-	// 3) go.mod / go.sum：相对 replace 目标改写为相对 out 的路径。
-	srcMod := findGoMod(rootAbs)
-	if srcMod == "" {
-		return fmt.Errorf("源码根 %s 下找不到 go.mod", rootAbs)
-	}
-	modData, err := rewriteGoModForDist(srcMod, outAbs)
+	// 3) go.mod / go.sum：相对 replace 目标改写为相对 finalOut 的路径。
+	modData, err := rewriteGoModForDist(srcMod, finalOut)
 	if err != nil {
 		return err
 	}
-	if err := atomicWrite(filepath.Join(outAbs, "go.mod"), modData); err != nil {
+	if err := atomicWrite(filepath.Join(dir, "go.mod"), modData); err != nil {
 		return err
 	}
 	if sum := filepath.Join(filepath.Dir(srcMod), "go.sum"); fileExists(sum) {
 		if data, err := os.ReadFile(sum); err == nil {
-			if err := atomicWrite(filepath.Join(outAbs, "go.sum"), data); err != nil {
+			if err := atomicWrite(filepath.Join(dir, "go.sum"), data); err != nil {
 				return err
 			}
 		}
-	}
-	fmt.Fprintf(stdout, "dist 已生成到 %s（%d 个 .gx 产物）\n", filepath.ToSlash(f.out), len(files))
-
-	// 可选：在 out 里用真实 go build 校验（GOWORK=off 避免上层 workspace 干扰）。
-	if f.check {
-		cmd := exec.Command("go", "build", "./...")
-		cmd.Dir = outAbs
-		cmd.Env = append(os.Environ(), "GOWORK=off")
-		if o, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("dist 构建检查失败：%v\n%s", err, o)
-		}
-		fmt.Fprintln(stdout, "dist 构建检查通过")
 	}
 	return nil
 }
@@ -278,7 +330,8 @@ func collectGXFiles(root, out string) ([]string, error) {
 }
 
 // mirrorHandwrittenGo 把 root 下的手写 .go（非 _test.go）按相对路径复制到 out。
-func mirrorHandwrittenGo(root, out string) error {
+// excludes 中的目录（如旧 out、临时目录）会被跳过，不参与镜像。
+func mirrorHandwrittenGo(root, out string, excludes ...string) error {
 	return filepath.Walk(root, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -288,8 +341,14 @@ func mirrorHandwrittenGo(root, out string) error {
 			if b == ".git" || b == "vendor" || b == "node_modules" {
 				return filepath.SkipDir
 			}
-			if filepath.Clean(path) == filepath.Clean(out) {
+			clean := filepath.Clean(path)
+			if clean == filepath.Clean(out) {
 				return filepath.SkipDir
+			}
+			for _, ex := range excludes {
+				if clean == filepath.Clean(ex) {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}

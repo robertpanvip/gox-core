@@ -213,8 +213,12 @@ func (m SpringMotion) Sample(nowS float64) (pos, vel float64, settled bool) {
 		du = env * (v0*c + (-a*b-u0*wd)*s)
 	case zeta > 1+criticalEps: // 过阻尼
 		root := math.Sqrt(zeta*zeta - 1)
-		r1 := -omega * (zeta - root)
-		r2 := -omega * (zeta + root)
+		// 快根 r1 用 1/(zeta+root) 求：zeta-root 在 zeta 很大时会因
+		// sqrt(zeta^2-1) 舍入到 zeta 而灾难性抵消成 0，使慢根错误地
+		// 变成 0、位置永远卡在起点。数学上 zeta-root = 1/(zeta+root)。
+		sum := zeta + root
+		r1 := -omega / sum
+		r2 := -omega * sum
 		den := r1 - r2
 		c1 := (v0 - r2*u0) / den
 		c2 := (u0*r1 - v0) / den
