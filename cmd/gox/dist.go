@@ -114,6 +114,18 @@ func runDist(f *distFlags, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	// 提前清空 out：out 常是 root 的子目录（如项目根的 gxdist/），若上次 dist 后
+	// 往 out 里放过 .gx（如测试资源、或旧版残留），LoadProjectLenient 会把它们
+	// 当成源码扫入项目，导致产物翻倍、编译出缺手写 .go 的孤儿包。dist 本就是
+	// 「清空并按源码树结构重建 out」，这里把清空提前到项目扫描之前，保证 out
+	// 子树不参与源码发现。checkDistOut 已确保此处清空不会删到源码。
+	if err := os.RemoveAll(outAbs); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(outAbs, 0755); err != nil {
+		return err
+	}
+
 	projModule := readProjectModule(rootAbs)
 	if projModule == "" {
 		projModule = f.module
@@ -166,13 +178,7 @@ func runDist(f *distFlags, stdout, stderr io.Writer) error {
 		return fmt.Errorf("GX 语义检查未通过：未生成 dist")
 	}
 
-	// 清空并按源码树结构重建 out。
-	if err := os.RemoveAll(outAbs); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(outAbs, 0755); err != nil {
-		return err
-	}
+	// 按源码树结构重建 out（out 已在扫描前清空）。
 	// 1) 先镜像手写 .go（非 _test.go）——产物随后覆盖同名文件。
 	if err := mirrorHandwrittenGo(rootAbs, outAbs); err != nil {
 		return err

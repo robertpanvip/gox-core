@@ -134,6 +134,36 @@ func TestDistRebuildsOut(t *testing.T) {
 	}
 }
 
+// TestDistIgnoresStaleGxInOut 验证 out 子树里残留的 .gx 不会被当成源码。
+// out 常是 root 的子目录（如项目根的 gxdist/），上次 dist 后若往 out 里放过
+// .gx（测试资源/旧残留），载入项目时必须排除，否则产物翻倍、编译出缺手写
+// .go 的孤儿包。修复方式是把清空 out 提前到项目扫描之前。
+func TestDistIgnoresStaleGxInOut(t *testing.T) {
+	root := buildDistFixture(t)
+	out := filepath.Join(root, "gxdist")
+	if err := os.MkdirAll(filepath.Join(out, "ui"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟上次 dist 后残留的 .gx（若被扫描，会产生第二个 view.go 产物）。
+	writeFile(t, filepath.Join(out, "ui", "stale.gx"), `package ui
+var stale = 1
+`)
+	var stdout, stderr bytes.Buffer
+	if err := runDist(&distFlags{root: root, out: out, module: "github.com/robertpanvip/gox-core", prefer: "gx"}, &stdout, &stderr); err != nil {
+		t.Fatalf("runDist: %v\nstderr: %s", err, stderr.String())
+	}
+	if fileExists(filepath.Join(out, "ui", "stale.go")) {
+		t.Error("out 子树残留的 .gx 被当成源码转译，产物应只包含真实源码")
+	}
+	if !fileExists(filepath.Join(out, "ui", "view.go")) {
+		t.Error("缺少真实源码的转译产物 view.go")
+	}
+	// 产物数提示必须是 1（真实源码），不是 2（含残留）。
+	if !strings.Contains(stdout.String(), "1 个 .gx 产物") {
+		t.Errorf("产物数应为 1，stdout: %s", stdout.String())
+	}
+}
+
 // TestRewriteGoModForDist 直接验证 replace 改写（单行相对路径 + 块内 + 注释保留）。
 func TestRewriteGoModForDist(t *testing.T) {
 	src := t.TempDir()
