@@ -163,9 +163,10 @@ func (s *Scope) insert(b *Binding) *Binding {
 	return b
 }
 
-// insertShadow 供短声明 `:=` 使用：同名时覆盖既有绑定，实现词法遮蔽。
-// 典型场景 `sig count = 0; count := 5` —— 短声明把外层 sig 遮蔽成普通变量，
-// 后续 `count` 引用不再读调用化（对齐 compiler 的遮蔽语义）。
+// insertShadow 保留：短声明 `:=` 的遮蔽语义已由 insert 正确覆盖——
+// insert 仅查本层 Names，本层无同名即创建新绑定（遮蔽外层 sig），
+// 本层已有同名则复用原绑定（Go 短变量声明复用规则，不制造重复 Binding 身份）。
+// 此函数不再被 collectShortVarDecl 调用，保留以免破坏既有调用点。
 func (s *Scope) insertShadow(b *Binding) *Binding {
 	s.Names[b.Name] = b
 	s.record(b)
@@ -652,21 +653,8 @@ func (r *Resolver) collectDecl(n *Node, scope *Scope) {
 				}
 			}
 		}
-	case NAssign:
-		// 短声明 `n := v` / `a, b := ...`：LHS 标识符是本作用域新变量，
-		// 遮蔽外层同名 sig。这是局部遮蔽最关键的一环。
-		v, _ := n.View.(*AssignView)
-		if v == nil || v.Op == nil || v.Op.Text() != ":=" {
-			return
-		}
-		for _, lhs := range v.LHS {
-			if lhs.Kind != NIdent || lhs.Name == "" {
-				continue
-			}
-			t := inferTypeFromValue(firstNode(v.RHS))
-			b := &Binding{Name: lhs.Name, Kind: BVar, Decl: n, Type: t, Scope: scope}
-			r.attach(lhs, scope.insert(b))
-		}
+		// 短声明 `n := v` 由 collectShortVarDecl 统一处理（带声明位置语义与同作用域复用），
+		// 此处不再重复收集，避免产生两个 Binding 或覆盖类型推断结果。
 	}
 }
 
@@ -949,6 +937,12 @@ func shortDeclEndNode(sig []*Node, eq int, fallback *Node) (end int) {
 // collectShortVarDecl 处理语句块中的 `x := v` / `a, b := pair()` 短声明：
 // 把 := 左侧标识符登记为当前作用域的普通变量（Sig=false），遮蔽外层同名 sig。
 // 只有 NAssign 的顶层 `:=` 才触发；`=` 赋值不登记。
+//
+// 同作用域复用（第三轮复核 #1）：Go 短变量声明在同一作用域已有同名变量时
+// 复用其 Binding（至少声明一个新变量的前提下），而非创建新 Binding；仅当本层
+// 不存在同名变量时才新建（此时自然遮蔽外层同名符号，如包级 sig）。scope.insert
+// 正是「本层已有则复用、否则新建」的语义，故此处用 insert 而非无条件覆盖的
+// insertShadow，保证前后两处 x 的语义身份一致（类型推断 / IDE 跳转 / 引用查找）。
 func (r *Resolver) collectShortVarDecl(n *Node, scope *Scope) {
 	sig := significantChildren(n)
 	eq := -1
@@ -968,7 +962,7 @@ func (r *Resolver) collectShortVarDecl(n *Node, scope *Scope) {
 		c := sig[i]
 		if c.Kind == NIdent && c.Name != "" && c.Name != "_" {
 			b := &Binding{Name: c.Name, Kind: BVar, Decl: n, Scope: scope, DeclFrom: end, declFromSet: true}
-			r.attach(c, scope.insertShadow(b))
+			r.attach(c, scope.insert(b))
 		}
 	}
 }

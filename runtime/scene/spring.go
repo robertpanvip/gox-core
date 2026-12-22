@@ -61,6 +61,14 @@ func (s SpringSpec) Valid() bool {
 		!math.IsNaN(s.Stiffness) && !math.IsNaN(s.Damping) && !math.IsNaN(s.Mass)
 }
 
+// sinc 返回 sin(x)/x，在 |x| 极小时用泰勒展开 1 - x²/6 避免 0/0 与精度损失。
+func sinc(x float64) float64 {
+	if math.Abs(x) < 1e-4 {
+		return 1 - x*x/6
+	}
+	return math.Sin(x) / x
+}
+
 func (s SpringSpec) omega0() float64 { return math.Sqrt(s.Stiffness / s.Mass) }
 func (s SpringSpec) zeta() float64 {
 	return s.Damping / (2 * math.Sqrt(s.Stiffness*s.Mass))
@@ -217,7 +225,9 @@ func NewSpringMotion(spec SpringSpec, from, target, v0, nowS float64) SpringMoti
 	}
 	// 第二轮复核 #4：有限输入之间的派生量也可能溢出（u0=from-target、
 	// a*u0、v0+a*u0、omega*u0 等），一旦非有限会让解析解出现 Inf*0=NaN。
-	// 与输入非有限一致地回退到静止状态（0→0, v0=0），保证全程有限。
+	// 第三轮复核 #3：数值保护不得改变用户指定的 target——回退为「从 target
+	// 静止起步」（from=target, v0=0），而非把 target 也清零。这样 u0=0、
+	// 一切派生量为 0，Sample 恒返回 target，既有限又保持业务目标。
 	omega := spec.omega0()
 	zeta := spec.zeta()
 	a := zeta * omega
@@ -231,7 +241,7 @@ func NewSpringMotion(spec SpringSpec, from, target, v0, nowS float64) SpringMoti
 	}
 	for _, x := range derived {
 		if math.IsNaN(x) || math.IsInf(x, 0) {
-			from, target, v0 = 0, 0, 0
+			from, v0 = target, 0
 			break
 		}
 	}
@@ -264,10 +274,17 @@ func (m SpringMotion) Sample(nowS float64) (pos, vel float64, settled bool) {
 	}
 	omega := m.spec.omega0()
 	zeta := m.spec.zeta()
-	// 第二轮复核 #4：omega*t 溢出（极端时间跨度/角频率）会让 cos/sin/exp 参数
-	// 变 Inf 进而产生 NaN；此时弹簧早已衰减殆尽，直接返回收敛态。
+	// 第二轮复核 #4 / 第三轮复核 #4：omega*t 溢出（极端时间跨度/角频率）会让
+	// cos/sin/exp 参数变 Inf 进而产生 NaN。此时须区分两种物理语义：
+	//   - 有阻尼且已衰减殆尽（a*t 足够大，exp(-a*t)→0）：收敛到 target；
+	//   - 无阻尼（Damping=0，a=0，永不衰减）或衰减不足：相位不可可靠计算，
+	//     不能谎称收敛，保留初态并返回未静止，保证结果有限。
 	if math.IsInf(omega*t, 0) || math.IsNaN(omega*t) {
-		return m.target, 0, true
+		a := zeta * omega
+		if a > 0 && !math.IsNaN(a*t) && a*t > 40 {
+			return m.target, 0, true
+		}
+		return m.from, m.v0, false
 	}
 	u0 := m.from - m.target
 	v0 := m.v0
@@ -278,11 +295,21 @@ func (m SpringMotion) Sample(nowS float64) (pos, vel float64, settled bool) {
 	case zeta < 1-criticalEps: // 欠阻尼
 		wd := omega * math.Sqrt(1-zeta*zeta)
 		a := zeta * omega
-		b := (v0 + a*u0) / wd
+		x := wd * t
 		env := math.Exp(-a * t)
-		c, s := math.Cos(wd*t), math.Sin(wd*t)
-		u = env * (u0*c + b*s)
-		du = env * (v0*c + (-a*b-u0*wd)*s)
+		c, s := math.Cos(x), math.Sin(x)
+		// 第三轮复核 #2：原公式 b=(v0+a*u0)/wd 在 wd 极小时溢出成 Inf，
+		// t=0 时 Inf*sin(0)=NaN 触发兜底，丢失初始速度并误判 settled。
+		// 用 B*S 等价替代 (B/wd)*sin(x)，其中 S=t*sinc(x)=sin(x)/wd 数值稳定
+		// （sinc(x)=sin(x)/x，x→0 时为 1），彻底消除除以 wd 的奇点：
+		//   u  = env*(u0*cos + B*S)
+		//   du = env*(v0*cos - a*(B*S) - u0*(wd*sin))
+		// t=0 时 S=0、sin=0、cos=1，精确得到 u=u0、du=v0。
+		B := v0 + a*u0
+		S := t * sinc(x)
+		BS := B * S
+		u = env * (u0*c + BS)
+		du = env * (v0*c - a*BS - u0*(wd*s))
 	case zeta > 1+criticalEps: // 过阻尼
 		root := math.Sqrt(zeta*zeta - 1)
 		// 快根 r1 用 1/(zeta+root) 求：zeta-root 在 zeta 很大时会因
@@ -310,6 +337,12 @@ func (m SpringMotion) Sample(nowS float64) (pos, vel float64, settled bool) {
 	// 静止、直接跳到目标。数值下限用 1e-12 仅防 u0/v0 同为 0 的退化情形，
 	// 远小于任何有实际意义的动画幅度，不会吞掉极小幅度运动。
 	scale := math.Max(math.Abs(u0), math.Abs(v0)/omega)
+	// 第三轮复核 #2：极小 omega 配极大 v0 时 |v0|/omega 会溢出成 Inf，
+	// 若放任 eps=Inf，会把任意有限速度误判为「已静止」。尺度不可表示时
+	// 退到数值下限，让判定回到「位移与速度都近零」的严格条件。
+	if math.IsInf(scale, 0) || math.IsNaN(scale) {
+		scale = 0
+	}
 	if scale < 1e-12 {
 		scale = 1e-12
 	}

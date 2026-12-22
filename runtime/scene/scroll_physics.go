@@ -41,24 +41,30 @@ func NewFlingMotion(from, v0, tau, startS float64) FlingMotion {
 	if math.IsNaN(startS) || math.IsInf(startS, 0) {
 		startS = 0
 	}
-	// 评审 P2-#12 / 第二轮复核 #3：v0、tau 各自有限但乘积可能溢出成 Inf
-	// （如 1e300*1e300），且即便 v0*tau 有限，加上 from 后最终位置
-	// from + v0·tau·(1-e^-t/τ) 仍可能溢出（如 from=1e308, v0=1e308, tau=2）。
-	// 约束总位移 |v0*tau| 不超过「MaxFloat64 - |from|」（保守取最坏同向情况，
-	// 留 1e-12 相对余量吸收浮点舍入），保证任意时刻位置有限且保留方向。
+	// 评审 P2-#12 / 第二轮复核 #3 / 第三轮复核 #5：v0、tau 各自有限但乘积可能
+	// 溢出成 Inf，或加上 from 后最终位置溢出。关键是不能按「最坏同向」一概钳制：
+	// 反向运动时（如 from=1e308, v0=-1e308, tau=2），渐近终点 from+v0*tau=-1e308
+	// 完全可表示，按 MaxFloat64-|from| 保守钳制会严重截断、改变运动轨迹。
+	// 用 FMA 一次舍入求渐近终点 from+v0*tau：它避免中间乘积 v0*tau 溢出，只在
+	// 最终结果真正不可表示时才按运动方向反推最大安全初速。
 	if v0 != 0 {
-		maxDisp := math.MaxFloat64 - math.Abs(from)
-		if maxDisp < 0 {
-			maxDisp = 0
-		}
-		maxDisp *= 1 - 1e-12
-		disp := v0 * tau
-		if math.IsInf(disp, 0) || math.Abs(disp) > maxDisp {
-			// maxDisp/tau 仅在 tau 极小时溢出，但那种情况下 v0*tau 不可能超出
-			// maxDisp（除非 v0 自身已近 MaxFloat64 且 tau 并非极小），故此处安全。
-			safeV0 := maxDisp / tau
-			if !math.IsInf(safeV0, 0) {
-				v0 = math.Copysign(safeV0, v0)
+		endPos := math.FMA(v0, tau, from)
+		if math.IsInf(endPos, 0) || math.IsNaN(endPos) {
+			// 终点不可表示：上限/下限取与 v0 同号的 MaxFloat64，
+			// 先各自除以 tau 再相减，避免 (endCap - from) 本身溢出。
+			endCap := math.Copysign(math.MaxFloat64, v0)
+			safeV0 := endCap/tau - from/tau
+			if !math.IsInf(safeV0, 0) && !math.IsNaN(safeV0) {
+				v0 = math.Copysign(math.Abs(safeV0)*(1-1e-12), v0)
+			} else {
+				// tau 极端的兜底：按 0.5 逐步缩减直到渐近终点有限。
+				for v0 != 0 {
+					probe := math.FMA(v0, tau, from)
+					if !math.IsInf(probe, 0) && !math.IsNaN(probe) {
+						break
+					}
+					v0 *= 0.5
+				}
 			}
 		}
 	}
@@ -83,7 +89,11 @@ func (m FlingMotion) Sample(nowS float64) (float64, float64, bool) {
 	v := m.v0 * decay
 	// 用 -expm1(-t/tau) 代替 1-exp(-t/tau)：t 极小时后者因两接近数相减丢失
 	// 精度（甚至得 0），expm1 在小参数下保持相对精度，位移更平滑。
-	pos := m.from + m.v0*m.tau*(-math.Expm1(-t/m.tau))
+	// 用 FMA 计算 from + v0·(tau·factor)：先乘 tau 与 factor（不溢出），
+	// 再由 FMA 以无穷精度算 v0·(tau·factor)+from 一次舍入，即便中间乘积超出
+	// float64 范围、只要最终位置可表示（如反向大位移），仍得有限结果，避免误截断。
+	factor := -math.Expm1(-t / m.tau)
+	pos := math.FMA(m.v0, m.tau*factor, m.from)
 	if math.Abs(v) < flingStopVel {
 		return pos, 0, true
 	}
