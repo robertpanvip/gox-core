@@ -3,10 +3,14 @@
 // 分两档能力（对应设计评估的 A+B 档）：
 //   - A 档：HTTP/HTTPS 多线程 Range 分块下载 + 断点续传 + 进度/速度事件 +
 //     暂停/恢复/取消。纯 Go 标准库实现，零外部依赖。
-//   - B 档：把常见"下载链接"解码为可直接下载的 HTTP(S)/FTP 直链——
+//   - B 档：把常见"下载链接"解码为可直接下载的 HTTP(S) 直链——
 //     thunder://（迅雷专用链，Base64(AA+url+ZZ)）、ed2k://、magnet:。
 //     注意：B 档只做"链接格式还原"，不做 P2P/DHT 下载，也不实现任何
 //     网盘私有 API；还原后仍需服务端支持 HTTP Range 才能多线程。
+//
+// FTP 支持边界（评审 P2-#13）：下载引擎基于 net/http，Go 标准库不支持 FTP。
+// ResolveURL 因此明确拒绝 ftp://（含 thunder 还原出的 ftp），返回 ErrFTPUnsupported，
+// 不返回"看似可下载实则必然失败"的直链。需要 FTP 时请交由外部下载器（如 aria2）。
 //
 // 设计边界（务必知悉）：
 //   - 本包是纯 Go 引擎，不依赖 UI，不 import scene/app；可在任意后端复用。
@@ -29,15 +33,20 @@ var (
 	ErrNeedsP2P = errors.New("gx/download: 链接需 P2P 下载器（如 aria2），本包不支持")
 	// ErrUnsupportedScheme 表示协议不支持。
 	ErrUnsupportedScheme = errors.New("gx/download: 不支持的链接协议")
+	// ErrFTPUnsupported 表示 FTP 链接不受支持。解析层明确拒绝 FTP：下载引擎基于
+	// net/http，Go 标准库不实现 FTP，接受 ftp:// 只会让调用方拿到一个"看似可下载"
+	// 却必然在 client.Do 时报 unsupported protocol scheme 的直链（评审 P2-#13）。
+	// 调用方据此提示用户改用 HTTP/HTTPS 或交由外部下载器（如 aria2）。
+	ErrFTPUnsupported = errors.New("gx/download: FTP 不受支持：下载引擎基于 net/http，不支持 FTP 协议；请改用 HTTP/HTTPS 直链，或交由外部下载器（如 aria2）")
 	// ErrMalformedLink 表示链接格式非法。
 	ErrMalformedLink = errors.New("gx/download: 链接格式非法")
 )
 
 // ResolveResult 是链接解析结果。
 type ResolveResult struct {
-	// URL 还原后的直链（HTTP/HTTPS/FTP）。IsP2P 为 true 时为空。
+	// URL 还原后的直链（HTTP/HTTPS；FTP 已被 ResolveURL 拒绝）。IsP2P 为 true 时为空。
 	URL string
-	// Scheme 原始协议（thunder/ed2k/magnet/http/https/ftp）。
+	// Scheme 原始协议（thunder/ed2k/magnet/http/https；ftp 返回 ErrFTPUnsupported）。
 	Scheme string
 	// IsP2P 为 true 表示这是 P2P 资源标识，没有直链（magnet/ed2k）。
 	IsP2P bool
@@ -46,20 +55,21 @@ type ResolveResult struct {
 	// FileName magnet 的 dn 显示名（若有）。
 	FileName string
 	// ED2K 字段（IsP2P 且 scheme=ed2k 时有值）。
-	ED2KHash   string
-	ED2KName   string
-	ED2KSize   string
+	ED2KHash string
+	ED2KName string
+	ED2KSize string
 }
 
 // ResolveURL 把各种"下载链接"还原为可直接下载的直链。
 //
 // 支持：
-//   - thunder://  Base64(AA<url>ZZ)，解码后为 http/https/ftp 直链
-//   - http/https/ftp  原样返回
+//   - thunder://  Base64(AA<url>ZZ)，解码后为 http/https 直链
+//   - http/https  原样返回
 //   - magnet:?xt=urn:btih:<hash>&dn=<name>  解析为 P2P 标识
 //   - ed2k://|file|<name>|<size>|<hash>|/  解析为 P2P 标识
 //
 // 对 magnet/ed2k 返回 IsP2P=true（不视为错误），调用方据此决定交给外部下载器。
+// ftp://（含 thunder 还原出的 ftp）返回 ErrFTPUnsupported——引擎不支持 FTP，见包注释。
 func ResolveURL(link string) (ResolveResult, error) {
 	link = strings.TrimSpace(link)
 	if link == "" {
@@ -74,7 +84,11 @@ func ResolveURL(link string) (ResolveResult, error) {
 		return resolveMagnet(link)
 	case strings.HasPrefix(lower, "ed2k://"):
 		return resolveED2K(link)
-	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"), strings.HasPrefix(lower, "ftp://"):
+	case strings.HasPrefix(lower, "ftp://"):
+		// 评审 P2-#13：解析层接受 ftp 会误导调用方——下载引擎基于 net/http，
+		// 不支持 FTP。明确拒绝并给出清晰指引，保持解析与引擎语义一致。
+		return ResolveResult{}, fmt.Errorf("%w: %q", ErrFTPUnsupported, link)
+	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
 		return ResolveResult{URL: link, Scheme: schemeOf(link)}, nil
 	default:
 		return ResolveResult{}, fmt.Errorf("%w: %q", ErrUnsupportedScheme, schemeOf(link))
@@ -104,8 +118,12 @@ func resolveThunder(encoded string) (ResolveResult, error) {
 	}
 	real := s[2 : len(s)-2]
 	low := strings.ToLower(real)
-	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "ftp://") {
-		return ResolveResult{}, fmt.Errorf("%w: thunder 解码后不是直链: %q", ErrMalformedLink, real)
+	if strings.HasPrefix(low, "ftp://") {
+		// 评审 P2-#13：thunder 还原出 ftp 直链同样不可下载，明确拒绝。
+		return ResolveResult{}, fmt.Errorf("%w: thunder 解码后为 FTP（引擎不支持）: %q", ErrFTPUnsupported, real)
+	}
+	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
+		return ResolveResult{}, fmt.Errorf("%w: thunder 解码后不是 HTTP(S) 直链: %q", ErrMalformedLink, real)
 	}
 	return ResolveResult{URL: real, Scheme: "thunder"}, nil
 }

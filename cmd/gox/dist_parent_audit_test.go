@@ -39,8 +39,11 @@ func TestDistRecoversFromCrashedBackup(t *testing.T) {
 	if err := os.MkdirAll(out, 0755); err != nil {
 		t.Fatal(err)
 	}
-	staleBackup := filepath.Join(parent, ".gox-dist-old-crashed")
+	staleBackup := filepath.Join(parent, distOldPrefix+distKey(out)+"-crashed")
 	if err := os.MkdirAll(staleBackup, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDistOrigin(staleBackup, out); err != nil {
 		t.Fatal(err)
 	}
 
@@ -65,8 +68,11 @@ func TestDistRestoresBackupWhenOutMissing(t *testing.T) {
 	out := filepath.Join(parent, "dist")
 
 	// 伪造崩溃：out 不存在，只有备份；备份里放一个哨兵文件模拟旧产物。
-	staleBackup := filepath.Join(parent, ".gox-dist-old-crashed")
+	staleBackup := filepath.Join(parent, distOldPrefix+distKey(out)+"-crashed")
 	if err := os.MkdirAll(staleBackup, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDistOrigin(staleBackup, out); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(staleBackup, "old-marker.txt"), "prior-product")

@@ -184,7 +184,10 @@ func springSpecNumericallySafe(s SpringSpec) bool {
 	zeta := s.Damping / (2 * math.Sqrt(km))
 	// 过阻尼分支计算 zeta*zeta，极端阻尼下即便 zeta 有限，其平方也会溢出。
 	zeta2 := zeta * zeta
-	return !math.IsInf(omega, 0) && !math.IsNaN(omega) &&
+	// 评审 P2-#12：k/m 若下溢成 0（k 极小、m 极大），omega=0 本身有限却会让
+	// 欠阻尼分支 wd=omega*√(1-ζ²)=0 → b=(v0+a·u0)/wd 除零得 NaN。必须要求
+	// omega>0，把这种退化 spec 挡在解析解之外（回退到 smooth 预设）。
+	return omega > 0 && !math.IsInf(omega, 0) && !math.IsNaN(omega) &&
 		!math.IsInf(zeta, 0) && !math.IsNaN(zeta) &&
 		!math.IsInf(zeta2, 0) && !math.IsNaN(zeta2) &&
 		!math.IsInf(km, 0) && km > 0
@@ -195,6 +198,20 @@ func springSpecNumericallySafe(s SpringSpec) bool {
 func NewSpringMotion(spec SpringSpec, from, target, v0, nowS float64) SpringMotion {
 	if !springSpecNumericallySafe(spec) {
 		spec = springPresets["smooth"]
+	}
+	// 评审 P2-#12：运动学输入非有限时回退到 0，与 NewFlingMotion 一致。
+	// 任一非有限值进入解析解都会污染整条曲线（u0=from-target 变 NaN/Inf）。
+	if math.IsNaN(from) || math.IsInf(from, 0) {
+		from = 0
+	}
+	if math.IsNaN(target) || math.IsInf(target, 0) {
+		target = 0
+	}
+	if math.IsNaN(v0) || math.IsInf(v0, 0) {
+		v0 = 0
+	}
+	if math.IsNaN(nowS) || math.IsInf(nowS, 0) {
+		nowS = 0
 	}
 	return SpringMotion{spec: spec, from: from, target: target, v0: v0, startS: nowS}
 }
@@ -214,6 +231,11 @@ func (m SpringMotion) ReTarget(newTarget, nowS float64) SpringMotion {
 // 已静止判定：位移与速度都落到相对阈值内（相对起点到目标的振幅，避免大属性量纲
 // 与小属性量纲用同一绝对阈值）。静止后位置钳到 target、速度钳到 0，便于后端收尾。
 func (m SpringMotion) Sample(nowS float64) (pos, vel float64, settled bool) {
+	// 评审 P2-#12：非有限时间输入会让 t=NaN/Inf 经 exp/cos 污染整条曲线，
+	// 退化为起始时刻（t=0）取当前运动初态，保证结果有限。
+	if math.IsNaN(nowS) || math.IsInf(nowS, 0) {
+		nowS = m.startS
+	}
 	t := nowS - m.startS
 	if t < 0 {
 		t = 0

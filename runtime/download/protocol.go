@@ -32,10 +32,10 @@ const Kind = "downloader"
 
 // Props 键名（host 与后端共享）。
 const (
-	PropSrc     = "src"          // 下载链接（http/https/ftp/thunder/ed2k/magnet）
-	PropDest    = "dest"         // 目标文件路径（可空，自动推断）
-	PropThreads = "threads"      // 线程数（可空，默认 4）
-	PropStart   = "start"        // bool/"true"：声明式启动意图
+	PropSrc     = "src"             // 下载链接（http/https/thunder/ed2k/magnet；ftp 不支持）
+	PropDest    = "dest"            // 目标文件路径（可空，自动推断）
+	PropThreads = "threads"         // 线程数（可空，默认 4）
+	PropStart   = "start"           // bool/"true"：声明式启动意图
 	PropAction  = "download-action" // 命令式控制意图（start/pause/resume/cancel）
 	PropState   = "download-state"  // 状态文本（后端回写/降级还原）
 )

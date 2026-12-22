@@ -78,8 +78,16 @@ func (c *EmitCtx) isSigRef(n *Node) bool {
 	return c.packageSigs[n.Name]
 }
 
-// emitSigDecl 降级 sig 声明（对齐 syntax.signalExprEnd 三分支），右侧表达式走 emitNode
-// （裸 sig 读自动加 ()、大写名自动 pub 改名）。
+// emitSigDecl 降级 sig 声明：无论有无显式类型，都生成可调用的 Signal[T] 值，
+// 使后续裸读调用化（n()）与 struct sig 字段的 Signal.Signal[T] 语义一致。
+//
+//	sig n = e     → var n = Signal.New(e)              （T 由初值推断）
+//	sig n T = e   → var n = Signal.New[T](e)           （显式类型参数）
+//	sig n         → var n = Signal.New[any](*new(any)) （无初值，any 零值）
+//	sig n T       → var n = Signal.New[T](*new(T))      （无初值，T 零值）
+//
+// *new(T) 是 Go 泛型产生任意类型零值的惯用法，无需额外 runtime 支持。
+// 右侧表达式走 emitNode（裸 sig 读自动加 ()、大写名自动 pub 改名）。
 func (e *Emitter) emitSigDecl(n *Node, b *strings.Builder) {
 	v, ok := n.View.(*VarView)
 	if !ok || len(v.Names) == 0 {
@@ -96,42 +104,60 @@ func (e *Emitter) emitSigDecl(n *Node, b *strings.Builder) {
 		}
 	}
 	hasType := v.Type != nil
-	skipSpaceAfterEq := false
+	// 所有 sig 声明都需要 Signal 包（构造器 New）；无论有无显式类型。
+	e.ctx.needSignalImport()
+	prefix := e.ctx.signalPrefix()
+	skipTrivia := false
 	for i, c := range n.Children {
 		if c.Kind == NKeyword && c.Text() == "sig" {
 			b.WriteString("var")
 			continue
 		}
 		if hasType && c == v.Type {
-			b.WriteString("any ")
+			// 显式类型：在类型位置输出构造器前缀 Signal.New[T](
+			b.WriteString("= ")
+			b.WriteString(prefix)
+			b.WriteString(".New[")
 			e.emitNode(c, b)
+			b.WriteString("](")
+			skipTrivia = true
 			continue
 		}
 		if i == eqIdx {
-			if hasType {
-				b.WriteString(c.Text())
-			} else {
+			if !hasType {
 				b.WriteString("= ")
-				b.WriteString(e.ctx.signalPrefix())
+				b.WriteString(prefix)
 				b.WriteString(".New(")
-				e.ctx.needSignalImport()
-				skipSpaceAfterEq = true
+				skipTrivia = true
+			} else {
+				// 显式类型分支：'=' 由上面的类型锚点已吸收，跳过它与其后的空白。
+				skipTrivia = true
 			}
 			continue
 		}
-		if skipSpaceAfterEq && c.Kind == NTrivia {
-			skipSpaceAfterEq = false
+		if skipTrivia && c.Kind == NTrivia {
+			skipTrivia = false
 			if strings.TrimSpace(c.Text()) == "" {
 				continue
 			}
 		}
-		skipSpaceAfterEq = false
+		skipTrivia = false
 		e.emitNode(c, b)
 	}
-	if eqIdx >= 0 && !hasType {
+	if eqIdx >= 0 {
+		// 有初值：闭合 New 调用（类型分支的类型锚点已写 '('，无类型分支 New( 已写）。
 		b.WriteString(")")
-	} else if eqIdx < 0 {
-		b.WriteString(" any")
+	} else if hasType {
+		// 有类型无初值：类型锚点已写 '= Signal.New[T]('，补零值并闭合。
+		b.WriteString("*new(")
+		e.emitNode(v.Type, b)
+		b.WriteString("))")
+	} else {
+		// 无类型无初值：循环里既无类型锚点也无 eq，构造器前缀尚未输出，整段补上。
+		b.WriteString(" = ")
+		b.WriteString(prefix)
+		b.WriteString(".New[any](*new(any))")
+		e.ctx.needSignalImport()
 	}
 }
 

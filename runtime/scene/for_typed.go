@@ -53,14 +53,25 @@ type typedForEngine[T comparable, K comparable] struct {
 
 func (e *typedForEngine[T, K]) resolve() *Instance {
 	f := e.shell
+	// 评审 P2-#8：与 untyped Resolve 一致，持锁只做 disposed 检查，each 在锁外
+	// 求值（读到的 signal 仍登记为依赖）。避免 each panic 泄漏锁、或 each 内
+	// 调用 Len/Dispose 时非重入互斥锁自锁死锁。
 	f.mu.Lock()
-	if f.disposed {
-		f.mu.Unlock()
+	disposed := f.disposed
+	f.mu.Unlock()
+	if disposed {
 		return nil
 	}
 	debugResolveCount.Add(1)
-	items := e.each() // 在锁内求值，读到的 signal 登记为依赖（与旧 Resolve 一致）
+	items := e.each()
+
+	// each 求值期间可能已被 Dispose，丢弃本次结果，不向已销毁的引擎写回。
+	f.mu.Lock()
+	disposed = f.disposed
 	f.mu.Unlock()
+	if disposed {
+		return nil
+	}
 
 	// 稳态短路：长度相等且逐项值相等时直接复用上次 root，零分配。
 	// 泛型版用 T 的 == 比较，不经过 any 接口——这是消除装箱的关键。

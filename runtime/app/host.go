@@ -99,6 +99,7 @@ type Host struct {
 	inited   map[Backend]bool // 已 Init 的 BackendInitializer（幂等去重）
 	shut     map[Backend]bool // 已 Shutdown 的后端（幂等去重）
 	inits    sync.WaitGroup   // 在途 InitBackend：Close 置 closing 后 Wait 其完成
+	opens    sync.WaitGroup   // 在途完整窗口创建（openEntry 全程）：Close 先 Wait 再 Shutdown
 	loopq    *loop.Queue      // 唯一 UI Loop（WithLoop 可复用外部实例）
 	wake     chan struct{}    // Loop.Wake → 主循环空闲等待的即时打断
 	idleWait time.Duration    // 主循环空闲轮询间隔
@@ -224,6 +225,13 @@ func (h *Host) openEntry(cfg WindowConfig, backend Backend, win Window) (*hostWi
 		h.mu.Unlock()
 		return nil, fmt.Errorf("app: Host 已关闭，拒绝新窗口")
 	}
+	// 审查 P1：从入口即登记「在途完整窗口创建」，覆盖 initBackend / NewWindow /
+	// OpenWith / UIExecutor 注入 / 发布窗口的全部慢路径。Close 置 closing 后
+	// opens.Wait() 会等到这里 Done，杜绝 Close 在窗口创建仍在进行时就 Shutdown
+	// 后端并返回的交错。Add 必须在持锁且 state==active 时做，与 Close 的置
+	// closing 原子化——否则 Close 可能在本 Add 之前就通过 Wait。
+	h.opens.Add(1)
+	defer h.opens.Done()
 	// 审查 P1：后端显式声明不支持多窗口（Capabilities.MultiWindow=false）时，
 	// 拒绝第二扇窗口。Rust/GPUI 后端每窗独立 EventLoop，winit 在部分平台要求
 	// 创建/泵/关闭固定同一 OS Thread，多窗并发会踩线程约束；与其在运行时
@@ -561,6 +569,12 @@ func (h *Host) Close() error {
 	// 审查 P1：等待在途 InitBackend 完成后再收尾。否则 Init 与 Shutdown 可能
 	// 交错：Close 已 shutdown 完 inited，在途 Init 又登记一个永不释放的后端。
 	h.inits.Wait()
+	// 审查 P1（问题9）：inits 只覆盖 InitBackend，不覆盖 NewWindow / OpenWith /
+	// UIExecutor 注入等其余窗口创建慢路径。opens 覆盖 openEntry 全程——必须等它
+	// 归零，才能保证 Close 返回时没有任何在途窗口创建与后端 Shutdown 交错。
+	// openEntry 末尾发现 state!=closing 时会自行回收 app，不写入 h.windows，
+	// 故此处 Wait 不会与下方 wins 遍历冲突（wins 已在置 closing 时快照）。
+	h.opens.Wait()
 
 	var first error
 	for _, w := range wins {
@@ -614,11 +628,14 @@ func (h *Host) reportFault(w *hostWindow, phase string, p any) {
 		stack = string(debug.Stack())
 	}
 	f := Fault{WindowID: wid, Backend: backend, Phase: phase, Panic: p, Recovered: true, Stack: stack}
+	// 评审 P2-#10：handler 自身的 panic 必须隔离。reportFault 多在 defer
+	// recover() 内被调用，handler 的二次 panic 无法被同一个 recover 捕获，会
+	// 带崩 goroutine/进程；两个 handler 也互不阻断。各自 runFuncSafely 包裹。
 	if fh != nil {
-		fh(f)
+		_ = runFuncSafely(func() { fh(f) })
 	}
 	if ghook != nil {
-		ghook(f)
+		_ = runFuncSafely(func() { ghook(f) })
 	}
 }
 

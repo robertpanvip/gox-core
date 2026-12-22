@@ -59,11 +59,11 @@ type FileUnit struct {
 type ProjectReportKind int
 
 const (
-	ReportDuplicateDecl ProjectReportKind = iota // 同包顶层声明重名
-	ReportDuplicateType                          // 跨包类型名冲突（裸名成员查询有歧义）
-	ReportAmbiguousField                         // 合并字段表同名冲突
-	ReportAmbiguousMethod                        // 合并方法表同名冲突
-	ReportAmbiguousImport                        // import 路径末段兜底命中多个候选包（不静默选择）
+	ReportDuplicateDecl   ProjectReportKind = iota // 同包顶层声明重名
+	ReportDuplicateType                            // 跨包类型名冲突（裸名成员查询有歧义）
+	ReportAmbiguousField                           // 合并字段表同名冲突
+	ReportAmbiguousMethod                          // 合并方法表同名冲突
+	ReportAmbiguousImport                          // import 路径末段兜底命中多个候选包（不静默选择）
 )
 
 // ProjectReport 是一条项目级语义诊断（重复声明 / 导入冲突 / 成员歧义）。
@@ -119,14 +119,14 @@ type TypeKey struct {
 
 // Project 是跨包 AST 项目：按导入路径索引多个包。
 type Project struct {
-	packages   map[string]*Package   // 导入路径 → 包
-	order      []*Package            // 保持插入顺序
-	byName     map[string][]*Package // package 名 → 全部同名包（不同路径可同名；单值会互相覆盖）
-	types      map[string]*Package   // 类型名 → 首个声明包（兼容入口，单值）
-	typeOwners map[string][]*Package // 类型名 → 全部声明包（按 Link 顺序，供歧义判定）
-	linked     bool
-	linking    bool                          // Link 重入保护：Link 内部查询不得再次触发 Link
-	reports    []ProjectReport               // 项目级语义诊断（重复/歧义），每次 Link 重建
+	packages      map[string]*Package   // 导入路径 → 包
+	order         []*Package            // 保持插入顺序
+	byName        map[string][]*Package // package 名 → 全部同名包（不同路径可同名；单值会互相覆盖）
+	types         map[string]*Package   // 类型名 → 首个声明包（兼容入口，单值）
+	typeOwners    map[string][]*Package // 类型名 → 全部声明包（按 Link 顺序，供歧义判定）
+	linked        bool
+	linking       bool                       // Link 重入保护：Link 内部查询不得再次触发 Link
+	reports       []ProjectReport            // 项目级语义诊断（重复/歧义），每次 Link 重建
 	typeSemantics map[TypeKey]*TypeSemantics // 类型语义投影缓存：Link 阶段一次性构建，查询 O(1)
 	typeDeclFile  map[TypeKey]*FileUnit      // 类型身份 → 声明所在文件（别名目标解析的文件上下文）
 }
@@ -941,8 +941,14 @@ func (p *Project) Link() {
 		for _, fu := range pkg.Files {
 			fu.pkg = pkg // 设置所属包反向指针，供带文件上下文的解析 API 使用。
 			// 顶层声明（文件 File scope 的 Names）合并到包级 scope。
+			// import 别名是【文件级】作用域：fu.Imports 才是权威映射（见下方步骤 2），
+			// 同包不同文件可有相同 alias 指向不同包。合并时必须排除 BImport，
+			// 否则同名 alias 会被误报重复声明、大写 alias 还会混入包级 exports。
 			if fu.Res != nil && fu.Res.File != nil {
 				for name, b := range fu.Res.File.Names {
+					if b.Kind == BImport {
+						continue
+					}
 					if existing := pkg.scope.Names[name]; existing == nil {
 						// 唯一声明：同一份 Binding 同时写入 scope 与 exports，
 						// 保证 Lookup/Export 对同一符号永远返回一致结果。
@@ -997,7 +1003,7 @@ func (p *Project) Link() {
 				if ambiguousImport {
 					p.reports = append(p.reports, ProjectReport{
 						Kind: ReportAmbiguousImport, PkgPath: spec.path,
-						Name: LastPathSegment(spec.path),
+						Name:   LastPathSegment(spec.path),
 						Detail: "import path 末段匹配多个 package 声明名，不静默选择",
 					})
 				}

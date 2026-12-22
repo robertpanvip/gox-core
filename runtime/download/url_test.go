@@ -10,7 +10,6 @@ func TestResolveHTTP(t *testing.T) {
 	for _, u := range []string{
 		"http://example.com/a.zip",
 		"https://example.com/a.zip",
-		"ftp://example.com/a.zip",
 	} {
 		r, err := ResolveURL(u)
 		if err != nil {
@@ -53,16 +52,15 @@ func TestResolveThunderMalformed(t *testing.T) {
 		"thunder://",
 		"thunder://!!!not-base64!!!",
 		"thunder://" + base64.StdEncoding.EncodeToString([]byte("no-aa-zz-wrap")),
-		"thunder://" + base64.StdEncoding.EncodeToString([]byte("AAftp://okZZ")), // ftp 合法，下面单测
 	}
-	// 前三个应报错；最后一个 ftp 应成功（单独验证）。
-	for i := 0; i < 3; i++ {
+	for i := 0; i < len(bad); i++ {
 		if _, err := ResolveURL(bad[i]); !errors.Is(err, ErrMalformedLink) {
 			t.Fatalf("bad[%d] 应 ErrMalformedLink, got %v", i, err)
 		}
 	}
-	if _, err := ResolveURL("thunder://" + base64.StdEncoding.EncodeToString([]byte("AAftp://ok/fileZZ"))); err != nil {
-		t.Fatalf("thunder 包裹 ftp 应成功: %v", err)
+	// 评审 P2-#13：thunder 还原出 ftp 直链应明确拒绝（引擎不支持 FTP）。
+	if _, err := ResolveURL("thunder://" + base64.StdEncoding.EncodeToString([]byte("AAftp://ok/fileZZ"))); !errors.Is(err, ErrFTPUnsupported) {
+		t.Fatalf("thunder 包裹 ftp 应 ErrFTPUnsupported, got %v", err)
 	}
 }
 

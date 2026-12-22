@@ -373,6 +373,12 @@ func (o *Owner) Dispose() {
 }
 
 // attachToOwner 把新建计算节点登记到当前 Owner，供其销毁时级联清理。
+//
+// 评审 P2-#11：若栈顶 Owner 已销毁，旧实现仍设 n.owner=o 但不登记到 o.comps
+// ——Effect 会立即运行并登记订阅，却永远不会被任何 Owner 销毁（无主计算/订阅
+// 泄漏）。这里改为「创建即作废」：直接标记 n.disposed，令 scheduleEffect 跳过
+// 首次执行、Computed 的读取跳过重算与订阅登记，对齐 SolidJS 在已 dispose 的
+// owner 下创建计算立即销毁的语义。新节点尚无 deps/subs/cleanup，无需 disposeNode。
 func attachToOwner(n *node) {
 	if len(ownerStack) == 0 {
 		return
@@ -380,9 +386,12 @@ func attachToOwner(n *node) {
 	o := ownerStack[len(ownerStack)-1]
 	n.owner = o
 	o.mu.Lock()
-	if !o.disposed {
-		o.comps = append(o.comps, n)
+	if o.disposed {
+		o.mu.Unlock()
+		n.disposed = true
+		return
 	}
+	o.comps = append(o.comps, n)
 	o.mu.Unlock()
 }
 

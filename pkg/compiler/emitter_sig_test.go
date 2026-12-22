@@ -5,10 +5,12 @@ import (
 	"testing"
 )
 
-// TestEmitterSigDecl 验证 sig 声明三分支降级 + import 注入：
-//   - 无类型有初值 → var n = Signal.New(e) + 注入 Signal import；
-//   - 有类型有初值 → var n any T = e（不 New、不注入 import）；
-//   - 无初值 → var n any。
+// TestEmitterSigDecl 验证 sig 声明降级 + import 注入：所有 sig 都降级为可调用的
+// Signal[T] 值，使后续裸读调用化（n()）与 struct sig 字段语义一致。
+//   - 无类型有初值 → var n = Signal.New(e)；
+//   - 有类型有初值 → var n = Signal.New[T](e)；
+//   - 无类型无初值 → var n = Signal.New[any](*new(any))；
+//   - 有类型无初值 → var n = Signal.New[T](*new(T))。
 func TestEmitterSigDecl(t *testing.T) {
 	cases := []struct {
 		name, src string
@@ -25,22 +27,14 @@ func TestEmitterSigDecl(t *testing.T) {
 			notWant: []string{"sig "},
 		},
 		{
-			name: "带类型any分支",
+			name: "带类型Signal.New泛型",
 			src:  "package p\nsig n int = 1\n",
-			want: []string{"var n any int = 1"},
-			notWant: []string{
-				"Signal.New",
-				"runtime/signal",
-			},
+			want: []string{"var n = Signal.New[int](1)"},
 		},
 		{
-			name: "无初值any占位",
+			name: "无初值any零值",
 			src:  "package p\nsig n\n",
-			want: []string{"var n any"},
-			notWant: []string{
-				"Signal.New",
-				"runtime/signal",
-			},
+			want: []string{"var n = Signal.New[any](*new(any))"},
 		},
 		{
 			name: "多sig单次import",

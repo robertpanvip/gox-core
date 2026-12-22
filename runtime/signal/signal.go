@@ -283,7 +283,9 @@ func ComputedWithHandle[T any](f func() T) (Signal[T], Computation) {
 	st := &state[T]{n: newNode(false)}
 	attachToOwner(st.n)
 	recompute := func() {
-		if !st.n.dirty {
+		// 评审 P2-#11：已销毁 Owner 下创建的节点在 attachToOwner 中被标记 disposed
+		// （创建即作废）。作废的 computed 不得重算、不得登记依赖，直接返回零值。
+		if st.n.disposed || !st.n.dirty {
 			return
 		}
 		// 单线程下 computing 即可区分「首次重算」与「重入成环」：同一个调用栈
@@ -316,7 +318,9 @@ func ComputedWithHandle[T any](f func() T) (Signal[T], Computation) {
 			panic("signal.Computed: computed 值是只读的，不能写入")
 		}
 		recompute()
-		if len(observers) > 0 {
+		// 评审 P2-#11：作废节点不得被登记为其他计算/effect 的依赖，否则下游
+		// 订阅到一个永不重算的源，语义上等同于悬挂订阅。
+		if len(observers) > 0 && !st.n.disposed {
 			track(st.n)
 		}
 		return st.value

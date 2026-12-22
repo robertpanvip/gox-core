@@ -297,14 +297,26 @@ func (f *For) Resolve() *Instance {
 	if f.typed != nil {
 		return f.typed.resolve()
 	}
+	// 评审 P2-#8：each 是用户回调，必须在锁外求值。持锁只做 disposed 检查：
+	// 若 each 内部 panic，锁早已释放，不会泄漏；若 each 间接调用 Len/Dispose，
+	// 也不会因非重入互斥锁自锁。原来持锁调用 each 时这两类情况都会永久卡死。
 	f.mu.Lock()
-	if f.disposed {
-		f.mu.Unlock()
+	disposed := f.disposed
+	f.mu.Unlock()
+	if disposed {
 		return nil
 	}
 	debugResolveCount.Add(1)
 	items := f.each()
+
+	// each 求值期间可能已被 Dispose（回调内直接调用，或另一路径销毁）。
+	// 此时丢弃本次结果，避免向已销毁的 For 写回 entries/order。
+	f.mu.Lock()
+	disposed = f.disposed
 	f.mu.Unlock()
+	if disposed {
+		return nil
+	}
 
 	type kv struct {
 		key   any

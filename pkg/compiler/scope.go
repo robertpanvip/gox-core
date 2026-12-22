@@ -81,6 +81,13 @@ type Binding struct {
 	Scope *Scope   // 声明所在作用域
 	Sig   bool     // 是否响应式信号（BSig 或 sig 字段）
 
+	// DeclFrom 是本绑定在词法上「生效」的 token 下标：引用位置 >= 它时才能看到本绑定。
+	// 局部变量/短声明/const 的生效点是其声明语句结束（Decl.To）；包级声明与函数参数/
+	// receiver/命名返回值/import/类型参数在整个作用域内可见，用 -1 表示「始终可见」。
+	// declFromSet 标记是否已计算，避免 attach 多次（如 fragment body 投影）时覆盖 -1。
+	DeclFrom    int
+	declFromSet bool
+
 	// Pkg 是跨包语义旁挂（见 analyze_project.go）。BImport 绑定指向被导入的包；
 	// 顶层导出绑定指向其所属包。单文件 Parse 时为 nil，不影响既有行为。
 	Pkg *Package
@@ -94,14 +101,19 @@ func (b *Binding) IsSig() bool { return b != nil && b.Sig }
 type Scope struct {
 	Parent *Scope
 	Owner  *Node               // 引入该作用域的节点（NFile/NFunc/NBlock/...）
-	Names  map[string]*Binding // 本层声明
+	Names  map[string]*Binding // 本层声明（最终绑定表，供 emit/跨文件消费者使用）
+	// decls 记录本层每个名字按顺序登记的全部绑定（含遮蔽链）。resolveRefs 据此
+	// 按引用源码位置选择「声明前可见」的绑定，修复声明前引用被后续局部声明遮蔽、
+	// 以及短声明 RHS 被自身 LHS 遮蔽的问题。Names 始终保存最后一个绑定，语义不变。
+	decls map[string][]*Binding
 }
 
 func newScope(parent *Scope, owner *Node) *Scope {
-	return &Scope{Parent: parent, Owner: owner, Names: map[string]*Binding{}}
+	return &Scope{Parent: parent, Owner: owner, Names: map[string]*Binding{}, decls: map[string][]*Binding{}}
 }
 
-// Lookup 从本层向外查找名字，返回最近的绑定（遮蔽语义）。
+// Lookup 从本层向外查找名字，返回最近的绑定（最终绑定表，遮蔽语义）。
+// 注意：这是「位置无关」查询，供 emit/诊断/跨文件等消费者使用；引用解析请用 LookupAt。
 func (s *Scope) Lookup(name string) *Binding {
 	for cur := s; cur != nil; cur = cur.Parent {
 		if b := cur.Names[name]; b != nil {
@@ -111,12 +123,43 @@ func (s *Scope) Lookup(name string) *Binding {
 	return nil
 }
 
+// LookupAt 按引用位置 pos 查找可见绑定：每层取「DeclFrom <= pos」中最后登记者。
+// 若某层有同名声明但其生效点都晚于 pos（声明前引用），则跳过该层继续向外查找——
+// 这正是 Go 词法作用域「局部变量从声明结束处生效」的语义。
+// 位置信息不可用时（numFrom<=0，手工构造的 AST）退化为 Lookup，保持零回归。
+func (s *Scope) LookupAt(name string, pos int) *Binding {
+	for cur := s; cur != nil; cur = cur.Parent {
+		list := cur.decls[name]
+		if len(list) == 0 {
+			continue
+		}
+		// 从后往前找第一个在 pos 处已生效的绑定（最近的可见声明）。
+		for i := len(list) - 1; i >= 0; i-- {
+			b := list[i]
+			if b.DeclFrom <= pos {
+				return b
+			}
+		}
+		// 本层有同名声明但生效点都晚于 pos（声明前引用）：跳过本层继续向外。
+	}
+	return nil
+}
+
+// record 把绑定按声明顺序登记到本层的 decls 链。
+func (s *Scope) record(b *Binding) {
+	if s.decls == nil {
+		s.decls = map[string][]*Binding{}
+	}
+	s.decls[b.Name] = append(s.decls[b.Name], b)
+}
+
 // insert 在本层登记绑定。同一作用域内先声明者优先（:= 复用已有变量，不改类型）。
 func (s *Scope) insert(b *Binding) *Binding {
 	if old := s.Names[b.Name]; old != nil {
 		return old
 	}
 	s.Names[b.Name] = b
+	s.record(b)
 	return b
 }
 
@@ -125,6 +168,7 @@ func (s *Scope) insert(b *Binding) *Binding {
 // 后续 `count` 引用不再读调用化（对齐 compiler 的遮蔽语义）。
 func (s *Scope) insertShadow(b *Binding) *Binding {
 	s.Names[b.Name] = b
+	s.record(b)
 	return b
 }
 
@@ -857,7 +901,7 @@ func (r *Resolver) collectForInit(h *Node, scope *Scope) {
 		if av, ok := init.View.(*AssignView); ok {
 			for _, lhs := range av.LHS {
 				if lhs.Kind == NIdent && lhs.Name != "" {
-					b := &Binding{Name: lhs.Name, Kind: BVar, Decl: h, Scope: scope}
+					b := &Binding{Name: lhs.Name, Kind: BVar, Decl: init, Scope: scope, DeclFrom: init.To, declFromSet: true}
 					r.attach(lhs, scope.insert(b))
 				}
 			}
@@ -876,12 +920,30 @@ func (r *Resolver) collectForInit(h *Node, scope *Scope) {
 	if eq < 0 {
 		return
 	}
+	end := shortDeclEndNode(sig, eq, h)
 	for i := 0; i < eq; i++ {
 		if sig[i].Kind == NIdent && sig[i].Name != "" {
-			b := &Binding{Name: sig[i].Name, Kind: BVar, Decl: h, Scope: scope}
+			b := &Binding{Name: sig[i].Name, Kind: BVar, Decl: h, Scope: scope, DeclFrom: end, declFromSet: true}
 			r.attach(sig[i], scope.insert(b))
 		}
 	}
+}
+
+// shortDeclEndNode 定位短声明 `:=` 的生效锚点：优先取 `:=` 所在的 NAssign 节点
+// （其 To 即整条短声明语句的结束）；散叶回退时取 RHS 最末节点的 To。
+// 生效锚点用于给短声明绑定打上 DeclFrom——RHS 引用位于其之前，故按位置语义
+// 看不到新变量、自然回退到外层（sig），LHS 遮蔽后的引用位于其后则用新变量。
+func shortDeclEndNode(sig []*Node, eq int, fallback *Node) (end int) {
+	if eq >= 0 && eq < len(sig) && sig[eq].Kind == NAssign {
+		return sig[eq].To
+	}
+	if eq >= 0 && eq < len(sig) {
+		return sig[eq].To
+	}
+	if fallback != nil {
+		return fallback.To
+	}
+	return -1
 }
 
 // collectShortVarDecl 处理语句块中的 `x := v` / `a, b := pair()` 短声明：
@@ -899,27 +961,14 @@ func (r *Resolver) collectShortVarDecl(n *Node, scope *Scope) {
 	if eq <= 0 {
 		return
 	}
+	// n 本身就是 NAssign 节点，其 To 是整条短声明语句（含 RHS）的结束；
+	// RHS 引用位于其之前、后续语句位于其后，正好是词法生效分界。
+	end := n.To
 	for i := 0; i < eq; i++ {
 		c := sig[i]
 		if c.Kind == NIdent && c.Name != "" && c.Name != "_" {
-			// RHS 中同名标识符在声明完成前求值，仍指向外层（可能是 sig）旧绑定：
-			// `count := count + 1` 的 RHS count 应补 ()，LHS 遮蔽后的引用不补。
-			old := scope.Names[c.Name]
-			b := &Binding{Name: c.Name, Kind: BVar, Decl: n, Scope: scope}
+			b := &Binding{Name: c.Name, Kind: BVar, Decl: n, Scope: scope, DeclFrom: end, declFromSet: true}
 			r.attach(c, scope.insertShadow(b))
-			if old != nil {
-				v, _ := n.View.(*AssignView)
-				if v != nil {
-					for _, rhs := range v.RHS {
-						walk(rhs, func(x *Node) bool {
-							if x.Kind == NIdent && x.Name == c.Name && x.Bind == nil {
-								x.Bind = old
-							}
-							return true
-						})
-					}
-				}
-			}
 		}
 	}
 }
@@ -938,11 +987,14 @@ func (r *Resolver) collectStmtInit(n *Node, scope *Scope) {
 	if eq <= 0 {
 		return
 	}
+	// 生效锚点用 := 所在的 NAssign 节点（To=短声明结束），而非外层 if/switch 节点：
+	// 这样条件体/循环体里的引用（位置在锚点之后）能看到新变量，RHS 引用回退到外层。
+	end := shortDeclEndNode(sig, eq, n)
 	// 从 := 往前收集紧邻的标识符（支持 `n :=` 与 `a, b :=`）。
 	for i := eq - 1; i >= 0 && i >= eq-4; i-- {
 		c := sig[i]
 		if c.Kind == NIdent && c.Name != "" {
-			b := &Binding{Name: c.Name, Kind: BVar, Decl: n, Scope: scope}
+			b := &Binding{Name: c.Name, Kind: BVar, Decl: n, Scope: scope, DeclFrom: end, declFromSet: true}
 			r.attach(c, scope.insert(b))
 		}
 	}
@@ -975,11 +1027,41 @@ func (r *Resolver) collectLambdaParams(n *Node, scope *Scope) {
 	}
 }
 
+// alwaysVisibleKind 报告某类绑定在其作用域内是否始终可见（无声明位置约束）：
+// 包级声明、函数/receiver/lambda 参数、命名返回值、类型参数、import、enum 成员。
+// 这些绑定一旦进入作用域即对整段作用域可见，DeclFrom 记为 -1。
+// 局部变量（var/const/短声明/destructure）及 sig 字段则从声明结束处生效。
+func alwaysVisibleKind(k BindKind) bool {
+	switch k {
+	case BSig, BConst, BFunc, BType, BEnumMember, BParam, BRecv, BResult, BTypeParam, BImport:
+		return true
+	}
+	return false
+}
+
+// setDeclFrom 计算绑定的生效位置。r.File 已建立后调用。
+//   - 始终可见类别、或声明所在作用域就是文件(package)作用域 → -1；
+//   - 其余局部绑定 → 声明节点的 To（语句结束处生效），引用位置 >= To 才可见。
+func (r *Resolver) setDeclFrom(b *Binding) {
+	if b == nil || b.declFromSet {
+		return
+	}
+	b.declFromSet = true
+	if alwaysVisibleKind(b.Kind) || (r != nil && b.Scope == r.File) {
+		b.DeclFrom = -1
+		return
+	}
+	if b.Decl != nil {
+		b.DeclFrom = b.Decl.To
+	}
+}
+
 // attach 把声明名叶绑到 Binding，并登记为声明位置。
 func (r *Resolver) attach(leaf *Node, b *Binding) {
 	if leaf == nil || b == nil {
 		return
 	}
+	r.setDeclFrom(b)
 	leaf.Bind = b
 	r.declLeaves[leaf] = true
 }
@@ -1100,7 +1182,10 @@ func (r *Resolver) resolveRefs(root *Node) {
 			return true
 		}
 		if s := r.nodeScope[n]; s != nil {
-			n.Bind = s.Lookup(n.Name)
+			// 位置感知查找：引用只能看到在其位置前已生效的声明。这样声明前引用
+			// 会跳过后续局部声明、绑定到外层（可能是 sig）；短声明 RHS 同理回退到
+			// 外层。位置信息不可用时（手工 AST，From<=0）LookupAt 退化为 Lookup。
+			n.Bind = s.LookupAt(n.Name, n.From)
 		}
 		return true
 	})

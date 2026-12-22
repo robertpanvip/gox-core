@@ -59,7 +59,7 @@ func DecodeProgress(s string) (Progress, bool) {
 
 // Options 是下载任务参数。
 type Options struct {
-	// URL 直链（http/https/ftp）。P2P 链接请先用 ResolveURL 转换。
+	// URL 直链（http/https；引擎不支持 FTP）。P2P 链接请先用 ResolveURL 转换。
 	URL string
 	// Dest 目标文件路径（含文件名）。为空时从 URL/Content-Disposition 推断到当前目录。
 	Dest string
@@ -131,11 +131,11 @@ type Task struct {
 	err          error
 
 	// 速度统计
-	speedMu     sync.Mutex
-	lastLoaded  int64
-	lastSample  time.Time
-	instSpeed   float64
-	startedAt   time.Time // 下载开始时刻，供快速下载时平均速度兜底
+	speedMu    sync.Mutex
+	lastLoaded int64
+	lastSample time.Time
+	instSpeed  float64
+	startedAt  time.Time // 下载开始时刻，供快速下载时平均速度兜底
 }
 
 // NewTask 创建任务（不启动）。
@@ -183,24 +183,45 @@ func (t *Task) Err() error {
 	return t.err
 }
 
-// setState 更新状态并回调。
+// isTerminal 报告状态是否为终态（不可再迁移）。
+func isTerminal(s string) bool {
+	return s == StateDone || s == StateError || s == StateCanceled
+}
+
+// setState 更新状态并回调。终态不可被覆盖——防止 Start 后立即 Cancel 时，
+// run 内部的 setState(Running) 把已设的 canceled 终态改回 running。
 func (t *Task) setState(s string) {
 	t.mu.Lock()
+	if isTerminal(t.state) {
+		t.mu.Unlock()
+		return
+	}
 	t.state = s
 	t.mu.Unlock()
 	t.opts.OnState(s)
 }
 
+// cancelCtx 在锁保护下读取取消函数（Start 写、Cancel/finish 读，避免 data race）。
+func (t *Task) cancelCtx() context.CancelFunc {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.cancel
+}
+
 // Start 启动下载（异步，立即返回）。重复调用无效。
+// context/cancel 在此同步创建并保存，再启动 goroutine——保证 Start 返回后 Cancel
+// 立即调用能取到 cancel 并真正取消；否则 run 尚未设置 cancel 时 Cancel 会空转。
 func (t *Task) Start() {
 	t.mu.Lock()
 	if t.state != StateIdle {
 		t.mu.Unlock()
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.cancel = cancel
 	t.state = StateResolving
 	t.mu.Unlock()
-	go t.run()
+	go t.run(ctx)
 }
 
 // Pause 暂停下载。仅在 running 状态有效。
@@ -236,18 +257,23 @@ func (t *Task) Resume() {
 func (t *Task) Cancel() {
 	t.terminalOnce.Do(func() {
 		t.mu.Lock()
-		alreadyDone := t.state == StateDone || t.state == StateError || t.state == StateCanceled
-		t.mu.Unlock()
+		alreadyDone := isTerminal(t.state)
 		if alreadyDone {
+			t.mu.Unlock()
 			return
 		}
-		if t.cancel != nil {
-			t.cancel()
-		}
-		t.mu.Lock()
+		wasIdle := t.state == StateIdle
 		t.state = StateCanceled
+		cancel := t.cancel
 		t.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
 		t.opts.OnState(StateCanceled)
+		// Start 之前就取消：不会有 run 来关闭 doneCh，这里显式关闭，避免 Wait 永久阻塞。
+		if wasIdle {
+			t.closeDone()
+		}
 	})
 }
 
@@ -259,8 +285,8 @@ func (t *Task) Wait() {
 // finish 进入终态（幂等）。doneCh 由 run 的 defer 关闭，不在这里关。
 func (t *Task) finish(state string, err error) {
 	t.terminalOnce.Do(func() {
-		if t.cancel != nil {
-			t.cancel()
+		if cancel := t.cancelCtx(); cancel != nil {
+			cancel()
 		}
 		t.mu.Lock()
 		t.state = state
@@ -278,14 +304,12 @@ func (t *Task) closeDone() {
 	t.closeOnce.Do(func() { close(t.doneCh) })
 }
 
-// run 是下载主流程。
-func (t *Task) run() {
-	ctx, cancel := context.WithCancel(context.Background())
-	t.mu.Lock()
-	t.cancel = cancel
-	t.mu.Unlock()
+// run 是下载主流程。ctx/cancel 由 Start 同步创建并传入，避免启动竞态。
+func (t *Task) run(ctx context.Context) {
 	defer func() {
-		cancel()
+		if cancel := t.cancelCtx(); cancel != nil {
+			cancel()
+		}
 		// 非成功终态统一放弃落盘：顺序 sink 取消流，随机 sink 保留 .part 供续传。
 		t.mu.RLock()
 		st := t.state
@@ -554,31 +578,41 @@ func (t *Task) downloadChunkFallback(ctx context.Context, idx int, body io.Reade
 		t.chunks[idx].Done = 0
 		t.mu.Unlock()
 	}
+	// 服务端忽略 Range 时返回的是从文件 0 开始的完整响应流。pos 是响应体位置，
+	// 也就是目标文件的绝对偏移。每个分片只负责 [c.Start, c.End]（End 含端点）：
+	//   - pos < c.Start：属于其他分片，跳过；
+	//   - c.Start <= pos <= c.End：只写落在区间内的部分到其绝对偏移；
+	//   - pos > c.End：本分片已取完，结束。
+	// 绝不能从偏移 0 开始写——那会覆盖其他分片区域、并让 Done/loaded 统计错乱。
 	buf := make([]byte, 64<<10)
 	var pos int64
 	for {
 		n, rerr := body.Read(buf)
 		if n > 0 {
-			if pos >= c.End {
+			if pos > c.End {
 				return nil
 			}
-			take := int64(n)
-			if pos+take > c.End+1 {
-				take = c.End + 1 - pos
+			// 本次读取与 [c.Start, c.End] 的交集 [lo, hi]。
+			lo, hi := pos, pos+int64(n)-1
+			if lo < c.Start {
+				lo = c.Start
 			}
-			if _, werr := sink.WriteAt(buf[:take], pos); werr != nil {
-				return werr
+			if hi > c.End {
+				hi = c.End
 			}
-			added := take - c.Done
-			if added < 0 {
-				added = 0
+			if lo <= hi {
+				off := lo - pos
+				take := hi - lo + 1
+				if _, werr := sink.WriteAt(buf[off:off+take], lo); werr != nil {
+					return werr
+				}
+				t.mu.Lock()
+				t.chunks[idx].Done = hi - c.Start + 1 // 单调递增的本分片完成量
+				t.loaded += take
+				t.mu.Unlock()
+				t.tickSpeed(take)
 			}
-			t.mu.Lock()
-			t.chunks[idx].Done = pos + take - c.Start
-			t.loaded += added
-			t.mu.Unlock()
-			t.tickSpeed(take)
-			pos += take
+			pos += int64(n)
 		}
 		if rerr != nil {
 			if rerr == io.EOF {
