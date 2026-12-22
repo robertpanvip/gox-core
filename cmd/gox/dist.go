@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/robertpanvip/gox-core/pkg/module"
@@ -185,7 +186,19 @@ func runDist(f *distFlags, stdout, stderr io.Writer) error {
 	// 任一步失败都不触碰旧产物：扫描/转译/语义阶段本就没写盘；写盘/校验阶段在
 	// 临时目录进行；提交阶段有备份回滚。这覆盖了此前「写盘后才跑 -check，
 	// 失败时旧产物已被替换」的遗留边界。
-	tmpDir, err := os.MkdirTemp(filepath.Dir(outAbs), ".gox-dist-tmp-")
+	parent := filepath.Dir(outAbs)
+	// 必须先建父目录：MkdirTemp 不会创建父目录，若 out 形如 ./build/dist 且
+	// ./build 尚不存在，直接在 parent 建临时目录会失败。
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return err
+	}
+	// 崩溃恢复：上次进程若在「旧 out→备份」与「临时目录→out」之间崩溃，会留下
+	// 一个 .gox-dist-old-* 备份且 out 可能不存在。先恢复/清理它们，避免旧产物
+	// 永久丢失、也避免本次提交后再残留垃圾备份。
+	if err := recoverDistBackups(parent, outAbs, stderr); err != nil {
+		return err
+	}
+	tmpDir, err := os.MkdirTemp(parent, ".gox-dist-tmp-")
 	if err != nil {
 		return err
 	}
@@ -210,12 +223,9 @@ func runDist(f *distFlags, stdout, stderr io.Writer) error {
 	}
 
 	// 原子提交：旧 out → 备份，临时目录 → out，删备份；失败即回滚。
-	if err := os.MkdirAll(filepath.Dir(outAbs), 0755); err != nil {
-		return err
-	}
 	backup := ""
 	if _, statErr := os.Stat(outAbs); statErr == nil {
-		backup, err = os.MkdirTemp(filepath.Dir(outAbs), ".gox-dist-old-")
+		backup, err = os.MkdirTemp(parent, ".gox-dist-old-")
 		if err != nil {
 			return err
 		}
@@ -229,7 +239,11 @@ func runDist(f *distFlags, stdout, stderr io.Writer) error {
 	}
 	if err := os.Rename(tmpDir, outAbs); err != nil {
 		if backup != "" {
-			_ = os.Rename(backup, outAbs) // 回滚到旧产物
+			// 回滚失败必须显式报告：否则旧产物滞留在备份目录、out 路径缺失，
+			// 用户既拿不到新产物也找不到旧产物。
+			if rbErr := os.Rename(backup, outAbs); rbErr != nil {
+				return fmt.Errorf("提交新 dist 失败: %v；且回滚旧 dist 失败（旧产物在 %s）: %w", err, backup, rbErr)
+			}
 		}
 		return fmt.Errorf("提交新 dist 失败: %w", err)
 	}
@@ -240,6 +254,54 @@ func runDist(f *distFlags, stdout, stderr io.Writer) error {
 		}
 	}
 	fmt.Fprintf(stdout, "dist 已生成到 %s（%d 个 .gx 产物）\n", filepath.ToSlash(f.out), len(files))
+	return nil
+}
+
+// recoverDistBackups 处理上次进程崩溃遗留的 .gox-dist-old-* 备份。
+// 崩溃窗口在「旧 out→备份」与「临时目录→out」之间：备份目录存在，out 可能不存在。
+//   - 若 out 不存在且有备份：把最新备份扶正为 out（恢复旧产物，绝不丢失）；
+//   - 其余备份（含 out 已存在时的全部残留）：删除，避免垃圾累积。
+//
+// 时间顺序用目录修改时间近似；同一秒内的多个备份按名字排序取最后一个。
+func recoverDistBackups(parent, outAbs string, stderr io.Writer) error {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return err
+	}
+	var backups []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if strings.HasPrefix(e.Name(), ".gox-dist-old-") {
+			backups = append(backups, filepath.Join(parent, e.Name()))
+		}
+	}
+	if len(backups) == 0 {
+		return nil
+	}
+	// 按修改时间升序，取最新者作恢复候选。
+	sort.Slice(backups, func(i, j int) bool {
+		fi, ei := os.Stat(backups[i])
+		fj, ej := os.Stat(backups[j])
+		if ei == nil && ej == nil {
+			return fi.ModTime().Before(fj.ModTime())
+		}
+		return backups[i] < backups[j]
+	})
+	if _, statErr := os.Stat(outAbs); os.IsNotExist(statErr) {
+		latest := backups[len(backups)-1]
+		if err := os.Rename(latest, outAbs); err != nil {
+			return fmt.Errorf("恢复崩溃遗留的 dist 备份 %s 失败: %w", latest, err)
+		}
+		fmt.Fprintf(stderr, "已从崩溃遗留备份恢复旧 dist：%s\n", filepath.ToSlash(outAbs))
+		backups = backups[:len(backups)-1]
+	}
+	for _, b := range backups {
+		if err := os.RemoveAll(b); err != nil {
+			fmt.Fprintf(stderr, "警告：清理崩溃遗留 dist 备份 %s 失败: %v\n", b, err)
+		}
+	}
 	return nil
 }
 

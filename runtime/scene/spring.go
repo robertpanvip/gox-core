@@ -52,8 +52,13 @@ func SpringPreset(name string) (SpringSpec, bool) {
 }
 
 // Valid 报告参数是否物理有效。
+// 除正数约束外必须排除 Inf/NaN：float64 的 +Inf 满足 >0/>=0，若放行会使
+// omega0=sqrt(k/m) 变成 Inf，进而在欠阻尼解析解里 cos(Inf*t) 得到 NaN，
+// 污染整条动画曲线。NaN 同样不能进入解析解。
 func (s SpringSpec) Valid() bool {
-	return s.Stiffness > 0 && s.Damping >= 0 && s.Mass > 0
+	return s.Stiffness > 0 && s.Damping >= 0 && s.Mass > 0 &&
+		!math.IsInf(s.Stiffness, 0) && !math.IsInf(s.Damping, 0) && !math.IsInf(s.Mass, 0) &&
+		!math.IsNaN(s.Stiffness) && !math.IsNaN(s.Damping) && !math.IsNaN(s.Mass)
 }
 
 func (s SpringSpec) omega0() float64 { return math.Sqrt(s.Stiffness / s.Mass) }
@@ -96,7 +101,7 @@ func ParseSpring(s string) (SpringSpec, bool) {
 	if len(nums) == 3 {
 		spec.Mass = nums[2]
 	}
-	if !spec.Valid() {
+	if !springSpecNumericallySafe(spec) {
 		return SpringSpec{}, false
 	}
 	return spec, true
@@ -167,10 +172,28 @@ type SpringMotion struct {
 	startS float64 // 起始时刻（秒）
 }
 
+// springSpecNumericallySafe 检查由 spec 导出的 ω0 与 ζ 是否为有限值。
+// Valid() 只保证各字段本身有限且满足正数约束；但 k·m 可能下溢成 0（ζ=c/0=Inf）、
+// ζ² 可能上溢成 Inf（极端阻尼），二者都会让解析解产生 NaN。这里把派生量也纳入校验。
+func springSpecNumericallySafe(s SpringSpec) bool {
+	if !s.Valid() {
+		return false
+	}
+	km := s.Stiffness * s.Mass
+	omega := math.Sqrt(s.Stiffness / s.Mass)
+	zeta := s.Damping / (2 * math.Sqrt(km))
+	// 过阻尼分支计算 zeta*zeta，极端阻尼下即便 zeta 有限，其平方也会溢出。
+	zeta2 := zeta * zeta
+	return !math.IsInf(omega, 0) && !math.IsNaN(omega) &&
+		!math.IsInf(zeta, 0) && !math.IsNaN(zeta) &&
+		!math.IsInf(zeta2, 0) && !math.IsNaN(zeta2) &&
+		!math.IsInf(km, 0) && km > 0
+}
+
 // NewSpringMotion 创建一个弹簧运动。nowS 为当前单调时钟秒数；v0 传 0 表示静止起跳，
 // 打断续接时传被打断运动在 nowS 的速度（见 ReTarget）。
 func NewSpringMotion(spec SpringSpec, from, target, v0, nowS float64) SpringMotion {
-	if !spec.Valid() {
+	if !springSpecNumericallySafe(spec) {
 		spec = springPresets["smooth"]
 	}
 	return SpringMotion{spec: spec, from: from, target: target, v0: v0, startS: nowS}
@@ -232,7 +255,15 @@ func (m SpringMotion) Sample(nowS float64) (pos, vel float64, settled bool) {
 		du = (c - omega*(u0+c*t)) * env
 	}
 
-	scale := math.Max(math.Abs(u0), 1)
+	// 静止阈值按「本次运动的实际幅度」取相对值，而非把幅度下限钉死为 1：
+	// 幅度 = max(|u0|, |v0|/ω)，后者是初速度贡献的位移尺度。极小幅度动画
+	// （如 u0=1e-5）此前因 scale=max(1e-5,1)=1 得到 eps=1e-4，t=0 即被误判
+	// 静止、直接跳到目标。数值下限用 1e-12 仅防 u0/v0 同为 0 的退化情形，
+	// 远小于任何有实际意义的动画幅度，不会吞掉极小幅度运动。
+	scale := math.Max(math.Abs(u0), math.Abs(v0)/omega)
+	if scale < 1e-12 {
+		scale = 1e-12
+	}
 	eps := 1e-4 * scale
 	if math.Abs(u) <= eps && math.Abs(du) <= eps {
 		return m.target, 0, true

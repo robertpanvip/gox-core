@@ -395,45 +395,6 @@ func jsxPlainBind(name string) *Binding {
 	return &Binding{Name: name, Kind: BVar}
 }
 
-// jsxFragmentLocals 收集 JSX 插值 fragment 内的局部声明名 → Binding，作为遮蔽集合。
-// 临时 AST 片段不经主树 resolveTree，其 lambda 参数/局部 var 没有 Bind；若直接拿
-// 外层 resolver 绑定，会与外层同名包级 sig 冲突（局部 count 被误补 ()）。
-// 这里按 fragment 自身作用域建立绑定：lambda 参数→BParam，局部 var/sig→BVar/BSig。
-func jsxFragmentLocals(frag *Node) map[string]*Binding {
-	locals := map[string]*Binding{}
-	walk(frag, func(n *Node) bool {
-		if n.Kind == NLambda {
-			for _, lp := range n.LambdaParams {
-				if lp.Name != "" {
-					locals[lp.Name] = &Binding{Name: lp.Name, Kind: BParam, Type: TypeOfText(lp.TypeText)}
-				}
-			}
-		}
-		if n.Kind == NVar && n.Name != "" {
-			k, sig := BVar, false
-			if n.IsSig {
-				k, sig = BSig, true
-			}
-			locals[n.Name] = &Binding{Name: n.Name, Kind: k, Sig: sig, Decl: n}
-		}
-		if n.Kind == NFuncLit {
-			// 普通函数字面量 func(e, x){} 的参数是 NParen 下的裸 NIdent。
-			for _, c := range n.Children {
-				if c.Kind != NParen {
-					continue
-				}
-				for _, p := range c.Children {
-					if p.Kind == NIdent && p.Name != "" {
-						locals[p.Name] = &Binding{Name: p.Name, Kind: BParam}
-					}
-				}
-			}
-		}
-		return true
-	})
-	return locals
-}
-
 // jsxCalledCallee 报告 n 是否作为某 NCall 的 callee（即源码显式写了 n(...)）。
 // 用于避免给显式调用的 callee 再补 ()（sig 读调用化只补一次）。
 func jsxCalledCallee(n *Node) bool {
@@ -590,19 +551,19 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 		return "", false
 	}
 	annotate(frag)
-	// 先建立 fragment 自身的局部作用域：lambda 参数 / 局部 var 声明（含 sig）。
-	// 这些名字遮蔽外层同名符号，不能拿外层 resolver / packageSigs 结果回填，
-	// 否则 `(count) => println(count)` 里的局部 count 会被误绑成外层包级 sig。
-	locals := jsxFragmentLocals(frag)
-	// 用主树作用域回填绑定：sig 变量的 Bind.Sig 决定 NAssign 走 emitSigAssign。
-	// 遮蔽语义：局部声明优先用 fragment 自己的 Binding；其余才查外层 resolver；
-	// 最外层再走 packageSigs 跨文件兜底。
+	// 用真正的 resolver 在 fragment 上建词法作用域：lambda 参数 / 函数字面量参数 /
+	// 局部 var/sig 声明各归其作用域，内层遮蔽外层、兄弟作用域互不污染。
+	// 过去用 jsxFragmentLocals 的扁平 map 收集整棵 fragment 的局部名，导致：
+	//  ① 收集失误（parenthesized func lit 的 var 是散叶，收集不到）；
+	//  ② 跨作用域污染（函数体内局部 count 把外层同名包级 sig 的引用也绑成局部变量，
+	//     漏掉 sig 读 ()）。改为复用主树同一套 resolveTree，Scope/Lookup/遮蔽/声明名
+	//     登记（declLeaves）全部走既有语义，不在此处叠加特殊规则。
+	resolveTree(frag)
+	// resolveRefs 对 fragment 内查不到的名字保持 Bind==nil——这些必然是外层作用域
+	// （宿主函数局部 / 包级符号）的引用。这里只对它们回填外层 resolver 与 packageSigs；
+	// 已被 fragment 词法作用域绑定的名字（含局部 var 的声明名与局部引用）保持不动。
 	bindCtx := func(n *Node) {
 		if n.Kind == NIdent && n.Name != "" && n.Bind == nil {
-			if b, ok := locals[n.Name]; ok {
-				n.Bind = b
-				return
-			}
 			if b := e.ctx.resolver.LookupFrom(ctxNode, n.Name); b != nil {
 				n.Bind = b
 			} else if e.ctx.packageSigs[n.Name] {
@@ -639,11 +600,10 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 	}
 	walk(frag, func(n *Node) bool {
 		if n.Kind == NLambda {
-			// frag 是 emit 阶段单独 parse 的临时片段（不经 resolveTree）：其内
 			// lambda body 字段（LambdaBodyBlock/Expr）与 Children 中的子树是同一
-			// 节点。344 行 annotate(frag) 与下方 bindCtx 已覆盖 Children 内所有节点；
-			// 这里对 body 再投影/回填是幂等防御（bindCtx 有 Bind==nil 保护），
-			// 保证 sig 写无论从字段还是 Children 取用都带 View/Bind。
+			// 节点，上面的 resolveTree 已覆盖其中所有标识符。这里对 body 再投影/
+			// 回填是幂等防御（bindCtx 有 Bind==nil 保护），保证 sig 写无论从字段
+			// 还是 Children 取用都带 View/Bind。
 			for _, sub := range []*Node{n.LambdaBodyBlock, n.LambdaBodyExpr} {
 				if sub != nil {
 					annotate(sub)

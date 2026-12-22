@@ -26,10 +26,20 @@ const DefaultFlingTau = 0.33
 // flingStopVel 是静止判定速度阈值（px/s）：低于此值视觉上已停止。
 const flingStopVel = 8.0
 
-// NewFlingMotion 创建一次惯性滑行。tau<=0 时回退到 DefaultFlingTau。
+// NewFlingMotion 创建一次惯性滑行。tau<=0 或非有限时回退到 DefaultFlingTau；
+// from/v0/startS 非有限时回退到 0，避免 NaN/Inf 经 exp 传播污染整条曲线。
 func NewFlingMotion(from, v0, tau, startS float64) FlingMotion {
-	if tau <= 0 {
+	if tau <= 0 || math.IsNaN(tau) || math.IsInf(tau, 0) {
 		tau = DefaultFlingTau
+	}
+	if math.IsNaN(from) || math.IsInf(from, 0) {
+		from = 0
+	}
+	if math.IsNaN(v0) || math.IsInf(v0, 0) {
+		v0 = 0
+	}
+	if math.IsNaN(startS) || math.IsInf(startS, 0) {
+		startS = 0
 	}
 	return FlingMotion{from: from, v0: v0, tau: tau, startS: startS}
 }
@@ -45,7 +55,9 @@ func (m FlingMotion) Sample(nowS float64) (float64, float64, bool) {
 	}
 	decay := math.Exp(-t / m.tau)
 	v := m.v0 * decay
-	pos := m.from + m.v0*m.tau*(1-decay)
+	// 用 -expm1(-t/tau) 代替 1-exp(-t/tau)：t 极小时后者因两接近数相减丢失
+	// 精度（甚至得 0），expm1 在小参数下保持相对精度，位移更平滑。
+	pos := m.from + m.v0*m.tau*(-math.Expm1(-t/m.tau))
 	if math.Abs(v) < flingStopVel {
 		return pos, 0, true
 	}
@@ -63,10 +75,11 @@ const RubberConstant = 0.55
 // 小 x 时近似线性（跟手），大 x 时渐近饱和到 c。x<=0 返回 0；extent<=0
 // 时按 1 处理，避免除零。纯函数，三端可逐值对拍。
 func RubberBand(x, extent float64) float64 {
-	if x <= 0 {
+	if x <= 0 || math.IsNaN(x) {
 		return 0
 	}
-	if extent <= 0 {
+	// extent 非有限（Inf/NaN）时回退到 1，避免 c=Inf 导致 c/x=Inf、Inf/Inf=NaN。
+	if extent <= 0 || math.IsNaN(extent) || math.IsInf(extent, 0) {
 		extent = 1
 	}
 	c := RubberConstant * extent
