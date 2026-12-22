@@ -65,7 +65,7 @@ type CompiledFile struct {
 // LoadProject 从根目录扫描所有 .gx，按 package 分组建立项目视图。
 // modulePath 是 Go module 路径前缀，用于把目录推导为逻辑 importPath。
 func LoadProject(root, modulePath string, prefer Prefer) (*Project, error) {
-	return loadProject(root, modulePath, prefer, false)
+	return loadProject(root, modulePath, prefer, false, "")
 }
 
 // LoadProjectLenient 与 LoadProject 一致，但跳过无 package 声明的 .gx 文件。
@@ -73,10 +73,17 @@ func LoadProject(root, modulePath string, prefer Prefer) (*Project, error) {
 // 没有 package 声明、不参与编译。严格版把这些当作错误，宽松版用于 dist 等
 // 需要"编译真实项目"的场景，避免示例素材阻断整个项目转译。
 func LoadProjectLenient(root, modulePath string, prefer Prefer) (*Project, error) {
-	return loadProject(root, modulePath, prefer, true)
+	return loadProject(root, modulePath, prefer, true, "")
 }
 
-func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project, error) {
+// LoadProjectLenientExcluding 与 LoadProjectLenient 一致，但扫描时跳过 excludeDir 子树。
+// 用于 dist：out 常是 root 子目录，上次构建残留的 .gx 不能被当作本次源码扫入；
+// 用排除代替「提前清空 out」，使构建失败时旧产物得以保留。
+func LoadProjectLenientExcluding(root, modulePath string, prefer Prefer, excludeDir string) (*Project, error) {
+	return loadProject(root, modulePath, prefer, true, excludeDir)
+}
+
+func loadProject(root, modulePath string, prefer Prefer, lenient bool, excludeDir string) (*Project, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -107,6 +114,10 @@ func loadProject(root, modulePath string, prefer Prefer, lenient bool) (*Project
 		if fi.IsDir() {
 			base := fi.Name()
 			if base == ".git" || base == "vendor" || base == "node_modules" {
+				return filepath.SkipDir
+			}
+			// dist 的 out 子树：上次构建残留的 .gx 不作为本次源码扫入。
+			if excludeDir != "" && filepath.Clean(path) == filepath.Clean(excludeDir) {
 				return filepath.SkipDir
 			}
 			return nil

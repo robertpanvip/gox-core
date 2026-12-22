@@ -347,16 +347,28 @@ func (e *Emitter) jsxExprAstEval(text string, ctxNode *Node) (string, bool) {
 			}
 			return true
 		}
-		if b := r.LookupFrom(ctxNode, n.Name); b != nil {
-			n.Bind = b
-			if b.IsSig() {
-				sigReads++
-			}
+		// 先解析绑定（含跨文件 packageSigs 兜底），再统一处理显式调用。
+		var b *Binding
+		if rb := r.LookupFrom(ctxNode, n.Name); rb != nil {
+			b = rb
 		} else if e.ctx.packageSigs[n.Name] {
 			// 跨文件包级 sig：兄弟文件声明，本文件 resolver 查不到绑定。
-			// 同包共享符号表，挂合成 sig 绑定让 emitNode 补 ()。
-			n.Bind = sigBind
+			b = sigBind
+		}
+		if b != nil && b.IsSig() {
 			sigReads++
+			if jsxCalledCallee(n) {
+				// 源码已写 count()：callee 钉成非 sig 占位，emitNode 不再补 ()，
+				// 由 NCall 自身的括号完成调用。仍计 sigReads 以保留 AST 路径
+				// （否则回退 token 路径会再次补 ()，问题依旧）。
+				n.Bind = jsxPlainBind(n.Name)
+			} else {
+				n.Bind = b
+			}
+			return true
+		}
+		if b != nil {
+			n.Bind = b
 		}
 		return true
 	})
@@ -373,6 +385,53 @@ func (e *Emitter) jsxExprAstEval(text string, ctxNode *Node) (string, bool) {
 		return "", false
 	}
 	return out, true
+}
+
+// jsxPlainBind 返回非 sig 的占位绑定。用于把标识符钉成"普通引用"，阻止
+// EmitCtx.isSigRef 在 Bind==nil 时回退 packageSigs 跨文件兜底误补 ()。
+// 两类场景需要它：① 源码已显式写 count()（callee 不能再补一次）；
+// ② JSX fragment 内的 lambda 参数/局部声明遮蔽了外层同名包级 sig。
+func jsxPlainBind(name string) *Binding {
+	return &Binding{Name: name, Kind: BVar}
+}
+
+// jsxFragmentLocals 收集 JSX 插值 fragment 内的局部声明名 → Binding，作为遮蔽集合。
+// 临时 AST 片段不经主树 resolveTree，其 lambda 参数/局部 var 没有 Bind；若直接拿
+// 外层 resolver 绑定，会与外层同名包级 sig 冲突（局部 count 被误补 ()）。
+// 这里按 fragment 自身作用域建立绑定：lambda 参数→BParam，局部 var/sig→BVar/BSig。
+func jsxFragmentLocals(frag *Node) map[string]*Binding {
+	locals := map[string]*Binding{}
+	walk(frag, func(n *Node) bool {
+		if n.Kind == NLambda {
+			for _, lp := range n.LambdaParams {
+				if lp.Name != "" {
+					locals[lp.Name] = &Binding{Name: lp.Name, Kind: BParam, Type: TypeOfText(lp.TypeText)}
+				}
+			}
+		}
+		if n.Kind == NVar && n.Name != "" {
+			k, sig := BVar, false
+			if n.IsSig {
+				k, sig = BSig, true
+			}
+			locals[n.Name] = &Binding{Name: n.Name, Kind: k, Sig: sig, Decl: n}
+		}
+		if n.Kind == NFuncLit {
+			// 普通函数字面量 func(e, x){} 的参数是 NParen 下的裸 NIdent。
+			for _, c := range n.Children {
+				if c.Kind != NParen {
+					continue
+				}
+				for _, p := range c.Children {
+					if p.Kind == NIdent && p.Name != "" {
+						locals[p.Name] = &Binding{Name: p.Name, Kind: BParam}
+					}
+				}
+			}
+		}
+		return true
+	})
+	return locals
 }
 
 // jsxCalledCallee 报告 n 是否作为某 NCall 的 callee（即源码显式写了 n(...)）。
@@ -442,7 +501,8 @@ func (e *Emitter) jsxExprTextHintEx(text string, ctxNode *Node, paramHint string
 						mapped = m
 					}
 				}
-				if b.IsSig() {
+				// 源码已显式写 count() 时不再补 ()（与 AST 路径、forItem 参数同口径）。
+				if b.IsSig() && nextTokenText(toks, ti) != "(" {
 					mapped += "()"
 				}
 				parts = append(parts, mapped)
@@ -458,7 +518,8 @@ func (e *Emitter) jsxExprTextHintEx(text string, ctxNode *Node, paramHint string
 				if m, ok := e.ctx.nameCase[t.Text]; ok {
 					mapped = m
 				}
-				if e.ctx.packageSigs[t.Text] {
+				// 跨文件 sig 显式调用 count() 同样不补 ()。
+				if e.ctx.packageSigs[t.Text] && nextTokenText(toks, ti) != "(" {
 					mapped += "()"
 				}
 				parts = append(parts, mapped)
@@ -529,11 +590,19 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 		return "", false
 	}
 	annotate(frag)
+	// 先建立 fragment 自身的局部作用域：lambda 参数 / 局部 var 声明（含 sig）。
+	// 这些名字遮蔽外层同名符号，不能拿外层 resolver / packageSigs 结果回填，
+	// 否则 `(count) => println(count)` 里的局部 count 会被误绑成外层包级 sig。
+	locals := jsxFragmentLocals(frag)
 	// 用主树作用域回填绑定：sig 变量的 Bind.Sig 决定 NAssign 走 emitSigAssign。
-	// 遮蔽语义由 resolver.LookupFrom 保证；lambda 参数等局部名查不到主树绑定，
-	// 保持无 Bind（作普通标识符透传），与既有行为一致。
+	// 遮蔽语义：局部声明优先用 fragment 自己的 Binding；其余才查外层 resolver；
+	// 最外层再走 packageSigs 跨文件兜底。
 	bindCtx := func(n *Node) {
 		if n.Kind == NIdent && n.Name != "" && n.Bind == nil {
+			if b, ok := locals[n.Name]; ok {
+				n.Bind = b
+				return
+			}
 			if b := e.ctx.resolver.LookupFrom(ctxNode, n.Name); b != nil {
 				n.Bind = b
 			} else if e.ctx.packageSigs[n.Name] {
