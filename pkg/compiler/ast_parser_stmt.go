@@ -13,7 +13,7 @@ func (p *parser) isStmtStart(t syntaxapi.Token) bool {
 	}
 	switch t.Text {
 	case "return", "if", "for", "switch", "select", "defer", "go",
-		"break", "continue", "goto", "fallthrough", "const", ";":
+		"break", "continue", "goto", "fallthrough", "const", "type", ";":
 		return true
 	case "var", "sig", "let":
 		return p.stmtIsVarDecl()
@@ -155,6 +155,9 @@ func (p *parser) parseStmt() *Node {
 	}
 	if p.isIdentText("const") {
 		return p.parseConst()
+	}
+	if p.isIdentText("type") {
+		return p.parseTypeDecl()
 	}
 	// 标签语句 `L:`：标识符紧跟冒号（同行），且不是三目/其他。
 	if !p.atEnd() && p.cur().Kind == syntaxapi.Ident && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Text == ":" {

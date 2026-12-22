@@ -30,3 +30,13 @@ jobs:
       # 主改动面，必须与编辑器链路分开显式覆盖，避免 CI 通过却被误读为「核心包已验证」。
       - name: 运行核心语义包回归
         run: go test ./pkg/compiler/... ./pkg/gxcore/... ./pkg/goxlsp/... -count=1
+
+      # 全仓回归 + 竞态检测：覆盖运行层（runtime/scene、runtime/signal、runtime/download、
+      # runtime/app）与 cmd/gox，使「全仓测试与 race 通过」在 CI 中有独立可核验日志，
+      # 而不只依赖提交说明的口头声明。
+      - name: 运行全仓测试
+        run: go test ./... -count=1
+
+      - name: 运行全仓竞态检测
+        run: go test -race ./... -count=1
+        timeout-minutes: 20

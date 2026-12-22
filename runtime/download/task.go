@@ -587,6 +587,18 @@ func (t *Task) downloadChunkFallback(ctx context.Context, idx int, body io.Reade
 	buf := make([]byte, 64<<10)
 	var pos int64
 	for {
+		// 暂停检测：与正常 Range 路径一致（downloadChunk / downloadChunkStream），
+		// 忙等小睡不烧 CPU；暂停期间不读 body，进度不再增长。
+		for t.paused.Load() && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		n, rerr := body.Read(buf)
 		if n > 0 {
 			if pos > c.End {

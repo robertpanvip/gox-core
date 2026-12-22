@@ -2,6 +2,7 @@ package scene
 
 import (
 	"math"
+	"strconv"
 	"testing"
 )
 
@@ -74,5 +75,47 @@ func TestMotionSampleNonFiniteTime(t *testing.T) {
 		finitePair(t, "Spring Sample(非有限时间)", pos, vel)
 		pos, vel, _ = fm.Sample(now)
 		finitePair(t, "Fling Sample(非有限时间)", pos, vel)
+	}
+}
+
+// 第二轮复核残留 #3：Fling 仅钳制 v0*tau，未考虑最终位置 from + v0*tau。
+// from 与 v0*tau 同号且都很大时，最终位置仍会溢出成 +Inf。
+func TestFlingFinalPositionOverflow(t *testing.T) {
+	cases := []struct {
+		name          string
+		from, v0, tau float64
+	}{
+		{"big-positive-from", 1e308, 1e308, 2},
+		{"big-negative-from", -1e308, -1e308, 2},
+		{"big-from-small-tau", 1e308, 1e308, 0.33},
+	}
+	for _, c := range cases {
+		m := NewFlingMotion(c.from, c.v0, c.tau, 0)
+		for _, ts := range []float64{0, 0.1, 1, 100} {
+			pos, vel, _ := m.Sample(ts)
+			finitePair(t, c.name, pos, vel)
+		}
+	}
+}
+
+// 第二轮复核残留 #4：Spring 有限输入之间的派生量运算溢出。
+// u0 = from - target 溢出、v0 + a*u0 溢出、omega*t 溢出、最终位置/速度溢出。
+func TestSpringDerivedOverflow(t *testing.T) {
+	spec, _ := SpringPreset("snappy")
+	cases := []struct {
+		name                  string
+		from, target, v0, now float64
+	}{
+		{"u0-overflow", 1e308, -1e308, 0, 0},
+		{"v0-plus-a-u0-overflow", 1e308, -1e308, 1e308, 0},
+		{"final-pos-overflow", 1e308, 1e308, 1e308, 0},
+		{"omega-t-overflow", 0, 1, 0, 1e308},
+	}
+	for _, c := range cases {
+		m := NewSpringMotion(spec, c.from, c.target, c.v0, c.now)
+		for _, ts := range []float64{0, 0.1, 1, 100} {
+			pos, vel, _ := m.Sample(ts)
+			finitePair(t, c.name+"@"+strconv.FormatFloat(ts, 'f', -1, 64), pos, vel)
+		}
 	}
 }

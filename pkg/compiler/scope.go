@@ -1027,13 +1027,17 @@ func (r *Resolver) collectLambdaParams(n *Node, scope *Scope) {
 	}
 }
 
-// alwaysVisibleKind 报告某类绑定在其作用域内是否始终可见（无声明位置约束）：
-// 包级声明、函数/receiver/lambda 参数、命名返回值、类型参数、import、enum 成员。
+// alwaysVisibleKind 报告某类绑定在其作用域内是否【无条件】始终可见（无声明位置约束）：
+// 函数/receiver/lambda 参数、命名返回值、类型参数、import、enum 成员。
 // 这些绑定一旦进入作用域即对整段作用域可见，DeclFrom 记为 -1。
-// 局部变量（var/const/短声明/destructure）及 sig 字段则从声明结束处生效。
+//
+// 其余类别（var/const/type/sig/func/短声明/destructure）是否始终可见取决于
+// 声明所在作用域：包级声明（b.Scope == r.File）由 setDeclFrom 单独判为 -1；
+// 局部声明一律从声明结束处（b.Decl.To）生效——Go 的局部 const/type 与局部 var
+// 一样，声明前引用应回退到外层同名符号，而不是被后续局部声明遮蔽。
 func alwaysVisibleKind(k BindKind) bool {
 	switch k {
-	case BSig, BConst, BFunc, BType, BEnumMember, BParam, BRecv, BResult, BTypeParam, BImport:
+	case BEnumMember, BParam, BRecv, BResult, BTypeParam, BImport:
 		return true
 	}
 	return false

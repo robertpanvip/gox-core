@@ -187,9 +187,11 @@ func springSpecNumericallySafe(s SpringSpec) bool {
 	// 评审 P2-#12：k/m 若下溢成 0（k 极小、m 极大），omega=0 本身有限却会让
 	// 欠阻尼分支 wd=omega*√(1-ζ²)=0 → b=(v0+a·u0)/wd 除零得 NaN。必须要求
 	// omega>0，把这种退化 spec 挡在解析解之外（回退到 smooth 预设）。
+	a := zeta * omega
 	return omega > 0 && !math.IsInf(omega, 0) && !math.IsNaN(omega) &&
 		!math.IsInf(zeta, 0) && !math.IsNaN(zeta) &&
 		!math.IsInf(zeta2, 0) && !math.IsNaN(zeta2) &&
+		!math.IsInf(a, 0) && !math.IsNaN(a) &&
 		!math.IsInf(km, 0) && km > 0
 }
 
@@ -212,6 +214,26 @@ func NewSpringMotion(spec SpringSpec, from, target, v0, nowS float64) SpringMoti
 	}
 	if math.IsNaN(nowS) || math.IsInf(nowS, 0) {
 		nowS = 0
+	}
+	// 第二轮复核 #4：有限输入之间的派生量也可能溢出（u0=from-target、
+	// a*u0、v0+a*u0、omega*u0 等），一旦非有限会让解析解出现 Inf*0=NaN。
+	// 与输入非有限一致地回退到静止状态（0→0, v0=0），保证全程有限。
+	omega := spec.omega0()
+	zeta := spec.zeta()
+	a := zeta * omega
+	u0 := from - target
+	derived := []float64{
+		u0,
+		a * u0,
+		v0 + a*u0,
+		omega * u0,
+		v0 + omega*u0,
+	}
+	for _, x := range derived {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			from, target, v0 = 0, 0, 0
+			break
+		}
 	}
 	return SpringMotion{spec: spec, from: from, target: target, v0: v0, startS: nowS}
 }
@@ -242,6 +264,11 @@ func (m SpringMotion) Sample(nowS float64) (pos, vel float64, settled bool) {
 	}
 	omega := m.spec.omega0()
 	zeta := m.spec.zeta()
+	// 第二轮复核 #4：omega*t 溢出（极端时间跨度/角频率）会让 cos/sin/exp 参数
+	// 变 Inf 进而产生 NaN；此时弹簧早已衰减殆尽，直接返回收敛态。
+	if math.IsInf(omega*t, 0) || math.IsNaN(omega*t) {
+		return m.target, 0, true
+	}
 	u0 := m.from - m.target
 	v0 := m.v0
 
@@ -287,8 +314,14 @@ func (m SpringMotion) Sample(nowS float64) (pos, vel float64, settled bool) {
 		scale = 1e-12
 	}
 	eps := 1e-4 * scale
+	// 第二轮复核 #4：最终位置/速度兜底——派生量（u、du）或 m.target+u 若溢出，
+	// 一致回退到收敛态，绝不向调用方返回 NaN/Inf 污染动画曲线。
+	pos = m.target + u
+	if math.IsNaN(pos) || math.IsInf(pos, 0) || math.IsNaN(du) || math.IsInf(du, 0) {
+		return m.target, 0, true
+	}
 	if math.Abs(u) <= eps && math.Abs(du) <= eps {
 		return m.target, 0, true
 	}
-	return m.target + u, du, false
+	return pos, du, false
 }

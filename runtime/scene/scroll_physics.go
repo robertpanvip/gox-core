@@ -41,11 +41,26 @@ func NewFlingMotion(from, v0, tau, startS float64) FlingMotion {
 	if math.IsNaN(startS) || math.IsInf(startS, 0) {
 		startS = 0
 	}
-	// 评审 P2-#12：v0、tau 各自有限但乘积可能溢出成 Inf（如 1e300*1e300），
-	// 位移公式 from+v0·tau·(1-e^-t/τ) 会得 Inf。把 v0 钳到「与 tau 相乘仍有限」
-	// 的最大量级，保留方向与有限滑行距离，而非放任 NaN/Inf 污染曲线。
-	if math.IsInf(v0*tau, 0) && v0 != 0 {
-		v0 = math.Copysign(math.MaxFloat64/tau, v0)
+	// 评审 P2-#12 / 第二轮复核 #3：v0、tau 各自有限但乘积可能溢出成 Inf
+	// （如 1e300*1e300），且即便 v0*tau 有限，加上 from 后最终位置
+	// from + v0·tau·(1-e^-t/τ) 仍可能溢出（如 from=1e308, v0=1e308, tau=2）。
+	// 约束总位移 |v0*tau| 不超过「MaxFloat64 - |from|」（保守取最坏同向情况，
+	// 留 1e-12 相对余量吸收浮点舍入），保证任意时刻位置有限且保留方向。
+	if v0 != 0 {
+		maxDisp := math.MaxFloat64 - math.Abs(from)
+		if maxDisp < 0 {
+			maxDisp = 0
+		}
+		maxDisp *= 1 - 1e-12
+		disp := v0 * tau
+		if math.IsInf(disp, 0) || math.Abs(disp) > maxDisp {
+			// maxDisp/tau 仅在 tau 极小时溢出，但那种情况下 v0*tau 不可能超出
+			// maxDisp（除非 v0 自身已近 MaxFloat64 且 tau 并非极小），故此处安全。
+			safeV0 := maxDisp / tau
+			if !math.IsInf(safeV0, 0) {
+				v0 = math.Copysign(safeV0, v0)
+			}
+		}
 	}
 	return FlingMotion{from: from, v0: v0, tau: tau, startS: startS}
 }
