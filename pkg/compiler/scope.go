@@ -198,6 +198,12 @@ type Resolver struct {
 	// 诊断与 IDE 查询据此报「ambiguous selector」（评审 P1-B）。
 	ambiguities map[string][]*Binding
 
+	// noNewVarDecls 记录「同一作用域重复 := 且未引入任何新变量」的 NAssign 节点。
+	// Go 规则：短变量声明至少需要一个新变量；全部 LHS 已在本层存在时非法
+	// （no new variables on left side of :=）。collectShortVarDecl 在 collect 阶段
+	// 按源码顺序填充作用域时判定，诊断通道据此报 no-new-variables（只读旁路）。
+	noNewVarDecls map[*Node]bool
+
 	// project 是跨包语义入口（见 analyze_project.go）。单文件 Parse 时为 nil；
 	// 被 Project.Link 接管后指向所属项目，使本文件查不到的符号/成员能跨包解析。
 	project *Project
@@ -238,6 +244,7 @@ func resolveTree(root *Node) *Resolver {
 		lambdaScope:    map[*Node]*Scope{},
 		collectVisits:  map[*Node]int{},
 		ambiguities:    map[string][]*Binding{},
+		noNewVarDecls:  map[*Node]bool{},
 	}
 	fs := newScope(nil, root)
 	r.File = fs
@@ -955,6 +962,26 @@ func (r *Resolver) collectShortVarDecl(n *Node, scope *Scope) {
 	if eq <= 0 {
 		return
 	}
+	// Go 规则：短变量声明至少需要一个新变量。若本条 := 的全部 LHS 名字都已
+	// 在本层 scope.Names 中存在（且有效名字非空），则属于「no new variables on
+	// left side of :=」的非法重复声明，记录供诊断通道报 no-new-variables。
+	// 注意：只查本层 Names（不含外层）——外层同名时本层 insert 会新建遮蔽绑定，
+	// 是新变量，合法；内层块同理有独立 scope。
+	lhsCount := 0
+	allExisting := true
+	for i := 0; i < eq; i++ {
+		c := sig[i]
+		if c.Kind == NIdent && c.Name != "" && c.Name != "_" {
+			lhsCount++
+			if scope.Names[c.Name] == nil {
+				allExisting = false
+			}
+		}
+	}
+	if lhsCount > 0 && allExisting {
+		r.noNewVarDecls[n] = true
+	}
+
 	// n 本身就是 NAssign 节点，其 To 是整条短声明语句（含 RHS）的结束；
 	// RHS 引用位于其之前、后续语句位于其后，正好是词法生效分界。
 	end := n.To

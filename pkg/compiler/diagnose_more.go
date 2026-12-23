@@ -31,6 +31,29 @@ func collectMoreDiags(root *Node, r *Resolver, out *[]Diag) {
 	collectStrandedIs(root, out)
 	collectSignalDeepWrite(root, r, out)
 	collectIncDecContext(root, out)
+	collectNoNewVarDecls(root, r, out)
+}
+
+// ---------------------------------------------------------------------------
+// no-new-variables：同一作用域重复 := 且未引入任何新变量（Go 非法）
+// ---------------------------------------------------------------------------
+
+// collectNoNewVarDecls 报告 collectShortVarDecl 判定的非法重复短声明。
+// 按树遍历顺序输出，诊断顺序稳定；只读，不改树。
+func collectNoNewVarDecls(root *Node, r *Resolver, out *[]Diag) {
+	if r == nil || len(r.noNewVarDecls) == 0 {
+		return
+	}
+	walk(root, func(n *Node) bool {
+		if r.noNewVarDecls[n] {
+			*out = append(*out, Diag{
+				Code:    "no-new-variables",
+				Message: "短变量声明 := 的左侧没有新变量（同一作用域该变量已声明，请改用 =）",
+				Pos:     n.Tok.Pos,
+			})
+		}
+		return true
+	})
 }
 
 // ---------------------------------------------------------------------------
