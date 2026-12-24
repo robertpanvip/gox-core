@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 // FilePicker 是唯一无法用纯场景树表达的组件：打开文件对话框是 OS 原生能力。
 // 因此它遵循与 Window 相同的两层模型——
 //
@@ -90,14 +92,24 @@ type p_NoopFileDialog struct{}
 //
 // 交互：点击 → 调 FileDialog.OpenFile → 有结果 emit paths 给 onPick，否则 onCancel。
 // 组件本身无状态；对话框实现由装配层注册。
- func FilePicker(props scene.Props) *scene.Instance {
-	label := scene.Get[string](props, "label")
-	width := scene.Get[string](props, "width")
-	accent := toneColor(scene.Get[string](props, "tone")())
-	disabled := boolGet(props, "disabled", false)
-	onPick := scene.Get[scene.Handler](props, "onPick")
-	onCancel := scene.Get[scene.Handler](props, "onCancel")
-	optsGet := fileOptionsGet(props)
+ type FilePickerProps struct {
+	  Label Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	  Tone Signal.Signal[string]  
+	 Disabled any
+	 OnPick scene.Handler
+	 OnCancel scene.Handler
+	 Options any
+}
+
+ func FilePicker(props FilePickerProps) *scene.Instance {
+	label := func() string { return props.Label() }
+	width := func() string { return props.Width() }
+	accent := toneColor(props.Tone())
+	disabled := boolFrom(props.Disabled, false)
+	onPick := func() scene.Handler { return props.OnPick }
+	onCancel := func() scene.Handler { return props.OnCancel }
+	optsGet := fileOptionsFrom(props.Options)
 
 	l := label()
 	if l == "" {
@@ -141,9 +153,8 @@ func withPaths(ctx scene.EventContext, paths []string) scene.EventContext {
 }
 
 // fileOptionsGet 读取对话框参数，兼容静态值 / func() FileOptions / func() any。
-func fileOptionsGet(props scene.Props) func() FileOptions {
-	raw, ok := props["options"]
-	if !ok {
+func fileOptionsFrom(raw any) func() FileOptions {
+	if raw == nil {
 		return func() FileOptions { return FileOptions{} }
 	}
 	return func() FileOptions {

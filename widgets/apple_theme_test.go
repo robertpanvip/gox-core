@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	"github.com/robertpanvip/gox-core/runtime/scene"
@@ -58,9 +59,7 @@ func TestConcentricRadiusTokens(t *testing.T) {
 func TestFilePickerFavoriteConcentricRadius(t *testing.T) {
 	st := NewAppleFilePickerState(t.TempDir(), FileOptions{})
 	st.Show()
-	fp := bindPicker(st, scene.Props{
-		"state": st, "title": "打开", "width": "800", "height": "520",
-	})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New("打开"),Width:Signal.New("800"),Height:Signal.New("520"),Type:Signal.New(""),})
 	fav := findByGxRole(fp.Root(), "fp-fav")
 	if fav == nil {
 		t.Fatal("缺少 fp-fav 收藏项")

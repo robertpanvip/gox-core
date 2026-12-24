@@ -59,45 +59,63 @@ var popoverSeq atomic.Uint64
 // Getter 返回可用于 JSX 插值的 bool getter。
  func (s *PopoverState) Getter() func() bool { return func() bool { return s.open() } }
 
+// PopoverProps 是 Popover 的静态 props 契约。
+ type PopoverProps struct {
+	 State *PopoverState // 非受控；与 open/onOpenChange 二选一
+	  Open Signal.Signal[bool]   // 受控开关
+	 OnOpenChange func(bool)
+	 Trigger func() any // 返回 *scene.Instance（触发按钮子树）
+	 Content func() any // 返回 *scene.Instance（浮层内容子树）
+	  Placement Signal.Signal[string]  
+	  Offset Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	  NoScrim Signal.Signal[bool]  
+}
+
 // Popover 构造一个浮层组件实例。
 // Props:
 //   - state        *PopoverState（非受控；与 open/onOpenChange 二选一）
-//   - open         func() bool（受控开关）
+//   - open         bool（受控开关，可传 getter）
 //   - onOpenChange func(bool)（受控变更回调）
 //   - trigger      func() any → 返回 *scene.Instance（触发按钮子树）
 //   - content      func() any → 返回 *scene.Instance（浮层内容子树）
 //   - placement    string（bottom-start / bottom / top-start ...）
 //   - offset       string（像素，缺省 "6"）
 //   - width        string（浮层宽度，缺省按内容）
- func Popover(props scene.Props) *scene.Instance {
+ func Popover(props PopoverProps) *scene.Instance {
 	uid := "popover-" + strconv.FormatUint(popoverSeq.Add(1), 10)
 
-	stateGet := scene.Get[*PopoverState](props, "state")
-	openGet := scene.Get[bool](props, "open")
-	placement := scene.Get[string](props, "placement")
-	noScrim := scene.Get[bool](props, "noScrim")
-	offset := scene.Get[string](props, "offset")
-	width := scene.Get[string](props, "width")
-	triggerGet := scene.Get[any](props, "trigger")
-	contentGet := scene.Get[any](props, "content")
+	stateGet := func() *PopoverState { return props.State }
+	openGet := func() bool { return props.Open() }
+	placement := func() string { return props.Placement() }
+	noScrim := func() bool { return props.NoScrim() }
+	offset := func() string { return props.Offset() }
+	width := func() string { return props.Width() }
+	triggerGet := func() any {
+		if props.Trigger == nil {
+			return nil
+		}
+		return props.Trigger()
+	}
+	contentGet := func() any {
+		if props.Content == nil {
+			return nil
+		}
+		return props.Content()
+	}
 
 	// 变更回调：受控模式调业务 onOpenChange；非受控模式写内部 state。
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
 			st.Set(v)
 		}
-		if cb, ok := props["onOpenChange"].(func(bool)); ok && cb != nil {
-			cb(v)
+		if props.OnOpenChange != nil {
+			props.OnOpenChange(v)
 		}
 	}
 	isOpen := func() bool {
 		if st := stateGet(); st != nil {
 			return st.IsOpen()
-		}
-		// 受控协议声明为 open: func() bool，但 scene.Get 只识别 func() any
-		// getter——这里显式兑现 func() bool，否则类型断言失败恒为 false。
-		if gb, ok := props["open"].(func() bool); ok {
-			return gb()
 		}
 		return openGet()
 	}

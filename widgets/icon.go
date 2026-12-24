@@ -13,6 +13,8 @@
 //   - stroke-width: 描边宽度（默认 1.8，随 size 缩放）
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 import (
 	"strconv"
 
@@ -20,6 +22,17 @@ import (
 	gxicon "github.com/robertpanvip/gox-core/runtime/icon"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
+
+// IconProps 是 Icon 与 iconSet 全部具名图标共用的静态 props 契约。
+// size / stroke-width 允许数字或字符串（历史调用两种形态并存），故用 any 普通字段。
+ type IconProps struct {
+	  Name Signal.Signal[string]  
+	  Src Signal.Signal[string]  
+	 Size any
+	  Color Signal.Signal[string]  
+	  Tone Signal.Signal[string]  
+	 StrokeWidth any
+}
 
 // IconOptions 是图标尺寸/颜色/描边的解析结果，供通用组件与具名组件共用。
  type IconOptions struct {
@@ -31,16 +44,16 @@ import (
 }
 
 // parseIconProps 统一从 props 解析 size/color/tone/stroke-width。
-func parseIconProps(props scene.Props) IconOptions {
+func parseIconProps(props IconProps) IconOptions {
 	o := IconOptions{Size: 20, StrokeW: 1.8}
-	if v := gxicon.NumString(scene.Prop(props, "size")()); v != "" {
+	if v := gxicon.NumString(props.Size); v != "" {
 		if f, err := strconv.ParseFloat(v, 32); err == nil && f > 0 {
 			o.Size = f
 		}
 	}
-	o.Color = scene.Get[string](props, "color")()
+	o.Color = props.Color()
 	if o.Color == "" {
-		tone := scene.Get[string](props, "tone")()
+		tone := props.Tone()
 		// tone="original"：不注入覆盖色，保留 SVG 自带的品牌色 + 白色符号
 		// （彩色文件类型图标专用；普通单色图标仍走语义色解析）。
 		if tone != "original" {
@@ -53,7 +66,7 @@ func parseIconProps(props scene.Props) IconOptions {
 			}
 		}
 	}
-	if v := gxicon.NumString(scene.Prop(props, "stroke-width")()); v != "" {
+	if v := gxicon.NumString(props.StrokeWidth); v != "" {
 		if f, err := strconv.ParseFloat(v, 32); err == nil && f > 0 {
 			o.StrokeW = f
 		}
@@ -87,18 +100,16 @@ func iconSVGNode(name, src string, o IconOptions) *scene.Instance {
 
 // Icon 通用矢量图标组件：按 name（内置名/别名）或 src（外部 SVG）解析。
 //
-//	widgets.Icon(scene.Props{"name": "house", "size": 24, "tone": "primary"})
-//	widgets.Icon(scene.Props{"src": "<svg ...>", "size": 20, "color": "#fff"})
+//	<widgets.Icon name="house" size={24} tone="primary"/>
+//	<widgets.Icon src="<svg ...>" size={20} color="#fff"/>
 //
 // 想用强类型具名组件（如 <IconHouse/>）见 iconSet.gx。
- func Icon(props scene.Props) *scene.Instance {
-	name := scene.Get[string](props, "name")()
-	src := scene.Get[string](props, "src")()
-	return iconSVGNode(name, src, parseIconProps(props))
+ func Icon(props IconProps) *scene.Instance {
+	return iconSVGNode(props.Name(), props.Src(), parseIconProps(props))
 }
 
 // iconFromSVG 供 iconSet.gx 的具名组件调用：固定 SVG + 调用方 props。
-func iconFromSVG(svg string, props scene.Props) *scene.Instance {
+func iconFromSVG(svg string, props IconProps) *scene.Instance {
 	return iconSVGNode("", svg, parseIconProps(props))
 }
 
@@ -145,7 +156,7 @@ func iconNode(name string, size float64, tone string) *scene.Instance {
 	// 或语义 tone；这里显式传色，保证浅色主题下图标也是浅色适配）。
 	color := semanticToneColor(tone)
 	if color != "" {
-		return Icon(scene.Props{"name": name, "size": size, "color": color})
+		return Icon(IconProps{Name:Signal.New(name),Size:size,Color:Signal.New(color),Src:Signal.New(""),Tone:Signal.New(""),})
 	}
-	return Icon(scene.Props{"name": name, "size": size, "tone": tone})
+	return Icon(IconProps{Name:Signal.New(name),Size:size,Tone:Signal.New(tone),Src:Signal.New(""),Color:Signal.New(""),})
 }

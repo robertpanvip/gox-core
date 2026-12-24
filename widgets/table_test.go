@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"fmt"
 	"testing"
 
@@ -8,24 +9,18 @@ import (
 	"github.com/robertpanvip/gox-core/runtime/signal"
 )
 
-func tableFixture() (scene.Props, *signal.Signal[float64]) {
+func tableFixture() (TableProps, *signal.Signal[float64]) {
 	scroll := signal.New(0.0)
-	return scene.Props{
-		"columns": []TableColumn{
+	return TableProps{Columns:[]TableColumn{
 			{Key: "name", Title: "姓名", Width: "100", Sortable: true},
 			{Key: "age", Title: "年龄", Width: "80"},
-		},
-		"rows": func() any {
+		},Rows:func() any {
 			rows := make([]any, 1000)
 			for i := range rows {
 				rows[i] = []string{fmt.Sprintf("用户%d", i), fmt.Sprint(20 + i%30)}
 			}
 			return rows
-		},
-		"scroll-top":      func() any { return scroll() },
-		"row-height":      40,
-		"viewport-height": 200,
-	}, &scroll
+		},ScrollTop:func() any { return scroll() },RowHeight:40,ViewportHeight:200,Width:Signal.New(""),}, &scroll
 }
 
 func TestTableStructure(t *testing.T) {
@@ -83,7 +78,7 @@ func TestTableScrollWindowShifts(t *testing.T) {
 func TestTableSortEmit(t *testing.T) {
 	props, _ := tableFixture()
 	var sorted string
-	props["on-sort"] = BindValue(func(s string) { sorted = s })
+	props.OnSort = BindValue(func(s string) { sorted = s })
 	tbl := Table(props)
 	tbl.BindReactive(signal.Effect)
 	heads := findAllByRole(tbl.Root(), "table-head-cell")
@@ -99,7 +94,7 @@ func TestTableSortEmit(t *testing.T) {
 func TestTableSelectEmit(t *testing.T) {
 	props, _ := tableFixture()
 	var selected string
-	props["on-select"] = BindValue(func(s string) { selected = s })
+	props.OnSelect = BindValue(func(s string) { selected = s })
 	tbl := Table(props)
 	tbl.BindReactive(signal.Effect)
 	rows := findAllByRole(tbl.Root(), "table-row")

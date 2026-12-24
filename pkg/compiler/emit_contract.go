@@ -51,6 +51,39 @@ func collectCompContracts(root *Node, r *Resolver) map[string]*CompContract {
 	for tn := range r.fieldTable {
 		structTypes[tn] = true
 	}
+	// 本文件 struct 的字段声明顺序与默认值：供本文件内 JSX 组件调用补全
+	// 缺失 sig 字段（否则生成 nil Signal，运行时调用 props.X() 会 panic）。
+	type structMeta struct {
+		order    []string
+		defaults map[string]string
+	}
+	meta := map[string]*structMeta{}
+	walk(root, func(n *Node) bool {
+		if n.Kind != NType {
+			return true
+		}
+		tv, _ := n.View.(*TypeView)
+		if tv == nil || tv.Kind != "struct" || tv.Name == nil || tv.Name.Name == "" {
+			return true
+		}
+		m := &structMeta{defaults: map[string]string{}}
+		for _, f := range tv.Fields {
+			fv, _ := f.View.(*FieldView)
+			if fv == nil || len(fv.Names) == 0 {
+				continue
+			}
+			defText, _ := fieldDefaultFromChildren(f)
+			def := strings.Join(strings.Fields(defText), "")
+			for _, nm := range fv.Names {
+				m.order = append(m.order, nm.Name)
+				if def != "" {
+					m.defaults[nm.Name] = def
+				}
+			}
+		}
+		meta[tv.Name.Name] = m
+		return true
+	})
 	walk(root, func(n *Node) bool {
 		if n.Kind != NFunc {
 			return true
@@ -69,9 +102,15 @@ func collectCompContracts(root *Node, r *Resolver) map[string]*CompContract {
 		if !structTypes[ptName] {
 			return true
 		}
-		cc := &CompContract{PropsType: ptName, Fields: map[string]CompField{}}
+		cc := &CompContract{PropsType: ptName, Fields: map[string]CompField{}, Defaults: map[string]string{}}
 		for name, b := range r.fieldTable[ptName] {
 			cc.Fields[name] = CompField{Type: fieldTypeText(tiForBinding(b)), Sig: b.Sig}
+		}
+		if m := meta[ptName]; m != nil {
+			cc.Order = append(cc.Order, m.order...)
+			for f, def := range m.defaults {
+				cc.Defaults[f] = def
+			}
 		}
 		out[fv.Name.Name] = cc
 		return true

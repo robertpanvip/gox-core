@@ -22,14 +22,28 @@ import (
 //   - width/height: 显示尺寸
 //   - object-fit: "fill"(默认) / "contain" / "cover"
 //   - border-radius: 圆角裁剪
- func Img(props scene.Props) *scene.Instance {
+ type ImgProps struct {
+	 Src any
+	 Width any
+	 Height any
+	 ObjectFit any
+	 BorderRadius any
+	 Bg any
+	 Opacity any
+}
+
+ func Img(props ImgProps) *scene.Instance {
 	ops := []scene.Op{
 		el("img"),
 	}
-	// 透传所有字符串属性（src/width/height/object-fit/border-radius/alt…）。
-	for _, k := range []string{"src", "width", "height", "object-fit", "border-radius", "bg", "opacity"} {
-		if v := scene.Get[string](props, k)(); v != "" {
-			ops = append(ops, attr(k, v))
+	// 透传所有字符串属性（src/width/height/object-fit/border-radius/bg/opacity）。
+	for _, kv := range []struct{ k string; v any }{
+		{"src", props.Src}, {"width", props.Width}, {"height", props.Height},
+		{"object-fit", props.ObjectFit}, {"border-radius", props.BorderRadius},
+		{"bg", props.Bg}, {"opacity", props.Opacity},
+	} {
+		if v := stringFrom(kv.v)(); v != "" {
+			ops = append(ops, attr(kv.k, v))
 		}
 	}
 	ops = append(ops, closeEl())
@@ -39,28 +53,34 @@ import (
 // Canvas 画布组件：用声明式 Op 列表描述命令式绘制，编码进 canvas-ops。
 // 文本请用普通 Text 节点叠加在 Canvas 上（跨后端一致）。
 //
-//	widgets.Canvas(scene.Props{
-//	    "width": "200", "height": "100",
-//	    "ops": []canvas.Op{
+//	<widgets.Canvas width="200" height="100" ops={[]canvas.Op{
 //	        {Kind: canvas.OpRect, X: 0, Y: 0, W: 200, H: 100, Fill: "#1e293b", Radius: 8},
 //	        {Kind: canvas.OpCircle, CX: 100, CY: 50, R: 30, Fill: "#38bdf8"},
-//	    },
-//	})
- func Canvas(props scene.Props) *scene.Instance {
+//	}}/>
+//	/>
+ type CanvasProps struct {
+	 Width any
+	 Height any
+	 Bg any
+	 BorderRadius any
+	 Opacity any
+	 Ops any
+}
+
+ func Canvas(props CanvasProps) *scene.Instance {
 	ops := []scene.Op{el("canvas")}
-	for _, k := range []string{"width", "height", "bg", "border-radius", "opacity"} {
-		if v := scene.Get[string](props, k)(); v != "" {
-			ops = append(ops, attr(k, v))
+	for _, kv := range []struct{ k string; v any }{
+		{"width", props.Width}, {"height", props.Height}, {"bg", props.Bg},
+		{"border-radius", props.BorderRadius}, {"opacity", props.Opacity},
+	} {
+		if v := stringFrom(kv.v)(); v != "" {
+			ops = append(ops, attr(kv.k, v))
 		}
 	}
 	var drawOps []canvas.Op
-	if v, ok := props["ops"]; ok {
-		switch o := v.(type) {
-		case []canvas.Op:
-			drawOps = o
-		case func() []canvas.Op:
-			drawOps = o()
-		}
+	switch o := evalProp(props.Ops).(type) {
+	case []canvas.Op:
+		drawOps = o
 	}
 	ops = append(ops, attr(canvas.PropKey, canvas.Encode(drawOps)), closeEl())
 	return scene.Render(scene.Template{Ops: ops, N: 0})

@@ -30,24 +30,41 @@ import (
 var tooltipSeq atomic.Uint64
 
 // Tooltip 构造一个悬浮提示组件实例。
-pub func Tooltip(props scene.Props) *scene.Instance {
+pub type TooltipProps struct {
+	pub State *PopoverState
+	pub sig Open bool = false
+	pub sig Placement string = ""
+	pub sig Offset string = ""
+	pub sig Width string = ""
+	pub Trigger func() any
+	pub Content func() any
+	pub OnOpenChange func(bool)
+}
+
+pub func Tooltip(props TooltipProps) *scene.Instance {
 	uid := "tooltip-" + strconv.formatUint(tooltipSeq.Add(1), 10)
 
-	stateGet := scene.get[*PopoverState](props, "state")
-	openGet := scene.get[bool](props, "open")
-	placement := scene.get[string](props, "placement")
-	offset := scene.get[string](props, "offset")
-	width := scene.get[string](props, "width")
-	triggerGet := scene.get[any](props, "trigger")
-	contentGet := scene.get[any](props, "content")
+	stateGet := func() *PopoverState { return props.State }
+	openGet := func() bool { return props.Open }
+	placement := func() string { return props.Placement }
+	offset := func() string { return props.Offset }
+	width := func() string { return props.Width }
+	triggerGet := func() any {
+		if props.Trigger == nil { return nil }
+		return props.Trigger()
+	}
+	contentGet := func() any {
+		if props.Content == nil { return nil }
+		return props.Content()
+	}
 
 	// 变更回调与开关查询：优先内部 state，否则走受控 open/onOpenChange。
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
 			st.Set(v)
 		}
-		if cb, ok := props["onOpenChange"].(func(bool)); ok && cb != nil {
-			cb(v)
+		if props.OnOpenChange != nil {
+			props.OnOpenChange(v)
 		}
 	}
 	isOpen := func() bool {

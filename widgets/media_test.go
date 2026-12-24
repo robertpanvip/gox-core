@@ -4,14 +4,10 @@ import (
 	"testing"
 
 	"github.com/robertpanvip/gox-core/runtime/canvas"
-	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 func TestImgStructure(t *testing.T) {
-	inst := Img(scene.Props{
-		"src": "data:image/png;base64,xxx", "width": "120", "height": "80",
-		"object-fit": "cover", "border-radius": "8",
-	})
+	inst := Img(ImgProps{Src:"data:image/png;base64,xxx",Width:"120",Height:"80",ObjectFit:"cover",BorderRadius:"8",})
 	root := inst.Root()
 	n := findKind(root, "img")
 	if n == nil {
@@ -26,11 +22,7 @@ func TestImgStructure(t *testing.T) {
 }
 
 func TestVideoStructure(t *testing.T) {
-	inst := Video(scene.Props{
-		"src": "sample.mp4", "poster": "cover.png", "width": "640", "height": "360",
-		"object-fit": "contain", "autoplay": true, "loop": true, "muted": true,
-		"playback-id": 2, "playing": true, "seek-to": 3.5,
-	})
+	inst := Video(VideoProps{Src:"sample.mp4",Poster:"cover.png",Width:"640",Height:"360",ObjectFit:"contain",Autoplay:true,Loop:true,Muted:true,PlaybackID:2,Playing:true,SeekTo:3.5,})
 	root := inst.Root()
 	n := findKind(root, "video")
 	if n == nil {
@@ -49,7 +41,7 @@ func TestVideoStructure(t *testing.T) {
 
 func TestVideoPlayingGetter(t *testing.T) {
 	playing := false
-	inst := Video(scene.Props{"src": "x.mp4", "playing": func() bool { return playing }})
+	inst := Video(VideoProps{Src:"x.mp4",Playing:func() bool { return playing },})
 	n := findKind(inst.Root(), "video")
 	if n.Props["playing"] != "false" {
 		t.Errorf("playing getter=false 应写 \"false\", got %v", n.Props["playing"])
@@ -61,9 +53,7 @@ func TestCanvasStructure(t *testing.T) {
 		{Kind: canvas.OpRect, X: 0, Y: 0, W: 100, H: 50, Fill: "#ff0000"},
 		{Kind: canvas.OpCircle, CX: 50, CY: 25, R: 20, Fill: "blue"},
 	}
-	inst := Canvas(scene.Props{
-		"width": "200", "height": "100", "ops": ops,
-	})
+	inst := Canvas(CanvasProps{Width:"200",Height:"100",Ops:ops,})
 	root := inst.Root()
 	n := findKind(root, "canvas")
 	if n == nil {
@@ -80,12 +70,9 @@ func TestCanvasStructure(t *testing.T) {
 }
 
 func TestCanvasFuncOps(t *testing.T) {
-	inst := Canvas(scene.Props{
-		"width": "100", "height": "100",
-		"ops": func() []canvas.Op {
+	inst := Canvas(CanvasProps{Width:"100",Height:"100",Ops:func() []canvas.Op {
 			return []canvas.Op{{Kind: canvas.OpLine, X1: 0, Y1: 0, X2: 10, Y2: 10, Stroke: "#000"}}
-		},
-	})
+		},})
 	n := findKind(inst.Root(), "canvas")
 	if n == nil {
 		t.Fatal("应产出 canvas 节点")

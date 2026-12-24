@@ -28,17 +28,30 @@ import (
 //	Popover
 //	├── trigger: 按钮（显示选中 label + 下拉箭头）
 //	└── content: 菜单（OpFor 选项，每项点击 → onChange + 关闭浮层）
-pub func Select(props scene.Props) *scene.Instance {
-	value := scene.get[string](props, "value")
-	options := optionsFrom(props, "options")
-	onChange := scene.get[scene.Handler](props, "onChange")
-	placeholder := scene.get[string](props, "placeholder")
-	width := scene.get[string](props, "width")
-	menuWidth := scene.get[string](props, "menu-width")
-	tone := scene.get[string](props, "tone")
-	placement := scene.get[string](props, "placement")
-	disabled := scene.get[bool](props, "disabled")
-	stateGet := scene.get[*PopoverState](props, "state")
+pub type SelectProps struct {
+	pub sig Value string = ""
+	pub Options any
+	pub OnChange scene.Handler
+	pub sig Placeholder string = ""
+	pub sig Width string = ""
+	pub sig MenuWidth string = ""
+	pub sig Tone string = ""
+	pub sig Placement string = ""
+	pub sig Disabled bool = false
+	pub State *PopoverState
+}
+
+pub func Select(props SelectProps) *scene.Instance {
+	value := func() string { return props.Value }
+	options := optionsFrom(props.Options)
+	onChange := func() scene.Handler { return props.OnChange }
+	placeholder := func() string { return props.Placeholder }
+	width := func() string { return props.Width }
+	menuWidth := func() string { return props.MenuWidth }
+	tone := func() string { return props.Tone }
+	placement := func() string { return props.Placement }
+	disabled := func() bool { return props.Disabled }
+	stateGet := func() *PopoverState { return props.State }
 
 	ph := placeholder()
 	if ph == "" {
@@ -68,12 +81,7 @@ pub func Select(props scene.Props) *scene.Instance {
 		return selectMenu(value, options, onChange, st, mw)
 	}
 
-	return Popover(scene.Props{
-		"state":     func() any { return st },
-		"placement": func() any { return pl },
-		"trigger":   trigger,
-		"content":   content,
-	})
+	return <Popover state={st} placement={pl} trigger={trigger} content={content} />
 }
 
 func selectTrigger(value func() string, options []Option, placeholder, width, tone string, disabled bool, isOpen func() bool) *scene.Instance {

@@ -55,24 +55,38 @@ var debugLastWindow = ""
 // virtua 的 shouldKeep 判定用 offset 差自动表达的等价形式。jump 通过 on-scroll
 // 写回外部 scrollTop 并清零（virtua 的 _flushJump），避免回顶时残留偏移。
 // 未提供 on-scroll 时退化为内部累积，回顶可能有少量偏差——文档已如实说明。
- func VirtualList(props scene.Props) *scene.Instance {
-	countGet := scene.Get[int](props, "count")
-	scrollGet := scene.Get[float64](props, "scroll-top")
+ type VirtualListProps struct {
+	 Count any
+	 ScrollTop any
+	 ItemHeight any
+	 ViewportHeight any
+	 Overscan any
+	 RenderItem any
+	 Height any
+	 EstimateHeight any
+	 OnScroll any
+	 Width any
+	 Bg any
+}
 
-	itemHeight := propFloat(props, "item-height", 40)
-	viewportHeight := propFloat(props, "viewport-height", 400)
-	overscan := propInt(props, "overscan", 3)
-	renderItemAny := scene.Get[any](props, "render-item")
+ func VirtualList(props VirtualListProps) *scene.Instance {
+	countGet := intGetFrom(props.Count, 0)
+	scrollGet := numberFrom(props.ScrollTop, 0)
+
+	itemHeight := floatFrom(props.ItemHeight, 40)
+	viewportHeight := floatFrom(props.ViewportHeight, 400)
+	overscan := intFrom(props.Overscan, 3)
+	renderItemAny := func() any { return evalProp(props.RenderItem) }
 
 	// 高度来源：
-	//   - "height"           func(int) float64 / func(int) any —— 显式高度，关闭自动测量
-	//   - "estimate-height"  自动测量模式下未知项的估算高度（默认 item-height）
-	heightAny := scene.Get[any](props, "height")
-	estimate := propFloat(props, "estimate-height", itemHeight)
-	explicitHeight := heightAny != nil && heightAny() != nil
+	//   - Height           func(int) float64 / func(int) any —— 显式高度，关闭自动测量
+	//   - EstimateHeight  自动测量模式下未知项的估算高度（默认 item-height）
+	heightAny := func() any { return evalProp(props.Height) }
+	estimate := floatFrom(props.EstimateHeight, itemHeight)
+	explicitHeight := heightAny() != nil
 
 	// on-scroll：把锚定补偿后的 scrollTop 写回外部（受控滚动推荐提供）。
-	onScrollAny := scene.Get[any](props, "on-scroll")
+	onScrollAny := func() any { return evalProp(props.OnScroll) }
 
 	// ---- 自动测量状态（仅 !explicitHeight 时使用）----
 	// measured[i] > 0 表示第 i 项已被后端实测；未测量项用 estimate。
@@ -265,8 +279,8 @@ var debugLastWindow = ""
 	}
 
 	// 外层 width/bg：创建时从 props 静态读取，有才写（对齐原 if append）。
-	vpWidth, _ := propStringVal(props, "width")
-	vpBg, _ := propStringVal(props, "bg")
+	vpWidth, _ := stringOpt(props.Width)
+	vpBg, _ := stringOpt(props.Bg)
 	scrollTop := func() string { return fmt.Sprintf("%g", effectiveScroll()) } // 含 jump
 	spacerHeight := func() string {
 		_, _, spacer := windowAt()
@@ -288,39 +302,39 @@ func mabs(v float64) float64 {
 	return v
 }
 
-func propFloat(p scene.Props, key string, def float64) float64 {
-	if v, ok := p[key]; ok {
-		switch x := v.(type) {
-		case float64:
-			return x
-		case int:
-			return float64(x)
-		case string:
-			if f, err := parseFloat(x); err == nil {
-				return f
-			}
+func floatFrom(v any, def float64) float64 {
+	v = evalProp(v)
+	switch x := v.(type) {
+	case float64:
+		return x
+	case int:
+		return float64(x)
+	case string:
+		if f, err := parseFloat(x); err == nil {
+			return f
 		}
 	}
 	return def
 }
 
-func propInt(p scene.Props, key string, def int) int {
-	if v, ok := p[key]; ok {
-		switch x := v.(type) {
-		case int:
-			return x
-		case float64:
-			return int(x)
-		}
+func intGetFrom(v any, def int) func() int {
+	return func() int { return intFrom(v, def) }
+}
+
+func intFrom(v any, def int) int {
+	v = evalProp(v)
+	switch x := v.(type) {
+	case int:
+		return x
+	case float64:
+		return int(x)
 	}
 	return def
 }
 
-func propStringVal(p scene.Props, key string) (string, bool) {
-	if v, ok := p[key]; ok {
-		if s, ok := v.(string); ok {
-			return s, true
-		}
+func stringOpt(v any) (string, bool) {
+	if s, ok := v.(string); ok {
+		return s, true
 	}
 	return "", false
 }

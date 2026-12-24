@@ -25,9 +25,8 @@ var formSeq atomic.Uint64
 
 // errorMapGet 读取错误集合 getter。兼容 map[string]string / map[string]any /
 // []string（下标当字段名），并求值 func() any（signal）。
-func errorMapGet(props scene.Props, key string) func() map[string]string {
-	raw, ok := props[key]
-	if !ok {
+func errorMapFrom(raw any) func() map[string]string {
+	if raw == nil {
 		return func() map[string]string { return nil }
 	}
 	return func() map[string]string { return normalizeErrors(evalProp(raw)) }
@@ -72,23 +71,36 @@ pub func bindSubmit(fn func()) scene.Handler {
 //	submit-label string  提交按钮文字（默认 "提交"；为空串则不渲染提交按钮）
 //	width     string     宽度
 //	gap       string     字段间距（默认 "12"）
-pub func Form(props scene.Props) *scene.Instance {
+pub type FormProps struct {
+	pub Children func() any
+	pub Errors any
+	pub sig Title string = ""
+	pub sig Width string = ""
+	pub sig Gap string = ""
+	pub sig SubmitLabel string = ""
+	pub OnSubmit scene.Handler
+}
+
+pub func Form(props FormProps) *scene.Instance {
 	uid := "form-" + strconv.formatUint(formSeq.Add(1), 10)
 
-	childrenGet := scene.get[any](props, "children")
-	errorsGet := errorMapGet(props, "errors")
-	title := scene.get[string](props, "title")
-	width := scene.get[string](props, "width")
-	gap := scene.get[string](props, "gap")
-	submitLabel := scene.get[string](props, "submit-label")
-	onSubmit := scene.get[scene.Handler](props, "onSubmit")
+	childrenGet := func() any {
+		if props.Children == nil { return nil }
+		return props.Children()
+	}
+	errorsGet := errorMapFrom(props.Errors)
+	title := func() string { return props.Title }
+	width := func() string { return props.Width }
+	gap := func() string { return props.Gap }
+	submitLabel := func() string { return props.SubmitLabel }
+	onSubmit := func() scene.Handler { return props.OnSubmit }
 
 	g := gap()
 	if g == "" {
 		g = "12"
 	}
 	sl := submitLabel()
-	if sl == "" && submitLabelRaw(props) {
+	if sl == "" && props.OnSubmit != nil {
 		sl = "提交" // 未显式传 submit-label 但传了 onSubmit → 默认按钮
 	}
 
@@ -158,9 +170,8 @@ pub func Form(props scene.Props) *scene.Instance {
 }
 
 // submitLabelRaw 报告业务是否显式传了 "submit-label" 键（用于决定是否给默认按钮）。
-func submitLabelRaw(props scene.Props) bool {
-	_, ok := props["onSubmit"]
-	return ok
+func submitLabelRaw(props FormProps) bool {
+	return props.OnSubmit != nil
 }
 
 // errorSummaryText 把错误集合拼成一段文本（标量，走 dynChild 文本节点，可被
@@ -195,14 +206,27 @@ func errorSummaryText(errs map[string]string) string {
 //	children func() any 控件子树（*Instance）
 //	width    string
 //	hint     string     辅助说明（可选）
-pub func FormItem(props scene.Props) *scene.Instance {
-	label := scene.get[string](props, "label")
-	name := scene.get[string](props, "name")
-	required := boolGet(props, "required", false)
-	errorGet := stringGet(props, "error")
-	hint := scene.get[string](props, "hint")
-	width := scene.get[string](props, "width")
-	childrenGet := scene.get[any](props, "children")
+pub type FormItemProps struct {
+	pub sig Label string = ""
+	pub sig Name string = ""
+	pub Required any
+	pub Error any
+	pub sig Hint string = ""
+	pub sig Width string = ""
+	pub Children func() any
+}
+
+pub func FormItem(props FormItemProps) *scene.Instance {
+	label := func() string { return props.Label }
+	name := func() string { return props.Name }
+	required := boolFrom(props.Required, false)
+	errorGet := stringFrom(props.Error)
+	hint := func() string { return props.Hint }
+	width := func() string { return props.Width }
+	childrenGet := func() any {
+		if props.Children == nil { return nil }
+		return props.Children()
+	}
 
 	// 错误文本节点始终存在、dynChild 返回标量，effect 可刷新；无错误时为空。
 	// OpComp 插槽，语义对齐原 opComp（FormItemControl）。
@@ -235,9 +259,8 @@ pub func FormItem(props scene.Props) *scene.Instance {
 }
 
 // stringGet 读取字符串 getter，兼容 string / func() string / func() any(signal)。
-func stringGet(props scene.Props, key string) func() string {
-	raw, ok := props[key]
-	if !ok {
+func stringFrom(raw any) func() string {
+	if raw == nil {
 		return func() string { return "" }
 	}
 	return func() string {

@@ -105,25 +105,45 @@ var modalSeq atomic.Uint64
 //	maskClosable   bool（点遮罩关闭，默认 false——Apple 模态通常需显式操作）
 //	scrim          string（遮罩色，默认 ThemeScrim）
 //	type           string（"modal" 窗内遮罩 / "window" 独立新窗口内容根，默认 "modal"）
- func Modal(props scene.Props) *scene.Instance {
+ type ModalProps struct {
+	 State *ModalState
+	 Open any
+	  Title Signal.Signal[string]  
+	 Content func() any
+	 Actions func() any
+	  Width Signal.Signal[string]  
+	  Scrim Signal.Signal[string]  
+	 Type any
+	 OnOpenChange func(bool)
+	 Closable any
+	 MaskClosable any
+}
+
+ func Modal(props ModalProps) *scene.Instance {
 	// 唯一 id 写入根 attr：既便于外部引用，也让模板编译缓存按实例区分骨架，
 	// 避免同结构模板（如 Portal）共用 slot 骨架导致的动态插槽绑定错位。
 	uid := modalSeqName("modal")
-	stateGet := scene.Get[*ModalState](props, "state")
-	openGet := boolGet(props, "open", false)
-	title := scene.Get[string](props, "title")
-	contentGet := scene.Get[any](props, "content")
-	actionsGet := scene.Get[any](props, "actions")
-	width := scene.Get[string](props, "width")
-	scrimColor := scene.Get[string](props, "scrim")
-	typeGet := scene.Get[string](props, "type")
+	stateGet := func() *ModalState { return props.State }
+	openGet := boolFrom(props.Open, false)
+	title := func() string { return props.Title() }
+	contentGet := func() any {
+		if props.Content == nil { return nil }
+		return props.Content()
+	}
+	actionsGet := func() any {
+		if props.Actions == nil { return nil }
+		return props.Actions()
+	}
+	width := func() string { return props.Width() }
+	scrimColor := func() string { return props.Scrim() }
+	typeGet := stringFrom(props.Type)
 
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
 			st.Set(v)
 		}
-		if cb, ok := props["onOpenChange"].(func(bool)); ok && cb != nil {
-			cb(v)
+		if props.OnOpenChange != nil {
+			props.OnOpenChange(v)
 		}
 	}
 	isOpen := func() bool {
@@ -141,8 +161,8 @@ var modalSeq atomic.Uint64
 	if scrim == "" {
 		scrim = ThemeScrim
 	}
-	closableGet := boolGet(props, "closable", true)
-	maskCloseGet := boolGet(props, "maskClosable", false)
+	closableGet := boolFrom(props.Closable, true)
+	maskCloseGet := boolFrom(props.MaskClosable, false)
 	hasTitle := title() != ""
 
 	// 两种形态的面板样式完全一致（标题/位置/边框/圆角/阴影/内边距同一套 token），
@@ -220,11 +240,19 @@ return -1},func() *scene.Instance {return scene.Render(scene.Template{Ops:[]scen
 //
 // 注意：Portal 根节点本身透明（无 bg），尺寸由子树撑开；调用方如需铺满，
 // 给子树节点设置 position:absolute + top/right/bottom/left=0。
- func Portal(props scene.Props) *scene.Instance {
+ type PortalProps struct {
+	 Open any
+	 Children func() any
+}
+
+ func Portal(props PortalProps) *scene.Instance {
 	uid := modalSeqName("portal")
-	openGet := boolGet(props, "open", false)
-	children := scene.Child(props)
-	_, hasOpen := props["open"]
+	openGet := boolFrom(props.Open, false)
+	children := func() any {
+		if props.Children == nil { return nil }
+		return props.Children()
+	}
+	hasOpen := props.Open != nil
 	isOpen := func() bool {
 		if !hasOpen {
 			return true // 无 open 属性视为常开

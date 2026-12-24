@@ -757,33 +757,73 @@ func dispatchText(n *scene.Node, next string) bool {
 	return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "div"}, scene.Op{Code: scene.OpAttr, Arg: "1", Key: "height"}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 0}, scene.Op{Code: scene.OpOptAttr, Key: "width", Slot: 1}, scene.Op{Code: scene.OpClose}}, N: 2}, func() any { return borderOf() }, func() any { return props.Width() })
 }
 
-// Row 预制横向 flex 容器。props: gap, align, justify, children。
- func Row(props scene.Props) *scene.Instance {
+// FlexProps 是 Row / Col 的静态 props 契约。
+// 除 gap/align/justify/width/children 外，其余字段为透传给后端的通用样式属性
+// （属性名与后端 style.go 约定一致）。
+ type FlexProps struct {
+	  Gap Signal.Signal[string]  
+	  Align Signal.Signal[string]  
+	 AlignItems any
+	  Justify Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	 Children any
+	 Bg any
+	 Background any
+	 Height any
+	 Padding any
+	 BorderRadius any
+	 Border any
+	 BorderWidth any
+	 Color any
+	 FontSize any
+	 Weight any
+	 Opacity any
+	 BoxShadow any
+	 Transition any
+	 Transform any
+	 Position any
+	 Top any
+	 Right any
+	 Bottom any
+	 Left any
+	 Overflow any
+	 ScrollTop any
+	 ScrollLeft any
+	 FlexWrap any
+	 AlignContent any
+	 RowGap any
+	 ColumnGap any
+}
+
+// Row 预制横向 flex 容器。
+ func Row(props FlexProps) *scene.Instance {
 	return flexBox(props, "row")
 }
 
-// Col 预制纵向 flex 容器。props: gap, align, justify, children。
- func Col(props scene.Props) *scene.Instance {
+// Col 预制纵向 flex 容器。
+ func Col(props FlexProps) *scene.Instance {
 	return flexBox(props, "column")
 }
 
-// flexStyleKeys 是 Col/Row 额外透传给后端的通用样式属性（静态值）。
-// 这样预制容器也能用 bg / shadow / absolute / overflow 等新样式，
-// 而不必为每个属性改组件 API——属性名与后端 style.go 约定一致。
-var flexStyleKeys = []string{
-	"bg", "background", "height", "padding", "border-radius", "border", "border-width",
-	"color", "font-size", "weight", "opacity",
-	"box-shadow", "transition", "transform",
-	"position", "top", "right", "bottom", "left",
-	"overflow", "scroll-top", "scroll-left", "flex-wrap", "align-content", "row-gap", "column-gap",
-}
-
-func flexBox(props scene.Props, dir string) *scene.Instance {
-	gap := scene.Get[string](props, "gap")
-	align := scene.Get[string](props, "align")
-	justify := scene.Get[string](props, "justify")
-	width := scene.Get[string](props, "width")
-	children := scene.Child(props)
+func flexBox(props FlexProps, dir string) *scene.Instance {
+	gap := func() string { return props.Gap() }
+	align := func() string {
+		if s, ok := props.AlignItems.(string); ok && s != "" {
+			return s
+		}
+		return props.Align()
+	}
+	justify := func() string { return props.Justify() }
+	width := func() string { return props.Width() }
+	children := func() any {
+		if props.Children == nil {
+			return nil
+		}
+		if fn, ok := props.Children.(func() any); ok {
+			return fn()
+		}
+		return props.Children
+	}
 
 	ops := []scene.Op{el("div"), attr("flex-direction", dir)}
 	if g := gap(); g != "" {
@@ -799,11 +839,22 @@ func flexBox(props scene.Props, dir string) *scene.Instance {
 		ops = append(ops, attr("width", w))
 	}
 	// 透传其它静态样式属性（值转字符串；getter 在组件构建期求值一次）。
-	for _, k := range flexStyleKeys {
-		if v, ok := props[k]; ok {
-			if s, ok := propToStyleString(v); ok && s != "" {
-				ops = append(ops, attr(k, s))
-			}
+	styleEntries := []struct{ k string; v any }{
+		{"bg", props.Bg}, {"background", props.Background}, {"height", props.Height},
+		{"padding", props.Padding}, {"border-radius", props.BorderRadius},
+		{"border", props.Border}, {"border-width", props.BorderWidth},
+		{"color", props.Color}, {"font-size", props.FontSize}, {"weight", props.Weight},
+		{"opacity", props.Opacity}, {"box-shadow", props.BoxShadow},
+		{"transition", props.Transition}, {"transform", props.Transform},
+		{"position", props.Position}, {"top", props.Top}, {"right", props.Right},
+		{"bottom", props.Bottom}, {"left", props.Left}, {"overflow", props.Overflow},
+		{"scroll-top", props.ScrollTop}, {"scroll-left", props.ScrollLeft},
+		{"flex-wrap", props.FlexWrap}, {"align-content", props.AlignContent},
+		{"row-gap", props.RowGap}, {"column-gap", props.ColumnGap},
+	}
+	for _, e := range styleEntries {
+		if s, ok := propToStyleString(e.v); ok && s != "" {
+			ops = append(ops, attr(e.k, s))
 		}
 	}
 	ops = append(ops, dynChild(0), closeEl())
@@ -924,7 +975,7 @@ func caretLeftPx(value string) float64 {
 }
 
 // InputCaretPx 导出光标相对文本起点的像素偏移（装配层算滚动/窗口用）。
- func InputCaretPx(value string) float64 { return caretLeftPx(value) }
+ func InputCaretPx(Value string) float64 { return caretLeftPx(Value) }
 
 // inputWindowBounds 计算当前 rune 窗口 [start,end)：保证光标列落在窗口内，
 // 窗口容量由装配层按框宽/字宽注入。cap<=0（未注入/短框）返回全串。
@@ -986,18 +1037,18 @@ func windowedSelRange(value string) string { return focusState().WindowedSelRang
  func InputWindowBoundsOf(text string) (int, int) { return inputWindowBounds(text) }
 
 // InputWindowStart 返回指定文本当前显示窗口的起始 rune 列（装配层点击定位补偿用）。
- func InputWindowStart(value string) int {
-	s, _ := inputWindowBounds(value)
+ func InputWindowStart(Value string) int {
+	s, _ := inputWindowBounds(Value)
 	return s
 }
 
 // inputSyncHook 由装配层（bridge）注册：任何文本/光标变更后同步回调，
 // 让装配层拿到"新值+新光标像素"即时计算 scroll-left，避免读节点旧 props
 // 导致的滚动量偏差（signal 尚未传播到节点时 props 是旧值）。
-var inputSyncHook func(value string, caretPx float64)
+var inputSyncHook func(Value string, caretPx float64)
 
 // SetInputSyncHook 注册文本/光标变更同步回调（装配层启动时调用一次）。
- func SetInputSyncHook(fn func(value string, caretPx float64)) { inputSyncHook = fn }
+ func SetInputSyncHook(fn func(Value string, caretPx float64)) { inputSyncHook = fn }
 
 // fireInputSync 触发装配层滚动同步；caret 为 -1 时表示光标未变。
 func fireInputSync(value string) {

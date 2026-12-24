@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,7 +10,7 @@ import (
 )
 
 // 让 AppleFilePicker 的 Branch/DynAttr 当场解析（signal.Effect 是异步调度的）。
-func bindPicker(st *AppleFilePickerState, props scene.Props) *scene.Instance {
+func bindPicker(st *AppleFilePickerState, props AppleFilePickerProps) *scene.Instance {
 	p := AppleFilePicker(props)
 	p.BindReactive(syncEffect)
 	return p
@@ -17,7 +18,7 @@ func bindPicker(st *AppleFilePickerState, props scene.Props) *scene.Instance {
 
 func TestAppleFilePickerClosedNoOverlay(t *testing.T) {
 	st := NewAppleFilePickerState(t.TempDir(), FileOptions{})
-	fp := bindPicker(st, scene.Props{"state": st})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	root := fp.Root()
 	// 浮层常驻淡入：关闭态 modal/scrim 仍存在但 opacity=0、不拦截点击
 	assertFadeHidden(t, findByGxRole(root, "modal"), "modal")
@@ -28,9 +29,7 @@ func TestAppleFilePickerOpenStructure(t *testing.T) {
 	dir := t.TempDir()
 	st := NewAppleFilePickerState(dir, FileOptions{})
 	st.Show()
-	fp := bindPicker(st, scene.Props{
-		"state": st, "title": "打开图片", "width": "800", "height": "520",
-	})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New("打开图片"),Width:Signal.New("800"),Height:Signal.New("520"),Type:Signal.New(""),})
 	root := fp.Root()
 
 	panel := findByGxRole(root, "modal")
@@ -115,7 +114,7 @@ func TestAppleFilePickerRenderEntries(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "sub"), 0755)
 	st := NewAppleFilePickerState(dir, FileOptions{})
 	st.Show()
-	fp := bindPicker(st, scene.Props{"state": st})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	txt := scene.TextBackend{}.Paint(fp.Root())
 	if !containsStr(txt, "photo.png") || !containsStr(txt, "sub") {
 		t.Errorf("文件/目录行未渲染: %q", txt)
@@ -131,11 +130,7 @@ func TestAppleFilePickerSelectConfirmCancel(t *testing.T) {
 	st.Show()
 	var picked []string
 	cancelled := false
-	fp := bindPicker(st, scene.Props{
-		"state": st,
-		"onPick": BindPick(func(paths []string) { picked = paths }),
-		"onCancel": scene.Handler(func(scene.EventContext) { cancelled = true }),
-	})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,OnPick:BindPick(func(paths []string) { picked = paths }),OnCancel:scene.Handler(func(scene.EventContext) { cancelled = true }),Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	root := fp.Root()
 
 	// 点击 fp-confirm 未选中时不回传
@@ -175,10 +170,7 @@ func TestAppleFilePickerSelectConfirmCancel(t *testing.T) {
 
 	// 取消回调
 	st.Show()
-	fp2 := bindPicker(st, scene.Props{
-		"state": st,
-		"onCancel": scene.Handler(func(scene.EventContext) { cancelled = true }),
-	})
+	fp2 := bindPicker(st, AppleFilePickerProps{State:st,OnCancel:scene.Handler(func(scene.EventContext) { cancelled = true }),Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	fireHandler(t, findByGxRole(fp2.Root(), "fp-cancel"), "onClick")
 	if !cancelled {
 		t.Error("取消回调未触发")
@@ -311,7 +303,7 @@ func TestAppleFilePickerSingleSelectUnchanged(t *testing.T) {
 	}
 	st := NewAppleFilePickerState(dir, FileOptions{}) // 单选
 	st.Show()
-	fp := bindPicker(st, scene.Props{"state": st})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	root := fp.Root()
 
 	// 单选下点两行：只保留最后一项，SelectedPaths 恒为 1 项。
@@ -335,7 +327,7 @@ func TestAppleFilePickerMultiSelectToggleReplaceRange(t *testing.T) {
 	}
 	st := NewAppleFilePickerState(dir, FileOptions{Multiple: true})
 	st.Show()
-	fp := bindPicker(st, scene.Props{"state": st})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	root := fp.Root()
 	rowA := rowForName(t, root, "a.png")
 	rowB := rowForName(t, root, "b.png")
@@ -386,10 +378,7 @@ func TestAppleFilePickerMultiSelectConfirmPaths(t *testing.T) {
 	st := NewAppleFilePickerState(dir, FileOptions{Multiple: true})
 	st.Show()
 	var picked []string
-	fp := bindPicker(st, scene.Props{
-		"state":  st,
-		"onPick": BindPick(func(paths []string) { picked = paths }),
-	})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,OnPick:BindPick(func(paths []string) { picked = paths }),Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	root := fp.Root()
 	fireRowClick(t, rowForName(t, root, "a.png"), 0)
 	fireRowClick(t, rowForName(t, root, "b.png"), scene.ModMeta)
@@ -423,12 +412,12 @@ func TestAppleFilePickerMultiSelectFooterHint(t *testing.T) {
 	}
 	st := NewAppleFilePickerState(dir, FileOptions{Multiple: true})
 	st.Show()
-	fp := bindPicker(st, scene.Props{"state": st})
+	fp := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	root := fp.Root()
 	fireRowClick(t, rowForName(t, root, "a.png"), 0)
 	fireRowClick(t, rowForName(t, root, "b.png"), scene.ModMeta)
 	// 重新绑定让 footer 的 hint 动态槽位重解析。
-	fp2 := bindPicker(st, scene.Props{"state": st})
+	fp2 := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),})
 	txt := scene.TextBackend{}.Paint(fp2.Root())
 	if !containsStr(txt, "已选择 2 项") {
 		t.Errorf("多选底部提示未显示数量: %q", txt)

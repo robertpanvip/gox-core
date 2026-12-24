@@ -128,9 +128,9 @@ func TestUseThemeDrivesComponentSlot(t *testing.T) {
 func TestThemeProvider(t *testing.T) {
 	SetTheme(DarkTheme)
 	var inside *scene.Instance
-	prov := ThemeProvider(scene.Props{
-		"value": LightTheme,
-		"children": func() any {
+	prov := ThemeProvider(ThemeProviderProps{
+		Value: LightTheme,
+		Children: func() any {
 			use := UseTheme()
 			inside = scene.Render(scene.Template{Ops: []scene.Op{
 				el("span"), dynChild(0), closeEl(),
@@ -190,9 +190,9 @@ func TestShadowTokensPerTheme(t *testing.T) {
 func TestUseTokenInsideProviderSubtree(t *testing.T) {
 	SetTheme(DarkTheme)
 	var got string
-	prov := ThemeProvider(scene.Props{
-		"value": LightTheme,
-		"children": func() any {
+	prov := ThemeProvider(ThemeProviderProps{
+		Value: LightTheme,
+		Children: func() any {
 			got = UseToken("shadow-card")()
 			return Text(TextProps{Value: signal.New("x"), Tone: signal.New(""), Size: signal.New(FontBody), Weight: signal.New("normal"), Align: signal.New("")})
 		},

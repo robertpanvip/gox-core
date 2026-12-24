@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,13 +14,7 @@ import (
 
 func TestModalWindowTypeNoScrimAndFillsWindow(t *testing.T) {
 	st := NewModalState(true)
-	m := Modal(scene.Props{
-		"type":    "window",
-		"state":   st,
-		"title":   func() any { return "独立窗口" },
-		"content": func() any { return modalBody() },
-		"width":   "480",
-	})
+	m := Modal(ModalProps{Type:"window",State:st,Title:Signal.New("独立窗口"),Content:func() any { return modalBody() },Width:Signal.New("480"),Scrim:Signal.New(""),})
 	m.BindReactive(syncEffect)
 	root := m.Root()
 
@@ -57,11 +52,7 @@ func TestModalWindowTypeNoScrimAndFillsWindow(t *testing.T) {
 
 func TestModalDefaultTypeStillModal(t *testing.T) {
 	st := NewModalState(true)
-	m := Modal(scene.Props{
-		"state":   st,
-		"content": func() any { return modalBody() },
-		"width":   "480",
-	})
+	m := Modal(ModalProps{State:st,Content:func() any { return modalBody() },Width:Signal.New("480"),Title:Signal.New(""),Scrim:Signal.New(""),})
 	m.BindReactive(syncEffect)
 	root := m.Root()
 	if findByGxRole(root, "scrim") == nil {
@@ -81,7 +72,7 @@ func TestModalDefaultTypeStillModal(t *testing.T) {
 func TestFilePickerWindowTypeNoScrimAndFills(t *testing.T) {
 	st := NewAppleFilePickerState(t.TempDir(), FileOptions{})
 	// window 形态常开：即使未 Show 也应渲染面板。
-	fp := bindPicker(st, scene.Props{"type": "window", "state": st, "title": "窗口选择器"})
+	fp := bindPicker(st, AppleFilePickerProps{Type:Signal.New("window"),State:st,Title:Signal.New("窗口选择器"),Width:Signal.New(""),Height:Signal.New(""),})
 	root := fp.Root()
 
 	if findByGxRole(root, "scrim") != nil {
@@ -112,9 +103,9 @@ func TestFilePickerWindowTypeNoScrimAndFills(t *testing.T) {
 func TestFilePickerDefaultTypeStillModal(t *testing.T) {
 	st := NewAppleFilePickerState(t.TempDir(), FileOptions{})
 	// 浮层常驻：未 Show 时 modal 存在但隐藏（opacity=0）
-	assertFadeHidden(t, findByGxRole(bindPicker(st, scene.Props{"state": st}).Root(), "modal"), "modal")
+	assertFadeHidden(t, findByGxRole(bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),}).Root(), "modal"), "modal")
 	st.Show()
-	root := bindPicker(st, scene.Props{"state": st}).Root()
+	root := bindPicker(st, AppleFilePickerProps{State:st,Title:Signal.New(""),Width:Signal.New(""),Height:Signal.New(""),Type:Signal.New(""),}).Root()
 	assertFadeVisible(t, findByGxRole(root, "modal"), "modal", "auto")
 	if findByGxRole(root, "scrim") == nil {
 		t.Error("默认 modal 形态应有 scrim")
@@ -189,10 +180,7 @@ func TestOpenFilePickerWindowNilHandle(t *testing.T) {
 func TestOpenModalWindowClosesOnOpenChangeFalse(t *testing.T) {
 	handle := app.Use(nil)
 	st := NewModalState(true)
-	a, err := OpenModalWindow(handle, st, app.WindowConfig{Width: 300, Height: 200}, scene.Props{
-		"title":   func() any { return "确认" },
-		"content": func() any { return modalBody() },
-	})
+	a, err := OpenModalWindow(handle, st, app.WindowConfig{Width: 300, Height: 200}, ModalProps{Title:Signal.New("确认"),Content:func() any { return modalBody() },Width:Signal.New(""),Scrim:Signal.New(""),})
 	if err != nil {
 		t.Fatalf("OpenModalWindow: %v", err)
 	}

@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	"github.com/robertpanvip/gox-core/runtime/canvas"
@@ -117,7 +118,7 @@ func TestTableSortUsesVectorChevron(t *testing.T) {
 
 func TestSpinnerUsesVectorIcon(t *testing.T) {
 	// Spinner 用矢量 reload 图标，不再用 ◌ 字符，且子树里没有绘制字符的节点。
-	inst := Spinner(scene.Props{"size": 18})
+	inst := Spinner(SpinnerProps{Size:Signal.New(float64(18)),Tone:Signal.New(""),})
 	inst.BindReactive(syncEffect)
 	if !hasVectorIcon(inst.Root()) {
 		t.Error("Spinner 应渲染矢量环形图标")
@@ -143,10 +144,7 @@ func TestSkeletonHasVisibleFill(t *testing.T) {
 
 func TestTimePickerSegmentTextHasThemeColor(t *testing.T) {
 	// 时间段数字节点应带 color 属性（深色主题下为浅色文字），避免继承默认暗色。
-	inst := TimePicker(scene.Props{
-		"value":    func() any { return "09:30" },
-		"onChange": BindValue(func(string) {}),
-	})
+	inst := TimePicker(TimePickerProps{Value:func() any { return "09:30" },OnChange:BindValue(func(string) {}),Width:Signal.New(""),Tone:Signal.New(""),Placeholder:Signal.New(""),})
 	inst.BindReactive(syncEffect)
 	segs := findAllByRole(inst.Root(), "time-segment")
 	if len(segs) == 0 {
@@ -161,19 +159,13 @@ func TestSelectUsesVectorIcons(t *testing.T) {
 	state := NewPopoverState(false)
 	opts := []Option{{Label: "A", Value: "a"}, {Label: "B", Value: "b"}}
 	// 未选中：至少下拉箭头是矢量。
-	inst := Select(scene.Props{
-		"value": func() any { return "" }, "options": opts,
-		"state": func() any { return state }, "placeholder": "选择",
-	})
+	inst := Select(SelectProps{Value:Signal.New(""),Options:opts,State:state,Placeholder:Signal.New("选择"),Width:Signal.New(""),MenuWidth:Signal.New(""),Tone:Signal.New(""),Placement:Signal.New(""),Disabled:Signal.New(false),})
 	if !hasVectorIcon(inst.Root()) {
 		t.Error("Select 触发器的下拉箭头应是矢量图标")
 	}
 	// 选中态：菜单里出现 check 矢量（展开后扫描整棵树）。
 	state.Open()
-	sel := Select(scene.Props{
-		"value": func() any { return "a" }, "options": opts,
-		"state": func() any { return state },
-	})
+	sel := Select(SelectProps{Value:Signal.New("a"),Options:opts,State:state,Placeholder:Signal.New(""),Width:Signal.New(""),MenuWidth:Signal.New(""),Tone:Signal.New(""),Placement:Signal.New(""),Disabled:Signal.New(false),})
 	if !hasVectorIcon(sel.Root()) {
 		t.Error("Select 选中项应含矢量 check 图标")
 	}

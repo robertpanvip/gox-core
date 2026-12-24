@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -17,11 +18,7 @@ func tipContent() *scene.Instance {
 
 func TestTooltipClosedByDefault(t *testing.T) {
 	st := NewPopoverState(false)
-	tp := Tooltip(scene.Props{
-		"state":   st,
-		"trigger": func() any { return triggerButton() },
-		"content": func() any { return tipContent() },
-	})
+	tp := Tooltip(TooltipProps{State:st,Trigger:func() any { return triggerButton() },Content:func() any { return tipContent() },Open:Signal.New(false),Placement:Signal.New(""),Offset:Signal.New(""),Width:Signal.New(""),})
 	tp.BindReactive(signal.Effect)
 	root := tp.Root()
 	if findByGxRole(root, "tooltip-anchor") == nil {
@@ -42,12 +39,7 @@ func TestTooltipClosedByDefault(t *testing.T) {
 
 func TestTooltipHoverOpensAndCloses(t *testing.T) {
 	st := NewPopoverState(false)
-	tp := Tooltip(scene.Props{
-		"state":     st,
-		"placement": "bottom",
-		"trigger":   func() any { return triggerButton() },
-		"content":   func() any { return tipContent() },
-	})
+	tp := Tooltip(TooltipProps{State:st,Placement:Signal.New("bottom"),Trigger:func() any { return triggerButton() },Content:func() any { return tipContent() },Open:Signal.New(false),Offset:Signal.New(""),Width:Signal.New(""),})
 	tp.BindReactive(signal.Effect)
 	root := tp.Root()
 

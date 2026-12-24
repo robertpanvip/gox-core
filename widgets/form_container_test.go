@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -15,11 +16,7 @@ func fieldControl() *scene.Instance {
 }
 
 func TestFormStructure(t *testing.T) {
-	form := Form(scene.Props{
-		"title":    "登录",
-		"onSubmit": BindSubmit(func() {}),
-		"children": func() any { return nil },
-	})
+	form := Form(FormProps{Title:Signal.New("登录"),OnSubmit:BindSubmit(func() {}),Children:func() any { return nil },Width:Signal.New(""),Gap:Signal.New(""),SubmitLabel:Signal.New(""),})
 	root := form.Root()
 	node := findByGxRole(root, "form")
 	if node == nil {
@@ -45,7 +42,7 @@ func TestFormStructure(t *testing.T) {
 }
 
 func TestFormNoSubmitButtonWithoutHandler(t *testing.T) {
-	form := Form(scene.Props{"children": func() any { return nil }})
+	form := Form(FormProps{Children:func() any { return nil },Title:Signal.New(""),Width:Signal.New(""),Gap:Signal.New(""),SubmitLabel:Signal.New(""),})
 	if findByGxRole(form.Root(), "form-submit") != nil {
 		t.Error("未传 onSubmit 时不应渲染提交按钮")
 	}
@@ -53,10 +50,7 @@ func TestFormNoSubmitButtonWithoutHandler(t *testing.T) {
 
 func TestFormErrorsSummary(t *testing.T) {
 	errs := signal.New(map[string]string{"email": "格式错误", "name": "必填"})
-	form := Form(scene.Props{
-		"errors":   func() any { return errs() },
-		"children": func() any { return nil },
-	})
+	form := Form(FormProps{Errors:func() any { return errs() },Children:func() any { return nil },Title:Signal.New(""),Width:Signal.New(""),Gap:Signal.New(""),SubmitLabel:Signal.New(""),})
 	form.BindReactive(signal.Effect)
 	root := form.Root()
 	sum := findByGxRole(root, "form-errors")
@@ -77,14 +71,7 @@ func TestFormErrorsSummary(t *testing.T) {
 
 func TestFormItem(t *testing.T) {
 	err := signal.New("邮箱必填")
-	item := FormItem(scene.Props{
-		"label":    "邮箱",
-		"name":     "email",
-		"required": true,
-		"hint":     "我们不会公开",
-		"error":    func() any { return err() },
-		"children": func() any { return fieldControl() },
-	})
+	item := FormItem(FormItemProps{Label:Signal.New("邮箱"),Name:Signal.New("email"),Required:true,Hint:Signal.New("我们不会公开"),Error:func() any { return err() },Children:func() any { return fieldControl() },Width:Signal.New(""),})
 	item.BindReactive(signal.Effect)
 	root := item.Root()
 	if findByGxRole(root, "form-item") == nil {

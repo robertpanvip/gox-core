@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -24,11 +25,7 @@ func fireClick(t *testing.T, n *scene.Node) scene.EventContext {
 
 func TestCheckboxToggle(t *testing.T) {
 	checked := signal.New(false)
-	inst := Checkbox(scene.Props{
-		"checked":  func() any { return checked() },
-		"onChange": BindBool(func(v bool) { checked(v) }),
-		"label":    func() any { return "同意条款" },
-	})
+	inst := Checkbox(CheckboxProps{Checked:Signal.Computed(func() bool { return checked() }),OnChange:BindBool(func(v bool) { checked(v) }),Label:Signal.New("同意条款"),Tone:Signal.New(""),})
 	root := inst.Root()
 	box := findByRole(root, "checkbox")
 	if box == nil {
@@ -64,11 +61,7 @@ func TestCheckboxToggle(t *testing.T) {
 
 func TestSwitchToggle(t *testing.T) {
 	on := signal.New(false)
-	inst := Switch(scene.Props{
-		"checked":  func() any { return on() },
-		"onChange": BindBool(func(v bool) { on(v) }),
-		"label":    func() any { return "通知" },
-	})
+	inst := Switch(SwitchProps{Checked:Signal.Computed(func() bool { return on() }),OnChange:BindBool(func(v bool) { on(v) }),Label:Signal.New("通知"),Tone:Signal.New(""),})
 	root := inst.Root()
 	sw := findByRole(root, "switch")
 	if sw == nil {
@@ -86,15 +79,11 @@ func TestSwitchToggle(t *testing.T) {
 
 func TestRadioGroupSelect(t *testing.T) {
 	sel := signal.New("a")
-	inst := RadioGroup(scene.Props{
-		"value": func() any { return sel() },
-		"options": []Option{
+	inst := RadioGroup(RadioGroupProps{Value:Signal.Computed(func() string { return sel() }),Options:[]Option{
 			{Label: "选项 A", Value: "a"},
 			{Label: "选项 B", Value: "b"},
 			{Label: "禁用 C", Value: "c", Disabled: true},
-		},
-		"onChange": BindValue(func(v string) { sel(v) }),
-	})
+		},OnChange:BindValue(func(v string) { sel(v) }),Direction:Signal.New(""),Tone:Signal.New(""),Gap:Signal.New(""),})
 	root := inst.Root()
 	radios := findAllByRole(root, "radio")
 	if len(radios) != 3 {
@@ -116,14 +105,7 @@ func TestRadioGroupSelect(t *testing.T) {
 
 func TestSliderEmitAndClamp(t *testing.T) {
 	val := signal.New(50.0)
-	inst := Slider(scene.Props{
-		"value":    func() any { return val() },
-		"min":      0,
-		"max":      100,
-		"step":     25,
-		"onChange": BindNumber(func(v float64) { val(v) }),
-		"label":    func() any { return "音量" },
-	})
+	inst := Slider(SliderProps{Value:Signal.Computed(func() float64 { return val() }),Min:0,Max:100,Step:25,OnChange:BindNumber(func(v float64) { val(v) }),Label:Signal.New("音量"),Tone:Signal.New(""),})
 	root := inst.Root()
 	hits := findAllByRole(root, "slider-hit")
 	if len(hits) != 4 { // (100-0)/25 = 4 段
@@ -138,22 +120,22 @@ func TestSliderEmitAndClamp(t *testing.T) {
 
 func TestOptionsFromShapes(t *testing.T) {
 	// []string
-	o1 := optionsFrom(scene.Props{"options": []string{"a", "b"}}, "options")()
+	o1 := optionsFrom([]string{"a", "b"})()
 	if len(o1) != 2 || o1[0].Value != "a" || o1[0].Label != "a" {
 		t.Fatalf("[]string 解析错误: %+v", o1)
 	}
 	// func() any → []Option（响应式）
-	o2 := optionsFrom(scene.Props{"options": func() any {
+	o2 := optionsFrom(func() any {
 		return []Option{{Label: "X", Value: "x"}}
-	}}, "options")()
+	})()
 	if len(o2) != 1 || o2[0].Label != "X" {
 		t.Fatalf("func() any 解析错误: %+v", o2)
 	}
 	// []any + map
-	o3 := optionsFrom(scene.Props{"options": []any{
+	o3 := optionsFrom([]any{
 		map[string]any{"label": "甲", "value": "jia"},
 		"简单项",
-	}}, "options")()
+	})()
 	if len(o3) != 2 || o3[0].Value != "jia" || o3[1].Value != "简单项" {
 		t.Fatalf("[]any 解析错误: %+v", o3)
 	}

@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -37,14 +38,7 @@ func findByGxRole(n *scene.Node, role string) *scene.Node {
 
 func TestPopoverStructure(t *testing.T) {
 	state := NewPopoverState(false)
-	p := Popover(scene.Props{
-		"state":      state,
-		"placement":  "bottom-end",
-		"offset":     "10",
-		"width":      "180",
-		"trigger":    func() any { return triggerButton() },
-		"content":    func() any { return menuContent() },
-	})
+	p := Popover(PopoverProps{State:state,Placement:Signal.New("bottom-end"),Offset:Signal.New("10"),Width:Signal.New("180"),Trigger:func() any { return triggerButton() },Content:func() any { return menuContent() },Open:Signal.New(false),NoScrim:Signal.New(false),})
 	p.BindReactive(signal.Effect) // 动态 opacity/pointer-events 需接线后写入
 	root := p.Root()
 
@@ -67,12 +61,7 @@ func TestPopoverStructure(t *testing.T) {
 
 func TestPopoverOpensAndContent(t *testing.T) {
 	state := NewPopoverState(true) // 初始打开
-	p := Popover(scene.Props{
-		"state":     state,
-		"placement": "top-start",
-		"trigger":   func() any { return triggerButton() },
-		"content":   func() any { return menuContent() },
-	})
+	p := Popover(PopoverProps{State:state,Placement:Signal.New("top-start"),Trigger:func() any { return triggerButton() },Content:func() any { return menuContent() },Open:Signal.New(false),Offset:Signal.New(""),Width:Signal.New(""),NoScrim:Signal.New(false),})
 	// Branch 子树在响应式接线时解析（App.Render 会自动做，单测手动触发）。
 	p.BindReactive(signal.Effect)
 	root := p.Root()

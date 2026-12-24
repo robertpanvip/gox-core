@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -29,12 +30,7 @@ func findChevron(root *scene.Node) *scene.Node {
 func TestSelectChevronRotation(t *testing.T) {
 	st := NewPopoverState(false)
 	value := signal.New("")
-	inst := Select(scene.Props{
-		"value":    func() any { return value() },
-		"options":  []string{"苹果", "香蕉"},
-		"onChange": BindValue(func(string) {}),
-		"state":    func() any { return st },
-	})
+	inst := Select(SelectProps{Value:Signal.Computed(func() string { return value() }),Options:[]string{"苹果", "香蕉"},OnChange:BindValue(func(string) {}),State:st,Placeholder:Signal.New(""),Width:Signal.New(""),MenuWidth:Signal.New(""),Tone:Signal.New(""),Placement:Signal.New(""),Disabled:Signal.New(false),})
 	inst.BindReactive(signal.Effect)
 	inst.Update()
 

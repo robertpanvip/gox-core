@@ -90,14 +90,24 @@ pub func bindPick(fn func([]string)) scene.Handler {
 //
 // 交互：点击 → 调 FileDialog.OpenFile → 有结果 emit paths 给 onPick，否则 onCancel。
 // 组件本身无状态；对话框实现由装配层注册。
-pub func FilePicker(props scene.Props) *scene.Instance {
-	label := scene.get[string](props, "label")
-	width := scene.get[string](props, "width")
-	accent := toneColor(scene.get[string](props, "tone")())
-	disabled := boolGet(props, "disabled", false)
-	onPick := scene.get[scene.Handler](props, "onPick")
-	onCancel := scene.get[scene.Handler](props, "onCancel")
-	optsGet := fileOptionsGet(props)
+pub type FilePickerProps struct {
+	pub sig Label string = ""
+	pub sig Width string = ""
+	pub sig Tone string = ""
+	pub Disabled any
+	pub OnPick scene.Handler
+	pub OnCancel scene.Handler
+	pub Options any
+}
+
+pub func FilePicker(props FilePickerProps) *scene.Instance {
+	label := func() string { return props.Label }
+	width := func() string { return props.Width }
+	accent := toneColor(props.Tone)
+	disabled := boolFrom(props.Disabled, false)
+	onPick := func() scene.Handler { return props.OnPick }
+	onCancel := func() scene.Handler { return props.OnCancel }
+	optsGet := fileOptionsFrom(props.Options)
 
 	l := label()
 	if l == "" {
@@ -156,9 +166,8 @@ func withPaths(ctx scene.EventContext, paths []string) scene.EventContext {
 }
 
 // fileOptionsGet 读取对话框参数，兼容静态值 / func() FileOptions / func() any。
-func fileOptionsGet(props scene.Props) func() FileOptions {
-	raw, ok := props["options"]
-	if !ok {
+func fileOptionsFrom(raw any) func() FileOptions {
+	if raw == nil {
 		return func() FileOptions { return FileOptions{} }
 	}
 	return func() FileOptions {

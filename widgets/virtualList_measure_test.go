@@ -13,14 +13,7 @@ import (
 func buildMeasureVL(t *testing.T, count int, viewport float64, overscan int, scroll signal.Signal[float64], onScroll func(float64)) (*scene.Instance, map[int]scene.NodeID) {
 	t.Helper()
 	ids := make(map[int]scene.NodeID)
-	vl := VirtualList(scene.Props{
-		"count":           count,
-		"viewport-height": viewport,
-		"estimate-height": 40,
-		"overscan":        overscan,
-		"scroll-top":      func() any { return scroll() },
-		"on-scroll":       onScroll,
-		"render-item": func(i int) *scene.Instance {
+	vl := VirtualList(VirtualListProps{Count:count,ViewportHeight:viewport,EstimateHeight:40,Overscan:overscan,ScrollTop:func() any { return scroll() },OnScroll:onScroll,RenderItem:func(i int) *scene.Instance {
 			inst := scene.Render(scene.Template{Ops: []scene.Op{
 				{Code: scene.OpElem, Arg: "div"},
 				{Code: scene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
@@ -28,8 +21,7 @@ func buildMeasureVL(t *testing.T, count int, viewport float64, overscan int, scr
 			}})
 			ids[i] = inst.Root().ID
 			return inst
-		},
-	})
+		},})
 	vl.BindReactive(signal.Effect)
 	return vl, ids
 }

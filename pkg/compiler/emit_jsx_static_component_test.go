@@ -55,3 +55,32 @@ func main() {
 		t.Fatalf("窗口配置未补全类型或导出字段，缺少 %q:\n%s", want, res.GoSource)
 	}
 }
+
+func TestCompileSameFileJSXCompletesSigDefaults(t *testing.T) {
+	// 同文件组件契约必须带 Order/Defaults：JSX 调用补全缺失的 sig 字段，
+	// 否则生成的 nil Signal 在组件内 props.X() 时 panic。
+	src := `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+pub type LabelProps struct {
+  pub sig Text string = ""
+  pub sig Tone string = ""
+}
+pub func Label(props LabelProps) *scene.Instance {
+  return <div>{props.Text}</div>
+}
+pub func App() *scene.Instance {
+  return <Label text="hi"/>
+}
+`
+	res, err := Compile("samefile.gx", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InvalidGo {
+		t.Fatalf("生成非法 Go:\n%s", res.GoSource)
+	}
+	got := nows(res.GoSource)
+	if !strings.Contains(got, "Label(LabelProps{Text:Signal.New(\"hi\"),Tone:Signal.New(\"\"),})") {
+		t.Fatalf("缺失的 sig 默认值未补全:\n%s", res.GoSource)
+	}
+}

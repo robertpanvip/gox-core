@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 // Modal / FilePicker 的"独立新窗口"形态宿主辅助。
 //
 // 组件本身是纯场景树（type=window 时去掉 scrim/圆角/固定宽、flexGrow 铺满），
@@ -74,25 +76,20 @@ import (
 	if cfg.Height > 0 {
 		height = strconv.Itoa(cfg.Height)
 	}
+	onPick := BindPick(func(paths []string) {
+		if opts.OnPick != nil {
+			opts.OnPick(paths)
+		}
+		closeSelf()
+	})
+	onCancel := scene.Handler(func(scene.EventContext) {
+		if opts.OnCancel != nil {
+			opts.OnCancel()
+		}
+		closeSelf()
+	})
 	build := func() any {
-		return AppleFilePicker(scene.Props{
-			"type":   "window",
-			"state":  st,
-			"title":  title,
-			"height": height,
-			"onPick": BindPick(func(paths []string) {
-				if opts.OnPick != nil {
-					opts.OnPick(paths)
-				}
-				closeSelf()
-			}),
-			"onCancel": scene.Handler(func(scene.EventContext) {
-				if opts.OnCancel != nil {
-					opts.OnCancel()
-				}
-				closeSelf()
-			}),
-		})
+		return AppleFilePicker(AppleFilePickerProps{Type:Signal.New("window"),State:st,Title:Signal.New(title),Height:Signal.New(height),OnPick:onPick,OnCancel:onCancel,Width:Signal.New(""),})
 	}
 	a, err := handle.Render(build, cfg)
 	if err != nil {
@@ -107,7 +104,7 @@ import (
 // props 可带 state/open/content/actions/title 等 Modal 属性；本函数强制
 // type=window，并把 onOpenChange(false) 接到 CloseWindow —— 这样 Modal 内部
 // 点关闭按钮 / ESC（经 ModalHandleKey）置 false 时，宿主窗口一并关闭。
- func OpenModalWindow(handle *app.Handle, st *ModalState, cfg app.WindowConfig, props scene.Props) (*app.App, error) {
+ func OpenModalWindow(handle *app.Handle, st *ModalState, cfg app.WindowConfig, props ModalProps) (*app.App, error) {
 	if handle == nil {
 		return nil, errNilHandle
 	}
@@ -116,13 +113,9 @@ import (
 		cfg.Decorated = app.NoDecorations()
 	}
 	cfg.Transparent = true
-	p := scene.Props{}
-	for k, v := range props {
-		p[k] = v
-	}
-	p["type"] = "window"
+	props.Type = "window"
 	if st != nil {
-		p["state"] = st
+		props.State = st
 		st.Open()
 	}
 
@@ -133,8 +126,8 @@ import (
 		}
 	}
 	// 保留调用方 onOpenChange，同时在关闭时关窗。
-	prev, _ := p["onOpenChange"].(func(bool))
-	p["onOpenChange"] = func(v bool) {
+	prev := props.OnOpenChange
+	props.OnOpenChange = func(v bool) {
 		if prev != nil {
 			prev(v)
 		}
@@ -143,7 +136,7 @@ import (
 		}
 	}
 
-	build := func() any { return Modal(p) }
+	build := func() any { return Modal(props) }
 	a, err := handle.Render(build, cfg)
 	if err != nil {
 		return nil, err

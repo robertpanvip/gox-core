@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"errors"
 	"testing"
 
@@ -21,7 +22,7 @@ func (m *mockFileDialog) OpenFile(opts FileOptions) ([]string, error) {
 }
 
 func TestFilePickerStructure(t *testing.T) {
-	fp := FilePicker(scene.Props{"label": "选择图片", "width": "200"})
+	fp := FilePicker(FilePickerProps{Label:Signal.New("选择图片"),Width:Signal.New("200"),Tone:Signal.New(""),})
 	root := fp.Root()
 	btn := findByGxRole(root, "filepicker")
 	if btn == nil {
@@ -45,10 +46,7 @@ func TestFilePickerPick(t *testing.T) {
 	defer RegisterFileDialog(nil)
 
 	var picked []string
-	fp := FilePicker(scene.Props{
-		"options": FileOptions{Multiple: true, Filters: []string{".png"}},
-		"onPick":  BindPick(func(p []string) { picked = p }),
-	})
+	fp := FilePicker(FilePickerProps{Options:FileOptions{Multiple: true, Filters: []string{".png"}},OnPick:BindPick(func(p []string) { picked = p }),Label:Signal.New(""),Width:Signal.New(""),Tone:Signal.New(""),})
 	btn := findByGxRole(fp.Root(), "filepicker")
 	btn.Dispatch("onClick", scene.EventContext{})
 
@@ -69,10 +67,7 @@ func TestFilePickerCancel(t *testing.T) {
 	defer RegisterFileDialog(nil)
 
 	picked, cancelled := false, false
-	fp := FilePicker(scene.Props{
-		"onPick":   BindPick(func([]string) { picked = true }),
-		"onCancel": scene.Handler(func(scene.EventContext) { cancelled = true }),
-	})
+	fp := FilePicker(FilePickerProps{OnPick:BindPick(func([]string) { picked = true }),OnCancel:scene.Handler(func(scene.EventContext) { cancelled = true }),Label:Signal.New(""),Width:Signal.New(""),Tone:Signal.New(""),})
 	btn := findByGxRole(fp.Root(), "filepicker")
 	btn.Dispatch("onClick", scene.EventContext{})
 	if picked {
@@ -89,10 +84,7 @@ func TestFilePickerDisabled(t *testing.T) {
 	defer RegisterFileDialog(nil)
 
 	called := false
-	fp := FilePicker(scene.Props{
-		"disabled": true,
-		"onPick":   BindPick(func([]string) { called = true }),
-	})
+	fp := FilePicker(FilePickerProps{Disabled:true,OnPick:BindPick(func([]string) { called = true }),Label:Signal.New(""),Width:Signal.New(""),Tone:Signal.New(""),})
 	btn := findByGxRole(fp.Root(), "filepicker")
 	btn.Dispatch("onClick", scene.EventContext{})
 	if m.calls != 0 || called {
@@ -103,10 +95,7 @@ func TestFilePickerDisabled(t *testing.T) {
 func TestFilePickerNoopDefault(t *testing.T) {
 	RegisterFileDialog(nil) // 复位为 noop
 	called := false
-	fp := FilePicker(scene.Props{
-		"onPick":   BindPick(func([]string) { called = true }),
-		"onCancel": scene.Handler(func(scene.EventContext) {}),
-	})
+	fp := FilePicker(FilePickerProps{OnPick:BindPick(func([]string) { called = true }),OnCancel:scene.Handler(func(scene.EventContext) {}),Label:Signal.New(""),Width:Signal.New(""),Tone:Signal.New(""),})
 	btn := findByGxRole(fp.Root(), "filepicker")
 	btn.Dispatch("onClick", scene.EventContext{}) // 不应 panic
 	if called {

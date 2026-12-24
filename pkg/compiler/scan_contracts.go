@@ -25,12 +25,46 @@ func ScanPackageContracts(sources map[string]string) *syntaxapi.ContractSnapshot
 		PackageSigs: map[string]bool{},
 		NameCase:    map[string]string{},
 	}
+	// 两遍扫描：第一遍解析全部文件并汇总包级 struct 字段表，第二遍用完整字段表
+	// 判定组件契约。这样同包跨文件共享 Props 类型（如 iconSet.gx 的 iconXxx 复用
+	// icon.gx 声明的 IconProps）也能进入契约，JSX 调用自动走强类型路径。
+	type parsedFile struct {
+		root *Node
+		r    *Resolver
+	}
+	var files []parsedFile
+	pkgFields := map[string]map[string]*Binding{}
 	for _, src := range sources {
 		root := Parse(src)
 		if root == nil {
 			continue
 		}
 		r := Resolve(root)
+		files = append(files, parsedFile{root: root, r: r})
+		for typeName, fields := range r.fieldTable {
+			if pkgFields[typeName] == nil {
+				pkgFields[typeName] = map[string]*Binding{}
+			}
+			for f, b := range fields {
+				if pkgFields[typeName][f] == nil {
+					pkgFields[typeName][f] = b
+				}
+			}
+		}
+	}
+	for _, f := range files {
+		root, r := f.root, f.r
+		// 补全本文件 fieldTable：只补缺失的跨文件 struct，不覆盖本文件定义。
+		for typeName, fields := range pkgFields {
+			if r.fieldTable[typeName] == nil {
+				r.fieldTable[typeName] = map[string]*Binding{}
+			}
+			for fname, b := range fields {
+				if r.fieldTable[typeName][fname] == nil {
+					r.fieldTable[typeName][fname] = b
+				}
+			}
+		}
 		scanContractsTree(root, r, snap)
 		// 包级 sig 变量：sig 降级为包级 var，同包跨文件可见。
 		// r.File.Names 是文件(package)作用域，只含顶层声明；struct 字段 sig 不在此。

@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 // Tooltip 悬浮提示——Popover 的轻量变体。与 Popover 的差异：
 //   - 触发方式是 hover（onMouseEnter / onMouseLeave），不是点击；
 //   - 没有全屏 scrim 遮罩，不拦截点击（提示浮层须 pointer-events:none 语义，
@@ -30,24 +32,41 @@ import (
 var tooltipSeq atomic.Uint64
 
 // Tooltip 构造一个悬浮提示组件实例。
- func Tooltip(props scene.Props) *scene.Instance {
+ type TooltipProps struct {
+	 State *PopoverState
+	  Open Signal.Signal[bool]  
+	  Placement Signal.Signal[string]  
+	  Offset Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	 Trigger func() any
+	 Content func() any
+	 OnOpenChange func(bool)
+}
+
+ func Tooltip(props TooltipProps) *scene.Instance {
 	uid := "tooltip-" + strconv.FormatUint(tooltipSeq.Add(1), 10)
 
-	stateGet := scene.Get[*PopoverState](props, "state")
-	openGet := scene.Get[bool](props, "open")
-	placement := scene.Get[string](props, "placement")
-	offset := scene.Get[string](props, "offset")
-	width := scene.Get[string](props, "width")
-	triggerGet := scene.Get[any](props, "trigger")
-	contentGet := scene.Get[any](props, "content")
+	stateGet := func() *PopoverState { return props.State }
+	openGet := func() bool { return props.Open() }
+	placement := func() string { return props.Placement() }
+	offset := func() string { return props.Offset() }
+	width := func() string { return props.Width() }
+	triggerGet := func() any {
+		if props.Trigger == nil { return nil }
+		return props.Trigger()
+	}
+	contentGet := func() any {
+		if props.Content == nil { return nil }
+		return props.Content()
+	}
 
 	// 变更回调与开关查询：优先内部 state，否则走受控 open/onOpenChange。
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
 			st.Set(v)
 		}
-		if cb, ok := props["onOpenChange"].(func(bool)); ok && cb != nil {
-			cb(v)
+		if props.OnOpenChange != nil {
+			props.OnOpenChange(v)
 		}
 	}
 	isOpen := func() bool {

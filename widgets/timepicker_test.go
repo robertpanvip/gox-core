@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -12,9 +13,7 @@ func newTimeInput() *scene.Instance {
 }
 
 func TestTimePickerStructure(t *testing.T) {
-	tp := TimePicker(scene.Props{
-		"value": func() any { return "09:30" },
-	})
+	tp := TimePicker(TimePickerProps{Value:func() any { return "09:30" },Width:Signal.New(""),Tone:Signal.New(""),Placeholder:Signal.New(""),})
 	root := tp.Root()
 	if findByGxRole(root, "timepicker") == nil {
 		t.Fatal("缺少 timepicker 容器")
@@ -30,10 +29,7 @@ func TestTimePickerStructure(t *testing.T) {
 }
 
 func TestTimePickerWithSeconds(t *testing.T) {
-	tp := TimePicker(scene.Props{
-		"value":        func() any { return "09:30:15" },
-		"with-seconds": true,
-	})
+	tp := TimePicker(TimePickerProps{Value:func() any { return "09:30:15" },WithSeconds:true,Width:Signal.New(""),Tone:Signal.New(""),Placeholder:Signal.New(""),})
 	segs := findAllByRole(tp.Root(), "time-segment")
 	if len(segs) != 3 {
 		t.Fatalf("with-seconds 应有 3 段, got %d", len(segs))
@@ -45,10 +41,7 @@ func TestTimePickerWithSeconds(t *testing.T) {
 }
 
 func TestTimePicker12Hour(t *testing.T) {
-	tp := TimePicker(scene.Props{
-		"value":  func() any { return "13:05" },
-		"hour12": true,
-	})
+	tp := TimePicker(TimePickerProps{Value:func() any { return "13:05" },Hour12:true,Width:Signal.New(""),Tone:Signal.New(""),Placeholder:Signal.New(""),})
 	got12 := scene.TextBackend{}.Paint(tp.Root())
 	if !containsStr(got12, "01") {
 		t.Errorf("13 点在 12 小时制应显示 01: %q", got12)
@@ -58,10 +51,7 @@ func TestTimePicker12Hour(t *testing.T) {
 func TestTimePickerSelect(t *testing.T) {
 	val := signal.New("09:30")
 	var picked string
-	tp := TimePicker(scene.Props{
-		"value":    func() any { return val() },
-		"onChange": BindValue(func(s string) { picked = s; val(s) }),
-	})
+	tp := TimePicker(TimePickerProps{Value:func() any { return val() },OnChange:BindValue(func(s string) { picked = s; val(s) }),Width:Signal.New(""),Tone:Signal.New(""),Placeholder:Signal.New(""),})
 	tp.BindReactive(signal.Effect)
 	root := tp.Root()
 
@@ -101,10 +91,7 @@ func TestTimePickerSelect(t *testing.T) {
 // TestTimePickerMenuOverlayProtocol 锁定时间菜单走标准浮层协议：
 // gx-role=popover（脱流）+ gx-anchor 指向段的 gx-anchor-id，避免展开时推动布局。
 func TestTimePickerMenuOverlayProtocol(t *testing.T) {
-	tp := TimePicker(scene.Props{
-		"value":    func() any { return "09:30" },
-		"onChange": BindValue(func(string) {}),
-	})
+	tp := TimePicker(TimePickerProps{Value:func() any { return "09:30" },OnChange:BindValue(func(string) {}),Width:Signal.New(""),Tone:Signal.New(""),Placeholder:Signal.New(""),})
 	tp.BindReactive(signal.Effect)
 	root := tp.Root()
 
@@ -163,10 +150,7 @@ func TestSegmentValues(t *testing.T) {
 // 的「点外部关闭」契约不一致，用户反馈「下拉框弹出后点其他地方没消失」。
 func TestTimePickerOutsideClickClosesMenu(t *testing.T) {
 	val := signal.New("09:30")
-	tp := TimePicker(scene.Props{
-		"value":    func() any { return val() },
-		"onChange": BindValue(func(string) {}),
-	})
+	tp := TimePicker(TimePickerProps{Value:func() any { return val() },OnChange:BindValue(func(string) {}),Width:Signal.New(""),Tone:Signal.New(""),Placeholder:Signal.New(""),})
 	tp.BindReactive(signal.Effect)
 	root := tp.Root()
 

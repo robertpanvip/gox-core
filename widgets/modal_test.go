@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -19,12 +20,12 @@ func modalBody() *scene.Instance {
 }
 
 func modalActions() *scene.Instance {
-	return Row(scene.Props{"gap": Space2, "children": func() any {
+	return Row(FlexProps{Gap:Signal.New(Space2),Children:func() any {
 		return []any{
 			Button(ButtonProps{Label: signal.New("取消"), Variant: signal.New(""), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}),
 			Button(ButtonProps{Label: signal.New("删除"), Variant: signal.New("danger"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}),
 		}
-	}})
+	},Align:Signal.New(""),Justify:Signal.New(""),Width:Signal.New(""),})
 }
 
 func fireHandler(t *testing.T, n *scene.Node, ev string) {
@@ -42,11 +43,7 @@ func fireHandler(t *testing.T, n *scene.Node, ev string) {
 
 func TestModalClosedNoOverlay(t *testing.T) {
 	st := NewModalState(false)
-	m := Modal(scene.Props{
-		"state":   st,
-		"title":   func() any { return "删除确认" },
-		"content": func() any { return modalBody() },
-	})
+	m := Modal(ModalProps{State:st,Title:Signal.New("删除确认"),Content:func() any { return modalBody() },Width:Signal.New(""),Scrim:Signal.New(""),})
 	m.BindReactive(syncEffect)
 	root := m.Root()
 	// 浮层常驻淡入：关闭态 modal/scrim 仍存在但 opacity=0、不拦截点击
@@ -56,14 +53,7 @@ func TestModalClosedNoOverlay(t *testing.T) {
 
 func TestModalOpenStructure(t *testing.T) {
 	st := NewModalState(true)
-	m := Modal(scene.Props{
-		"state":        st,
-		"title":        func() any { return "删除确认" },
-		"content":      func() any { return modalBody() },
-		"actions":      func() any { return modalActions() },
-		"width":        "480",
-		"maskClosable": true,
-	})
+	m := Modal(ModalProps{State:st,Title:Signal.New("删除确认"),Content:func() any { return modalBody() },Actions:func() any { return modalActions() },Width:Signal.New("480"),MaskClosable:true,Scrim:Signal.New(""),})
 	m.BindReactive(syncEffect)
 	root := m.Root()
 
@@ -112,10 +102,7 @@ func TestModalOpenStructure(t *testing.T) {
 
 func TestModalMaskNotClosableByDefault(t *testing.T) {
 	st := NewModalState(true)
-	m := Modal(scene.Props{
-		"state":   st,
-		"content": func() any { return modalBody() },
-	})
+	m := Modal(ModalProps{State:st,Content:func() any { return modalBody() },Title:Signal.New(""),Width:Signal.New(""),Scrim:Signal.New(""),})
 	m.BindReactive(syncEffect)
 	scrim := findByGxRole(m.Root(), "scrim")
 	if scrim == nil {
@@ -129,11 +116,7 @@ func TestModalMaskNotClosableByDefault(t *testing.T) {
 
 func TestModalCloseButtonAndESC(t *testing.T) {
 	st := NewModalState(true)
-	m := Modal(scene.Props{
-		"state":   st,
-		"title":   func() any { return "提示" },
-		"content": func() any { return modalBody() },
-	})
+	m := Modal(ModalProps{State:st,Title:Signal.New("提示"),Content:func() any { return modalBody() },Width:Signal.New(""),Scrim:Signal.New(""),})
 	m.BindReactive(syncEffect)
 	closeBtn := findByGxRole(m.Root(), "modal-close")
 	if closeBtn == nil {
@@ -162,18 +145,13 @@ func TestModalCloseButtonAndESC(t *testing.T) {
 
 func TestPortalStructure(t *testing.T) {
 	// 受控 open=false：无 portal 子树
-	closed := Portal(scene.Props{
-		"open":     func() any { return false },
-		"children": func() any { return modalBody() },
-	})
+	closed := Portal(PortalProps{Open:func() any { return false },Children:func() any { return modalBody() },})
 	closed.BindReactive(syncEffect)
 	// 浮层常驻淡入：open=false 时 portal 仍存在但 opacity=0、不拦截点击
 	assertFadeHidden(t, findByGxRole(closed.Root(), "portal"), "portal")
 
 	// 无 open：默认常开
-	p := Portal(scene.Props{
-		"children": func() any { return modalBody() },
-	})
+	p := Portal(PortalProps{Children:func() any { return modalBody() },})
 	p.BindReactive(syncEffect)
 	portal := findByGxRole(p.Root(), "portal")
 	if portal == nil {

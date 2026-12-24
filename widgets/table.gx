@@ -41,18 +41,31 @@ pub type TableColumn struct {
 }
 
 // Table 构造一个表格实例。
-pub func Table(props scene.Props) *scene.Instance {
-	cols := tableColumns(props)
-	rowsGet := scene.get[any](props, "rows")
-	scrollGet := scene.get[float64](props, "scroll-top")
-	onSort := scene.get[scene.Handler](props, "on-sort")
-	onSelect := scene.get[scene.Handler](props, "on-select")
-	striped := boolGet(props, "striped", true)
-	width := scene.get[string](props, "width")
+pub type TableProps struct {
+	pub Columns any
+	pub Rows any
+	pub ScrollTop any
+	pub OnSort scene.Handler
+	pub OnSelect scene.Handler
+	pub Striped any
+	pub sig Width string = ""
+	pub RowHeight any
+	pub ViewportHeight any
+	pub RenderCell any
+}
 
-	rowHeight := propFloat(props, "row-height", 40)
-	viewportHeight := propFloat(props, "viewport-height", 400)
-	renderCellAny := scene.get[any](props, "render-cell")
+pub func Table(props TableProps) *scene.Instance {
+	cols := tableColumns(props.Columns)
+	rowsGet := func() any { return evalProp(props.Rows) }
+	scrollGet := numberFrom(props.ScrollTop, 0)
+	onSort := func() scene.Handler { return props.OnSort }
+	onSelect := func() scene.Handler { return props.OnSelect }
+	striped := boolFrom(props.Striped, true)
+	width := func() string { return props.Width }
+
+	rowHeight := numberFrom(props.RowHeight, 40)()
+	viewportHeight := numberFrom(props.ViewportHeight, 400)()
+	renderCellAny := func() any { return evalProp(props.RenderCell) }
 
 	// 单元格文本：优先 render-cell；否则行是 []string / []any 时按列取。
 	cellText := func(row any, col int) string {
@@ -120,13 +133,13 @@ pub func Table(props scene.Props) *scene.Instance {
         </div>
 	}
 
-	list := VirtualList(scene.Props{
-		"count":           func() any { return rowCount() },
-		"item-height":     rowHeight,
-		"viewport-height": viewportHeight,
-		"scroll-top":      func() any { return scrollGet() },
-		"render-item":     func(i int) *scene.Instance { return renderRow(i) },
-		"width":           width(),
+	list := VirtualList(VirtualListProps{
+		Count:           func() any { return rowCount() },
+		ItemHeight:      rowHeight,
+		ViewportHeight:  viewportHeight,
+		ScrollTop:       func() any { return scrollGet() },
+		RenderItem:      func(i int) *scene.Instance { return renderRow(i) },
+		Width:           width(),
 	})
 	// OpComp 插槽，语义对齐原 opComp（TableBody）。
 	TableBody := func(scene.Props) *scene.Instance { return list }
@@ -167,9 +180,8 @@ pub func Table(props scene.Props) *scene.Instance {
 }
 
 // tableColumns 读取列定义，兼容 []TableColumn / func() []TableColumn / func() any。
-func tableColumns(props scene.Props) []TableColumn {
-	raw, ok := props["columns"]
-	if !ok {
+func tableColumns(raw any) []TableColumn {
+	if raw == nil {
 		return nil
 	}
 	v := evalProp(raw)

@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"strings"
 	"testing"
 
@@ -77,10 +78,7 @@ func TestButtonTransition(t *testing.T) {
 // TestCheckboxTransition 锁定 Checkbox 勾选态的底色/边框/勾号透明度走渐变。
 func TestCheckboxTransition(t *testing.T) {
 	checked := signal.New(true)
-	root := Checkbox(scene.Props{
-		"checked": func() any { return checked() },
-		"label":   func() any { return "条款" },
-	}).Root()
+	root := Checkbox(CheckboxProps{Checked:Signal.Computed(func() bool { return checked() }),Label:Signal.New("条款"),Tone:Signal.New(""),}).Root()
 	box := findByRole(root, "checkbox")
 	if box == nil || len(box.Children) == 0 {
 		t.Fatal("未生成 checkbox 方框")
@@ -96,12 +94,9 @@ func TestCheckboxTransition(t *testing.T) {
 // TestRadioTransition 锁定 Radio 选中态的圆环边框/圆点底色走渐变。
 func TestRadioTransition(t *testing.T) {
 	sel := signal.New("a")
-	root := RadioGroup(scene.Props{
-		"value": func() any { return sel() },
-		"options": []Option{
+	root := RadioGroup(RadioGroupProps{Value:Signal.Computed(func() string { return sel() }),Options:[]Option{
 			{Label: "A", Value: "a"}, {Label: "B", Value: "b"},
-		},
-	}).Root()
+		},Direction:Signal.New(""),Tone:Signal.New(""),Gap:Signal.New(""),}).Root()
 	radios := findAllByRole(root, "radio")
 	if len(radios) != 2 {
 		t.Fatalf("应有 2 个 radio, got %d", len(radios))
@@ -119,14 +114,7 @@ func TestRadioTransition(t *testing.T) {
 // 视觉上「滑块滑动、进度条却瞬移」，两者不同步显得生硬。
 func TestSliderTransition(t *testing.T) {
 	val := signal.New(40.0)
-	root := Slider(scene.Props{
-		"value":    func() any { return val() },
-		"min":      0,
-		"max":      100,
-		"step":     1,
-		"onChange": BindNumber(func(v float64) { val(v) }),
-		"label":    func() any { return "音量" },
-	}).Root()
+	root := Slider(SliderProps{Value:Signal.Computed(func() float64 { return val() }),Min:0,Max:100,Step:1,OnChange:BindNumber(func(v float64) { val(v) }),Label:Signal.New("音量"),Tone:Signal.New(""),}).Root()
 
 	// fill 与 thumb 都是 relative 轨道容器下的 absolute div：
 	// fill 无 box-shadow、过渡 width；thumb 有 box-shadow、过渡 left。

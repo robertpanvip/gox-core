@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 import (
 	"fmt"
 
@@ -101,12 +103,20 @@ func emitNumber(h scene.Handler, ctx scene.EventContext, v float64) {
 //	label    string           右侧文字（可选）
 //	tone     强调色（默认 primary）
 //	size     方框边长（默认 18）
- func Checkbox(props scene.Props) *scene.Instance {
-	checked := scene.Get[bool](props, "checked")
-	label := scene.Get[string](props, "label")
-	tone := scene.Get[string](props, "tone")
-	onChange := scene.Get[scene.Handler](props, "onChange")
-	box := fmtNum(propFloat(props, "size", 16))
+ type CheckboxProps struct {
+	  Checked Signal.Signal[bool]  
+	  Label Signal.Signal[string]  
+	  Tone Signal.Signal[string]  
+	 OnChange scene.Handler
+	 Size any
+}
+
+ func Checkbox(props CheckboxProps) *scene.Instance {
+	checked := func() bool { return props.Checked() }
+	label := func() string { return props.Label() }
+	tone := func() string { return props.Tone() }
+	onChange := func() scene.Handler { return props.OnChange }
+	box := fmtNum(numberFrom(props.Size, 16)())
 
 	toneOf := tkTone(tone())
 	inputOf := tkInput()
@@ -141,12 +151,20 @@ func emitNumber(h scene.Handler, ctx scene.EventContext, v float64) {
 // ---------- Switch ----------
 
 // Switch 开关。props: checked, onChange(BindBool), label, tone, width(轨道宽,默认44)。
- func Switch(props scene.Props) *scene.Instance {
-	checked := scene.Get[bool](props, "checked")
-	label := scene.Get[string](props, "label")
-	tone := scene.Get[string](props, "tone")
-	onChange := scene.Get[scene.Handler](props, "onChange")
-	trackW := propFloat(props, "width", 38)
+ type SwitchProps struct {
+	  Checked Signal.Signal[bool]  
+	  Label Signal.Signal[string]  
+	  Tone Signal.Signal[string]  
+	 OnChange scene.Handler
+	 Width any
+}
+
+ func Switch(props SwitchProps) *scene.Instance {
+	checked := func() bool { return props.Checked() }
+	label := func() string { return props.Label() }
+	tone := func() string { return props.Tone() }
+	onChange := func() scene.Handler { return props.OnChange }
+	trackW := numberFrom(props.Width, 38)()
 
 	// macOS switch：轨道 38×22、滑块 18、内边距 2（绿/强调色=开）。
 	const trackH, thumb = 22.0, 18.0
@@ -187,13 +205,22 @@ func emitNumber(h scene.Handler, ctx scene.EventContext, v float64) {
 //	direction  "row"/"column"  排列方向（默认 column）
 //	tone       强调色
 //	gap        间距（默认 10）
- func RadioGroup(props scene.Props) *scene.Instance {
-	value := scene.Get[string](props, "value")
-	options := optionsFrom(props, "options")
-	onChange := scene.Get[scene.Handler](props, "onChange")
-	direction := scene.Get[string](props, "direction")
-	tone := scene.Get[string](props, "tone")
-	gap := scene.Get[string](props, "gap")
+ type RadioGroupProps struct {
+	  Value Signal.Signal[string]  
+	 Options any
+	 OnChange scene.Handler
+	  Direction Signal.Signal[string]  
+	  Tone Signal.Signal[string]  
+	  Gap Signal.Signal[string]  
+}
+
+ func RadioGroup(props RadioGroupProps) *scene.Instance {
+	value := func() string { return props.Value() }
+	options := optionsFrom(props.Options)
+	onChange := func() scene.Handler { return props.OnChange }
+	direction := func() string { return props.Direction() }
+	tone := func() string { return props.Tone() }
+	gap := func() string { return props.Gap() }
 
 	dir := direction()
 	if dir == "" {
@@ -258,15 +285,26 @@ func radioItem(o Option, value func() string, tone string, onChange scene.Handle
 //
 // 交互用"分段命中条"：轨道上覆盖若干等宽透明区段，点击某段即把值落到该段，
 // 不依赖点击坐标换算，跨后端稳定。视觉层由填充条 + 滑块给出。
- func Slider(props scene.Props) *scene.Instance {
-	value := scene.Get[float64](props, "value")
-	onChange := scene.Get[scene.Handler](props, "onChange")
-	tone := scene.Get[string](props, "tone")
-	label := scene.Get[string](props, "label")
-	min := numberGet(props, "min", 0)
-	max := numberGet(props, "max", 100)
-	step := propFloat(props, "step", 1)
-	width := propFloat(props, "width", 260)
+ type SliderProps struct {
+	  Value Signal.Signal[float64]  
+	 OnChange scene.Handler
+	  Tone Signal.Signal[string]  
+	  Label Signal.Signal[string]  
+	 Min any
+	 Max any
+	 Step any
+	 Width any
+}
+
+ func Slider(props SliderProps) *scene.Instance {
+	value := func() float64 { return props.Value() }
+	onChange := func() scene.Handler { return props.OnChange }
+	tone := func() string { return props.Tone() }
+	label := func() string { return props.Label() }
+	min := numberFrom(props.Min, 0)
+	max := numberFrom(props.Max, 100)
+	step := numberFrom(props.Step, 1)()
+	width := numberFrom(props.Width, 260)()
 
 	lo, hi := min(), max()
 	if hi <= lo {

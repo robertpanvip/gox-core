@@ -34,31 +34,43 @@ import (
 
 // Downloader 下载组件。产出 Kind="downloader" 节点；下载由后端能力执行。
 //
-//	widgets.Downloader(scene.Props{
-//	    "src": "https://example.com/big.zip", "dest": "/tmp/big.zip",
-//	    "threads": 8, "start": true,
-//	})
- func Downloader(props scene.Props) *scene.Instance {
+//	<widgets.Downloader src="https://example.com/big.zip" dest="/tmp/big.zip" threads={8} start={true}/>
+ type DownloaderProps struct {
+	 Src any
+	 Dest any
+	 Width any
+	 Height any
+	 Bg any
+	 Opacity any
+	 BorderRadius any
+	 Threads any
+	 Start any
+}
+
+ func Downloader(props DownloaderProps) *scene.Instance {
 	ops := []scene.Op{
 		el(gxdownload.Kind),
 	}
 	// 字符串属性透传（src/dest/视觉样式）。
-	for _, k := range []string{
-		gxdownload.PropSrc, gxdownload.PropDest,
-		"width", "height", "bg", "opacity", "border-radius",
+	for _, kv := range []struct{ k string; v any }{
+		{gxdownload.PropSrc, props.Src},
+		{gxdownload.PropDest, props.Dest},
+		{"width", props.Width},
+		{"height", props.Height},
+		{"bg", props.Bg},
+		{"opacity", props.Opacity},
+		{"border-radius", props.BorderRadius},
 	} {
-		if v := scene.Get[string](props, k)(); v != "" {
-			ops = append(ops, attr(k, v))
+		if v := stringFrom(kv.v)(); v != "" {
+			ops = append(ops, attr(kv.k, v))
 		}
 	}
 	// 数值属性：threads。
-	for _, k := range []string{gxdownload.PropThreads} {
-		if v, ok := props[k]; ok {
-			ops = append(ops, attr(k, gxdownload.NumString(v)))
-		}
+	if props.Threads != nil {
+		ops = append(ops, attr(gxdownload.PropThreads, gxdownload.NumString(props.Threads)))
 	}
 	// 布尔启动意图：start。
-	if scene.Get[bool](props, gxdownload.PropStart)() {
+	if boolFrom(props.Start, false)() {
 		ops = append(ops, attr(gxdownload.PropStart, "true"))
 	}
 	ops = append(ops, closeEl())

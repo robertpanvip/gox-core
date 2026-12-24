@@ -229,7 +229,7 @@ func sampleRow(i int) *scene.Instance {
         }}
         onClick={() => loadSample(i)}
     >
-        {widgets.Text(scene.Props{ "value": s.name, "size": widgets.FontBody, "weight": "bold", "tone": sampleRowFg(i) })}
+        <widgets.Text value={s.name} size={widgets.FontBody} weight="bold" tone={sampleRowFg(i)}/>
         <div style={{ color: groupColor(s.group), fontSize: widgets.FontFootnote }}>
             {s.group + " · " + s.tag}
         </div>
@@ -245,13 +245,8 @@ func sampleList() *scene.Instance {
 // ---- 工具栏 ----
 
 func toolbarButton(label string, icon string, variant string, fn func()) *scene.Instance {
-    return widgets.Button(scene.Props{
-        "label": label,
-        "icon": icon,
-        "variant": variant,
-        "width": "96",
-        "onClick": scene.Handler(func(e scene.EventContext) { fn() }),
-    })
+    click := scene.Handler(func(e scene.EventContext) { fn() })
+    return <widgets.Button label={label} icon={icon} variant={variant} width="96" onClick={click}/>
 }
 
 func toolbar() *scene.Instance {
@@ -260,7 +255,7 @@ func toolbar() *scene.Instance {
         {toolbarButton("下一个", "chevron-right", "secondary", nextSample)}
         {toolbarButton("运行", "play", "primary", TriggerRun)}
         {toolbarButton("主题", "moon", "secondary", ToggleTheme)}
-        {widgets.Text(scene.Props{ "value": EditorStatus(), "size": widgets.FontFootnote, "tone": "muted" })}
+        <widgets.Text value={EditorStatus()} size={widgets.FontFootnote} tone="muted"/>
     </div>
 }
 
@@ -292,17 +287,14 @@ pub func Playground() *scene.Instance {
                 gap: 4,
             }}
         >
-            {widgets.Heading(scene.Props{ "value": "GX Playground", "level": 2, "tone": "text" })}
-            {widgets.Text(scene.Props{
-                "value": "用 GX 写 GX · 桌面与网页同源 · " + strconv.Itoa(n) + " 个示例 · 内建 LSP · Run 解释当前源码",
-                "size": widgets.FontCallout, "tone": "muted",
-            })}
+            <widgets.Heading value="GX Playground" level={2} tone="text"/>
+            <widgets.Text value={"用 GX 写 GX · 桌面与网页同源 · " + strconv.Itoa(n) + " 个示例 · 内建 LSP · Run 解释当前源码"} size={widgets.FontCallout} tone="muted"/>
         </div>
         <div style={{ flexDirection: "row", gap: 12, padding: 16, flexGrow: 1, height: 620 }}>
             <div
                 style={{ background: panelBg(), padding: 12, borderRadius: widgets.RadiusCard, width: 240, flexDirection: "column", gap: 8, borderWidth: widgets.HairlineWidth, border: borderColor(), boxShadow: cardShadow() }}
             >
-                {widgets.Text(scene.Props{ "value": "示例  /  " + strconv.Itoa(n), "size": widgets.FontFootnote, "weight": "bold", "tone": "muted" })}
+                <widgets.Text value={"示例  /  " + strconv.Itoa(n)} size={widgets.FontFootnote} weight="bold" tone="muted"/>
                 {sampleList()}
             </div>
             <div style={{ flexDirection: "column", gap: 8, width: 660 }}>
@@ -322,10 +314,7 @@ pub func Playground() *scene.Instance {
                     >
                         ⬤ 实时预览
                     </div>
-                    {widgets.Text(scene.Props{
-                        "value": samples()[sampleIndex].name + " · " + samples()[sampleIndex].desc,
-                        "size": widgets.FontFootnote, "tone": "muted",
-                    })}
+                    <widgets.Text value={samples()[sampleIndex].name + " · " + samples()[sampleIndex].desc} size={widgets.FontFootnote} tone="muted"/>
                 </div>
                 <div
                     style={{ background: appBg(), padding: 12, borderRadius: widgets.RadiusSmall, minHeight: 400, overflow: "auto", borderWidth: widgets.HairlineWidth, border: borderColor() }}
@@ -336,7 +325,7 @@ pub func Playground() *scene.Instance {
                     {RunInfo()}
                 </div>
                 <div style={{ flexDirection: "column", gap: 4 }}>
-                    {widgets.Terminal(scene.Props{ "state": consoleState, "height": "140", "title": "Console · println 输出" })}
+                    <widgets.Terminal state={consoleState} height="140" title="Console · println 输出"/>
                 </div>
             </div>
         </div>

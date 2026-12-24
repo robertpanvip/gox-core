@@ -18,12 +18,11 @@ package widgets
 //
 //	st := widgets.NewAppleFilePickerState("", widgets.FileOptions{
 //	    Multiple: true, Filters: []string{".png", ".jpg"},
-//	})
-//	widgets.AppleFilePicker(scene.Props{
-//	    "state": st, "title": "打开图片",
-//	    "onPick": widgets.BindPick(func(paths []string) { /* ... */ }),
-//	    "onCancel": scene.Handler(func(scene.EventContext) {}),
-//	})
+//	/>
+//	<widgets.AppleFilePicker state={st} title="打开图片"
+//	    onPick={widgets.BindPick(func(paths []string) { /* ... */ })}
+//	    onCancel={scene.Handler(func(scene.EventContext) {})}
+//	/>
 //	st.Show()
 //
 // Props:
@@ -697,15 +696,26 @@ func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)
 }
 
 // AppleFilePicker 构造苹果 Finder 风格文件选择器。
- func AppleFilePicker(props scene.Props) *scene.Instance {
-	stateGet := scene.Get[*AppleFilePickerState](props, "state")
-	title := scene.Get[string](props, "title")
-	width := scene.Get[string](props, "width")
-	height := scene.Get[string](props, "height")
-	onPick := scene.Get[scene.Handler](props, "onPick")
-	onCancel := scene.Get[scene.Handler](props, "onCancel")
-	maskClose := boolGet(props, "maskClosable", false)
-	typeGet := scene.Get[string](props, "type")
+ type AppleFilePickerProps struct {
+	 State *AppleFilePickerState
+	  Title Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	  Height Signal.Signal[string]  
+	 OnPick scene.Handler
+	 OnCancel scene.Handler
+	 MaskClosable any
+	  Type Signal.Signal[string]  
+}
+
+ func AppleFilePicker(props AppleFilePickerProps) *scene.Instance {
+	stateGet := func() *AppleFilePickerState { return props.State }
+	title := func() string { return props.Title() }
+	width := func() string { return props.Width() }
+	height := func() string { return props.Height() }
+	onPick := func() scene.Handler { return props.OnPick }
+	onCancel := func() scene.Handler { return props.OnCancel }
+	maskClose := boolFrom(props.MaskClosable, false)
+	typeGet := func() string { return props.Type() }
 	isWindow := func() bool { return typeGet() == "window" }
 
 	st := stateGet()

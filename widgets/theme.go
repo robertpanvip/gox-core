@@ -293,12 +293,32 @@ func syncLegacyThemeTokens(t Theme) {
 	}
 }
 
-// ThemeProvider 以声明式组件形式确立子树主题。value 传 Theme 或 func() Theme /
-// func() any getter（getter 形式随上游 signal 响应式切换）。
+// ThemeProviderProps 是 ThemeProvider 的静态 props 契约。
+// Value 传 Theme 或 func() Theme / func() any getter（getter 形式随上游 signal
+// 响应式切换）；Children 为子树实例或 func() any getter。
+ type ThemeProviderProps struct {
+	 Value any
+	 Children any
+}
+
+// ThemeProvider 以声明式组件形式确立子树主题。
 // 语义与 Context.Provider 一致：只作用于自己的子树，嵌套时内层就近覆盖，兄弟
 // 区域互不影响；没有 Provider 的地方回落到 SetTheme 设置的全局默认主题。
- func ThemeProvider(props scene.Props) *scene.Instance {
-	return themeCtx.Provider(props)
+// 内部把静态 Props 桥接为 Context.Provider 所需的 scene.Props（runtime 桥接层）。
+ func ThemeProvider(props ThemeProviderProps) *scene.Instance {
+	p := scene.Props{}
+	if props.Value != nil {
+		p["value"] = props.Value
+	}
+	if props.Children != nil {
+		p["children"] = func() any {
+			if fn, ok := props.Children.(func() any); ok {
+				return fn()
+			}
+			return props.Children
+		}
+	}
+	return themeCtx.Provider(p)
 }
 
 // UseToken 返回一个 getter，读取当前主题里指定语义令牌的颜色/尺寸值。

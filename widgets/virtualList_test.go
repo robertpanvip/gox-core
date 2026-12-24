@@ -35,13 +35,7 @@ func TestVirtualListWindow(t *testing.T) {
 	const total = 1000
 	scroll := signal.New(0.0)
 	var vl *scene.Instance
-	vl = VirtualList(scene.Props{
-		"count":           total,
-		"item-height":     40,
-		"viewport-height": 200, // 可见 5 项
-		"overscan":        2,
-		"scroll-top":      func() any { return scroll() },
-		"render-item": func() any {
+	vl = VirtualList(VirtualListProps{Count:total,ItemHeight:40,ViewportHeight:200,Overscan:2,ScrollTop:func() any { return scroll() },RenderItem:func() any {
 			return func(i int) *scene.Instance {
 				return scene.Render(scene.Template{Ops: []scene.Op{
 					{Code: scene.OpElem, Arg: "div"},
@@ -49,8 +43,7 @@ func TestVirtualListWindow(t *testing.T) {
 					{Code: scene.OpClose},
 				}})
 			}
-		},
-	})
+		},})
 	vl.BindReactive(signal.Effect)
 	root := vl.Root()
 
@@ -72,20 +65,13 @@ func TestVirtualListWindow(t *testing.T) {
 func TestVirtualListScrollMovesWindow(t *testing.T) {
 	const total = 1000
 	scroll := signal.New(0.0)
-	vl := VirtualList(scene.Props{
-		"count":           total,
-		"item-height":     40,
-		"viewport-height": 200,
-		"overscan":        1,
-		"scroll-top":      func() any { return scroll() },
-		"render-item": func(i int) *scene.Instance {
+	vl := VirtualList(VirtualListProps{Count:total,ItemHeight:40,ViewportHeight:200,Overscan:1,ScrollTop:func() any { return scroll() },RenderItem:func(i int) *scene.Instance {
 			return scene.Render(scene.Template{Ops: []scene.Op{
 				{Code: scene.OpElem, Arg: "div"},
 				{Code: scene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
 				{Code: scene.OpClose},
 			}})
-		},
-	})
+		},})
 	vl.BindReactive(signal.Effect)
 	var texts []string
 	collectText(vl.Root(), &texts)
@@ -121,21 +107,13 @@ func variableHeight(i int) float64 { return float64(20 + (i%5)*20) }
 func TestVirtualListVariableHeightWindow(t *testing.T) {
 	const total = 200
 	scroll := signal.New(0.0)
-	vl := VirtualList(scene.Props{
-		"count":           total,
-		"height":          variableHeight,
-		"estimate-height": 20,
-		"viewport-height": 100,
-		"overscan":        0,
-		"scroll-top":      func() any { return scroll() },
-		"render-item": func(i int) *scene.Instance {
+	vl := VirtualList(VirtualListProps{Count:total,Height:variableHeight,EstimateHeight:20,ViewportHeight:100,Overscan:0,ScrollTop:func() any { return scroll() },RenderItem:func(i int) *scene.Instance {
 			return scene.Render(scene.Template{Ops: []scene.Op{
 				{Code: scene.OpElem, Arg: "div"},
 				{Code: scene.OpChildText, Arg: fmt.Sprintf("item-%d", i)},
 				{Code: scene.OpClose},
 			}})
-		},
-	})
+		},})
 	vl.BindReactive(signal.Effect)
 
 	// scrollTop=0 → 首项应为 item-0
@@ -163,20 +141,13 @@ func TestVirtualListVariableHeightSpacer(t *testing.T) {
 	// spacer（撑高 div）的高度 = 可见首项之前的累计高度。
 	// scrollTop=150 → first=item3 → spacer = h0+h1+h2 = 20+40+60 = 120。
 	scroll := signal.New(150.0)
-	vl := VirtualList(scene.Props{
-		"count":           50,
-		"height":          variableHeight,
-		"viewport-height": 100,
-		"overscan":        0,
-		"scroll-top":      func() any { return scroll() },
-		"render-item": func(i int) *scene.Instance {
+	vl := VirtualList(VirtualListProps{Count:50,Height:variableHeight,ViewportHeight:100,Overscan:0,ScrollTop:func() any { return scroll() },RenderItem:func(i int) *scene.Instance {
 			return scene.Render(scene.Template{Ops: []scene.Op{
 				{Code: scene.OpElem, Arg: "div"},
 				{Code: scene.OpChildText, Arg: fmt.Sprintf("v-%d", i)},
 				{Code: scene.OpClose},
 			}})
-		},
-	})
+		},})
 	vl.BindReactive(signal.Effect)
 
 	root := vl.Root()
@@ -202,20 +173,13 @@ func TestVirtualListHeightChangeRecomputes(t *testing.T) {
 	// height(i) 依赖的数据变化时，滚动定位应随之改变（每次求值重算 offsets）。
 	scale := signal.New(1.0)
 	scroll := signal.New(100.0)
-	vl := VirtualList(scene.Props{
-		"count":           50,
-		"height":          func(i int) float64 { return 40 * scale() },
-		"viewport-height": 80,
-		"overscan":        0,
-		"scroll-top":      func() any { return scroll() },
-		"render-item": func(i int) *scene.Instance {
+	vl := VirtualList(VirtualListProps{Count:50,Height:func(i int) float64 { return 40 * scale() },ViewportHeight:80,Overscan:0,ScrollTop:func() any { return scroll() },RenderItem:func(i int) *scene.Instance {
 			return scene.Render(scene.Template{Ops: []scene.Op{
 				{Code: scene.OpElem, Arg: "div"},
 				{Code: scene.OpChildText, Arg: fmt.Sprintf("h-%d", i)},
 				{Code: scene.OpClose},
 			}})
-		},
-	})
+		},})
 	vl.BindReactive(signal.Effect)
 
 	// scale=1 → 每项 40，scrollTop=100 落在 item2 → 首项 h-2

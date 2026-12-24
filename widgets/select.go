@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 import (
 	"github.com/robertpanvip/gox-core/runtime/canvas"
 	gxicon "github.com/robertpanvip/gox-core/runtime/icon"
@@ -28,17 +30,30 @@ import (
 //	Popover
 //	├── trigger: 按钮（显示选中 label + 下拉箭头）
 //	└── content: 菜单（OpFor 选项，每项点击 → onChange + 关闭浮层）
- func Select(props scene.Props) *scene.Instance {
-	value := scene.Get[string](props, "value")
-	options := optionsFrom(props, "options")
-	onChange := scene.Get[scene.Handler](props, "onChange")
-	placeholder := scene.Get[string](props, "placeholder")
-	width := scene.Get[string](props, "width")
-	menuWidth := scene.Get[string](props, "menu-width")
-	tone := scene.Get[string](props, "tone")
-	placement := scene.Get[string](props, "placement")
-	disabled := scene.Get[bool](props, "disabled")
-	stateGet := scene.Get[*PopoverState](props, "state")
+ type SelectProps struct {
+	  Value Signal.Signal[string]  
+	 Options any
+	 OnChange scene.Handler
+	  Placeholder Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	  MenuWidth Signal.Signal[string]  
+	  Tone Signal.Signal[string]  
+	  Placement Signal.Signal[string]  
+	  Disabled Signal.Signal[bool]  
+	 State *PopoverState
+}
+
+ func Select(props SelectProps) *scene.Instance {
+	value := func() string { return props.Value() }
+	options := optionsFrom(props.Options)
+	onChange := func() scene.Handler { return props.OnChange }
+	placeholder := func() string { return props.Placeholder() }
+	width := func() string { return props.Width() }
+	menuWidth := func() string { return props.MenuWidth() }
+	tone := func() string { return props.Tone() }
+	placement := func() string { return props.Placement() }
+	disabled := func() bool { return props.Disabled() }
+	stateGet := func() *PopoverState { return props.State }
 
 	ph := placeholder()
 	if ph == "" {
@@ -68,12 +83,7 @@ import (
 		return selectMenu(value, options, onChange, st, mw)
 	}
 
-	return Popover(scene.Props{
-		"state":     func() any { return st },
-		"placement": func() any { return pl },
-		"trigger":   trigger,
-		"content":   content,
-	})
+	return Popover(PopoverProps{State:st,Placement:Signal.New(pl),Trigger:trigger,Content:content,Open:Signal.New(false),Offset:Signal.New(""),Width:Signal.New(""),NoScrim:Signal.New(false),})
 }
 
 func selectTrigger(value func() string, options []Option, placeholder, width, tone string, disabled bool, isOpen func() bool) *scene.Instance {

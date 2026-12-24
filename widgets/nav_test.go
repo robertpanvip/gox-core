@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -15,12 +16,7 @@ func TestTabsSwitchAndPanels(t *testing.T) {
 	panelB := func() any { return scene.Render(scene.Template{Ops: []scene.Op{
 		el("span"), scene.Op{Code: scene.OpChildText, Arg: "PANEL-B"}, closeEl(),
 	}}) }
-	inst := Tabs(scene.Props{
-		"value":    func() any { return active() },
-		"tabs":     []Option{{Label: "甲", Value: "a"}, {Label: "乙", Value: "b"}},
-		"onChange": BindValue(func(v string) { active(v) }),
-		"panels":   []func() any{panelA, panelB},
-	})
+	inst := Tabs(TabsProps{Value:Signal.Computed(func() string { return active() }),Tabs:[]Option{{Label: "甲", Value: "a"}, {Label: "乙", Value: "b"}},OnChange:BindValue(func(v string) { active(v) }),Panels:[]func() any{panelA, panelB},Tone:Signal.New(""),Width:Signal.New(""),TabWidth:Signal.New(""),})
 	inst.BindReactive(signal.Effect)
 	root := inst.Root()
 
@@ -47,14 +43,10 @@ func TestTabsSwitchAndPanels(t *testing.T) {
 
 func TestSegmented(t *testing.T) {
 	sel := signal.New("day")
-	inst := Segmented(scene.Props{
-		"value": func() any { return sel() },
-		"segments": []Option{
+	inst := Segmented(SegmentedProps{Value:Signal.Computed(func() string { return sel() }),Segments:[]Option{
 			{Label: "日", Value: "day"},
 			{Label: "周", Value: "week"},
-		},
-		"onChange": BindValue(func(v string) { sel(v) }),
-	})
+		},OnChange:BindValue(func(v string) { sel(v) }),Tone:Signal.New(""),Width:Signal.New(""),})
 	root := inst.Root()
 	seg := findByRole(root, "segmented")
 	if seg == nil {
@@ -72,11 +64,11 @@ func TestSegmented(t *testing.T) {
 
 func TestPanelsFrom(t *testing.T) {
 	f := func() any { return nil }
-	p := panelsFrom(scene.Props{"panels": []func() any{f, f}}, "panels")
+	p := panelsFrom([]func() any{f, f})
 	if len(p) != 2 {
 		t.Fatalf("[]func() any 应有 2 项, got %d", len(p))
 	}
-	p2 := panelsFrom(scene.Props{"panels": func() []func() any { return []func() any{f} }}, "panels")
+	p2 := panelsFrom(func() []func() any { return []func() any{f} })
 	if len(p2) != 1 {
 		t.Fatalf("func() []func() any 应有 1 项, got %d", len(p2))
 	}

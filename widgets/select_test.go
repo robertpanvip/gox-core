@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -10,18 +11,11 @@ import (
 func TestSelectStructureAndSelection(t *testing.T) {
 	value := signal.New("")
 	st := NewPopoverState(true) // 初始展开，便于检查菜单
-	inst := Select(scene.Props{
-		"value": func() any { return value() },
-		"options": []Option{
+	inst := Select(SelectProps{Value:Signal.Computed(func() string { return value() }),Options:[]Option{
 			{Label: "苹果", Value: "apple"},
 			{Label: "香蕉", Value: "banana"},
 			{Label: "不可用", Value: "x", Disabled: true},
-		},
-		"onChange":  BindValue(func(v string) { value(v) }),
-		"state":     func() any { return st },
-		"placement": "bottom-end",
-		"width":     "220",
-	})
+		},OnChange:BindValue(func(v string) { value(v) }),State:st,Placement:Signal.New("bottom-end"),Width:Signal.New("220"),Placeholder:Signal.New(""),MenuWidth:Signal.New(""),Tone:Signal.New(""),Disabled:Signal.New(false),})
 	inst.BindReactive(signal.Effect)
 	root := inst.Root()
 
@@ -73,12 +67,7 @@ func TestSelectStructureAndSelection(t *testing.T) {
 }
 
 func TestSelectClosedNoMenu(t *testing.T) {
-	inst := Select(scene.Props{
-		"value":    func() any { return "" },
-		"options":  []string{"a", "b"},
-		"onChange": BindValue(func(string) {}),
-		"state":    func() any { return NewPopoverState(false) },
-	})
+	inst := Select(SelectProps{Value:Signal.New(""),Options:[]string{"a", "b"},OnChange:BindValue(func(string) {}),State:NewPopoverState(false),Placeholder:Signal.New(""),Width:Signal.New(""),MenuWidth:Signal.New(""),Tone:Signal.New(""),Placement:Signal.New(""),Disabled:Signal.New(false),})
 	inst.BindReactive(signal.Effect)
 	root := inst.Root()
 	// 浮层常驻淡入：菜单子树仍在，但外层 popover opacity=0 + pointer-events=none
@@ -98,12 +87,7 @@ func TestSelectClosedNoMenu(t *testing.T) {
 func TestSelectTriggerClickOpens(t *testing.T) {
 	st := NewPopoverState(false)
 	value := signal.New("")
-	inst := Select(scene.Props{
-		"value":    func() any { return value() },
-		"options":  []string{"苹果", "香蕉", "橙子"},
-		"onChange": BindValue(func(v string) { value(v) }),
-		"state":    func() any { return st },
-	})
+	inst := Select(SelectProps{Value:Signal.Computed(func() string { return value() }),Options:[]string{"苹果", "香蕉", "橙子"},OnChange:BindValue(func(v string) { value(v) }),State:st,Placeholder:Signal.New(""),Width:Signal.New(""),MenuWidth:Signal.New(""),Tone:Signal.New(""),Placement:Signal.New(""),Disabled:Signal.New(false),})
 	inst.BindReactive(signal.Effect)
 	root := inst.Root()
 

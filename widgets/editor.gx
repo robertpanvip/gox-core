@@ -1442,15 +1442,15 @@ func (s *EditorState) selectionView(idx int) *scene.Instance {
 pub func Editor(st *EditorState) *scene.Instance {
     if st == nil { st = newEditorState("") }
     st.palette = newEditorPalette()
-    list := VirtualList(scene.Props{
-        "count":           func() any { return st.lineCount },
-        "item-height":     editorRowHeight,
-        "viewport-height": func() any { return st.viewH },
-        "scroll-top":      func() any { return st.scrollTop },
-        "render-item":     func(i int) *scene.Instance { return st.lineView(i) },
-        "on-scroll":       func(v any) { if !st.programmaticScroll { if f, ok := v.(float64); ok { st.setScrollTop(f) } } },
-        "overscan":        editorOverscan,
-        "bg":              st.color("bg"),
+    list := VirtualList(VirtualListProps{
+        Count:           func() any { return st.lineCount },
+        ItemHeight:      editorRowHeight,
+        ViewportHeight:  func() any { return st.viewH },
+        ScrollTop:       func() any { return st.scrollTop },
+        RenderItem:      func(i int) *scene.Instance { return st.lineView(i) },
+        OnScroll:        func(v any) { if !st.programmaticScroll { if f, ok := v.(float64); ok { st.setScrollTop(f) } } },
+        Overscan:        editorOverscan,
+        Bg:              st.color("bg"),
     })
     // 光标跟随：建树期订阅光标行/行数，移出视口时自动滚动（见 ensureCursorVisible）。
     st.installCursorFollow()

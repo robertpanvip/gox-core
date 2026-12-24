@@ -757,33 +757,73 @@ pub func Divider(props DividerProps) *scene.Instance {
 	return scene.Render(scene.Template{Ops: []scene.Op{scene.Op{Code: scene.OpElem, Arg: "div"}, scene.Op{Code: scene.OpAttr, Arg: "1", Key: "height"}, scene.Op{Code: scene.OpDynAttr, Key: "bg", Slot: 0}, scene.Op{Code: scene.OpOptAttr, Key: "width", Slot: 1}, scene.Op{Code: scene.OpClose}}, N: 2}, func() any { return borderOf() }, func() any { return props.Width() })
 }
 
-// Row 预制横向 flex 容器。props: gap, align, justify, children。
-pub func Row(props scene.Props) *scene.Instance {
+// FlexProps 是 Row / Col 的静态 props 契约。
+// 除 gap/align/justify/width/children 外，其余字段为透传给后端的通用样式属性
+// （属性名与后端 style.go 约定一致）。
+pub type FlexProps struct {
+	pub sig Gap string = ""
+	pub sig Align string = ""
+	pub AlignItems any
+	pub sig Justify string = ""
+	pub sig Width string = ""
+	pub Children any
+	pub Bg any
+	pub Background any
+	pub Height any
+	pub Padding any
+	pub BorderRadius any
+	pub Border any
+	pub BorderWidth any
+	pub Color any
+	pub FontSize any
+	pub Weight any
+	pub Opacity any
+	pub BoxShadow any
+	pub Transition any
+	pub Transform any
+	pub Position any
+	pub Top any
+	pub Right any
+	pub Bottom any
+	pub Left any
+	pub Overflow any
+	pub ScrollTop any
+	pub ScrollLeft any
+	pub FlexWrap any
+	pub AlignContent any
+	pub RowGap any
+	pub ColumnGap any
+}
+
+// Row 预制横向 flex 容器。
+pub func Row(props FlexProps) *scene.Instance {
 	return flexBox(props, "row")
 }
 
-// Col 预制纵向 flex 容器。props: gap, align, justify, children。
-pub func Col(props scene.Props) *scene.Instance {
+// Col 预制纵向 flex 容器。
+pub func Col(props FlexProps) *scene.Instance {
 	return flexBox(props, "column")
 }
 
-// flexStyleKeys 是 Col/Row 额外透传给后端的通用样式属性（静态值）。
-// 这样预制容器也能用 bg / shadow / absolute / overflow 等新样式，
-// 而不必为每个属性改组件 API——属性名与后端 style.go 约定一致。
-var flexStyleKeys = []string{
-	"bg", "background", "height", "padding", "border-radius", "border", "border-width",
-	"color", "font-size", "weight", "opacity",
-	"box-shadow", "transition", "transform",
-	"position", "top", "right", "bottom", "left",
-	"overflow", "scroll-top", "scroll-left", "flex-wrap", "align-content", "row-gap", "column-gap",
-}
-
-func flexBox(props scene.Props, dir string) *scene.Instance {
-	gap := scene.Get[string](props, "gap")
-	align := scene.Get[string](props, "align")
-	justify := scene.Get[string](props, "justify")
-	width := scene.Get[string](props, "width")
-	children := scene.Child(props)
+func flexBox(props FlexProps, dir string) *scene.Instance {
+	gap := func() string { return props.Gap }
+	align := func() string {
+		if s, ok := props.AlignItems.(string); ok && s != "" {
+			return s
+		}
+		return props.Align
+	}
+	justify := func() string { return props.Justify }
+	width := func() string { return props.Width }
+	children := func() any {
+		if props.Children == nil {
+			return nil
+		}
+		if fn, ok := props.Children.(func() any); ok {
+			return fn()
+		}
+		return props.Children
+	}
 
 	ops := []scene.Op{el("div"), attr("flex-direction", dir)}
 	if g := gap(); g != "" {
@@ -799,11 +839,22 @@ func flexBox(props scene.Props, dir string) *scene.Instance {
 		ops = append(ops, attr("width", w))
 	}
 	// 透传其它静态样式属性（值转字符串；getter 在组件构建期求值一次）。
-	for _, k := range flexStyleKeys {
-		if v, ok := props[k]; ok {
-			if s, ok := propToStyleString(v); ok && s != "" {
-				ops = append(ops, attr(k, s))
-			}
+	styleEntries := []struct{ k string; v any }{
+		{"bg", props.Bg}, {"background", props.Background}, {"height", props.Height},
+		{"padding", props.Padding}, {"border-radius", props.BorderRadius},
+		{"border", props.Border}, {"border-width", props.BorderWidth},
+		{"color", props.Color}, {"font-size", props.FontSize}, {"weight", props.Weight},
+		{"opacity", props.Opacity}, {"box-shadow", props.BoxShadow},
+		{"transition", props.Transition}, {"transform", props.Transform},
+		{"position", props.Position}, {"top", props.Top}, {"right", props.Right},
+		{"bottom", props.Bottom}, {"left", props.Left}, {"overflow", props.Overflow},
+		{"scroll-top", props.ScrollTop}, {"scroll-left", props.ScrollLeft},
+		{"flex-wrap", props.FlexWrap}, {"align-content", props.AlignContent},
+		{"row-gap", props.RowGap}, {"column-gap", props.ColumnGap},
+	}
+	for _, e := range styleEntries {
+		if s, ok := propToStyleString(e.v); ok && s != "" {
+			ops = append(ops, attr(e.k, s))
 		}
 	}
 	ops = append(ops, dynChild(0), closeEl())

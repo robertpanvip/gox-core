@@ -1,10 +1,9 @@
 package widgets
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
-
-	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
 // Option 是 Select / RadioGroup / Segmented / Tabs 等"选项型"组件的统一条目。
@@ -23,20 +22,26 @@ pub type Option struct {
 //	[]string / []any / []map     便捷形态（字符串自动 label==value）
 //
 // 返回的是一个实时 getter：每次调用都重新求值，因此接 signal 后选项变化能重绘。
-func optionsFrom(props scene.Props, key string) func() []Option {
-	raw, ok := props[key]
-	if !ok {
+func optionsFrom(raw any) func() []Option {
+	if raw == nil {
 		return func() []Option { return nil }
 	}
 	return func() []Option { return normalizeOptions(evalProp(raw)) }
 }
 
 // evalProp 把 func() any 求值一次；其余值原样返回。
+// evalProp 解包静态 props 里的 getter。除 func() any 外，还用反射兼容
+// func() T（如 func() []canvas.Op / func() int / func() func(int) *scene.Instance），
+// 让静态结构体与旧 scene.Props getter 形态一致。
 func evalProp(raw any) any {
 	switch v := raw.(type) {
 	case func() any:
 		return v()
 	default:
+		rv := reflect.ValueOf(raw)
+		if rv.IsValid() && rv.Kind() == reflect.Func && rv.Type().NumIn() == 0 && rv.Type().NumOut() == 1 {
+			return rv.Call(nil)[0].Interface()
+		}
 		return raw
 	}
 }
@@ -102,9 +107,8 @@ func asOption(v any) (Option, bool) {
 
 // boolGet 读取一个布尔 getter，兼容 bool / func() bool / func() any(signal)。
 // Modal/Portal 的 open/closable/maskClosable 用它抹平业务侧书写差异。
-func boolGet(props scene.Props, key string, def bool) func() bool {
-	raw, ok := props[key]
-	if !ok {
+func boolFrom(raw any, def bool) func() bool {
+	if raw == nil {
 		return func() bool { return def }
 	}
 	return func() bool {
@@ -124,8 +128,8 @@ func boolGet(props scene.Props, key string, def bool) func() bool {
 
 // numberGet 读取一个数值 getter，兼容 int / float64 / string("12px") 及 func() any。
 // 滑块、进度类组件用它抹平业务侧的数值书写差异。
-func numberGet(props scene.Props, key string, def float64) func() float64 {
-	if raw, ok := props[key]; ok {
+func numberFrom(raw any, def float64) func() float64 {
+	if raw != nil {
 		return func() float64 {
 			if f, ok := toFloat(evalProp(raw)); ok {
 				return f

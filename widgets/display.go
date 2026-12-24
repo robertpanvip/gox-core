@@ -94,11 +94,18 @@ func resolveColor(tone string) string {
 //	name    string  用于取首字母
 //	tone    背景强调色
 //	size    直径（默认 40）
- func Avatar(props scene.Props) *scene.Instance {
-	text := scene.Get[string](props, "text")
-	name := scene.Get[string](props, "name")
-	tone := scene.Get[string](props, "tone")
-	size := propFloat(props, "size", 40)
+ type AvatarProps struct {
+	  Text Signal.Signal[string]  
+	  Name Signal.Signal[string]  
+	  Tone Signal.Signal[string]  
+	  Size Signal.Signal[float64]  
+}
+
+ func Avatar(props AvatarProps) *scene.Instance {
+	text := func() string { return props.Text() }
+	name := func() string { return props.Name() }
+	tone := func() string { return props.Tone() }
+	size := props.Size()
 	d := fmtNum(size)
 
 	bg := func() string {
@@ -202,9 +209,14 @@ func resolveColor(tone string) string {
 // 用预制矢量 reload 图标（环形箭头）表达"加载中"，替代原先的 ◌ 字符——
 // 字符在不同字体下会渲染成奇怪的小图形，矢量图标跨后端一致且清晰。
 // 外层不再画圆环描边，避免矢量图标与描边叠成两个圆圈。
- func Spinner(props scene.Props) *scene.Instance {
-	tone := scene.Get[string](props, "tone")
-	size := propFloat(props, "size", 24)
+ type SpinnerProps struct {
+	  Tone Signal.Signal[string]  
+	  Size Signal.Signal[float64]  
+}
+
+ func Spinner(props SpinnerProps) *scene.Instance {
+	tone := func() string { return props.Tone() }
+	size := props.Size()
 	toneName := tone()
 	if toneName == "" {
 		toneName = "accent"

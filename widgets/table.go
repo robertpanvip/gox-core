@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 // Table 是声明式表格组件。性能核心：行渲染复用 VirtualList —— 场景树里只存在
 // 当前视口可见的行（+ overscan），节点数与数据总量解耦，杜绝"镜像树膨胀"。
 // 后端只需支持 overflow 容器 + scroll-top（skia / rust 均已实现），无需任何
@@ -41,18 +43,31 @@ import (
 }
 
 // Table 构造一个表格实例。
- func Table(props scene.Props) *scene.Instance {
-	cols := tableColumns(props)
-	rowsGet := scene.Get[any](props, "rows")
-	scrollGet := scene.Get[float64](props, "scroll-top")
-	onSort := scene.Get[scene.Handler](props, "on-sort")
-	onSelect := scene.Get[scene.Handler](props, "on-select")
-	striped := boolGet(props, "striped", true)
-	width := scene.Get[string](props, "width")
+ type TableProps struct {
+	 Columns any
+	 Rows any
+	 ScrollTop any
+	 OnSort scene.Handler
+	 OnSelect scene.Handler
+	 Striped any
+	  Width Signal.Signal[string]  
+	 RowHeight any
+	 ViewportHeight any
+	 RenderCell any
+}
 
-	rowHeight := propFloat(props, "row-height", 40)
-	viewportHeight := propFloat(props, "viewport-height", 400)
-	renderCellAny := scene.Get[any](props, "render-cell")
+ func Table(props TableProps) *scene.Instance {
+	cols := tableColumns(props.Columns)
+	rowsGet := func() any { return evalProp(props.Rows) }
+	scrollGet := numberFrom(props.ScrollTop, 0)
+	onSort := func() scene.Handler { return props.OnSort }
+	onSelect := func() scene.Handler { return props.OnSelect }
+	striped := boolFrom(props.Striped, true)
+	width := func() string { return props.Width() }
+
+	rowHeight := numberFrom(props.RowHeight, 40)()
+	viewportHeight := numberFrom(props.ViewportHeight, 400)()
+	renderCellAny := func() any { return evalProp(props.RenderCell) }
 
 	// 单元格文本：优先 render-cell；否则行是 []string / []any 时按列取。
 	cellText := func(row any, col int) string {
@@ -106,13 +121,13 @@ import (
 		return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"table-row",Key:"gx-role",},scene.Op{Code:scene.OpDynAttr,Key:"gx-row-index",Slot:0,},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpDynAttr,Key:"height",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-bottom",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:3,},scene.Op{Code:scene.OpOptAttr,Key:"bg",Slot:4,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:5,},scene.Op{Code:scene.OpFor,Slot:6,},scene.Op{Code:scene.OpClose,},},N:7,},func() any{return strconv . Itoa ( index )},func() any{return fmt . Sprintf ( "%g" , rowHeight )},func() any{return ThemeBorder2},func() any{return HairlineWidth},func() any{return stripeBg ( )},func() any{return onRowClick},scene.ForGetterOfSignalTyped[int,int](func() []int {return items},func(ci int) int {return ci},func(ci func() int) *scene.Instance {return tableCell(cellText(row,ci()),cols[ci()],ci())}))
 	}
 
-	list := VirtualList(scene.Props{
-		"count":           func() any { return rowCount() },
-		"item-height":     rowHeight,
-		"viewport-height": viewportHeight,
-		"scroll-top":      func() any { return scrollGet() },
-		"render-item":     func(i int) *scene.Instance { return renderRow(i) },
-		"width":           width(),
+	list := VirtualList(VirtualListProps{
+		Count:           func() any { return rowCount() },
+		ItemHeight:      rowHeight,
+		ViewportHeight:  viewportHeight,
+		ScrollTop:       func() any { return scrollGet() },
+		RenderItem:      func(i int) *scene.Instance { return renderRow(i) },
+		Width:           width(),
 	})
 	// OpComp 插槽，语义对齐原 opComp（TableBody）。
 	TableBody := func(scene.Props) *scene.Instance { return list }
@@ -128,9 +143,8 @@ import (
 }
 
 // tableColumns 读取列定义，兼容 []TableColumn / func() []TableColumn / func() any。
-func tableColumns(props scene.Props) []TableColumn {
-	raw, ok := props["columns"]
-	if !ok {
+func tableColumns(raw any) []TableColumn {
+	if raw == nil {
 		return nil
 	}
 	v := evalProp(raw)

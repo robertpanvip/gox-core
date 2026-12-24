@@ -7,6 +7,7 @@
 package showcase
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"strconv"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -30,24 +31,18 @@ func toAny(kids ...*scene.Instance) []any {
 
 func col(w, gap string, kids ...*scene.Instance) *scene.Instance {
 	a := toAny(kids...)
-	return widgets.Col(scene.Props{"width": w, "gap": gap, "children": func() any { return a }})
+	return widgets.Col(widgets.FlexProps{Width:Signal.New(w),Gap:Signal.New(gap),Children:func() any { return a },Align:Signal.New(""),Justify:Signal.New(""),})
 }
 
 func row(gap string, kids ...*scene.Instance) *scene.Instance {
 	a := toAny(kids...)
-	return widgets.Row(scene.Props{"gap": gap, "children": func() any { return a }})
+	return widgets.Row(widgets.FlexProps{Gap:Signal.New(gap),Children:func() any { return a },Align:Signal.New(""),Justify:Signal.New(""),Width:Signal.New(""),})
 }
 
 // group 是一个"设置分组"卡片：标题 + 内容，模拟 macOS Settings 的分组卡片。
 func group(title string, w string, kids ...*scene.Instance) *scene.Instance {
 	a := toAny(kids...)
-	return widgets.Col(scene.Props{
-		"width": w, "gap": "12", "padding": "20",
-		"bg": widgets.UseToken("panel")(), "border-radius": widgets.UseToken("radius-panel")(),
-		"border": widgets.UseToken("hairline")(), "border-width": "1",
-		"box-shadow": widgets.UseToken("shadow-card")(),
-		"children":   func() any { return a },
-	})
+	return widgets.Col(widgets.FlexProps{Width:Signal.New(w),Gap:Signal.New("12"),Padding:"20",Bg:widgets.UseToken("panel")(),BorderRadius:widgets.UseToken("radius-panel")(),Border:widgets.UseToken("hairline")(),BorderWidth:"1",BoxShadow:widgets.UseToken("shadow-card")(),Children:func() any { return a },Align:Signal.New(""),Justify:Signal.New(""),})
 }
 
 func label(s string, size string, tone string) *scene.Instance {
@@ -70,12 +65,12 @@ func sectionTitleIcon(s, iconName string) *scene.Instance {
 	if iconName == "" {
 		return txt
 	}
-	return widgets.Row(scene.Props{"gap": "8", "align": "center", "children": func() any {
+	return widgets.Row(widgets.FlexProps{Gap:Signal.New("8"),Align:Signal.New("center"),Children:func() any {
 		return toAny(
-			widgets.Icon(scene.Props{"name": iconName, "size": 17, "tone": "primary"}),
+			widgets.Icon(widgets.IconProps{Name:Signal.New(iconName),Size:17,Tone:Signal.New("primary"),Src:Signal.New(""),Color:Signal.New(""),}),
 			txt,
 		)
-	}})
+	},Justify:Signal.New(""),Width:Signal.New(""),})
 }
 
 func noop() scene.Handler { return scene.Handler(func(scene.EventContext) {}) }
@@ -97,24 +92,21 @@ func iconGallery(w string) *scene.Instance {
 		}
 		cells := make([]*scene.Instance, 0, perRow)
 		for _, n := range names[start:end] {
-			cells = append(cells, widgets.Col(scene.Props{
-				"width": "80", "gap": "4", "align": "center",
-				"children": func() any {
+			cells = append(cells, widgets.Col(widgets.FlexProps{Width:Signal.New("80"),Gap:Signal.New("4"),Align:Signal.New("center"),Children:func() any {
 					return toAny(
-						widgets.Icon(scene.Props{"name": n, "size": 22, "tone": "primary"}),
+						widgets.Icon(widgets.IconProps{Name:Signal.New(n),Size:22,Tone:Signal.New("primary"),Src:Signal.New(""),Color:Signal.New(""),}),
 						widgets.Text(widgets.TextProps{
 							Value: signal.New(n), Size: signal.New(widgets.UseToken("font-footnote")()),
 							Tone: signal.New("muted"), Weight: signal.New("normal"), Align: signal.New(""),
 						}),
 					)
-				},
-			}))
+				},Justify:Signal.New(""),}))
 		}
-		rows = append(rows, widgets.Row(scene.Props{"gap": "10", "children": func() any { return toAny(cells...) }}))
+		rows = append(rows, widgets.Row(widgets.FlexProps{Gap:Signal.New("10"),Children:func() any { return toAny(cells...) },Align:Signal.New(""),Justify:Signal.New(""),Width:Signal.New(""),}))
 	}
 	return group("图标系统 Icon Set", w,
 		sectionTitleIcon("预制矢量图标 · SVG → canvas", "star"),
-		widgets.Col(scene.Props{"gap": "14", "children": func() any { return toAny(rows...) }}),
+		widgets.Col(widgets.FlexProps{Gap:Signal.New("14"),Children:func() any { return toAny(rows...) },Align:Signal.New(""),Justify:Signal.New(""),Width:Signal.New(""),}),
 	)
 }
 
@@ -124,26 +116,18 @@ func iconGallery(w string) *scene.Instance {
 // 别名（SetTheme 同步），是「静态常量兼容别名逐步迁移」的活例子。
 func themeMixDemo(w string) *scene.Instance {
 	panel := func(t widgets.Theme, name string) *scene.Instance {
-		return widgets.ThemeProvider(scene.Props{
-			"value": t,
-			"children": func() any {
+		return widgets.ThemeProvider(widgets.ThemeProviderProps{
+			Value: t,
+			Children: func() any {
 				accent := widgets.UseToken("accent")()
 				panelBg := widgets.UseToken("panel")()
-				return widgets.Col(scene.Props{
-					"width": w, "gap": "10", "padding": "18",
-					"bg":            panelBg,
-					"border":        widgets.UseToken("hairline")(),
-					"border-width":  "1",
-					"border-radius": widgets.UseToken("radius-panel")(),
-					"box-shadow":    widgets.UseToken("shadow-card")(),
-					"children": func() any {
+				return widgets.Col(widgets.FlexProps{Width:Signal.New(w),Gap:Signal.New("10"),Padding:"18",Bg:panelBg,Border:widgets.UseToken("hairline")(),BorderWidth:"1",BorderRadius:widgets.UseToken("radius-panel")(),BoxShadow:widgets.UseToken("shadow-card")(),Children:func() any {
 						return toAny(
 							label(name, widgets.UseToken("font-headline")(), "text"),
 							label("accent "+accent+" · panel "+panelBg, widgets.UseToken("font-callout")(), "muted"),
 							widgets.Button(widgets.ButtonProps{Label: signal.New("子按钮"), Variant: signal.New("primary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New(""), OnClick: noop()}),
 						)
-					},
-				})
+					},Align:Signal.New(""),Justify:Signal.New(""),})
 			},
 		})
 	}
@@ -177,65 +161,33 @@ func Build(W, H int) *scene.Instance {
 	})
 
 	checks := col(str(W-48-40), "12",
-		widgets.Checkbox(scene.Props{
-			"checked": func() any { return agree() }, "label": func() any { return "我已阅读并同意条款" },
-			"onChange": widgets.BindBool(func(v bool) { agree(v) }),
-		}),
-		widgets.Checkbox(scene.Props{
-			"checked": func() any { return false }, "label": func() any { return "未选中的复选框" },
-			"onChange": widgets.BindBool(func(bool) {}),
-		}),
-		widgets.Switch(scene.Props{
-			"checked": func() any { return notify() }, "label": func() any { return "开启消息通知" },
-			"onChange": widgets.BindBool(func(v bool) { notify(v) }),
-		}),
+		widgets.Checkbox(widgets.CheckboxProps{Checked:Signal.Computed(func() bool { return agree() }),Label:Signal.New("我已阅读并同意条款"),OnChange:widgets.BindBool(func(v bool) { agree(v) }),Tone:Signal.New(""),}),
+		widgets.Checkbox(widgets.CheckboxProps{Checked:Signal.New(false),Label:Signal.New("未选中的复选框"),OnChange:widgets.BindBool(func(bool) {}),Tone:Signal.New(""),}),
+		widgets.Switch(widgets.SwitchProps{Checked:Signal.Computed(func() bool { return notify() }),Label:Signal.New("开启消息通知"),OnChange:widgets.BindBool(func(v bool) { notify(v) }),Tone:Signal.New(""),}),
 	)
 
-	radioGrp := widgets.RadioGroup(scene.Props{
-		"value": func() any { return radio() },
-		"options": []widgets.Option{
+	radioGrp := widgets.RadioGroup(widgets.RadioGroupProps{Value:Signal.Computed(func() string { return radio() }),Options:[]widgets.Option{
 			{Label: "标准版", Value: "a"}, {Label: "专业版", Value: "b"},
 			{Label: "企业版（暂不可用）", Value: "c", Disabled: true},
-		},
-		"onChange": widgets.BindValue(func(v string) { radio(v) }),
-	})
+		},OnChange:widgets.BindValue(func(v string) { radio(v) }),Direction:Signal.New(""),Tone:Signal.New(""),Gap:Signal.New(""),})
 
-	segmented := widgets.Segmented(scene.Props{
-		"value": func() any { return seg() },
-		"segments": []widgets.Option{
+	segmented := widgets.Segmented(widgets.SegmentedProps{Value:Signal.Computed(func() string { return seg() }),Segments:[]widgets.Option{
 			{Label: "日", Value: "day"}, {Label: "周", Value: "week"}, {Label: "月", Value: "month"},
-		},
-		"onChange": widgets.BindValue(func(v string) { seg(v) }),
-	})
+		},OnChange:widgets.BindValue(func(v string) { seg(v) }),Tone:Signal.New(""),Width:Signal.New(""),})
 
-	slider := widgets.Slider(scene.Props{
-		"value": func() any { return volume() }, "min": 0.0, "max": 100.0, "step": 5.0,
-		"width": "320", "label": func() any { return "音量" },
-		"onChange": widgets.BindNumber(func(v float64) { volume(v) }),
-	})
+	slider := widgets.Slider(widgets.SliderProps{Value:Signal.Computed(func() float64 { return volume() }),Min:0.0,Max:100.0,Step:5.0,Width:"320",Label:Signal.New("音量"),OnChange:widgets.BindNumber(func(v float64) { volume(v) }),Tone:Signal.New(""),})
 
-	selectBox := widgets.Select(scene.Props{
-		"value":       func() any { return sel() },
-		"options":     []string{"苹果 Apple", "香蕉 Banana", "橙子 Orange"},
-		"placeholder": "选择一种水果", "width": "220",
-		"state":    func() any { return widgets.NewPopoverState(false) },
-		"onChange": widgets.BindValue(func(v string) { sel(v) }),
-	})
+	selectBox := widgets.Select(widgets.SelectProps{Value:Signal.Computed(func() string { return sel() }),Options:[]string{"苹果 Apple", "香蕉 Banana", "橙子 Orange"},Placeholder:Signal.New("选择一种水果"),Width:Signal.New("220"),State:widgets.NewPopoverState(false),OnChange:widgets.BindValue(func(v string) { sel(v) }),MenuWidth:Signal.New(""),Tone:Signal.New(""),Placement:Signal.New(""),Disabled:Signal.New(false),})
 
 	progress := widgets.Progress(widgets.ProgressProps{
 		Value: signal.Computed(func() int { return int(volume()) }), Label: signal.New("加载进度"),
 		Width: signal.New("300"), Tone: signal.New("primary"),
 	})
 
-	tabs := widgets.Tabs(scene.Props{
-		"value":    func() any { return tab() },
-		"tabs":     []widgets.Option{{Label: "概览", Value: "overview"}, {Label: "明细", Value: "detail"}},
-		"onChange": widgets.BindValue(func(v string) { tab(v) }),
-		"panels": []func() any{
+	tabs := widgets.Tabs(widgets.TabsProps{Value:Signal.Computed(func() string { return tab() }),Tabs:[]widgets.Option{{Label: "概览", Value: "overview"}, {Label: "明细", Value: "detail"}},OnChange:widgets.BindValue(func(v string) { tab(v) }),Panels:[]func() any{
 			func() any { return label("这里是概览内容", widgets.UseToken("font-body")(), "muted") },
 			func() any { return label("这里是明细内容", widgets.UseToken("font-body")(), "muted") },
-		},
-	})
+		},Tone:Signal.New(""),Width:Signal.New(""),TabWidth:Signal.New(""),})
 
 	alert := widgets.Alert(widgets.AlertProps{
 		Title: signal.New("系统提示"),
@@ -255,9 +207,9 @@ func Build(W, H int) *scene.Instance {
 	)
 
 	avatarRow := row("8",
-		widgets.Avatar(scene.Props{"name": func() any { return "Alice" }, "tone": "purple", "size": 36}),
-		widgets.Avatar(scene.Props{"name": func() any { return "Bob" }, "tone": "info", "size": 36}),
-		widgets.Avatar(scene.Props{"name": func() any { return "陈" }, "tone": "green", "size": 36}),
+		widgets.Avatar(widgets.AvatarProps{Name:Signal.New("Alice"),Tone:Signal.New("purple"),Size:Signal.New(float64(36)),Text:Signal.New(""),}),
+		widgets.Avatar(widgets.AvatarProps{Name:Signal.New("Bob"),Tone:Signal.New("info"),Size:Signal.New(float64(36)),Text:Signal.New(""),}),
+		widgets.Avatar(widgets.AvatarProps{Name:Signal.New("陈"),Tone:Signal.New("green"),Size:Signal.New(float64(36)),Text:Signal.New(""),}),
 	)
 
 	card := widgets.Card(widgets.CardProps{
@@ -265,42 +217,28 @@ func Build(W, H int) *scene.Instance {
 		Children: label("卡片内容 · 当前主题面板", widgets.UseToken("font-body")(), "text"),
 	})
 
-	table := widgets.Table(scene.Props{
-		"columns": []widgets.TableColumn{
+	table := widgets.Table(widgets.TableProps{Columns:[]widgets.TableColumn{
 			{Key: "name", Title: "名称", Width: "220", Sortable: true},
 			{Key: "status", Title: "状态", Width: "140"},
 			{Key: "owner", Title: "负责人", Width: "140"},
-		},
-		"rows": func() any {
+		},Rows:func() any {
 			return []any{
 				[]any{"组件库主题重塑", "进行中", "陈"},
 				[]any{"深色控件精修", "已完成", "林"},
 				[]any{"浮层样式回归", "待处理", "王"},
 			}
-		},
-		"row-height": "32", "viewport-height": "120", "width": str(W - 88),
-	})
+		},RowHeight:"32",ViewportHeight:"120",Width:Signal.New(str(W - 88)),})
 
 	formInput := widgets.Input(widgets.InputProps{
 		Value: text, Placeholder: signal.New("项目名称"), Width: signal.New(str(W - 120)),
 		Id: signal.New(""), Tone: signal.New("primary"), Icon: signal.New(""),
 	})
-	form := widgets.Form(scene.Props{
-		"title": func() any { return "新建项目" }, "width": str(W - 88),
-		"children": func() any {
+	form := widgets.Form(widgets.FormProps{Title:Signal.New("新建项目"),Width:Signal.New(str(W - 88)),Children:func() any {
 			return col(str(W-120), "12",
-				widgets.FormItem(scene.Props{
-					"label": "名称", "name": "name", "required": true,
-					"children": func() any { return formInput },
-				}),
-				widgets.FormItem(scene.Props{
-					"label": "说明", "name": "desc", "hint": "简短描述便于团队识别",
-					"children": func() any { return label("表单控件占位", widgets.UseToken("font-body")(), "muted") },
-				}),
+				widgets.FormItem(widgets.FormItemProps{Label:Signal.New("名称"),Name:Signal.New("name"),Required:true,Children:func() any { return formInput },Hint:Signal.New(""),Width:Signal.New(""),}),
+				widgets.FormItem(widgets.FormItemProps{Label:Signal.New("说明"),Name:Signal.New("desc"),Hint:Signal.New("简短描述便于团队识别"),Children:func() any { return label("表单控件占位", widgets.UseToken("font-body")(), "muted") },Width:Signal.New(""),}),
 			)
-		},
-		"onSubmit": widgets.BindSubmit(func() {}),
-	})
+		},OnSubmit:widgets.BindSubmit(func() {}),Gap:Signal.New(""),SubmitLabel:Signal.New(""),})
 
 	emptyState := widgets.EmptyState(widgets.EmptyStateProps{
 		Icon: signal.New("folder"), Title: signal.New("暂无内容"),
@@ -314,24 +252,15 @@ func Build(W, H int) *scene.Instance {
 	)
 	spinnerRow := row("20",
 		label("加载中", widgets.UseToken("font-body")(), "muted"),
-		widgets.Spinner(scene.Props{"size": 18}),
+		widgets.Spinner(widgets.SpinnerProps{Size:Signal.New(float64(18)),Tone:Signal.New(""),}),
 	)
 
-	timePick := widgets.TimePicker(scene.Props{
-		"value":    func() any { return "09:30" },
-		"onChange": widgets.BindValue(func(string) {}),
-	})
+	timePick := widgets.TimePicker(widgets.TimePickerProps{Value:func() any { return "09:30" },OnChange:widgets.BindValue(func(string) {}),Width:Signal.New(""),Tone:Signal.New(""),Placeholder:Signal.New(""),})
 
 	tooltipState := widgets.NewPopoverState(true)
-	tooltip := widgets.Tooltip(scene.Props{
-		"state": tooltipState, "placement": "top",
-		"trigger": func() any { return widgets.Button(widgets.ButtonProps{Label: signal.New("悬停我"), Variant: signal.New("secondary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}) },
-		"content": func() any { return label("轻量的 macOS 提示气泡", widgets.UseToken("font-callout")(), "text") },
-	})
+	tooltip := widgets.Tooltip(widgets.TooltipProps{State:tooltipState,Placement:Signal.New("top"),Trigger:func() any { return widgets.Button(widgets.ButtonProps{Label: signal.New("悬停我"), Variant: signal.New("secondary"), Width: signal.New(""), Height: signal.New(""), Icon: signal.New("")}) },Content:func() any { return label("轻量的 macOS 提示气泡", widgets.UseToken("font-callout")(), "text") },Open:Signal.New(false),Offset:Signal.New(""),Width:Signal.New(""),})
 
-	return widgets.Col(scene.Props{
-		"width": W, "height": H, "padding": "24", "gap": "20", "bg": widgets.UseToken("groupedBg")(),
-		"children": func() any {
+	return widgets.Col(widgets.FlexProps{Width:Signal.New(str(W)),Height:H,Padding:"24",Gap:Signal.New("20"),Bg:widgets.UseToken("groupedBg")(),Children:func() any {
 			return toAny(
 				col(str(W), "4",
 					widgets.Heading(widgets.HeadingProps{Value: signal.New("组件库 · Apple macOS"), Level: signal.New(1), Tone: signal.New("")}),
@@ -355,6 +284,5 @@ func Build(W, H int) *scene.Instance {
 				group(str(W-48), str(W-48), sectionTitleIcon("子树主题 ThemeProvider · 明暗并置", "sun"), themeMixDemo(str((W-48-40-16)/2))),
 				iconGallery(str(W-48)),
 			)
-		},
-	})
+		},Align:Signal.New(""),Justify:Signal.New(""),})
 }

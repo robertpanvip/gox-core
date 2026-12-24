@@ -38,16 +38,26 @@ const (
 )
 
 // TimePicker 构造一个时间选择器实例。
- func TimePicker(props scene.Props) *scene.Instance {
+ type TimePickerProps struct {
+	 Value any
+	 OnChange scene.Handler
+	 WithSeconds any
+	 Hour12 any
+	  Width Signal.Signal[string]  
+	  Tone Signal.Signal[string]  
+	  Placeholder Signal.Signal[string]  
+}
+
+ func TimePicker(props TimePickerProps) *scene.Instance {
 	uid := "timepicker-" + strconv.FormatUint(timePickerSeq.Add(1), 10)
 
-	value := stringGet(props, "value")
-	onChange := scene.Get[scene.Handler](props, "onChange")
-	withSeconds := boolGet(props, "with-seconds", false)
-	hour12 := boolGet(props, "hour12", false)
-	width := scene.Get[string](props, "width")
-	tone := scene.Get[string](props, "tone")
-	placeholder := scene.Get[string](props, "placeholder")
+	value := stringFrom(props.Value)
+	onChange := func() scene.Handler { return props.OnChange }
+	withSeconds := boolFrom(props.WithSeconds, false)
+	hour12 := boolFrom(props.Hour12, false)
+	width := func() string { return props.Width() }
+	tone := func() string { return props.Tone() }
+	placeholder := func() string { return props.Placeholder() }
 
 	w := width()
 	if w == "" {

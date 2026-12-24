@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	Signal "github.com/robertpanvip/gox-core/runtime/signal"
 	"testing"
 
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
@@ -12,10 +13,7 @@ import (
 // 偏上偏左、贴着方框上沿，视觉丑陋。改为方框 flex 双向居中 + 勾号普通流。
 func TestCheckboxMarkCentered(t *testing.T) {
 	checked := signal.New(true)
-	inst := Checkbox(scene.Props{
-		"checked": func() any { return checked() },
-		"label":   func() any { return "条款" },
-	})
+	inst := Checkbox(CheckboxProps{Checked:Signal.Computed(func() bool { return checked() }),Label:Signal.New("条款"),Tone:Signal.New(""),})
 	root := inst.Root()
 	box := findByRole(root, "checkbox")
 	if box == nil {

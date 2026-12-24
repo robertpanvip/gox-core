@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 // Form / FormItem 是声明式表单容器层，与 form.go 里的"表单控件"（Checkbox /
 // Switch / RadioGroup / Slider）互补：
 //   - FormItem 负责单个字段的排布：label + 必填标记 + 控件子树 + 错误文本；
@@ -25,9 +27,8 @@ var formSeq atomic.Uint64
 
 // errorMapGet 读取错误集合 getter。兼容 map[string]string / map[string]any /
 // []string（下标当字段名），并求值 func() any（signal）。
-func errorMapGet(props scene.Props, key string) func() map[string]string {
-	raw, ok := props[key]
-	if !ok {
+func errorMapFrom(raw any) func() map[string]string {
+	if raw == nil {
 		return func() map[string]string { return nil }
 	}
 	return func() map[string]string { return normalizeErrors(evalProp(raw)) }
@@ -72,23 +73,36 @@ func normalizeErrors(v any) map[string]string {
 //	submit-label string  提交按钮文字（默认 "提交"；为空串则不渲染提交按钮）
 //	width     string     宽度
 //	gap       string     字段间距（默认 "12"）
- func Form(props scene.Props) *scene.Instance {
+ type FormProps struct {
+	 Children func() any
+	 Errors any
+	  Title Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	  Gap Signal.Signal[string]  
+	  SubmitLabel Signal.Signal[string]  
+	 OnSubmit scene.Handler
+}
+
+ func Form(props FormProps) *scene.Instance {
 	uid := "form-" + strconv.FormatUint(formSeq.Add(1), 10)
 
-	childrenGet := scene.Get[any](props, "children")
-	errorsGet := errorMapGet(props, "errors")
-	title := scene.Get[string](props, "title")
-	width := scene.Get[string](props, "width")
-	gap := scene.Get[string](props, "gap")
-	submitLabel := scene.Get[string](props, "submit-label")
-	onSubmit := scene.Get[scene.Handler](props, "onSubmit")
+	childrenGet := func() any {
+		if props.Children == nil { return nil }
+		return props.Children()
+	}
+	errorsGet := errorMapFrom(props.Errors)
+	title := func() string { return props.Title() }
+	width := func() string { return props.Width() }
+	gap := func() string { return props.Gap() }
+	submitLabel := func() string { return props.SubmitLabel() }
+	onSubmit := func() scene.Handler { return props.OnSubmit }
 
 	g := gap()
 	if g == "" {
 		g = "12"
 	}
 	sl := submitLabel()
-	if sl == "" && submitLabelRaw(props) {
+	if sl == "" && props.OnSubmit != nil {
 		sl = "提交" // 未显式传 submit-label 但传了 onSubmit → 默认按钮
 	}
 
@@ -115,9 +129,8 @@ return -1},func() *scene.Instance {return scene.Render(scene.Template{Ops:[]scen
 }
 
 // submitLabelRaw 报告业务是否显式传了 "submit-label" 键（用于决定是否给默认按钮）。
-func submitLabelRaw(props scene.Props) bool {
-	_, ok := props["onSubmit"]
-	return ok
+func submitLabelRaw(props FormProps) bool {
+	return props.OnSubmit != nil
 }
 
 // errorSummaryText 把错误集合拼成一段文本（标量，走 dynChild 文本节点，可被
@@ -152,14 +165,27 @@ func errorSummaryText(errs map[string]string) string {
 //	children func() any 控件子树（*Instance）
 //	width    string
 //	hint     string     辅助说明（可选）
- func FormItem(props scene.Props) *scene.Instance {
-	label := scene.Get[string](props, "label")
-	name := scene.Get[string](props, "name")
-	required := boolGet(props, "required", false)
-	errorGet := stringGet(props, "error")
-	hint := scene.Get[string](props, "hint")
-	width := scene.Get[string](props, "width")
-	childrenGet := scene.Get[any](props, "children")
+ type FormItemProps struct {
+	  Label Signal.Signal[string]  
+	  Name Signal.Signal[string]  
+	 Required any
+	 Error any
+	  Hint Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	 Children func() any
+}
+
+ func FormItem(props FormItemProps) *scene.Instance {
+	label := func() string { return props.Label() }
+	name := func() string { return props.Name() }
+	required := boolFrom(props.Required, false)
+	errorGet := stringFrom(props.Error)
+	hint := func() string { return props.Hint() }
+	width := func() string { return props.Width() }
+	childrenGet := func() any {
+		if props.Children == nil { return nil }
+		return props.Children()
+	}
 
 	// 错误文本节点始终存在、dynChild 返回标量，effect 可刷新；无错误时为空。
 	// OpComp 插槽，语义对齐原 opComp（FormItemControl）。
@@ -176,9 +202,8 @@ return -1},func() *scene.Instance {return scene.Render(scene.Template{Ops:[]scen
 }
 
 // stringGet 读取字符串 getter，兼容 string / func() string / func() any(signal)。
-func stringGet(props scene.Props, key string) func() string {
-	raw, ok := props[key]
-	if !ok {
+func stringFrom(raw any) func() string {
+	if raw == nil {
 		return func() string { return "" }
 	}
 	return func() string {

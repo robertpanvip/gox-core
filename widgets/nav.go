@@ -1,5 +1,7 @@
 package widgets
 
+import Signal "github.com/robertpanvip/gox-core/runtime/signal"
+
 import (
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
@@ -19,16 +21,26 @@ import (
 //
 // panels 存在时用 OpBranch 按激活索引切换内容子树；未提供时 Tabs 只渲染标签栏，
 // 业务自行在别处根据 value 决定内容。
- func Tabs(props scene.Props) *scene.Instance {
-	value := scene.Get[string](props, "value")
-	tabs := optionsFrom(props, "tabs")
-	onChange := scene.Get[scene.Handler](props, "onChange")
-	tone := scene.Get[string](props, "tone")
-	width := scene.Get[string](props, "width")
-	tabWidth := scene.Get[string](props, "tab-width")
+ type TabsProps struct {
+	  Value Signal.Signal[string]  
+	 Tabs any
+	 OnChange scene.Handler
+	  Tone Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+	  TabWidth Signal.Signal[string]  
+	 Panels any
+}
+
+ func Tabs(props TabsProps) *scene.Instance {
+	value := func() string { return props.Value() }
+	tabs := optionsFrom(props.Tabs)
+	onChange := func() scene.Handler { return props.OnChange }
+	tone := func() string { return props.Tone() }
+	width := func() string { return props.Width() }
+	tabWidth := func() string { return props.TabWidth() }
 
 	// panels: []func() any 或 func() []func() any
-	panels := panelsFrom(props, "panels")
+	panels := panelsFrom(props.Panels)
 
 	activeIndex := func() int {
 		v := value()
@@ -134,9 +146,8 @@ func tabItem(index int, o Option, value func() string, tone string, onChange sce
 }
 
 // panelsFrom 读取内容面板 getter 列表，兼容 []func() any 与 func() []func() any。
-func panelsFrom(props scene.Props, key string) []func() any {
-	raw, ok := props[key]
-	if !ok {
+func panelsFrom(raw any) []func() any {
+	if raw == nil {
 		return nil
 	}
 	switch v := evalProp(raw).(type) {
@@ -164,24 +175,26 @@ func clampInt(v, lo, hi int) int {
 
 // Segmented 分段控件（偏设置切换的紧凑标签栏，语义与 Tabs 相同但无 panels）。
 // props: value, options(alias: segments), onChange(BindValue), tone, width。
- func Segmented(props scene.Props) *scene.Instance {
-	// 支持 "options" 与 "segments" 两种键。
-	optsProps := props
-	if _, ok := props["options"]; !ok {
-		if seg, ok := props["segments"]; ok {
-			cp := make(scene.Props, len(props)+1)
-			for k, v := range props {
-				cp[k] = v
-			}
-			cp["options"] = seg
-			optsProps = cp
-		}
+ type SegmentedProps struct {
+	 Options any
+	 Segments any
+	  Value Signal.Signal[string]  
+	 OnChange scene.Handler
+	  Tone Signal.Signal[string]  
+	  Width Signal.Signal[string]  
+}
+
+ func Segmented(props SegmentedProps) *scene.Instance {
+	// 支持 Options 与 Segments 两种键。
+	rawOpts := props.Options
+	if rawOpts == nil {
+		rawOpts = props.Segments
 	}
-	value := scene.Get[string](props, "value")
-	options := optionsFrom(optsProps, "options")
-	onChange := scene.Get[scene.Handler](props, "onChange")
-	tone := scene.Get[string](props, "tone")
-	width := scene.Get[string](props, "width")
+	value := func() string { return props.Value() }
+	options := optionsFrom(rawOpts)
+	onChange := func() scene.Handler { return props.OnChange }
+	tone := func() string { return props.Tone() }
+	width := func() string { return props.Width() }
 
 	items := func() []p_TabItemInput {
 		os := options()

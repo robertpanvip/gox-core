@@ -28,7 +28,7 @@ func TestTextAndHeading(t *testing.T) {
 }
 
 func TestAvatar(t *testing.T) {
-	a := Avatar(scene.Props{"name": func() any { return "Alice" }, "tone": "purple"})
+	a := Avatar(AvatarProps{Name:Signal.New("Alice"),Tone:Signal.New("purple"),Text:Signal.New(""),Size:Signal.New(float64(40)),})
 	node := findByRole(a.Root(), "avatar")
 	if node == nil {
 		t.Fatal("未生成 avatar 节点")
@@ -116,7 +116,7 @@ func TestEmptyStateAndSkeleton(t *testing.T) {
 }
 
 func TestSpinner(t *testing.T) {
-	if findByRole(Spinner(scene.Props{"tone": "info"}).Root(), "spinner") == nil {
+	if findByRole(Spinner(SpinnerProps{Tone:Signal.New("info"),Size:Signal.New(float64(24)),}).Root(), "spinner") == nil {
 		t.Error("缺少 spinner 角色节点")
 	}
 }

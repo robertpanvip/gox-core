@@ -63,6 +63,11 @@ func QualifyImportedSnapshot(snap *syntaxapi.ContractSnapshot, alias string) *sy
 		// 两个依赖包同时导出同名 Card / Button 时互不覆盖，jsxCompCall 按调用点
 		// 书写的限定名精确命中（见 emit_jsx_comp.go 的候选名查找顺序）。
 		out.Comps[alias+"."+name] = q
+		// 小写源码名的 pub 组件（如 iconHouse）导出后为大写（IconHouse），
+		// JSX 以导出名 <widgets.IconHouse/> 书写时按大写限定名命中契约。
+		if upper := upperFirst(name); upper != name {
+			out.Comps[alias+"."+upper] = q
+		}
 	}
 	// 没有 Comps 引用到的 struct 也照常转换（保留信息完整性）。
 	for typeName := range snap.Structs {
