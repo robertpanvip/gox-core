@@ -2,7 +2,7 @@
 //
 // 背景（架构评审 §3.3 决策点 1）：
 //   - wire 统一 UTF-8 byte offset（对齐 winit / TSF / NSTextInputClient / Web）；
-//   - GoX Core 内部统一 rune offset（caretCol / selAnchor / editPlan 全是 rune）；
+//   - GoX Core 内部统一 rune offset（caretCol / selAnchor / EditPlan 全是 rune）；
 //   - Web composition* / macOS NSTextInputClient 还使用 UTF-16 code unit offset。
 //
 // 三个口径之间的转换必须**显式、集中**，不允许散落在适配层。本文件是唯一转换层。

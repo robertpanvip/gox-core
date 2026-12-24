@@ -71,13 +71,13 @@ import (
 			ts := tabs()
 			out := make([]any, len(ts))
 			for i, o := range ts {
-				out[i] = tabItemInput{index: i, option: o}
+				out[i] = p_TabItemInput{index: i, option: o}
 			}
 			return out
 		},
-		func(v any) any { return v.(tabItemInput).option.Value },
+		func(v any) any { return v.(p_TabItemInput).option.Value },
 		func(v any) *scene.Instance {
-			in := v.(tabItemInput)
+			in := v.(p_TabItemInput)
 			return tabItem(in.index, in.option, value, tone(), onChange(), tabWidth())
 		},
 	)
@@ -104,7 +104,7 @@ import (
 	return scene.Render(scene.Template{Ops: ops, N: nSlots}, getters...)
 }
 
-type tabItemInput struct {
+type p_TabItemInput struct {
 	index  int
 	option Option
 }
@@ -183,13 +183,13 @@ func clampInt(v, lo, hi int) int {
 	tone := scene.Get[string](props, "tone")
 	width := scene.Get[string](props, "width")
 
-	items := func() []tabItemInput {
+	items := func() []p_TabItemInput {
 		os := options()
-		out := make([]tabItemInput, len(os))
+		out := make([]p_TabItemInput, len(os))
 		for i, o := range os {
-			out[i] = tabItemInput{index: i, option: o}
+			out[i] = p_TabItemInput{index: i, option: o}
 		}
 		return out
 	}
-	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"segmented",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"gap",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"3",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpFor,Slot:6,},scene.Op{Code:scene.OpClose,},},N:7,},func() any{return width ( )},func() any{return ThemeBorder},func() any{return HairlineWidth},func() any{return RadiusControl},func() any{return CornerStyleContinuous},func() any{return ThemePanel},scene.ForGetterOfSignal[tabItemInput](func() []tabItemInput {return items ( )},func(v tabItemInput) any {return v . option . Value},func(v func() tabItemInput) *scene.Instance {return tabItem(v().index,v().option,value,tone(),onChange(),"")}))
+	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"segmented",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"row",Key:"flex-direction",},scene.Op{Code:scene.OpAttr,Arg:"2",Key:"gap",},scene.Op{Code:scene.OpOptAttr,Key:"width",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"border",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"border-width",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:3,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:4,},scene.Op{Code:scene.OpAttr,Arg:"3",Key:"padding",},scene.Op{Code:scene.OpDynAttr,Key:"bg",Slot:5,},scene.Op{Code:scene.OpFor,Slot:6,},scene.Op{Code:scene.OpClose,},},N:7,},func() any{return width ( )},func() any{return ThemeBorder},func() any{return HairlineWidth},func() any{return RadiusControl},func() any{return CornerStyleContinuous},func() any{return ThemePanel},scene.ForGetterOfSignal[p_TabItemInput](func() []p_TabItemInput {return items ( )},func(v p_TabItemInput) any {return v . option . Value},func(v func() p_TabItemInput) *scene.Instance {return tabItem(v().index,v().option,value,tone(),onChange(),"")}))
 }

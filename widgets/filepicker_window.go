@@ -152,8 +152,8 @@ import (
 	return a, nil
 }
 
-var errNilHandle = &windowError{"widgets: app.Handle 不能为 nil"}
+var errNilHandle = &p_WindowError{"widgets: app.Handle 不能为 nil"}
 
-type windowError struct{ msg string }
+type p_WindowError struct{ msg string }
 
- func (e *windowError) Error() string { return e.msg }
+ func (e *p_WindowError) Error() string { return e.msg }

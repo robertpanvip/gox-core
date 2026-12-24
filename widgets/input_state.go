@@ -37,15 +37,15 @@ import (
 	 selAnchor      Signal.Signal[int]    // 选区锚点列；-1 表示无选区
 	 windowStart    Signal.Signal[int]    // 拖选锁定的窗口起始 rune 列；-1 表示不覆盖
 
-	undoStack []inputEditSnapshot // 撤销栈：编辑前快照（含历史文本副本）
-	redoStack []inputEditSnapshot // 重做栈
+	undoStack []p_InputEditSnapshot // 撤销栈：编辑前快照（含历史文本副本）
+	redoStack []p_InputEditSnapshot // 重做栈
 }
 
-// inputEditSnapshot 是一次编辑前的完整快照。文本权威在业务 value，InputState
+// InputEditSnapshot 是一次编辑前的完整快照。文本权威在业务 value，InputState
 // 自身不持有当前文本，故撤销快照必须存一份历史文本副本（与 Editor 的 undoStack
 // 存历史 Doc 根同理）。撤销时把 Text 经 dispatchText 回写业务，再把光标/选区/组字
 // 恢复到快照值——不产生第二个文本权威。
-type inputEditSnapshot struct {
+type p_InputEditSnapshot struct {
 	 Text        string
 	 Caret       int  // 编辑前的生效光标列（EffectiveCaret）
 	 SelAnchor   int  // 编辑前的选区锚点；-1 无选区
@@ -510,8 +510,8 @@ func caretPickColumnState(text string, x float64) int {
 
 // snapshotEdit 捕获编辑前的快照。beforeText 为编辑前的完整文本，由调用方传入
 // （文本权威在业务 value，InputState 自身不存当前文本）；光标/选区/组字取自 state。
-func (s *InputState) snapshotEdit(beforeText string) inputEditSnapshot {
-	return inputEditSnapshot{
+func (s *InputState) snapshotEdit(beforeText string) p_InputEditSnapshot {
+	return p_InputEditSnapshot{
 		Text:        beforeText,
 		Caret:       s.EffectiveCaret(beforeText),
 		SelAnchor:   s.selAnchor(),
@@ -533,13 +533,13 @@ func (s *InputState) snapshotEdit(beforeText string) inputEditSnapshot {
 // peekUndo / peekRedo 窥视栈顶快照但不改栈。
 // 分两段（peek → 回写文本 → commit）是为了保证「文本回写成功后才推进历史」：
 // dispatchText 可能失败（节点无 onInput handler），失败时历史栈保持原样。
- func (s *InputState) PeekUndo() (snap inputEditSnapshot, ok bool) {
+ func (s *InputState) PeekUndo() (snap p_InputEditSnapshot, ok bool) {
 	if len(s.undoStack) == 0 {
 		return snap, false
 	}
 	return s.undoStack[len(s.undoStack)-1], true
 }
- func (s *InputState) PeekRedo() (snap inputEditSnapshot, ok bool) {
+ func (s *InputState) PeekRedo() (snap p_InputEditSnapshot, ok bool) {
 	if len(s.redoStack) == 0 {
 		return snap, false
 	}
@@ -561,7 +561,7 @@ func (s *InputState) snapshotEdit(beforeText string) inputEditSnapshot {
 
 // restoreEdit 把光标/选区/组字恢复到快照值。文本本身由调用方经 dispatchText 回写。
 // 撤销后组字态清空（未上屏预览不参与历史），窗口锁定解除恢复正常跟随。
- func (s *InputState) RestoreEdit(snap inputEditSnapshot) {
+ func (s *InputState) RestoreEdit(snap p_InputEditSnapshot) {
 	s.caretCol(snap.Caret)
 	s.caretPinned(snap.CaretPinned)
 	s.selAnchor(snap.SelAnchor)

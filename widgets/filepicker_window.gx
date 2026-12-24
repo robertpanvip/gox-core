@@ -152,8 +152,8 @@ pub func OpenModalWindow(handle *app.Handle, st *ModalState, cfg app.WindowConfi
 	return a, nil
 }
 
-var errNilHandle = &windowError{"widgets: app.Handle 不能为 nil"}
+var errNilHandle = &WindowError{"widgets: app.Handle 不能为 nil"}
 
-type windowError struct{ msg string }
+type WindowError struct{ msg string }
 
-pub func (e *windowError) Error() string { return e.msg }
+pub func (e *WindowError) Error() string { return e.msg }

@@ -38,7 +38,7 @@ import (
  func (c *Context[T]) Use() func() T {
 	if v, ok := Signal.LookupValue(Signal.GetOwner(), c); ok {
 		switch sig := v.(type) {
-		case *valueCell[T]:
+		case *p_ValueCell[T]:
 			return sig.get
 		case func() T:
 			return sig
@@ -64,9 +64,9 @@ import (
 // 处于 Provider 子树内时读该 Provider 的值，否则读默认值。
  func (c *Context[T]) Value() T { return c.Use()() }
 
-// valueCell 承载 Provider 的值。静态值用恒 getter；动态值用 Signal.computed，
+// ValueCell 承载 Provider 的值。静态值用恒 getter；动态值用 Signal.computed，
 // 使上游 signal 变化时订阅该 cell 的消费者 effect 被精确唤醒。
-type valueCell[T any] struct {
+type p_ValueCell[T any] struct {
 	get func() T
 }
 
@@ -106,15 +106,15 @@ type valueCell[T any] struct {
 	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"context-provider",Key:"gx-role",},scene.Op{Code:scene.OpDynChild,Slot:0,},scene.Op{Code:scene.OpClose,},},N:1,},func() any{return inst})
 }
 
-// makeCell 把 Provider 的 value prop 规整成响应式 valueCell。
+// makeCell 把 Provider 的 value prop 规整成响应式 ValueCell。
 // 静态值退化成恒 getter；getter 形式用 Computed 订阅上游，值变化可被消费者感知。
-func makeCell[T any](v any) *valueCell[T] {
+func makeCell[T any](v any) *p_ValueCell[T] {
 	switch x := v.(type) {
 	case func() T:
 		// 保持 getter 的原生依赖追踪：直接复用，不额外 Computed（少一层）。
-		return &valueCell[T]{get: x}
+		return &p_ValueCell[T]{get: x}
 	case func() any:
-		return &valueCell[T]{get: func() T {
+		return &p_ValueCell[T]{get: func() T {
 			if t, ok := x().(T); ok {
 				return t
 			}
@@ -122,9 +122,9 @@ func makeCell[T any](v any) *valueCell[T] {
 			return zero
 		}}
 	case T:
-		return &valueCell[T]{get: func() T { return x }}
+		return &p_ValueCell[T]{get: func() T { return x }}
 	default:
 		var zero T
-		return &valueCell[T]{get: func() T { return zero }}
+		return &p_ValueCell[T]{get: func() T { return zero }}
 	}
 }

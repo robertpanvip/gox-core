@@ -60,15 +60,15 @@ pub type EditorState struct {
     sig preeditSelEnd   int // preedit 内部候选选中终点（rune）；-1 无
 
     rowVers *Signal.Vec[int] // 每行的独立版本信号（细粒度订阅）
-    undoStack []editSnapshot
-    redoStack []editSnapshot
+    undoStack []EditSnapshot
+    redoStack []EditSnapshot
 
-    tokenCache    [][]token
+    tokenCache    [][]Token
     lineTextCache []string
     textCache     []string
     gradientCache []string
 
-    palette *editorPalette // 当前主题的语法色 getter（Editor 建树期建立）
+    palette *EditorPalette // 当前主题的语法色 getter（Editor 建树期建立）
 }
 
 // NewEditorState 创建一个编辑器实例。source 为空时用默认示例源码。
@@ -123,31 +123,31 @@ func resizeStr(in []string, n int) []string {
     copy(out, in)
     return out
 }
-func resizeTokens(in [][]token, n int) [][]token {
+func resizeTokens(in [][]Token, n int) [][]Token {
     if len(in) == n { return in }
-    out := make([][]token, n)
+    out := make([][]Token, n)
     copy(out, in)
     return out
 }
 
-// editSnapshot / token 是实例内部数据类型（值类型，不参与响应式）。
+// EditSnapshot / Token 是实例内部数据类型（值类型，不参与响应式）。
 // Doc 保存编辑前的 Rope 根指针：持久结构共享让快照成本从 O(N) 全文拷贝
 // 降为 O(1) 指针赋值；Text 保留兼容（供尚走 string 路径的调用方读取）。
-type editSnapshot struct { pub Doc *Rope.Rope; pub Text string; pub Ln int; pub Col int }
-type token struct { pub Text string; pub Color string } // Color 存语义 token 名，渲染时按主题解析
+type EditSnapshot struct { pub Doc *Rope.Rope; pub Text string; pub Ln int; pub Col int }
+type Token struct { pub Text string; pub Color string } // Color 存语义 token 名，渲染时按主题解析
 
 // ---- 语法色 token 解析 ----
 // 语法色的 getter 必须在 Editor 建树期通过 UseToken 建立（Context 依赖 Owner）。
 // palette 缓存这些 getter；渲染 getter 读 palette.color(name)() 时会登记主题依赖，
 // 主题切换自动重绘。palette 未建立（如测试直接调命令）时用深色常量兜底。
 
-type editorPalette struct {
+type EditorPalette struct {
     text, keyword, str, number, comment, tag, attr, punct func() string
     bg, gutter, active, caret, sel, selSolid, selFg func() string
 }
 
-func newEditorPalette() *editorPalette {
-    return &editorPalette{
+func newEditorPalette() *EditorPalette {
+    return &EditorPalette{
         text: UseToken("syntaxtext"), keyword: UseToken("syntaxkeyword"),
         str: UseToken("syntaxstring"), number: UseToken("syntaxnumber"),
         comment: UseToken("syntaxcomment"), tag: UseToken("syntaxtag"),
@@ -434,17 +434,17 @@ func (s *EditorState) deleteSelectionInner() {
 // snapshot 捕获编辑前状态：持久 Rope 根 O(1) 指针赋值即可，不读全文字符串
 // （Text 留空；restore 优先用 Doc，老快照无 Doc 时才回退 Text）。这让 pushUndo
 // 保持 O(1)，高频输入不会因撤销栈触发 O(N) 序列化。
-func (s *EditorState) snapshot() editSnapshot {
-    return editSnapshot{Doc: s.doc, Ln: s.cursorLine, Col: s.cursorCol}
+func (s *EditorState) snapshot() EditSnapshot {
+    return EditSnapshot{Doc: s.doc, Ln: s.cursorLine, Col: s.cursorCol}
 }
 
 func (s *EditorState) pushUndo() {
     s.undoStack = append(s.undoStack, s.snapshot())
-    s.redoStack = []editSnapshot{}
+    s.redoStack = []EditSnapshot{}
 }
 
 // restore 从快照恢复：优先用持久 Doc 根（免 Rope.Of 重建），兼容无 Doc 的老快照。
-func (s *EditorState) restore(st editSnapshot) {
+func (s *EditorState) restore(st EditSnapshot) {
     if st.Doc != nil {
         s.setSourceFromRope(st.Doc, st.Doc.String())
     } else {
@@ -1101,18 +1101,18 @@ func matchBrace(line string, start int) int {
 
 // highlight 把一行源码切成带语义色的 token，拼回去严格等于原文。
 // 颜色存语义名（keyword/str/number/comment/tag/attr/punct/text），渲染按主题解析。
-func highlight(line string) []token {
-    out := make([]token, 0, len(line)/2 + 1)
+func highlight(line string) []Token {
+    out := make([]Token, 0, len(line)/2 + 1)
     i := 0
     inTag := false
     tagNamePending := false
     for i < len(line) {
         if inTag {
             if line[i] == '>' {
-                out = append(out, token{Text: ">", Color: "punct"}); i = i + 1; inTag = false; continue
+                out = append(out, Token{Text: ">", Color: "punct"}); i = i + 1; inTag = false; continue
             }
             if line[i] == '/' && i+1 < len(line) && line[i+1] == '>' {
-                out = append(out, token{Text: "/>", Color: "punct"}); i = i + 2; inTag = false; continue
+                out = append(out, Token{Text: "/>", Color: "punct"}); i = i + 2; inTag = false; continue
             }
             if line[i] == '"' {
                 j := i + 1
@@ -1121,14 +1121,14 @@ func highlight(line string) []token {
                     j = j + 1
                 }
                 if j < len(line) { j = j + 1 }
-                out = append(out, token{Text: line[i:j], Color: "str"}); i = j; continue
+                out = append(out, Token{Text: line[i:j], Color: "str"}); i = j; continue
             }
             if line[i] == '{' {
                 close := matchBrace(line, i)
-                out = append(out, token{Text: "{", Color: "punct"})
+                out = append(out, Token{Text: "{", Color: "punct"})
                 if close < len(line) {
                     for _, t := range highlight(line[i+1 : close]) { out = append(out, t) }
-                    out = append(out, token{Text: "}", Color: "punct"})
+                    out = append(out, Token{Text: "}", Color: "punct"})
                     i = close + 1
                 } else { i = i + 1 }
                 continue
@@ -1142,21 +1142,21 @@ func highlight(line string) []token {
                 }
                 c := "attr"
                 if tagNamePending { c = "tag"; tagNamePending = false }
-                out = append(out, token{Text: line[i:j], Color: c}); i = j; continue
+                out = append(out, Token{Text: line[i:j], Color: c}); i = j; continue
             }
             c := "punct"
             if line[i] == ' ' || line[i] == '\t' { c = "text" }
-            out = append(out, token{Text: line[i : i+1], Color: c}); i = i + 1; continue
+            out = append(out, Token{Text: line[i : i+1], Color: c}); i = i + 1; continue
         }
 
         if line[i] == '<' && i+1 < len(line) && (isAlpha(line[i+1]) || line[i+1] == '/') {
-            out = append(out, token{Text: "<", Color: "punct"})
+            out = append(out, Token{Text: "<", Color: "punct"})
             i = i + 1; inTag = true; tagNamePending = true
-            if line[i] == '/' { out = append(out, token{Text: "/", Color: "punct"}); i = i + 1 }
+            if line[i] == '/' { out = append(out, Token{Text: "/", Color: "punct"}); i = i + 1 }
             continue
         }
         if i+1 < len(line) && line[i] == '/' && line[i+1] == '/' {
-            out = append(out, token{Text: line[i:], Color: "comment"}); break
+            out = append(out, Token{Text: line[i:], Color: "comment"}); break
         }
         if line[i] == '"' {
             j := i + 1
@@ -1165,7 +1165,7 @@ func highlight(line string) []token {
                 j = j + 1
             }
             if j < len(line) { j = j + 1 }
-            out = append(out, token{Text: line[i:j], Color: "str"}); i = j; continue
+            out = append(out, Token{Text: line[i:j], Color: "str"}); i = j; continue
         }
         if isAlpha(line[i]) {
             j := i + 1
@@ -1173,16 +1173,16 @@ func highlight(line string) []token {
             w := line[i:j]
             c := "text"
             if isKeyword(w) { c = "keyword" }
-            out = append(out, token{Text: w, Color: c}); i = j; continue
+            out = append(out, Token{Text: w, Color: c}); i = j; continue
         }
         if line[i] >= '0' && line[i] <= '9' {
             j := i + 1
             for j < len(line) && isAlnum(line[j]) { j = j + 1 }
-            out = append(out, token{Text: line[i:j], Color: "number"}); i = j; continue
+            out = append(out, Token{Text: line[i:j], Color: "number"}); i = j; continue
         }
         c := "punct"
         if line[i] == ' ' || line[i] == '\t' { c = "text" }
-        out = append(out, token{Text: line[i : i+1], Color: c}); i = i + 1
+        out = append(out, Token{Text: line[i : i+1], Color: c}); i = i + 1
     }
     return out
 }
@@ -1195,7 +1195,7 @@ func runeWidth(v string) int {
     return n
 }
 
-func joinLineText(toks []token) string {
+func joinLineText(toks []Token) string {
     var b strings.Builder
     for _, t := range toks { b.WriteString(t.Text) }
     return b.String()
@@ -1203,7 +1203,7 @@ func joinLineText(toks []token) string {
 
 // buildGradient 把一行的语义 token 编码成 CSS linear-gradient。
 // resolve 把语义名解析成当前主题色（渲染 getter 现场调用，主题切换自动生效）。
-func (s *EditorState) buildGradient(toks []token) string {
+func (s *EditorState) buildGradient(toks []Token) string {
     var b strings.Builder
     b.WriteString("linear-gradient(90deg")
     pos := 0

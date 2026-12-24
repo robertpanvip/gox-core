@@ -50,8 +50,8 @@ import (
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 )
 
-// pickerEntry 是文件列表的一行（读盘投影，非响应式）。
-type pickerEntry struct {
+// PickerEntry 是文件列表的一行（读盘投影，非响应式）。
+type PickerEntry struct {
 	pub name string
 	pub path string
 	pub isDir bool
@@ -59,8 +59,8 @@ type pickerEntry struct {
 	pub mod string
 }
 
-// pickerFavorite 是侧边栏收藏项。
-type pickerFavorite struct {
+// PickerFavorite 是侧边栏收藏项。
+type PickerFavorite struct {
 	pub icon string
 	pub label string
 	pub path string
@@ -77,7 +77,7 @@ pub type AppleFilePickerState struct {
 	sig scrollTop    float64
 	sig rev          float64 // 数据版本号：scan 后 +1，驱动 Entries/Dir/Selected getter 重算
 
-	entries  []pickerEntry
+	entries  []PickerEntry
 	history  []string
 	histPos  int
 	opts     FileOptions
@@ -151,7 +151,7 @@ pub func (s *AppleFilePickerState) isSelected(target string) bool {
 	}
 	return false
 }
-pub func (s *AppleFilePickerState) entries() []pickerEntry {
+pub func (s *AppleFilePickerState) entries() []PickerEntry {
 	_ = s.rev
 	return s.entries
 }
@@ -318,7 +318,7 @@ func (s *AppleFilePickerState) applyHist() {
 // scan 真实读盘：目录优先、按名排序（os.ReadDir 已排序，两遍扫描分目录/文件），
 // 跳过隐藏文件，应用 Directory 模式、扩展名过滤与搜索词过滤。
 func (s *AppleFilePickerState) scan() {
-	out := []pickerEntry{}
+	out := []PickerEntry{}
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		s.entries = out
@@ -353,7 +353,7 @@ func (s *AppleFilePickerState) scan() {
 				}
 				mod = info.ModTime().Format("2006-01-02")
 			}
-			out = append(out, pickerEntry{Name: name, Path: full, IsDir: e.IsDir(), Size: size, Mod: mod})
+			out = append(out, PickerEntry{Name: name, Path: full, IsDir: e.IsDir(), Size: size, Mod: mod})
 		}
 	}
 	s.entries = out
@@ -475,12 +475,12 @@ func fpFormatSize(n int64) string {
 	return strconv.formatFloat(float64(n)/(1024*1024*1024), 'f', 1, 64) + " GB"
 }
 
-func fpFavorites() []pickerFavorite {
+func fpFavorites() []PickerFavorite {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return []pickerFavorite{}
+		return []PickerFavorite{}
 	}
-	return []pickerFavorite{
+	return []PickerFavorite{
 		{icon: "house", label: "主目录", path: home},
 		{icon: "folder", label: "桌面", path: filepath.Join(home, "Desktop")},
 		{icon: "folder", label: "文稿", path: filepath.Join(home, "Documents")},
@@ -674,13 +674,13 @@ func fpSidebar(st *AppleFilePickerState) *scene.Instance {
         overflow="scroll"
     >
         <span fontSize={FontFootnote} color={subtleOf()} padding="8">收藏</span>
-        <For each={favs} key={(f pickerFavorite) => f.Path}>
-            {(f pickerFavorite) => fpFavoriteRow(f(), st)}
+        <For each={favs} key={(f PickerFavorite) => f.Path}>
+            {(f PickerFavorite) => fpFavoriteRow(f(), st)}
         </For>
     </div>
 }
 
-func fpFavoriteRow(f pickerFavorite, st *AppleFilePickerState) *scene.Instance {
+func fpFavoriteRow(f PickerFavorite, st *AppleFilePickerState) *scene.Instance {
 	textOf := tkText()
 	subtleOf := tkMuted()
 	active := func() bool { return st.Dir() == f.Path }
@@ -743,7 +743,7 @@ func fpColumnHeader() *scene.Instance {
     </div>
 }
 
-func fpRow(e pickerEntry, st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
+func fpRow(e PickerEntry, st *AppleFilePickerState, confirm func(scene.EventContext)) *scene.Instance {
 	textOf := tkText()
 	selected := func() bool { return st.isSelected(e.Path) }
 	bg := func() string {
@@ -835,8 +835,8 @@ func fpFileList(st *AppleFilePickerState, confirm func(scene.EventContext)) *sce
         scrollTop={scrollTop()}
     >
         {fpColumnHeader()}
-        <For each={st.Entries()} key={(e pickerEntry) => e.Path}>
-            {(e pickerEntry) => fpRow(e(), st, confirm)}
+        <For each={st.Entries()} key={(e PickerEntry) => e.Path}>
+            {(e PickerEntry) => fpRow(e(), st, confirm)}
         </For>
     </div>
 }

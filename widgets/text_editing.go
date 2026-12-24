@@ -10,8 +10,8 @@
 // 二维 (line,col) 经 Rope.LineColToOffset / OffsetToLineCol 无损换算（Editor 侧适配时）。
 //
 // 跨文件约定：GX 编译器对 struct 字段「定义侧大写→p_ 私有化 / 访问侧小写→首字母大写化」，
-// 两侧无法对齐。因此 editPlan 只在**本文件内**用小写字段访问，对外一律通过端到端
-// 小写函数暴露（小写函数名跨 .gx 文件原名可见），调用方不直接碰 editPlan 字段。
+// 两侧无法对齐。因此 EditPlan 只在**本文件内**用小写字段访问，对外一律通过端到端
+// 小写函数暴露（小写函数名跨 .gx 文件原名可见），调用方不直接碰 EditPlan 字段。
 package widgets
 
 import (
@@ -79,11 +79,11 @@ func wordRunAt(line string, col int) (int, int) {
 	return start, end
 }
 
-// editPlan 是一次编辑的纯决策结果（文件内私有，不跨文件暴露字段）：
+// EditPlan 是一次编辑的纯决策结果（文件内私有，不跨文件暴露字段）：
 //   - 删除 [delStart, delEnd) rune 区间；
 //   - 在该区间原位插入 insert；
 //   - 编辑后光标落到 caret（rune offset）。
-type editPlan struct {
+type p_EditPlan struct {
 	delStart int
 	delEnd   int
 	caret    int
@@ -107,7 +107,7 @@ func clampEdit(n int, v int) int {
 
 // ---- grapheme cluster 边界（UAX#29，对齐浏览器退格/前删按字形簇）----
 //
-// 坐标统一为 rune offset，与 editPlan 一致。uniseg.StepString 按完整 UAX#29
+// 坐标统一为 rune offset，与 EditPlan 一致。uniseg.StepString 按完整 UAX#29
 // 规则切分 grapheme cluster（emoji ZWJ 序列、带音标字符、区域指示符对等都不会被拆开）。
 // 关键性质：cluster 不跨换行符，故 Editor 只需传「当前行局部文本」即可精确算边界，
 // 避免对整篇 Rope 做 O(N) 展平；Input 为单行，直接传全文。
@@ -170,11 +170,11 @@ func graphemeEndAfter(text string, pos int) int {
 }
 
 // planInsert 在选区（或光标）处插入文本：有选区先替换选区，光标落在插入串末尾。
-func planInsert(n int, selStart int, selEnd int, text string) editPlan {
+func planInsert(n int, selStart int, selEnd int, text string) p_EditPlan {
 	if text == "" {
 		// no-op：光标保持在调用方传入的位置（selStart），不要回退到 0。
 		c := clampEdit(n, selStart)
-		return editPlan{delStart: c, delEnd: c, caret: c, insert: "", changed: false}
+		return p_EditPlan{delStart: c, delEnd: c, caret: c, insert: "", changed: false}
 	}
 	s := clampEdit(n, selStart)
 	e := clampEdit(n, selEnd)
@@ -184,58 +184,58 @@ func planInsert(n int, selStart int, selEnd int, text string) editPlan {
 		e = t
 	}
 	caret := s + len([]rune(text))
-	return editPlan{delStart: s, delEnd: e, caret: caret, insert: text, changed: true}
+	return p_EditPlan{delStart: s, delEnd: e, caret: caret, insert: text, changed: true}
 }
 
 // planBackspace 退格：有选区删选区，否则删光标左侧一个 grapheme 簇（列 0 无动作）。
 // clusterStart 是调用方按 UAX#29 算出的左侧簇起点（绝对 rune offset）；合法时用它
 // 替换默认的单 rune 回退。行首时 clusterStart==c，回退到 c-1 即删换行符合并上一行。
-func planBackspace(n int, selStart int, selEnd int, caret int, clusterStart int) editPlan {
+func planBackspace(n int, selStart int, selEnd int, caret int, clusterStart int) p_EditPlan {
 	s := clampEdit(n, selStart)
 	e := clampEdit(n, selEnd)
 	if e > s {
-		return editPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
+		return p_EditPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
 	}
 	c := clampEdit(n, caret)
 	if c == 0 {
-		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
+		return p_EditPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
 	}
 	del := c - 1 // 单 rune 回退（跨行合并 / 调用方未提供合法簇边界时）
 	if clusterStart >= 0 && clusterStart < c {
 		del = clusterStart
 	}
-	return editPlan{delStart: del, delEnd: c, caret: del, insert: "", changed: true}
+	return p_EditPlan{delStart: del, delEnd: c, caret: del, insert: "", changed: true}
 }
 
 // planDeleteForward 前向删（Delete 键）：有选区删选区，否则删光标右侧一个 grapheme 簇（末尾无动作）。
 // clusterEnd 是调用方按 UAX#29 算出的右侧簇终点（开区间绝对 rune offset）；合法时用它
 // 替换默认的单 rune 回退。行尾时 clusterEnd==c，回退到 c+1 即删换行符合并下一行。
-func planDeleteForward(n int, selStart int, selEnd int, caret int, clusterEnd int) editPlan {
+func planDeleteForward(n int, selStart int, selEnd int, caret int, clusterEnd int) p_EditPlan {
 	s := clampEdit(n, selStart)
 	e := clampEdit(n, selEnd)
 	if e > s {
-		return editPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
+		return p_EditPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
 	}
 	c := clampEdit(n, caret)
 	if c >= n {
 		// no-op：光标保持在调用方传入的位置（clamp 到 [0,n]），不要回退到 0。
-		return editPlan{delStart: c, delEnd: c, caret: c, insert: "", changed: false}
+		return p_EditPlan{delStart: c, delEnd: c, caret: c, insert: "", changed: false}
 	}
 	end := c + 1 // 单 rune 回退
 	if clusterEnd > c && clusterEnd <= n {
 		end = clusterEnd
 	}
-	return editPlan{delStart: c, delEnd: end, caret: c, insert: "", changed: true}
+	return p_EditPlan{delStart: c, delEnd: end, caret: c, insert: "", changed: true}
 }
 
 // planDeleteSelection 删除当前选区（Ctrl+X 剪半边）；无选区无动作。
-func planDeleteSelection(n int, selStart int, selEnd int) editPlan {
+func planDeleteSelection(n int, selStart int, selEnd int) p_EditPlan {
 	s := clampEdit(n, selStart)
 	e := clampEdit(n, selEnd)
 	if e <= s {
-		return editPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
+		return p_EditPlan{delStart: 0, delEnd: 0, caret: 0, insert: "", changed: false}
 	}
-	return editPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
+	return p_EditPlan{delStart: s, delEnd: e, caret: s, insert: "", changed: true}
 }
 
 // planSelectAll 全选：返回 [0,n] 区间的锚点与光标。
@@ -247,7 +247,7 @@ func planSelectAll(n int) (int, int) {
 }
 
 // applyPlanToString 把决策应用到 string：删除 [delStart,delEnd) 再插入 insert。
-func applyPlanToString(text string, p editPlan) string {
+func applyPlanToString(text string, p p_EditPlan) string {
 	if !p.changed {
 		return text
 	}
@@ -262,7 +262,7 @@ func applyPlanToString(text string, p editPlan) string {
 }
 
 // ---- 对外端到端函数：返回 (next 文本, 新光标, 是否变更) ----
-// Input 侧只调这些函数，不碰 editPlan 字段；决策逻辑仍然只有这一份。
+// Input 侧只调这些函数，不碰 EditPlan 字段；决策逻辑仍然只有这一份。
 
 // editInsertString 插入/粘贴：在选区处插入 text，返回新文本与新光标。
 func editInsertString(value string, selStart int, selEnd int, text string) (string, int, bool) {
@@ -297,7 +297,7 @@ func editDeleteSelectionString(value string, selStart int, selEnd int) (string, 
 // applyPlanToRope 把决策应用到 Rope：先删 [delStart,delEnd)，再在 delStart 插入 insert。
 // 返回 (新 Rope, 新光标 rune offset)。Rope 的 Delete/Insert 均为一维 rune offset，
 // 自带越界夹紧，与 string 应用器同口径。
-func applyPlanToRope(r *Rope.Rope, p editPlan) (*Rope.Rope, int) {
+func applyPlanToRope(r *Rope.Rope, p p_EditPlan) (*Rope.Rope, int) {
 	nr := r
 	if p.changed {
 		if p.delEnd > p.delStart {
@@ -359,9 +359,9 @@ func editDeleteSelectionRope(r *Rope.Rope, n int, selStart int, selEnd int) (*Ro
 	return applyPlanToRope(r, p)
 }
 
-// textEditing 是文本访问抽象：Editor 用 Rope 适配，Input 用 string 适配。
-// 作为编译期契约保留；编辑决策已解耦到 editPlan，不依赖此接口的具体方法集。
-type textEditing interface {
+// TextEditing 是文本访问抽象：Editor 用 Rope 适配，Input 用 string 适配。
+// 作为编译期契约保留；编辑决策已解耦到 EditPlan，不依赖此接口的具体方法集。
+type p_TextEditing interface {
 	len() int
 	text() string
 }

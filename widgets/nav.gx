@@ -71,13 +71,13 @@ pub func Tabs(props scene.Props) *scene.Instance {
 			ts := tabs()
 			out := make([]any, len(ts))
 			for i, o := range ts {
-				out[i] = tabItemInput{index: i, option: o}
+				out[i] = TabItemInput{index: i, option: o}
 			}
 			return out
 		},
-		func(v any) any { return v.(tabItemInput).option.Value },
+		func(v any) any { return v.(TabItemInput).option.Value },
 		func(v any) *scene.Instance {
-			in := v.(tabItemInput)
+			in := v.(TabItemInput)
 			return tabItem(in.index, in.option, value, tone(), onChange(), tabWidth())
 		},
 	)
@@ -104,7 +104,7 @@ pub func Tabs(props scene.Props) *scene.Instance {
 	return scene.render(scene.Template{Ops: ops, N: nSlots}, getters...)
 }
 
-type tabItemInput struct {
+type TabItemInput struct {
 	index  int
 	option Option
 }
@@ -199,11 +199,11 @@ pub func Segmented(props scene.Props) *scene.Instance {
 	tone := scene.get[string](props, "tone")
 	width := scene.get[string](props, "width")
 
-	items := func() []tabItemInput {
+	items := func() []TabItemInput {
 		os := options()
-		out := make([]tabItemInput, len(os))
+		out := make([]TabItemInput, len(os))
 		for i, o := range os {
-			out[i] = tabItemInput{index: i, option: o}
+			out[i] = TabItemInput{index: i, option: o}
 		}
 		return out
 	}
@@ -219,8 +219,8 @@ pub func Segmented(props scene.Props) *scene.Instance {
         padding="3"
         bg={ThemePanel}
     >
-        <For each={items()} key={(v tabItemInput) => v.option.Value}>
-            {(v tabItemInput) => tabItem(v().index, v().option, value, tone(), onChange(), "")}
+        <For each={items()} key={(v TabItemInput) => v.option.Value}>
+            {(v TabItemInput) => tabItem(v().index, v().option, value, tone(), onChange(), "")}
         </For>
     </div>
 }

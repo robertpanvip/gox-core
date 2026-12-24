@@ -9,7 +9,7 @@ package widgets
 //
 //	原生层（各后端/装配层各自实现）：实现 FileDialog 接口并注册。
 //	   - Rust 桌面端：rfd / winit 原生对话框（见 backend/rust/go/filedialog.go）。
-//	   - Skia / headless：无窗口环境安全降级（见 noopFileDialog）。
+//	   - Skia / headless：无窗口环境安全降级（见 NoopFileDialog）。
 //
 // 这样"结构"用 GX 验证、能力由原生各自实现，与 Window/Backend 的
 // Contract + Adapter 模型完全一致，核心 widgets 包零平台依赖。
@@ -36,20 +36,20 @@ import (
 
 var (
 	fileDialogMu sync.RWMutex
-	fileDialog   FileDialog = noopFileDialog{}
+	fileDialog   FileDialog = p_NoopFileDialog{}
 )
 
-// noopFileDialog 是安全降级：未注册任何实现时返回空选择，不 panic。
+// NoopFileDialog 是安全降级：未注册任何实现时返回空选择，不 panic。
 // headless / 测试 / 不支持对话框的后端走这里。
-type noopFileDialog struct{}
+type p_NoopFileDialog struct{}
 
- func (noopFileDialog) OpenFile(FileOptions) ([]string, error) { return nil, nil }
+ func (p_NoopFileDialog) OpenFile(FileOptions) ([]string, error) { return nil, nil }
 
 // RegisterFileDialog 注册全局文件对话框实现。传 nil 复位为 noop。
  func RegisterFileDialog(d FileDialog) {
 	fileDialogMu.Lock()
 	if d == nil {
-		fileDialog = noopFileDialog{}
+		fileDialog = p_NoopFileDialog{}
 	} else {
 		fileDialog = d
 	}

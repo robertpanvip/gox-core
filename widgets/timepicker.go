@@ -29,10 +29,10 @@ import (
 
 var timePickerSeq atomic.Uint64
 
-type timeSegment int
+type p_TimeSegment int
 
 const (
-	segHour timeSegment = iota
+	segHour p_TimeSegment = iota
 	segMinute
 	segSecond
 )
@@ -78,7 +78,7 @@ const (
 	}
 
 	// 回传新时间：保留原值的有效片段，仅覆盖被改的段。
-	emit := func(ctx scene.EventContext, seg timeSegment, n int) {
+	emit := func(ctx scene.EventContext, seg p_TimeSegment, n int) {
 		cur := parse()
 		cur[int(seg)] = n
 		hh, mm, ss := cur[0], cur[1], cur[2]
@@ -115,7 +115,7 @@ const (
 		}
 		return fmt.Sprintf("%02d", v)
 	}
-	segText := func(seg timeSegment) string {
+	segText := func(seg p_TimeSegment) string {
 		v := parse()[int(seg)]
 		switch seg {
 		case segHour:
@@ -135,7 +135,7 @@ const (
 
 	// 三段触发器。每段点击切换 openSeg；每段占一个独立 OpComp 插槽（一个 slot
 	// 只能挂一个组件实例，共用会互相覆盖）。
-	segments := []timeSegment{segHour, segMinute}
+	segments := []p_TimeSegment{segHour, segMinute}
 	if withSeconds() {
 		segments = append(segments, segSecond)
 	}
@@ -191,7 +191,7 @@ const (
 // timeSegmentTrigger 一个段触发器：点击时把 openSeg 设为该段(+1)或关闭(0)。
 // 视觉对齐 macOS NSDatePicker：输入底 + 细描边 + 常规字重数字 + 控件高度，
 // 当前打开的段用强调色描边强调；不像按钮那样用粗重填充块和放大粗体。
-func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string, openSeg Signal.Signal[int], anchorID string) *scene.Instance {
+func timeSegmentTrigger(seg p_TimeSegment, text func() string, width, tone string, openSeg Signal.Signal[int], anchorID string) *scene.Instance {
 	isOpen := func() bool { return openSeg() == int(seg)+1 }
 	textColor := tkText()
 	onClick := func(scene.EventContext) {
@@ -215,7 +215,7 @@ func timeSegmentTrigger(seg timeSegment, text func() string, width, tone string,
 // timePickerMenu 根据 openSeg 生成选项浮层。selector = openSeg（0 关闭）。
 // 菜单走标准浮层协议：gx-role=popover + gx-anchor 指向段触发器，展开时脱流不推动
 // 布局；外层再包一层全屏 scrim（onClick 关闭），承接点外部关闭。
-func timePickerMenu(openSeg Signal.Signal[int], uid string, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width string) *scene.Branch {
+func timePickerMenu(openSeg Signal.Signal[int], uid string, emit func(scene.EventContext, p_TimeSegment, int), hour12, withSeconds bool, tone, width string) *scene.Branch {
 	closeOnScrim := func(scene.EventContext) { openSeg(0) }
 	// menuWithScrim 把选项菜单 + 全屏 scrim 包进一个 #frag 分支。
 	menuWithScrim := func(menu *scene.Instance) *scene.Instance {
@@ -243,7 +243,7 @@ func timePickerMenu(openSeg Signal.Signal[int], uid string, emit func(scene.Even
 }
 
 // timeSegmentAnchorID 返回某段触发器的锚点 id，供浮层 gx-anchor 反向引用。
-func timeSegmentAnchorID(uid string, seg timeSegment) string {
+func timeSegmentAnchorID(uid string, seg p_TimeSegment) string {
 	return fmt.Sprintf("%s-seg-%d", uid, int(seg))
 }
 
@@ -253,7 +253,7 @@ const timeOptionCols = 4
 // timeOptionsMenu 某个段的数字选项浮层：popover 角色 + 锚点定位，点击 → emit。
 // 显式按行分组为 4 列网格（而非 flex-wrap），规避 absolute 浮层下 wrap 子项
 // 坐标累加的边界问题。
-func timeOptionsMenu(seg timeSegment, emit func(scene.EventContext, timeSegment, int), hour12, withSeconds bool, tone, width, anchorID string) *scene.Instance {
+func timeOptionsMenu(seg p_TimeSegment, emit func(scene.EventContext, p_TimeSegment, int), hour12, withSeconds bool, tone, width, anchorID string) *scene.Instance {
 	values := segmentValues(seg, hour12)
 	rowCount := (len(values) + timeOptionCols - 1) / timeOptionCols
 	rows := make([]int, rowCount)
@@ -289,7 +289,7 @@ func timeOptionsMenu(seg timeSegment, emit func(scene.EventContext, timeSegment,
 }
 
 // timeOptionRow 一行 4 个选项的普通 row 容器（相对定位，坐标累加稳定）。
-func timeOptionRow(seg timeSegment, row int, values []int, emit func(scene.EventContext, timeSegment, int), tone string) *scene.Instance {
+func timeOptionRow(seg p_TimeSegment, row int, values []int, emit func(scene.EventContext, p_TimeSegment, int), tone string) *scene.Instance {
 	rowOps := []scene.Op{el("div"), attr("gx-role", "row"), attr("flex-direction", "row")}
 	for j := 0; j < timeOptionCols; j++ {
 		rowOps = append(rowOps, dynChild(j))
@@ -324,13 +324,13 @@ func menuWidth(segW string) string {
 	return strconv.Itoa(f*3 + 12)
 }
 
-func timeOptionItem(seg timeSegment, n int, emit func(scene.EventContext, timeSegment, int), tone string) *scene.Instance {
+func timeOptionItem(seg p_TimeSegment, n int, emit func(scene.EventContext, p_TimeSegment, int), tone string) *scene.Instance {
 	onClick := func(ctx scene.EventContext) { emit(ctx, seg, n) }
 	return scene.Render(scene.Template{Ops:[]scene.Op{scene.Op{Code:scene.OpElem,Arg:"div",},scene.Op{Code:scene.OpAttr,Arg:"time-option",Key:"gx-role",},scene.Op{Code:scene.OpAttr,Arg:"40",Key:"width",},scene.Op{Code:scene.OpAttr,Arg:"6",Key:"padding",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"align-items",},scene.Op{Code:scene.OpAttr,Arg:"center",Key:"justify-content",},scene.Op{Code:scene.OpDynAttr,Key:"border-radius",Slot:0,},scene.Op{Code:scene.OpDynAttr,Key:"corner-style",Slot:1,},scene.Op{Code:scene.OpDynAttr,Key:"color",Slot:2,},scene.Op{Code:scene.OpDynAttr,Key:"font-size",Slot:3,},scene.Op{Code:scene.OpEvent,Key:"onClick",Slot:4,},scene.Op{Code:scene.OpDynChild,Slot:5,},scene.Op{Code:scene.OpClose,},},N:6,},func() any{return RadiusSmall},func() any{return CornerStyleContinuous},func() any{return ThemeText},func() any{return FontBody},func() any{return onClick},func() any{return fmt . Sprintf ( "%02d" , n )})
 }
 
 // segmentValues 返回某段可选值。小时段 12 小时制为 1..12，否则 0..23；分/秒 0..59。
-func segmentValues(seg timeSegment, hour12 bool) []int {
+func segmentValues(seg p_TimeSegment, hour12 bool) []int {
 	var out []int
 	lo, hi := 0, 59
 	if seg == segHour {
