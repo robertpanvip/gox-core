@@ -152,6 +152,12 @@ type ContractSnapshot struct {
 	// 跨文件引用大写开头的 const/var/func（如 C_BG → p_C_BG）时，本文件看不到声明，
 	// buildNameCase 收集不到，需从此表兜底。本文件声明优先（buildNameCase 先写入）。
 	NameCase map[string]string
+	// PackageVoidFuncs 是同包所有文件【无返回值顶层函数】的书写名清单。
+	// JSX 插值里的箭头函数（onClick={() => setThreads(4)}）由 emit 期单独 parse 的
+	// fragment 推断返回类型；fragment 的 inferEngine 看不到宿主/兄弟文件的函数声明，
+	// 会把无返回值函数调用误推成有返回值（如把参数字面量 4 推成 int），生成非法的
+	// `func() int {return setThreads(4)}`。据此清单把这类 lambda 校正为 void。
+	PackageVoidFuncs map[string]bool
 }
 
 // ContractStruct 是一个具名 struct 的字段结构与声明顺序。

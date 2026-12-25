@@ -22,8 +22,9 @@ func ScanPackageContracts(sources map[string]string) *syntaxapi.ContractSnapshot
 		SigFields:   map[string]map[string]string{},
 		AllFields:   map[string]map[string]string{},
 		Defaults:    map[string]map[string]syntaxapi.ContractFieldDefault{},
-		PackageSigs: map[string]bool{},
-		NameCase:    map[string]string{},
+		PackageSigs:      map[string]bool{},
+		NameCase:         map[string]string{},
+		PackageVoidFuncs: map[string]bool{},
 	}
 	// 两遍扫描：第一遍解析全部文件并汇总包级 struct 字段表，第二遍用完整字段表
 	// 判定组件契约。这样同包跨文件共享 Props 类型（如 iconSet.gx 的 iconXxx 复用
@@ -72,6 +73,18 @@ func ScanPackageContracts(sources map[string]string) *syntaxapi.ContractSnapshot
 			for name, b := range r.File.Names {
 				if b != nil && b.Kind == BSig {
 					snap.PackageSigs[name] = true
+				}
+			}
+		}
+		// 无返回值顶层函数：JSX 插值 fragment 的 lambda 返回推断看不到宿主文件
+		// 函数声明，据此清单把调用无返回值函数的箭头校正为 void（见 PackageVoidFuncs）。
+		if r != nil && r.File != nil {
+			for name, b := range r.File.Names {
+				if b == nil || b.Kind != BFunc || b.Decl == nil {
+					continue
+				}
+				if !known(declaredFuncReturn(b.Decl)) {
+					snap.PackageVoidFuncs[name] = true
 				}
 			}
 		}

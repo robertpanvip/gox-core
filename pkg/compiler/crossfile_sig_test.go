@@ -182,3 +182,40 @@ func View() *scene.Instance { return <div><Stage/></div> }
 		t.Fatal("struct 类型名 StageProps 不应进入 nameCase（跨文件按原名匹配）")
 	}
 }
+
+// TestCrossFileVoidFuncInJsxLambda 验证 JSX 插值箭头函数调用跨文件无返回值函数时
+// 仍生成 void lambda（func() {...}），不被误推成有返回值（如把参数字面量 4 推成 int）。
+// 回归自 resolveTree(frag) 引入后 fragment 的 inferEngine 看不到宿主/兄弟文件函数声明。
+func TestCrossFileVoidFuncInJsxLambda(t *testing.T) {
+	srcA := `package main
+sig threads = 4
+func setThreads(n int) { threads = n }
+func pick(e string) { println(e) }
+func main() {}
+`
+	srcB := `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+func View() *scene.Instance {
+    return <div onClick={() => setThreads(4)}><span onClick={() => pick("x")}>hi</span></div>
+}
+`
+	snap := ScanPackageContracts(map[string]string{"a.gx": srcA, "b.gx": srcB})
+	if !snap.PackageVoidFuncs["setThreads"] || !snap.PackageVoidFuncs["pick"] {
+		t.Fatalf("跨文件无返回值函数未收集: %v", snap.PackageVoidFuncs)
+	}
+	res, err := CompileWithProjectContracts("b.gx", srcB, "github.com/robertpanvip/gox-core", nil, snap)
+	if err != nil {
+		t.Fatalf("compile b.gx: %v", err)
+	}
+	goSrc := res.GoSource
+	if strings.Contains(goSrc, "func() int {return setThreads(4)}") ||
+		strings.Contains(goSrc, "func() any {return pick(") {
+		t.Errorf("void 箭头函数被误推成有返回值:\n%s", goSrc)
+	}
+	if !strings.Contains(goSrc, "func() {setThreads(4)}") {
+		t.Errorf("未生成 void lambda func() {setThreads(4)}:\n%s", goSrc)
+	}
+	if res.InvalidGo {
+		t.Errorf("产物不是合法 Go:\n%s", goSrc)
+	}
+}

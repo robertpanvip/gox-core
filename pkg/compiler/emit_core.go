@@ -97,6 +97,11 @@ type EmitCtx struct {
 	// 本文件有声明（含遮蔽局部变量/参数）时 Bind 优先，不受影响。
 	packageSigs map[string]bool
 
+	// packageVoidFuncs 是同包所有文件无返回值顶层函数名清单（来自 contractSnap）。
+	// 供 JSX 插值 fragment 的 lambda 返回推断校正：fragment 单独 parse 时看不到
+	// 宿主/兄弟文件函数声明，会把调用无返回值函数的箭头误推成有返回值。
+	packageVoidFuncs map[string]bool
+
 	// localCompParams 是本文件声明的组件函数 → 首参类型文本。空串表示无参数组件，
 	// JSX 调用应生成 Name()；用于校验跨文件契约是否与本文件签名一致。
 	localCompParams map[string]string
@@ -117,13 +122,17 @@ func NewEmitCtxWithSnapshot(root *Node, snap *syntaxapi.ContractSnapshot) *EmitC
 		resolver: r, importSeen: map[string]bool{}, listVars: map[string]bool{},
 		enumTypes: map[string]string{}, enumMembers: map[string]string{}, enumConsts: map[string]string{},
 		importPkgs:   collectImportPaths(root),
-		contractSnap: snap,
-		packageSigs:  map[string]bool{},
+		contractSnap:     snap,
+		packageSigs:      map[string]bool{},
+		packageVoidFuncs: map[string]bool{},
 	}
 	// 跨文件包级 sig：兄弟文件声明的 sig 在本文件 Bind 解析不到，靠此清单兜底。
 	if snap != nil {
 		for name := range snap.PackageSigs {
 			c.packageSigs[name] = true
+		}
+		for name := range snap.PackageVoidFuncs {
+			c.packageVoidFuncs[name] = true
 		}
 	}
 	c.nameCase = buildNameCase(root, r)

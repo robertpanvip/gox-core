@@ -559,6 +559,12 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 	//     漏掉 sig 读 ()）。改为复用主树同一套 resolveTree，Scope/Lookup/遮蔽/声明名
 	//     登记（declLeaves）全部走既有语义，不在此处叠加特殊规则。
 	resolveTree(frag)
+	// resolveTree 会对 fragment 内的 NLambda 跑 inferLambdaSemantics，但其新建的
+	// inferEngine.funcsByName 只含 fragment 自身函数，看不到宿主/兄弟文件的无返回值
+	// 函数声明；于是 `() => setThreads(4)` 这类调用会被 lambdaResultLiteralFallback
+	// 把参数字面量 4 误推成返回类型 int，生成非法的 `func() int {return setThreads(4)}`。
+	// 用同包无返回值函数清单把这类 lambda 的返回判定校正回 void（对齐旧版行为）。
+	e.fixFragmentLambdaVoid(frag)
 	// resolveRefs 对 fragment 内查不到的名字保持 Bind==nil——这些必然是外层作用域
 	// （宿主函数局部 / 包级符号）的引用。这里只对它们回填外层 resolver 与 packageSigs；
 	// 已被 fragment 词法作用域绑定的名字（含局部 var 的声明名与局部引用）保持不动。
@@ -617,6 +623,37 @@ func (e *Emitter) jsxFuncViaAst(text string, ctxNode *Node, paramHint string) (s
 	var b strings.Builder
 	e.emitNode(frag, &b)
 	return b.String(), true
+}
+
+// fixFragmentLambdaVoid 校正 fragment 内箭头函数的 void 返回判定。
+// fragment 是 emit 期单独 parse 的临时树，resolveTree→InferTypes 为其新建的
+// inferEngine.funcsByName 只含 fragment 自身函数，看不到宿主/兄弟文件的函数声明。
+// 因此 body 顶层调用无返回值函数（如跨文件的 setThreads/pick/selectEp）时，
+// lambdaBodyVoid 判不出 void，后续 lambdaResultLiteralFallback 会扫调用参数里的
+// 字面量（setThreads(4) 的 4）误推成 int，生成 `func() int {return setThreads(4)}`
+// 这类非法 Go。这里用同包无返回值函数清单把这些 lambda 校正回 void。
+func (e *Emitter) fixFragmentLambdaVoid(frag *Node) {
+	if len(e.ctx.packageVoidFuncs) == 0 {
+		return
+	}
+	walk(frag, func(n *Node) bool {
+		if n.Kind != NLambda || n.LambdaBlock || n.LambdaBodyExpr == nil {
+			return true
+		}
+		be := n.LambdaBodyExpr
+		if be.Kind != NCall {
+			return true
+		}
+		cv, _ := be.View.(*CallView)
+		if cv == nil || cv.Callee == nil || cv.Callee.Kind != NIdent {
+			return true
+		}
+		if e.ctx.packageVoidFuncs[cv.Callee.Name] {
+			n.LambdaResult = "void"
+			n.LambdaResultType = namedType("void")
+		}
+		return true
+	})
 }
 
 // jsxFillFuncLitParamTypes 给普通函数字面量 func(e, x){...} 的裸参数补类型。
