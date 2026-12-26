@@ -34,6 +34,7 @@ import Signal "github.com/robertpanvip/gox-core/runtime/signal"
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -126,9 +127,14 @@ func toggleBlink() {
 }
 
 func init() {
-	// 光标闪烁：每 530ms 翻转一次。写 signal 会触发订阅了光标 getter 的 app
-	// 聚合 effect 重跑 → Update → Draw。窗口关闭后 effect 被 Dispose，写 signal
-	// 不再触发任何重绘。
+	// 测试环境开关（GX_TEST_NO_BLINK=1）：禁用光标闪烁 ticker。测试进程没有
+	// UI runtime，Safe 回退为内联执行——ticker 每 530ms 在自己的 goroutine 上
+	// 写 blinkOn 信号并驱动 effect 图（clearDeps/track 改 map），与测试主
+	// goroutine 的任何信号操作并发：-race 实槽数据竞争，非 race 下偶发
+	// fatal error: concurrent map writes。正式 App 不受影响（走 UI 线程派发）。
+	if os.Getenv("GX_TEST_NO_BLINK") != "" {
+		return
+	}
 	go func() {
 		t := time.NewTicker(530 * time.Millisecond)
 		defer t.Stop()
