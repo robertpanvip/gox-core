@@ -211,7 +211,7 @@ func TestInputWindowTruncation(t *testing.T) {
 	// 显示子串的 selection-range 相对窗口（不在窗口内则为空）
 	SetSelection(v(), 0, 3)
 	inp.Update()
-	if got := windowedSelRange(value); got != "0:3" {
+	if got := focusState().WindowedSelRange(value); got != "0:3" {
 		t.Errorf("窗口选区应为 0:3, got %q", got)
 	}
 }

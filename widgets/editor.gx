@@ -1419,18 +1419,6 @@ func (s *EditorState) lineView(idx int) *scene.Instance {
     </div>
 }
 
-func (s *EditorState) selectionView(idx int) *scene.Instance {
-    return <div
-        class="gx-sel"
-        position="absolute"
-        top={s.selRectTop(idx)}
-        left={s.selRectLeft(idx)}
-        width={s.selRectWidth(idx)}
-        height="22"
-        bg={s.selRectBg(idx)}
-        zIndex="1"
-    />
-}
 
 // Editor 构造整个编辑器视图。每次建树时建立主题色 palette（UseToken 依赖建树期
 // Owner），使配色随明暗主题响应式切换。

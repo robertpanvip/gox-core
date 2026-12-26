@@ -149,7 +149,6 @@ func focusState() *InputState {
  func (s *InputState) PreeditSel() (int, int) { return s.preeditSelStart(), s.preeditSelEnd() }
  func (s *InputState) SelAnchor() int            { return s.selAnchor() }
  func (s *InputState) SetSelAnchor(v int)        { s.selAnchor(v) }
- func (s *InputState) WindowStart() int          { return s.windowStart() }
  func (s *InputState) SetWindowStart(v int)      { s.windowStart(v) }
 
 // resetOnFocus 在切换到不同输入框时重置「新选中实例」的瞬时焦点态。

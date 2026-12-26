@@ -149,7 +149,6 @@ pub func (s *InputState) setPreeditRange(v string, selStart, selEnd int) {
 pub func (s *InputState) preeditSel() (int, int) { return s.preeditSelStart, s.preeditSelEnd }
 pub func (s *InputState) selAnchor() int            { return s.selAnchor }
 pub func (s *InputState) setSelAnchor(v int)        { s.selAnchor = v }
-pub func (s *InputState) windowStart() int          { return s.windowStart }
 pub func (s *InputState) setWindowStart(v int)      { s.windowStart = v }
 
 // resetOnFocus 在切换到不同输入框时重置「新选中实例」的瞬时焦点态。

@@ -904,8 +904,6 @@ func propToStyleString(v any) (string, bool) {
 // CaretColumn 返回当前焦点实例的光标列（rune 索引）。
  func CaretColumn() int { return focusState().CaretCol() }
 
-// EffectiveCaretOf 导出 effectiveCaret：装配层做滚动锚定计算用。
- func EffectiveCaretOf(text string) int { return focusState().EffectiveCaret(text) }
 
 // SetCaretColumn 设置光标列（显式定位），自动 clamp 到 [0, len(text)]。
  func SetCaretColumn(text string, col int) {
@@ -964,9 +962,6 @@ func effectiveCaret(text string) int { return focusState().EffectiveCaret(text) 
 // ClearSelection 取消当前焦点实例选区，保留光标列。
  func ClearSelection() { focusState().ClearSelection() }
 
-// caretVisibleOn(value) 判断光标是否落在该段文本——供三段式光标决定显示位置。
-func caretAtStart(value string) bool { return effectiveCaret(value) == 0 }
-func caretAtEnd(value string) bool   { return effectiveCaret(value) >= len([]rune(value)) }
 
 // caretLeftPx 返回光标相对文本起点的文档像素偏移（绝对定位光标用）。
 // 容器统一施加 scroll-left 平移整棵子树，故这里用文档坐标、不再单独减滚动。
@@ -974,8 +969,6 @@ func caretLeftPx(value string) float64 {
 	return focusState().CaretLeftPx(value)
 }
 
-// InputCaretPx 导出光标相对文本起点的像素偏移（装配层算滚动/窗口用）。
- func InputCaretPx(Value string) float64 { return caretLeftPx(Value) }
 
 // inputWindowBounds 计算当前 rune 窗口 [start,end)：保证光标列落在窗口内，
 // 窗口容量由装配层按框宽/字宽注入。cap<=0（未注入/短框）返回全串。
@@ -1000,14 +993,8 @@ func inputWindowBounds(value string) (start, end int) {
 // ClearInputWindowOverride 解除拖选锁定的窗口起始，恢复窗口自动跟随光标。
  func ClearInputWindowOverride() { focusState().SetWindowStart(-1) }
 
-// windowedText 返回窗口内的显示子串（光标超长时只渲染可见部分）。
-func windowedText(value string) string { return focusState().WindowedText(value) }
 
-// windowedCaretPx 返回光标相对窗口起点（显示子串首字符）的像素偏移，供绝对定位光标使用。
-func windowedCaretPx(value string) float64 { return focusState().WindowedCaretPx(value) }
 
-// windowedSelRange 把选区 [gs,ge) 换算到显示子串内的 rune 区间。
-func windowedSelRange(value string) string { return focusState().WindowedSelRange(value) }
 
 // SetInputWindowCap 装配层按「框内容宽 / 窄字符宽」注入窗口容量（rune 数）。
  func SetInputWindowCap(n int) {
@@ -1033,8 +1020,6 @@ func windowedSelRange(value string) string { return focusState().WindowedSelRang
 // <=0 关闭像素预算路径、回退到 SetInputWindowCap 的 rune 数截断。
  func SetInputBudgetPx(px float64) { inputBudgetPx(px) }
 
-// InputWindowBoundsOf 导出窗口边界供装配层核对（返回显示子串 [start,end)）。
- func InputWindowBoundsOf(text string) (int, int) { return inputWindowBounds(text) }
 
 // InputWindowStart 返回指定文本当前显示窗口的起始 rune 列（装配层点击定位补偿用）。
  func InputWindowStart(Value string) int {
@@ -1057,39 +1042,7 @@ func fireInputSync(value string) {
 	}
 }
 
-// beforeSelRange / afterSelRange 把全局选区 [s,e) 换算到 before/after 两段
-// 文本各自的 rune 区间（selection-range 是相对本节点文本的索引）。
-func beforeSelRange(value string) string {
-	s, e := SelectionRange(value)
-	if e <= s {
-		return ""
-	}
-	col := effectiveCaret(value)
-	b := e
-	if b > col {
-		b = col
-	}
-	if b <= s {
-		return ""
-	}
-	return fmt.Sprintf("%d:%d", s, b)
-}
 
-func afterSelRange(value string) string {
-	s, e := SelectionRange(value)
-	if e <= s {
-		return ""
-	}
-	col := effectiveCaret(value)
-	a := s
-	if a < col {
-		a = col
-	}
-	if e <= a {
-		return ""
-	}
-	return fmt.Sprintf("%d:%d", a-col, e-col)
-}
 
 // inputSelStyle 返回选区配色的 style 子表（&::selection），供文本 span 声明。
 func inputSelStyle() scene.Style {
@@ -1121,32 +1074,7 @@ func preeditSelectionRange(st *InputState, focusID string) string {
 	return fmt.Sprintf("%d:%d", s, e)
 }
 
-// fullSelRange 返回选区在完整文本上的 rune 区间（单文本 span 渲染用）。
-// 单 span 方案下文本不再拆 before/after 两段，selection-range 直接用全局区间。
-// 无选区返回空串（后端不画高亮）。
-func fullSelRange(value string) string {
-	s, e := SelectionRange(value)
-	if e <= s {
-		return ""
-	}
-	n := len([]rune(value))
-	if s < 0 {
-		s = 0
-	}
-	if e > n {
-		e = n
-	}
-	if e <= s {
-		return ""
-	}
-	return fmt.Sprintf("%d:%d", s, e)
-}
 
-// caretPickGlobal 把「相对可见窗口起点」的 x 像素换算为全文 rune 列。
-// 点击落在显示子串上，先在该子串上定位列，再加窗口起始列。
-func caretPickGlobal(text string, localX float64) int {
-	return focusState().CaretPickGlobal(text, localX)
-}
 
 // FocusAt 聚焦输入框并把光标定位到点击处。
 //
@@ -1431,19 +1359,7 @@ func settleCaret(st *InputState, text string, col int) {
 // SetScrollLeft 写入输入框水平滚动偏移（装配层滚动跟随调用）。
  func SetScrollLeft(px float64) { inputScrollLeft(px) }
 
-// InputScrollLeft 读取当前水平滚动偏移。
- func InputScrollLeft() float64 { return inputScrollLeft() }
 
-// caretSplitText 把 value 按光标列拆成光标前/后两段，供 Input 模板三段式渲染。
-// 若 value 为空则 before 为空、after 返回占位符（保持「空值显示占位符」语义）。
-func caretSplitText(value, placeholder string) (before, after string) {
-	if value == "" {
-		return "", placeholder
-	}
-	rs := []rune(value)
-	col := effectiveCaret(value)
-	return string(rs[:col]), string(rs[col:])
-}
 
 // InputHasIcon 报告输入框是否带前置矢量图标（Icon props 非空）。
 // 装配层用它把点击 x 换算成「文本起点」局部坐标时扣除图标宽度。

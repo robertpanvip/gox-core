@@ -60,7 +60,7 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 4. 私有符号一律小写、不加 `pub`（私有 enum 尤其不能写大写类型名，否则意外导出）。
    - **用户补充规则（type 例外）**：`type` 名一律大驼峰，含私有 `type`。在 `pubonly` 下私有大驼峰 `type` 会降级为 `p_Xxx`，不意外导出，与硬约束 4 的导出语义兼容；只有 `type` 享有此例外，私有 enum/变量/字段仍按小写书写。
 5. 此约定与上面「大小写按 import 来源分流」不冲突：来源分流管的是**引用外部/本地符号**如何书写，本规范管的是**本文件声明**如何命名。
-6. **冲突豁免**：GX 编译器按书写名维护全局 `nameCase`（pub 小写提升为大写、无 pub 大写降级为 `p_`），若某个 pub 字段/函数的小写书写名与同包已有的局部变量、参数、私有字段或方法同名，会污染后者的 Go 标识符或造成 Go 方法撞名；另外小写后恰为 Go 关键字（`type`）的字段也必须保留大驼峰。此类符号允许保留大驼峰书写以规避冲突（当前 `widgets/` 豁免清单：字段 `Type`/`Open`/`Icon`/`NodeID`/`X`/`Y`/`HitNodeID`/`SelStart`/`SelEnd`，函数 `DebugLastWindow`/`LineText`/`EffectiveCaret`/`CaretLeftPx`/`WindowedText`/`WindowedCaretPx`/`WindowedSelRange`/`CaretPickGlobal`/`InputScrollLeft`）。除这些明确冲突外，`widgets/` 的 pub 字段、pub 普通函数/方法、具名组件一律按本规范书写。
+6. **冲突豁免**：GX 编译器按书写名维护全局 `nameCase`（pub 小写提升为大写、无 pub 大写降级为 `p_`），若某个 pub 字段/函数的小写书写名与同包已有的局部变量、参数、私有字段或方法同名，会污染后者的 Go 标识符或造成 Go 方法撞名；另外小写后恰为 Go 关键字（`type`）的字段也必须保留大驼峰。此类符号允许保留大驼峰书写以规避冲突（当前 `widgets/` 豁免清单：字段 `Type`/`Open`/`Icon`/`NodeID`/`X`/`Y`/`HitNodeID`/`SelStart`/`SelEnd`，函数 `DebugLastWindow`/`LineText`/`EffectiveCaret`/`CaretLeftPx`/`WindowedText`/`WindowedCaretPx`/`WindowedSelRange`/`CaretPickGlobal`）。除这些明确冲突外，`widgets/` 的 pub 字段、pub 普通函数/方法、具名组件一律按本规范书写。
 
 **边界与例外**（务必遵守，否则会写出无法编译的示例）：
 
