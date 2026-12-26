@@ -281,7 +281,7 @@ app.<span class="fn">close</span>()  <span class="cm">// 级联执行 Counter �
 <ol class="constraints">
   <li><b>大小写按来源分流</b>：引用<b>外部 Go 包</b>（<code>fmt</code> / <code>scene</code> / <code>app</code>）时函数/方法/字段一律小写，编译器 <code>upperFirst</code> 还原；全大写缩写写大写原样保留。<b>类型名例外</b>：<code>scene.Props</code> / <code>scene.Instance</code> 按真实拼写大写开头、原样保留。</li>
   <li><b>本地 GX 模块严格大小写</b>：import 命中项目内另一组 <code>.gx</code> 时，符号/字段必须按被导入方 <code>pub</code> 导出名写——<code>util.add</code> 查表还原成 <code>util.Add</code>；写错大小写（<code>util.ADD</code>）报 <code>import-case</code> 诊断、产物原样保留。用 <code>gox build &lt;entry.gx&gt; -root &lt;根&gt;</code> 启用项目模式，详见 <code>examples/crossfile/</code>。</li>
-  <li><b>Signal API 大写前缀</b>：<code>Signal.computed</code> / <code>Signal.effect</code> / <code>Signal.createRoot</code> / <code>Signal.batch</code> 等一律大写 <code>Signal.</code>，避免与 <code>sig</code> 声明关键字混淆；不要写裸 <code>computed(...)</code>。</li>
+  <li><b>Signal API 语法糖前缀</b>：<code>Signal.computed</code> / <code>Signal.effect</code> / <code>Signal.createRoot</code> / <code>Signal.batch</code> 等用语法糖前缀 + 小写成员名，<b>前缀大小写无关</b>（大写 <code>Signal.</code> / 小写 <code>signal.</code> 均可，编译器统一还原）；不要写裸 <code>computed(...)</code>，也不要手写底层大写构造器（<code>New</code>/<code>Computed</code> 等会被拦截）。</li>
   <li><b>回调用箭头函数</b>：<code>Signal.computed(() =&gt; expr)</code> / <code>Signal.effect(() =&gt; ...)</code>，多语句用 <code>() =&gt; { ... }</code>，从 body 反推类型（含单点 sig getter），不写 <code>func() T { return ... }</code>。</li>
   <li><b>组件名大写开头</b>：<code>pub func Stat(...)</code> + <code>&lt;Stat/&gt;</code>；组件标签不能小写。</li>
   <li><b>配置写裸对象字面量</b>：<code>app.open({ ... })</code>（只收配置，返回 App），从签名推断具名类型，不手写 <code>app.windowConfig{...}</code>。</li>

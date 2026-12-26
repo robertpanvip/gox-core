@@ -141,12 +141,19 @@ func (e *Emitter) emitExternalSelector(n *Node, b *strings.Builder) {
 		}
 		return
 	}
-	// Signal 占位包名 rename：源码已 import runtime/signal 时，用户写的 Signal.xxx
-	// 与生成的 Signal.New 指的是同一包，对齐 compiler.ReconcileImports 把占位符
-	// Signal rename 成实际别名（signal 或自定义别名）。未 import 时保持 Signal
-	// （会由 needSignalImport 注入）。
-	if v.Base.Kind == NIdent && v.Base.Name == "Signal" && e.ctx.signalAlias != "" {
+	// Signal/signal 语法糖前缀 rename：用户可用大写 `Signal.xxx` 或小写
+	// `signal.xxx` 书写语法糖（大小写无关，见 isSignalSugarPrefix）。源码已
+	// import runtime/signal 时两者与生成的 Signal.New 指同一包，对齐
+	// compiler.ReconcileImports 把占位符 rename 成实际别名（signal 或自定义
+	// 别名）；未 import 时统一写成占位名 Signal（needSignalImport 注入的
+	// import 别名就是 Signal），保证产物可编译。
+	if v.Base.Kind == NIdent && e.ctx.isSignalSugarPrefix(v.Base.Name) && e.ctx.signalAlias != "" {
 		b.WriteString(e.ctx.signalAlias)
+	} else if v.Base.Kind == NIdent && v.Base.Name == "signal" &&
+		e.ctx.signalAlias == "" && e.ctx.isSignalSugarPrefix("signal") {
+		// 小写 signal 占位且未导入：统一写成 needSignalImport 注入的别名 Signal
+		//（大写 Signal 占位走 else 的 emitNode 原样输出，保留 sourcemap 锚点）。
+		b.WriteString("Signal")
 	} else {
 		e.emitNode(v.Base, b)
 	}

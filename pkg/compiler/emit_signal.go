@@ -46,6 +46,22 @@ func collectSignalAlias(root *Node) string {
 	return out
 }
 
+// isSignalSugarPrefix 判定源码书写的选择器前缀是否为 signal 语法糖占位包名。
+// 历史上只认大写 `Signal.`；现已放开小写 `signal.` 同义（大小写无关）。
+// 小写 `signal` 有一个防误伤口径：若它同时是本文件【其它包】的 import 包名
+// （importPkgs 命中且 signalAlias != "signal"），说明用户引用的是自己的包，
+// 不按占位符处理；否则（未导入任何名为 signal 的包，或导入的正是
+// runtime/signal 无别名形态）按语法糖还原。
+func (c *EmitCtx) isSignalSugarPrefix(name string) bool {
+	if name == "Signal" {
+		return true
+	}
+	if name == "signal" {
+		return c.signalAlias == "signal" || !c.importPkgs["signal"]
+	}
+	return false
+}
+
 // signalPrefix 返回生成代码里 Signal 包限定名应使用的别名：
 // 源码已导入用其别名（对齐 compiler rename），否则用占位名 Signal（会注入 import）。
 func (c *EmitCtx) signalPrefix() string {

@@ -18,7 +18,7 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 > - **外部 Go 包**（`fmt`、`scene`、`app`、`http` 等）：标识符一律写小写，编译器在 selector 右侧机械 `upperFirst` 还原成 Go 导出名；全大写缩写（`URL`、`StatusOK`）直接写大写、原样保留。
 > - **本地 GX 模块**（import 路径命中项目内另一组 `.gx`）：严格按被导入方 `pub` 声明的导出名书写——查被导入方的导出表，不猜。写小写源名（如 `util.add`）会查表还原成导出名（`util.Add`）；写错大小写（如 `util.ADD`）不改产物，由 GX 检查器报 `import-case` 诊断。
 >
-> **三个硬编码例外（两类来源都适用）**：`Signal` 前缀、`pub` 组件/类型名、以及被引用的类型名（如 `scene.Props` / `scene.Instance`）必须大写开头——类型名按 Go 真实拼写写，编译器原样保留。
+> **三个硬编码例外（两类来源都适用）**：Signal 语法糖前缀（大写 `Signal.` / 小写 `signal.` 均可，编译器统一还原）、`pub` 组件/类型名、以及被引用的类型名（如 `scene.Props` / `scene.Instance`）——类型名按 Go 真实拼写写，编译器原样保留。
 
 设计选择分两层：对**外部 Go 包**不读符号表、不做类型推导，只对小写形式做机械首字母大写还原，行为完全可预测、零歧义；对**本地 GX 模块**则项目内可见 `.gx` 源码，能从被导入方的 `pub` 精确提取导出表，因此严格查表、写错即诊断。两者以 import 路径命中本地 `.gx` 与否自动分流（`-prefer go` 可强制按 Go 来源）。权威定义见 `docs/language-spec.md` §4.1 / §13。
 
@@ -30,9 +30,9 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 | `r.URL` / `http.StatusOK` | 原样 | **全大写缩写写大写，原样保留** |
 | `scene.get[T](props, "x")` | `scene.Get[T](...)` | runtime 符号：小写书写，还原 |
 | `props scene.Props` / `*scene.Instance` | 原样 | **类型名按真实拼写大写开头**，编译器原样保留；不要写成小写 `scene.props`（那是值/字段，不是类型） |
-| `view.bindReactive(Signal.effect)` | `view.BindReactive(signal.Effect)` | 底层 scene 实例方法：小写书写；Signal API 用大写 `Signal.` 前缀 |
+| `view.bindReactive(Signal.effect)` | `view.BindReactive(signal.Effect)` | 底层 scene 实例方法：小写书写；Signal API 用语法糖前缀（`Signal.`/`signal.` 均可） |
 | `app.use(backend)` + `handle.render(() => <App/>, cfg)` + `handle.run()` | `app.Use(backend)` 返回 `*app.Handle` + `Handle.Render(func() any {...}, app.WindowConfig{...})` + `Handle.Run()` | **唯一推荐入口**：use 收后端接口值，render 收建树函数（SolidJS 风格）+ 配置裸对象字面量，内部建根 Owner + 接线；旧入口 `app.open` / `app.openWith` 仅为兼容保留，不推荐使用 |
-| `Signal.createRoot(...)` / `Signal.onCleanup(...)` | `signal.CreateRoot` / `signal.OnCleanup` | **Signal API 一律大写 `Signal.` 前缀** |
+| `Signal.createRoot(...)` / `Signal.onCleanup(...)` | `signal.CreateRoot` / `signal.OnCleanup` | **Signal API 用语法糖前缀 + 小写成员名（`Signal.`/`signal.` 大小写均可，编译器统一还原）** |
 | `Signal.computed(() => expr)` | `signal.Computed(func() T { return expr })` | **computed/回调首选箭头函数**（SolidJS 风格）；body 是单点 sig getter 时也能推断返回类型 |
 | `pub func Stat(...)` | `func Stat(...)` | **组件名 `pub func` 大写开头** |
 | `util.add(1, 2)`（util 是本地 GX 模块） | `util.Add(1, 2)` | **GX 来源**：严格查被导入方 `pub` 导出表（`add→Add`），不猜测；写 `util.ADD` 报 `import-case` 诊断且产物原样保留 |
@@ -65,7 +65,7 @@ Gox 是一个把 `.gx` 转译成标准 Go 的编译器。`.gx` = Go 语法 + 一
 **边界与例外**（务必遵守，否则会写出无法编译的示例）：
 
 1. **多词符号只小写首字母，其余照抄 Go 拼写**：`bindReactive` → `BindReactive`、`getOwner` → `GetOwner`（不能写 `bindreactive`，那会生成 `Bindreactive`，拼错）。
-2. **只写小写语法糖，禁止手写底层大写 API**：`Signal.computed` / `Signal.effect` / `Signal.createRoot` / `Signal.onCleanup` / `Signal.onMount` / `Signal.batch` / `Signal.getOwner` / `Signal.runWithOwner` 等一律以大写 `Signal` 前缀 + **小写成员名**书写，编译器末尾还原成大写符号。原因有三：`Signal` 是语法糖占位包名（ImportManager 解析为 `import Signal "<module>/runtime/signal"`）、**避免与 `sig` 声明关键字（`sig n = 0`）混淆**、且底层大写构造器（`Signal.New` / `Signal.Computed` / `Signal.Effect` / `Signal.NewWithEquals` 等）是编译器内部 API，源码直接调用会报编译错误。源信号用 `sig n = v`，派生用 `Signal.computed(...)`，副作用用 `Signal.effect(...)`——用户无需感知 sig 与普通变量的区别。不要写裸 `computed(...)`（裸标识符不会被还原）；也不要为了自定义相等策略去写 `Signal.newWithEquals`（不从此层暴露）。作为函数值传递时写小写即可（如 `view.bindReactive(Signal.effect)`）。生成产物统一是 `signal.XXX`（小写包名）。
+2. **只写小写语法糖，禁止手写底层大写 API**：`Signal.computed` / `Signal.effect` / `Signal.createRoot` / `Signal.onCleanup` / `Signal.onMount` / `Signal.batch` / `Signal.getOwner` / `Signal.runWithOwner` 等一律以语法糖前缀 + **小写成员名**书写，编译器末尾还原成大写符号。**前缀大小写无关**：大写 `Signal.` 与小写 `signal.` 均为语法糖占位包名（编译器统一还原/注入 `import Signal "<module>/runtime/signal"`；若源码已 import runtime/signal 则按实际别名 rename）。底层大写构造器（`Signal.New` / `Signal.Computed` / `Signal.Effect` / `Signal.NewWithEquals` 等）是编译器内部 API，源码直接调用（任何前缀大小写）会被 no-raw-signal-api 拦下。源信号用 `sig n = v`，派生用 `signal.computed(...)`，副作用用 `signal.effect(...)`——用户无需感知 sig 与普通变量的区别。不要写裸 `computed(...)`（裸标识符不会被还原）；也不要为了自定义相等策略去写 `Signal.newWithEquals`（不从此层暴露）。作为函数值传递时写小写即可（如 `view.bindReactive(signal.effect)`）。生成产物统一是 `signal.XXX`（小写包名）。
 3. **导出/私有只由 `pub` 决定，与名字大小写无关（默认 pubonly）**：加 `pub` 即导出（编译器首字母大写并登记到导出表），不加即私有。**大小写不再表示导出**：无 `pub` 的声明无论写成大写还是小写都不导出——写成大写的 `Foo`（无 `pub`）会在 emit 阶段统一降级为 `p_Foo`（小写原样 `foo→foo`，`pub foo→Foo`），因此 `type CardProps`（无 `pub`）生成的是私有的 `type p_CardProps`，不会意外导出。书写规范上，**只有组件函数名、枚举名、常量名、类型名用大写，其余（变量、字段含 sig、Props 字段）一律写小写**，可见性只靠 `pub` 区分（组件库已全量按此迁移）。跨文件导出表也只收 `pub` 符号。组件调用写 `<Stat/>`（组件名必须大写开头）；JSX 里首字母大写 = 组件、小写 = 原生 HTML 标签，这是硬编码判定，不能把组件写成小写标签。
 4. **裸标识符不碰**：内置函数等裸标识符一律不改，不要给它们加大小写。
 5. **回调用箭头函数**：`Signal.computed` / `Signal.effect` / `batch` / `onMount` / `onCleanup` / 集合回调（`map`/`filter`）等一律写箭头——单语句 `() => expr` / `x => expr`，多语句 `() => { stmt; stmt }`（花括号 body，生成 `func(){...}`），贴近 SolidJS/JS 习惯，别写 `func() T { return ... }`。编译器从 body 反推参数与返回类型，包括 `computed(() => count)` 单点 sig getter（裸写，从 sig 声明类型反查，不降级 `any`）；带参数的 `createRoot((o *Signal.owner) => { ... })` 保留显式类型标注。只有极少数需要显式多返回值的场合才用 `func` 字面量。
@@ -83,24 +83,25 @@ handle := app.use(app.HeadlessBackend())  // core 内置无头后端同理
 
 - 这是**建议（风格约定），不是硬规则**：构造函数照旧写小写（如 `web.newBackend()`）编译器同样能还原成 `NewBackend`，产物一致、不会报错；只是可读性差一点，因此推荐大写。
 - 与 §1「外部 Go 包一律写小写」不冲突：那条约束的对象是普通函数/方法名；构造函数是它的风格例外，编译器对「已是大写开头」的标识符一律原样保留。
-- 类型名（如 `app.WindowConfig`）、`Signal` 前缀、`pub` 组件名仍按上面的**硬规则**大写，不属于本建议范畴。
+- 类型名（如 `app.WindowConfig`）、Signal 语法糖前缀（`Signal.`/`signal.` 均可）、`pub` 组件名仍按上面的**硬规则**书写，不属于本建议范畴。
 
 ### 反面教材（本项目真实犯过的错，禁止重演）
 
 ```gx
-// ❌ 错：Signal API 用小写前缀（与 sig 关键字混淆）/ 组件小写 / 配置写全类型名 /
-//      用 open/openWith 旧入口 / render 收已建好的树
-signal.createRoot(func(o *signal.owner) { signal.onCleanup(...) })
-view.bindReactive(signal.effect)
+// ❌ 错：底层 API 手写大写构造器（任何前缀大小写都会被拦）/ 组件小写 /
+//      配置写全类型名 / 用 open/openWith 旧入口 / render 收已建好的树
+Signal.createRoot(func(o *Signal.owner) { Signal.onCleanup(...) })
+view.bindReactive(signal.New(1))
 pub func stat(props scene.Props) *scene.Instance { ... }
 app, _ := app.open(view, app.windowConfig{...})
 app.bindReactive(signal.effect)
 app.render(view)
 
-// ✅ 对：Signal API 大写 Signal. 前缀；pub 组件大写；配置用裸对象字面量；
+// ✅ 对：Signal API 用语法糖前缀（Signal./signal. 大小写均可）+ 小写成员名；
+//      pub 组件大写；配置用裸对象字面量；
 //      统一用 use 入口，render 收建树函数（圆括号箭头）+ 配置，自带响应式与生命周期
-Signal.createRoot((o *Signal.owner) => { Signal.onCleanup(() => { ... }) })
-view.bindReactive(Signal.effect)
+signal.createRoot((o *Signal.owner) => { signal.onCleanup(() => { ... }) })
+view.bindReactive(signal.effect)
 pub func Stat(props scene.Props) *scene.Instance { ... }
 handle := app.use(app.HeadlessBackend())
 app, _ := handle.render(() => <div><Stat/></div>, { title: "Gox", width: 800 })
@@ -136,7 +137,7 @@ handle.run()
 | 对象解构 | `{ title, n } := cfg` | 纯标识符列表，逐字段生成赋值 |
 | is 守卫 | `if (v is int) { ... }` | 块内窄化为具体类型 |
 | 联合类型 | `v int \| string \| bool` | 擦除为 any + 入口守卫 |
-| Signal 响应式 | `sig n = 0`、`n = 5`、`Signal.computed(...)`、`Signal.effect(...)` | 读自动补 `()`，写改写为 `n(v)`；**API 一律大写 `Signal.` 前缀** |
+| Signal 响应式 | `sig n = 0`、`n = 5`、`signal.computed(...)`、`signal.effect(...)` | 读自动补 `()`，写改写为 `n(v)`；**API 用语法糖前缀（`Signal.`/`signal.` 大小写均可）** |
 
 ## 3. Scene / 响应式 UI（scene 后端 + 四阶段增强）
 
@@ -145,7 +146,7 @@ JSX 统一走 scene 后端：编译期 opcode + 常驻场景树 + getter 保鲜 
 四阶段响应式增强的**源码写法**（详见 `docs/reactive-ui-roadmap.md`）：
 
 ```gx
-// 阶段1：Owner / Cleanup / Effect 句柄（Signal API 一律大写 Signal. 前缀）
+// 阶段1：Owner / Cleanup / Effect 句柄（Signal API 用语法糖前缀，Signal./signal. 均可）
 Signal.createRoot((o *Signal.owner) => {
     h := Signal.effect(() => {
         fmt.println(count)

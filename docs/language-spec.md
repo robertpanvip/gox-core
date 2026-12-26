@@ -642,11 +642,11 @@ Signal.batch(() => {
 - **作用域排除**：selector `obj.n`、复合字段键 `{n: ...}`、struct 字段、函数参数、已显式调用 `n()` 均不改写（注：struct 里显式声明的 `sig name T` 字段是另一项特性，见 §11.1）。
 - **computed**：惰性求值 + 缓存，仅依赖变化时失效；链式派生正确传播。
 - **effect**：立即执行一次，依赖变化时重跑；每次重跑动态重建依赖集合（条件分支依赖可增删）。
-- **底层 API 禁止手写**：`Signal.New` / `Signal.Computed` / `Signal.Effect` / `Signal.NewWithEquals` 等首字母大写的运行时构造器是编译器内部实现细节，用户源码里直接调用会报编译错误。GX 只暴露语法糖：`sig n = v` 声明源信号、`Signal.computed(() => expr)` 派生、`Signal.effect(() => {...})` 副作用；迟早需要的自定义相等策略等仍由运行时保留，但不从语言层暴露。这样用户无需感知 sig 与普通变量的区别，也杜绝了手写值与编译器 binding 不一致引发的快照冻结 / 别名冲突 / 二次包装等一系列问题。小写语法糖（含作为函数值传递的 `Signal.effect`）由编译器在末尾还原成对应大写符号，是唯一合法入口。
+- **底层 API 禁止手写**：`Signal.New` / `Signal.Computed` / `Signal.Effect` / `Signal.NewWithEquals` 等首字母大写的运行时构造器是编译器内部实现细节，用户源码里直接调用（任何前缀大小写）会被 no-raw-signal-api 拦下。GX 只暴露语法糖：`sig n = v` 声明源信号、`signal.computed(() => expr)` 派生、`signal.effect(() => {...})` 副作用；迟早需要的自定义相等策略等仍由运行时保留，但不从语言层暴露。这样用户无需感知 sig 与普通变量的区别，也杜绝了手写值与编译器 binding 不一致引发的快照冻结 / 别名冲突 / 二次包装等一系列问题。语法糖成员名（含作为函数值传递的 `signal.effect`）由编译器在末尾还原成对应大写符号，是唯一合法入口；**前缀大小写无关**——大写 `Signal.` 与小写 `signal.` 均为合法语法糖前缀（编译器统一还原/注入 import，见下条）。
 - **`Signal` 是保留标识符**：作为占位包名的语义优先，勿用作变量名/类型名/字段名。`Signal.New` 形式的底层 API 调用会被拦截；若确需同名局部变量（如 `Signal := Holder{...}`），对其字段的访问（`Signal.New`）会按绑定表放行——判据是「`Signal` 是否解析为包名绑定」，不是纯词法匹配。
 - **并发安全**：响应式核心（观察者栈、依赖图、Owner 栈、批处理）严格单线程，无锁、无 goroutine id。跨线程只经 `app.Dispatch` / `signal.Safe` 投递；`sync.Once`（句柄 Dispose）、任务队列、App Close 等并发控制点仍使用必要的同步原语。「响应式单线程」不等于「整个程序无需锁」。
 - **读取性能**：依赖追踪只在 effect/computed 重算期间需要，而这类场景是少数；读热路径走**无锁快路径**——只做一次 `len(observers)` 切片判空：为空（无 observer 重算）就直接返回值，非空才登记依赖。没有 goroutine id 解析、没有锁、没有原子操作，实测读 ~1.6 ns（接近普通变量的 1.2 ns）；computed 缓存命中读 ~2.8 ns。响应式核心不跨线程，因此值不需要原子指针防撕裂——跨线程更新统一走 `app.Dispatch` / `Signal.safe` 投递到 UI Runtime 后再读写。
-- **import**：`Signal` 占位包名由 ImportManager 统一解析为 `import Signal "<module>/runtime/signal"`；源码已用别名导入则复用。
+- **import**：`Signal`/`signal` 语法糖占位前缀由编译器统一解析为 `import Signal "<module>/runtime/signal"`（未导入时注入）；源码已用别名导入则复用别名 rename。小写 `signal` 前缀有一个防误伤口径：若它同时是本文件其它包的 import 包名（非 runtime/signal），则按普通外部包处理，不当占位符 rename。
 
 **已知边界与绕法**（能跑但需按规则写，编译器不改写也不会自动报警的三处）：
 

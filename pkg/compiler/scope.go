@@ -546,8 +546,10 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 }
 
 // isComputedBinding 判定 var/let 声明是否为派生信号 `x = Signal.computed(...)` /
-// `x = Signal.Computed(...)`。对齐 compiler.computedAssignTarget：右侧首个值的调用
-// 接收者必须是 Signal、方法名 computed/Computed。只读 View/Children，不改树。
+// `x = Signal.Computed(...)`。前缀大小写无关：`signal.computed(...)` 同样成立
+// （官方语法糖已放开小写前缀，与 emit_external 的 isSignalSugarPrefix 同口径）。
+// 对齐 compiler.computedAssignTarget：右侧首个值的调用接收者必须是 Signal/signal
+// 占位前缀、方法名 computed/Computed。只读 View/Children，不改树。
 func isComputedBinding(n *Node, v *VarView) bool {
 	if n == nil || v == nil || len(v.Values) == 0 {
 		return false
@@ -561,7 +563,11 @@ func isComputedBinding(n *Node, v *VarView) bool {
 		return false
 	}
 	sel, ok := cv.Callee.View.(*SelectorView)
-	if !ok || sel.Base == nil || sel.Base.Kind != NIdent || sel.Base.Name != "Signal" {
+	if !ok || sel.Base == nil || sel.Base.Kind != NIdent {
+		return false
+	}
+	// 前缀占位包名：大写 Signal / 小写 signal 均为语法糖（大小写无关）。
+	if sel.Base.Name != "Signal" && sel.Base.Name != "signal" {
 		return false
 	}
 	name := sel.Field.Name
