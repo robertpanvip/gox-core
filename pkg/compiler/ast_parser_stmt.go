@@ -865,38 +865,10 @@ func addLeavesInto(n *Node, toks []syntaxapi.Token, a, b int) {
 }
 
 // parseExprStmt 解析赋值或表达式语句，吃到换行或 } 为止。
-//
-// 多左值/多右值：`a, b := pair()` / `a, b = b, a`（swap）在 Go 里顶层逗号只出现
-// 在赋值语句的左/右值列表中。此前只解析单个左值表达式，`b, err := f()` 会被拆成
-// NExprStmt(b) + NAssign(err := f())——round-trip 无损，但 Resolver 的 AssignView
-// 只看到最后一个左值：多左值复用 err 的合法链（`a, err := g(); b, err := h(a)`）
-// 被误报 no-new-variables。这里按左/右值完整列表建树。
 func (p *parser) parseExprStmt() *Node {
-	// 左值列表：`x` 或 `a, b, ...`（顶层逗号仅在赋值语句合法）
-	n := &Node{Kind: NExprStmt}
-	n.Add(p.parseExpr(0))
-	for {
-		saved := p.pos
-		var pending []*Node
-		for !p.atEnd() && isTrivia(p.cur()) {
-			pending = append(pending, Leaf(NTrivia, p.cur(), p.pos))
-			p.pos++
-		}
-		if p.atEnd() || p.cur().Text != "," {
-			p.pos = saved
-			break
-		}
-		for _, tr := range pending {
-			n.Add(tr)
-		}
-		n.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos)) // 逗号叶
-		p.pos++
-		p.eatTrivia(n)
-		if p.atEnd() || p.cur().Text == "}" || p.cur().Text == "\n" {
-			break
-		}
-		n.Add(p.parseExpr(0))
-	}
+	start := p.pos
+	// 先解析左侧表达式
+	left := p.parseExpr(0)
 	// 观察是否有赋值运算符
 	saved := p.pos
 	var pending []*Node
@@ -906,7 +878,8 @@ func (p *parser) parseExprStmt() *Node {
 		p.pos++
 	}
 	if !p.atEnd() && isAssignOp(p.cur().Text) {
-		n.Kind = NAssign
+		n := &Node{Kind: NAssign}
+		n.Add(left)
 		for _, tr := range pending {
 			n.Add(tr)
 		}
@@ -915,37 +888,61 @@ func (p *parser) parseExprStmt() *Node {
 		p.pos++
 		p.eatTrivia(n)
 		if !p.atEnd() && p.cur().Text != "}" && p.cur().Text != "\n" && p.cur().Kind != syntaxapi.EOF {
-			// 右值也可能是列表：`a, b = b, a`（swap）。与左值列表同构。
 			n.Add(p.parseExpr(0))
-			for {
-				savedR := p.pos
-				var pendingR []*Node
-				for !p.atEnd() && isTrivia(p.cur()) {
-					pendingR = append(pendingR, Leaf(NTrivia, p.cur(), p.pos))
-					p.pos++
-				}
-				if p.atEnd() || p.cur().Text != "," {
-					p.pos = savedR
-					break
-				}
-				for _, tr := range pendingR {
-					n.Add(tr)
-				}
-				n.Add(Leaf(classifyTok(p.cur()), p.cur(), p.pos)) // 逗号叶
-				p.pos++
-				p.eatTrivia(n)
-				if p.atEnd() || p.cur().Text == "}" || p.cur().Text == "\n" {
-					break
-				}
-				n.Add(p.parseExpr(0))
-			}
 		}
 		p.attachQuestion(n)
 		return n
 	}
+	// 多左值 `a, b := f()` / `x, y = y, x`：parseExpr 在顶层 ',' 停，单左值路径
+	// 接不住（曾把一条语句拆成 `a`、`,`、`b := ...` 三条，LHS 只剩 err 触发
+	// no-new-variables 误报）。与 parseIfInit 同口径：重扫整条语句段（顶层
+	// 换行/;/} 为界），段内含赋值运算符则整体结构化为 NAssign。
+	if !p.atEnd() && p.cur().Text == "," {
+		to := start
+		depth := 0
+		end := len(p.toks)
+	scan:
+		for to < end {
+			t := p.toks[to]
+			if t.Kind == syntaxapi.EOF {
+				break
+			}
+			switch t.Text {
+			case "(", "[":
+				depth++
+			case ")", "]":
+				if depth > 0 {
+					depth--
+				}
+			case "\n", ";", "}":
+				if depth == 0 {
+					break scan
+				}
+			}
+			to++
+		}
+		n := &Node{Kind: NExprStmt}
+		p.parseExprSeqInto(n, start, to)
+		hasAssign := false
+		for _, c := range n.Children {
+			if c.Tok.Text == ":=" || (c.Kind == NPunct && c.Tok.Text == "=") {
+				hasAssign = true
+				break
+			}
+		}
+		if hasAssign {
+			n.Kind = NAssign
+			p.pos = to
+			p.attachQuestion(n)
+			return n
+		}
+		// 无赋值运算符：回退旧行为（表达式语句 + trivia 回退）。
+		p.pos = saved
+	}
 	// 不是赋值：回退 trivia，作为表达式语句
 	p.pos = saved
-	n.Kind = NExprStmt
+	n := &Node{Kind: NExprStmt}
+	n.Add(left)
 	p.attachQuestion(n)
 	return n
 }

@@ -84,6 +84,7 @@ func collectExternalPrivateFields(root *Node, nameCase map[string]string) map[st
 }
 
 // externalFieldName 返回 selector 右侧字段的最终文本（大小写还原后）。
+//   - 左侧基是 cgo 伪包 C → 字面 C 标识符，原样透传；
 //   - 非小写开头（含已由 nameCase 提升的 pub 名，走 identName 得到的大写）：原样；
 //   - 左侧直接基是 import 包名 → 外部包符号 → upperFirst（单文件模式 Go 来源）；
 //   - 字段在 privateFields（本文件私有字段/方法）→ 保持原样；
@@ -96,6 +97,13 @@ func (e *Emitter) externalFieldName(field *Node, base *Node) string {
 	name := field.Name
 	if name == "" {
 		return field.Tok.Text
+	}
+	// cgo 伪包 C：成员是字面 C 标识符（sqrt/double/Window 等大小写敏感），
+	// 不属于任何 external 大小写还原口径——importPkgs 里 "C" 会命中
+	// 「外部包符号 upperFirst」分支，把 C.sqrt 污染成 C.Sqrt、C.double
+	// 变成 C.Double，产出非法 cgo。凡左侧基是标识符 C 一律原样透传。
+	if base != nil && base.Kind == NIdent && base.Name == "C" {
+		return name
 	}
 	// 先走 nameCase（自身 pub 字段/方法，可能小写书写），得到基础名。
 	baseName := name
@@ -141,19 +149,37 @@ func (e *Emitter) emitExternalSelector(n *Node, b *strings.Builder) {
 		}
 		return
 	}
-	// Signal/signal 语法糖前缀 rename：用户可用大写 `Signal.xxx` 或小写
-	// `signal.xxx` 书写语法糖（大小写无关，见 isSignalSugarPrefix）。源码已
-	// import runtime/signal 时两者与生成的 Signal.New 指同一包，对齐
-	// compiler.ReconcileImports 把占位符 rename 成实际别名（signal 或自定义
-	// 别名）；未 import 时统一写成占位名 Signal（needSignalImport 注入的
-	// import 别名就是 Signal），保证产物可编译。
-	if v.Base.Kind == NIdent && e.ctx.isSignalSugarPrefix(v.Base.Name) && e.ctx.signalAlias != "" {
+	// 多级链 a.b.c…：View 只承载 Base/Field 两元。扁平解析（括号二元表达式等
+	// 上下文）会把整条链放进同一个 NSelector（成员与 '.' 平铺为兄弟），按 View
+	// 发射会丢中间成员——sc.Bounds.Width 曾塌缩成 sc.Width。逐成员发射：
+	// 每个 NIdent 成员以前一个成员为 base 走 externalFieldName 还原大小写。
+	dots := 0
+	for _, c := range n.Children {
+		if c.Kind == NPunct && c.Tok.Text == "." {
+			dots++
+		}
+	}
+	if dots > 1 {
+		var prev *Node
+		for _, c := range n.Children {
+			switch {
+			case c.Kind == NPunct && c.Tok.Text == ".":
+				e.writeLeaf(c, b, ".")
+			case c.Kind == NIdent && prev != nil:
+				b.WriteString(e.externalFieldName(c, prev))
+			default:
+				e.emitNode(c, b)
+			}
+			prev = c
+		}
+		return
+	}
+	// Signal 占位包名 rename：源码已 import runtime/signal 时，用户写的 Signal.xxx
+	// 与生成的 Signal.New 指的是同一包，对齐 compiler.ReconcileImports 把占位符
+	// Signal rename 成实际别名（signal 或自定义别名）。未 import 时保持 Signal
+	// （会由 needSignalImport 注入）。
+	if v.Base.Kind == NIdent && v.Base.Name == "Signal" && e.ctx.signalAlias != "" {
 		b.WriteString(e.ctx.signalAlias)
-	} else if v.Base.Kind == NIdent && v.Base.Name == "signal" &&
-		e.ctx.signalAlias == "" && e.ctx.isSignalSugarPrefix("signal") {
-		// 小写 signal 占位且未导入：统一写成 needSignalImport 注入的别名 Signal
-		//（大写 Signal 占位走 else 的 emitNode 原样输出，保留 sourcemap 锚点）。
-		b.WriteString("Signal")
 	} else {
 		e.emitNode(v.Base, b)
 	}

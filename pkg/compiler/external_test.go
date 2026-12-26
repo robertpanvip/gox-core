@@ -1,7 +1,10 @@
 package compiler
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 // 字节对拍用例：external pass（selector 右侧大小写还原）与 compiler.Compile 一致。
@@ -131,4 +134,61 @@ func TestExternalChainParity(t *testing.T) {
 	for _, src := range cases {
 		assertGoParity(t, src)
 	}
+}
+
+// TestCgoSelectorPassthrough 守护 cgo 伪包 C 的成员透传：C.sqrt/C.double 等
+// 是字面 C 标识符（大小写敏感），不得被 external 大小写还原污染成 C.Sqrt/C.Double。
+func TestCgoSelectorPassthrough(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"call", "package main\n\nimport \"C\"\n\nfunc f() { C.sqrt(2) }\n", "C.sqrt(2)"},
+		{"conv", "package main\n\nimport \"C\"\n\nfunc f() { _ = C.double(1.5) }\n", "C.double(1.5)"},
+		{"member", "package main\n\nimport \"C\"\n\nfunc f() { _ = C.XDisplay }\n", "C.XDisplay"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := GenerateGoFromTree(Parse(c.src))
+			if !containsGoToken(t, got, c.want) {
+				t.Errorf("cgo 成员被污染\n src=%q\n got=%q\n want contains %q", c.src, got, c.want)
+			}
+			// 负向断言仅对小写开头的成员有意义（XDisplay 本就是大写，无污染形态）。
+			if c.want[2] >= 'a' && c.want[2] <= 'z' {
+				polled := "C." + strings.ToUpper(c.want[2:3]) + c.want[3:]
+				if containsGoToken(t, got, polled) {
+					t.Errorf("cgo 成员被大写还原\n got=%q", got)
+				}
+			}
+		})
+	}
+}
+
+// containsGoToken 判断 Go 源码 token 序列里是否出现 needle（词法切分，
+// 避免 strings.Contains 误匹配更长标识符）。needle 本身也会被切分成 token
+// 子序列（如 "C.sqrt" → C . sqrt），逐 token 对齐比较。
+func containsGoToken(t *testing.T, goSrc, needle string) bool {
+	t.Helper()
+	toks := make([]string, 0, 8)
+	for _, tok := range syntaxapi.New(needle).AllTokens() {
+		switch tok.Kind {
+		case syntaxapi.Space, syntaxapi.Newline, syntaxapi.Comment, syntaxapi.EOF:
+			continue
+		}
+		toks = append(toks, tok.Text)
+	}
+	all := syntaxapi.New(goSrc).AllTokens()
+	for i := 0; i+len(toks) <= len(all); i++ {
+		if all[i].Text != toks[0] {
+			continue
+		}
+		ok := true
+		for j := 1; j < len(toks); j++ {
+			if all[i+j].Text != toks[j] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
 }

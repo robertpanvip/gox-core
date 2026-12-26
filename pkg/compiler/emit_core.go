@@ -803,6 +803,26 @@ func (e *Emitter) leafEmitted(n *Node) string {
 		}
 		return false
 	}
+	// followedByParen 判断标识符后（跳 trivia）紧跟 '('。手写 Go 风格的 sig 读
+	// `tool()` 经散叶透传时没有 NCall 节点（calledCallee 拦不住），若再补 "()"
+	// 会产出 tool()() 双重调用；此时调用括号由后续散叶原样输出，一次即可。
+	followedByParen := func(n *Node) bool {
+		if n.Parent == nil {
+			return false
+		}
+		seen := false
+		for _, sib := range n.Parent.Children {
+			if sib == n {
+				seen = true
+				continue
+			}
+			if !seen || sib.Kind == NTrivia {
+				continue
+			}
+			return sib.Kind == NParen || (sib.Kind == NPunct && sib.Tok.Text == "(")
+		}
+		return false
+	}
 	if n.Kind == NIdent {
 		if text == "pub" && n.Parent != nil && n.Parent.Kind == NField && !identFollowedByComma(n) {
 			// 字段 pub 修饰符。但 `pub, priv any` 中 pub 是字段名（后跟 ','），
@@ -812,13 +832,13 @@ func (e *Emitter) leafEmitted(n *Node) string {
 		// 散叶 selector 右侧（箭头 block lambda body 等平铺 token 流）：
 		// 先按 external 口径还原大小写，与真正的 NSelector 分支等价。
 		if ext, ok := e.flatSelectorField(n); ok {
-			if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) && !calledCallee(n) {
+			if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) && !calledCallee(n) && !followedByParen(n) {
 				ext += "()"
 			}
 			return ext
 		}
 		base := e.identName(n)
-		if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) && !followedByDot(n) && !calledCallee(n) {
+		if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) && !followedByDot(n) && !calledCallee(n) && !followedByParen(n) {
 			base += "()"
 		}
 		return base
@@ -832,6 +852,13 @@ func (e *Emitter) identName(n *Node) string {
 		return ""
 	}
 	if n.Kind == NIdent {
+		// 包子句的包名标识符是语言关键字位置的固定文本（package main），
+		// 不属于任何作用域绑定，绝不参与 pub/nameCase 改名——否则包内某个
+		// pub 声明恰好映射到 "main"（如结构体字段 main→Main）时，会把
+		// `package main` 污染成 `package Main` 产出非法 Go。
+		if n.Parent != nil && n.Parent.Kind == NPackage {
+			return n.Name
+		}
 		// enum 裸引用（类型名 / 拼接常量名）优先于 pub 改名。
 		if mapped, ok := e.ctx.enumConsts[n.Name]; ok {
 			return mapped
