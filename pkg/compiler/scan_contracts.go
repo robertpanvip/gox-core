@@ -26,6 +26,7 @@ func ScanPackageContracts(sources map[string]string) *syntaxapi.ContractSnapshot
 		NameCase:         map[string]string{},
 		PackageVoidFuncs: map[string]bool{},
 		PubFields:        map[string]map[string]bool{},
+		PrivateMembers:   map[string]bool{},
 	}
 	// 两遍扫描：第一遍解析全部文件并汇总包级 struct 字段表，第二遍用完整字段表
 	// 判定组件契约。这样同包跨文件共享 Props 类型（如 iconSet.gx 的 iconXxx 复用
@@ -56,6 +57,11 @@ func ScanPackageContracts(sources map[string]string) *syntaxapi.ContractSnapshot
 	}
 	for _, f := range files {
 		root, r := f.root, f.r
+		// 包级私有符号（私有字段 + 私有方法）收集进快照，供 emit 期豁免
+		// selector 右侧成员的 external 大小写还原（见 ContractSnapshot.PrivateMembers）。
+		for name := range collectExternalPrivateFields(root, buildNameCase(root, r)) {
+			snap.PrivateMembers[name] = true
+		}
 		// 补全本文件 fieldTable：只补缺失的跨文件 struct，不覆盖本文件定义。
 		for typeName, fields := range pkgFields {
 			if r.fieldTable[typeName] == nil {

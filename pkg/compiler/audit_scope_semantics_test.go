@@ -60,16 +60,19 @@ func TestAudit_VarDeclBeforeRef(t *testing.T) {
 // TestAudit_ShortVarReuseSameScope 覆盖审查提醒的同作用域复用规则：
 // 同一作用域已有局部变量 x 时，`x, y := ...` 中的 x 是复用（非新声明），
 // RHS 的 x 应指向本作用域已存在的 x，而非盲目退回父作用域。
+// 注：按 Go 短声明作用域语义（声明自 Spec 结束起生效），RHS 的 y 指向外层
+// sig y（读调用化 y()），而非本行新声明的 y——整条语句是单个 NAssign 后
+// 的正确行为（旧实现把多左值拆成多条语句，y 意外读到局部值）。
 func TestAudit_ShortVarReuseSameScope(t *testing.T) {
 	src := "package p\nsig x = 1\nsig y = 2\nfunc View() {\n\tx := 10\n\tx, y := x + 1, y + 1\n\t_, _ = x, y\n}\n"
 	got := GenerateGoFromTree(Parse(src))
-	// 第二行 RHS 的 x 应读局部 x（非 sig，不补 ()）；y 被本作用域新声明遮蔽。
-	// 包级 sig y 的初始声明 Signal.New 不算读调用化；这里断言第二行 RHS 的 x 未被补 ()。
+	// 第二行 RHS 的 x 应读局部 x（非 sig，不补 ()）。
 	if strings.Contains(got, "x, y := x() + 1") {
 		t.Errorf("同作用域复用的 x 不应读调用化（应指向局部 x）:\n%s", got)
 	}
-	if !strings.Contains(normWS(got), "x, y := x + 1, y + 1") {
-		t.Errorf("短声明复用产物异常:\n%s", got)
+	// RHS 的 y 按 Go 声明作用域语义指向外层 sig（读调用化），非本行新声明的 y。
+	if !strings.Contains(normWS(got), "x, y := x + 1, y() + 1") {
+		t.Errorf("RHS y 应读外层 sig（y()）:\n%s", got)
 	}
 }
 

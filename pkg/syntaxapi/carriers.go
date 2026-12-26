@@ -162,6 +162,12 @@ type ContractSnapshot struct {
 	// 跨文件 JSX 组件契约输出字面量字段名时，只有 pub 字段需 upperFirst 到 Go 导出名，
 	// 私有字段保持源码书写名（产物不导出）。
 	PubFields map[string]map[string]bool
+	// PrivateMembers 是同包所有文件【私有 struct 字段 + 私有方法】的书写名集合。
+	// selector 右侧成员的 external 大小写还原须豁免包内私有符号：Go 真实拼写的
+	// 私有成员引用（col.playerFrames / c.url）跨文件时本文件 privateFields 收集不到，
+	// 会被误 upperFirst 成导出名导致产物编译失败。本文件声明优先（收集口径同
+	// collectExternalPrivateFields：非 pub 字段名 + 非 pub 接收者方法名）。
+	PrivateMembers map[string]bool
 }
 
 // ContractStruct 是一个具名 struct 的字段结构与声明顺序。

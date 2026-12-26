@@ -38,6 +38,25 @@ func collectMoreDiags(root *Node, r *Resolver, out *[]Diag) {
 // no-new-variables：同一作用域重复 := 且未引入任何新变量（Go 非法）
 // ---------------------------------------------------------------------------
 
+// firstTokenPos 找出节点子树中第一个携带真实坐标的 token 位置。
+// 结构性节点（如 NAssign 的 init 子树、NSelector 的降级结果）自身 Tok 为零值，
+// 直接用 n.Tok.Pos 会得到 0:0 的无效坐标；沿孩子下探到第一个叶 token 即可。
+// trivia（空格/换行/注释）叶也有坐标，指向语句起点，诊断用途足够精确。
+func firstTokenPos(n *Node) syntaxapi.Pos {
+	if n == nil {
+		return syntaxapi.Pos{}
+	}
+	if n.Tok.Pos.Line != 0 {
+		return n.Tok.Pos
+	}
+	for _, c := range n.Children {
+		if p := firstTokenPos(c); p.Line != 0 {
+			return p
+		}
+	}
+	return syntaxapi.Pos{}
+}
+
 // collectNoNewVarDecls 报告 collectShortVarDecl 判定的非法重复短声明。
 // 按树遍历顺序输出，诊断顺序稳定；只读，不改树。
 func collectNoNewVarDecls(root *Node, r *Resolver, out *[]Diag) {
@@ -49,7 +68,7 @@ func collectNoNewVarDecls(root *Node, r *Resolver, out *[]Diag) {
 			*out = append(*out, Diag{
 				Code:    "no-new-variables",
 				Message: "短变量声明 := 的左侧没有新变量（同一作用域该变量已声明，请改用 =）",
-				Pos:     n.Tok.Pos,
+				Pos:     firstTokenPos(n),
 			})
 		}
 		return true
@@ -237,7 +256,7 @@ func collectRawSignalAPI(root *Node, r *Resolver, out *[]Diag) {
 			Code: "no-raw-signal-api",
 			Message: "不允许直接调用底层 API " + prefix + "." + member +
 				"；源信号请用 `sig n = v`，派生用 `" + prefix + ".computed(() => expr)`，副作用用 `" + prefix + ".effect(() => {...})`",
-			Pos: n.Tok.Pos,
+			Pos: firstTokenPos(n),
 		})
 		return true
 	})

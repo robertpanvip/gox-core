@@ -151,6 +151,12 @@ func NewEmitCtxWithSnapshot(root *Node, snap *syntaxapi.ContractSnapshot) *EmitC
 	// 跨文件组件契约：把兄弟文件的 comp/props struct/sig 字段并入（本文件优先）。
 	mergeContractSnapshot(c.comps, snap)
 	c.privateFields = collectExternalPrivateFields(root, c.nameCase)
+	// 跨文件包级私有符号并入（本文件优先）：selector 右侧私有成员不做 upperFirst 还原。
+	if snap != nil {
+		for name := range snap.PrivateMembers {
+			c.privateFields[name] = true
+		}
+	}
 	c.sigFields = collectSigFields(c.comps)
 	c.signalAlias = collectSignalAlias(root)
 	c.rootImports = collectRootImports(root)
