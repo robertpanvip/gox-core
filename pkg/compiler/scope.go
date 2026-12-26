@@ -522,9 +522,16 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 		r.lambdaScope[n] = childScope
 		r.collectLambdaParams(n, childScope)
 	case NAssign:
-		// 普通语句块里的短声明 `x := v`：登记左侧标识符为遮蔽变量（非 sig），
-		// 覆盖外层同名 sig，使后续引用不再读调用化（对齐 compiler 遮蔽语义）。
-		r.collectShortVarDecl(n, childScope)
+		// for 头部的 init/range NAssign（`for i := 0; ...` / `for k, v := range xs`）
+		// 已由 NFor 分支的 collectForInit 按结构化 AssignView 登记进循环作用域；
+		// 遍历继续下探到该子节点时若再走 collectShortVarDecl，会因「本层已有同名」
+		// 误判为 no-new-variables（range 循环变量全部命中）。凡父节点是 NForHeader
+		// 的 NAssign 一律跳过，交给 collectForInit 独立负责。
+		if n.Parent == nil || n.Parent.Kind != NForHeader {
+			// 普通语句块里的短声明 `x := v`：登记左侧标识符为遮蔽变量（非 sig），
+			// 覆盖外层同名 sig，使后续引用不再读调用化（对齐 compiler 遮蔽语义）。
+			r.collectShortVarDecl(n, childScope)
+		}
 	}
 
 	for _, c := range n.Children {

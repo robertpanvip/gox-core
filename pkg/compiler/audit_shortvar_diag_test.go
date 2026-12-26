@@ -41,6 +41,13 @@ func TestAudit_ShortVarLegalNoFalseDiag(t *testing.T) {
 		{"inner-block-shadow", "package p\nfunc test() {\n\tx := 1\n\t{\n\t\tx := 2\n\t\tprintln(x)\n\t}\n\tprintln(x)\n}\n"},
 		{"shadow-outer-sig", "package p\nsig x = 1\nfunc test() {\n\tx := 10\n\tprintln(x)\n}\n"},
 		{"plain-assign", "package p\nfunc test() {\n\tx := 1\n\tx = 2\n\tprintln(x)\n}\n"},
+		// for 头部短声明（init / range）由 collectForInit 登记，遍历下探到
+		// ForInit NAssign 子节点时不得再走 collectShortVarDecl 重复判定——
+		// 否则 range 循环变量全部「已存在」，整类 for-range 被误报。
+		{"for-range-short-decl", "package p\nfunc test(xs []int) {\n\tfor _, v := range xs {\n\t\tprintln(v)\n\t}\n}\n"},
+		{"for-range-kv-reassign", "package p\nfunc test(xs []int) {\n\tfor i, v := range xs {\n\t\tv = i + 1\n\t\tprintln(v)\n\t}\n}\n"},
+		{"for-range-body-new-var", "package p\nfunc test(xs []int) {\n\tfor _, v := range xs {\n\t\ty := v + 1\n\t\tprintln(y)\n\t}\n}\n"},
+		{"for-init-counter", "package p\nfunc test(n int) {\n\tfor i := 0; i < n; i++ {\n\t\tprintln(i)\n\t}\n}\n"},
 	}
 	for _, c := range legal {
 		t.Run(c.name, func(t *testing.T) {
