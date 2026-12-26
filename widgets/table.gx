@@ -42,30 +42,30 @@ pub type TableColumn struct {
 
 // Table 构造一个表格实例。
 pub type TableProps struct {
-	pub Columns any
-	pub Rows any
-	pub ScrollTop any
-	pub OnSort scene.Handler
-	pub OnSelect scene.Handler
-	pub Striped any
-	pub sig Width string = ""
-	pub RowHeight any
-	pub ViewportHeight any
-	pub RenderCell any
+	pub columns any
+	pub rows any
+	pub scrollTop any
+	pub onSort scene.Handler
+	pub onSelect scene.Handler
+	pub striped any
+	pub sig width string = ""
+	pub rowHeight any
+	pub viewportHeight any
+	pub renderCell any
 }
 
 pub func Table(props TableProps) *scene.Instance {
-	cols := tableColumns(props.Columns)
-	rowsGet := func() any { return evalProp(props.Rows) }
-	scrollGet := numberFrom(props.ScrollTop, 0)
-	onSort := func() scene.Handler { return props.OnSort }
-	onSelect := func() scene.Handler { return props.OnSelect }
-	striped := boolFrom(props.Striped, true)
-	width := func() string { return props.Width }
+	cols := tableColumns(props.columns)
+	rowsGet := func() any { return evalProp(props.rows) }
+	scrollGet := numberFrom(props.scrollTop, 0)
+	onSort := func() scene.Handler { return props.onSort }
+	onSelect := func() scene.Handler { return props.onSelect }
+	striped := boolFrom(props.striped, true)
+	width := func() string { return props.width }
 
-	rowHeight := numberFrom(props.RowHeight, 40)()
-	viewportHeight := numberFrom(props.ViewportHeight, 400)()
-	renderCellAny := func() any { return evalProp(props.RenderCell) }
+	rowHeight := numberFrom(props.rowHeight, 40)()
+	viewportHeight := numberFrom(props.viewportHeight, 400)()
+	renderCellAny := func() any { return evalProp(props.renderCell) }
 
 	// 单元格文本：优先 render-cell；否则行是 []string / []any 时按列取。
 	cellText := func(row any, col int) string {

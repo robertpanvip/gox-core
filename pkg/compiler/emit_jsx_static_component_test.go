@@ -3,6 +3,8 @@ package compiler
 import (
 	"strings"
 	"testing"
+
+	"github.com/robertpanvip/gox-core/pkg/syntaxapi"
 )
 
 func TestCompileStaticJSXComponentWithoutProps(t *testing.T) {
@@ -82,5 +84,37 @@ pub func App() *scene.Instance {
 	got := nows(res.GoSource)
 	if !strings.Contains(got, "Label(LabelProps{Text:Signal.New(\"hi\"),Tone:Signal.New(\"\"),})") {
 		t.Fatalf("缺失的 sig 默认值未补全:\n%s", res.GoSource)
+	}
+}
+
+func TestCompileCrossFilePubFieldLowercaseJSX(t *testing.T) {
+	// 跨文件契约（同包 .gx 兄弟文件）里 pub 字段按规范写小写开头，
+	// JSX 调用生成的字面量字段名必须是 Go 导出名（upperFirst），
+	// 且私有字段仍保持书写名。
+	siblings := map[string]string{
+		"label.gx": `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+pub type LabelProps struct {
+	pub sig text string = ""
+	pub sig tone string = ""
+	priv string
+}
+pub func Label(props LabelProps) *scene.Instance { return <div>{props.text}</div> }
+`,
+	}
+	src := `package main
+import scene "github.com/robertpanvip/gox-core/runtime/scene"
+pub func App() *scene.Instance { return <Label text="hi"/> }
+`
+	snap := ScanPackageContracts(siblings)
+	res, err := CompileWithContracts("app.gx", src, syntaxapi.DefaultModule, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := nows(res.GoSource)
+	for _, anchor := range []string{"Label(LabelProps{Text:Signal.New(\"hi\")", "Tone:Signal.New(\"\")"} {
+		if !strings.Contains(got, anchor) {
+			t.Fatalf("跨文件 pub 字段小写未映射为导出字段名，缺少 %q:\n%s", anchor, res.GoSource)
+		}
 	}
 }

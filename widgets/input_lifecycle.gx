@@ -33,7 +33,7 @@ func init() {
 //
 // 调用时机：输入框被永久移除（动态表单删项、关闭对话框、页面切换）。
 // 不要在普通响应式重建时调用——那会丢掉刻意的跨重建保留语义。
-pub func DisposeInputState(id string) {
+pub func disposeInputState(id string) {
 	inputStatesMu.Lock()
 	delete(inputStates, id)
 	inputStatesMu.Unlock()
@@ -53,7 +53,7 @@ pub func DisposeInputState(id string) {
 // 若焦点仍指向它必须清空，否则 focusedState() 会用同一 id 走 stateForID 惰性重建一个
 // "已注销"的实例。CAS 失败路径（id 不存在或已被新实例接管）直接 return false，绝不
 // 碰焦点——这正是"不误伤同 id 新实例焦点"的保证。
-pub func RetireInputStateIf(id string, expected *InputState) bool {
+pub func retireInputStateIf(id string, expected *InputState) bool {
 	inputStatesMu.Lock()
 	cur, ok := inputStates[id]
 	if !ok || cur != expected {
@@ -75,7 +75,7 @@ pub func RetireInputStateIf(id string, expected *InputState) bool {
 // 它解决"注册表只增不减"的长期泄漏：动态增删输入框在运行期可各自 DisposeInputState，
 // 而应用关闭时统一回收剩余项——此时不再有任何组件需要跨重建保留，整体释放安全。
 // 与组件级重建语义无关：普通响应式重建绝不调用它。
-pub func DisposeAllInputStates() {
+pub func disposeAllInputStates() {
 	inputStatesMu.Lock()
 	for id := range inputStates {
 		delete(inputStates, id)

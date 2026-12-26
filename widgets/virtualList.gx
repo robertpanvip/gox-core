@@ -56,37 +56,37 @@ var debugLastWindow = ""
 // 写回外部 scrollTop 并清零（virtua 的 _flushJump），避免回顶时残留偏移。
 // 未提供 on-scroll 时退化为内部累积，回顶可能有少量偏差——文档已如实说明。
 pub type VirtualListProps struct {
-	pub Count any
-	pub ScrollTop any
-	pub ItemHeight any
-	pub ViewportHeight any
-	pub Overscan any
-	pub RenderItem any
-	pub Height any
-	pub EstimateHeight any
-	pub OnScroll any
-	pub Width any
-	pub Bg any
+	pub count any
+	pub scrollTop any
+	pub itemHeight any
+	pub viewportHeight any
+	pub overscan any
+	pub renderItem any
+	pub height any
+	pub estimateHeight any
+	pub onScroll any
+	pub width any
+	pub bg any
 }
 
 pub func VirtualList(props VirtualListProps) *scene.Instance {
-	countGet := intGetFrom(props.Count, 0)
-	scrollGet := numberFrom(props.ScrollTop, 0)
+	countGet := intGetFrom(props.count, 0)
+	scrollGet := numberFrom(props.scrollTop, 0)
 
-	itemHeight := floatFrom(props.ItemHeight, 40)
-	viewportHeight := floatFrom(props.ViewportHeight, 400)
-	overscan := intFrom(props.Overscan, 3)
-	renderItemAny := func() any { return evalProp(props.RenderItem) }
+	itemHeight := floatFrom(props.itemHeight, 40)
+	viewportHeight := floatFrom(props.viewportHeight, 400)
+	overscan := intFrom(props.overscan, 3)
+	renderItemAny := func() any { return evalProp(props.renderItem) }
 
 	// 高度来源：
 	//   - Height           func(int) float64 / func(int) any —— 显式高度，关闭自动测量
 	//   - EstimateHeight  自动测量模式下未知项的估算高度（默认 item-height）
-	heightAny := func() any { return evalProp(props.Height) }
-	estimate := floatFrom(props.EstimateHeight, itemHeight)
+	heightAny := func() any { return evalProp(props.height) }
+	estimate := floatFrom(props.estimateHeight, itemHeight)
 	explicitHeight := heightAny() != nil
 
 	// on-scroll：把锚定补偿后的 scrollTop 写回外部（受控滚动推荐提供）。
-	onScrollAny := func() any { return evalProp(props.OnScroll) }
+	onScrollAny := func() any { return evalProp(props.onScroll) }
 
 	// ---- 自动测量状态（仅 !explicitHeight 时使用）----
 	// measured[i] > 0 表示第 i 项已被后端实测；未测量项用 estimate。
@@ -279,8 +279,8 @@ pub func VirtualList(props VirtualListProps) *scene.Instance {
 	}
 
 	// 外层 width/bg：创建时从 props 静态读取，有才写（对齐原 if append）。
-	vpWidth, _ := stringOpt(props.Width)
-	vpBg, _ := stringOpt(props.Bg)
+	vpWidth, _ := stringOpt(props.width)
+	vpBg, _ := stringOpt(props.bg)
 	scrollTop := func() string { return fmt.sprintf("%g", effectiveScroll()) } // 含 jump
 	spacerHeight := func() string {
 		_, _, spacer := windowAt()

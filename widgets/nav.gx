@@ -20,25 +20,25 @@ import (
 // panels 存在时用 OpBranch 按激活索引切换内容子树；未提供时 Tabs 只渲染标签栏，
 // 业务自行在别处根据 value 决定内容。
 pub type TabsProps struct {
-	pub sig Value string = ""
-	pub Tabs any
-	pub OnChange scene.Handler
-	pub sig Tone string = ""
-	pub sig Width string = ""
-	pub sig TabWidth string = ""
-	pub Panels any
+	pub sig value string = ""
+	pub tabs any
+	pub onChange scene.Handler
+	pub sig tone string = ""
+	pub sig width string = ""
+	pub sig tabWidth string = ""
+	pub panels any
 }
 
 pub func Tabs(props TabsProps) *scene.Instance {
-	value := func() string { return props.Value }
-	tabs := optionsFrom(props.Tabs)
-	onChange := func() scene.Handler { return props.OnChange }
-	tone := func() string { return props.Tone }
-	width := func() string { return props.Width }
-	tabWidth := func() string { return props.TabWidth }
+	value := func() string { return props.value }
+	tabs := optionsFrom(props.tabs)
+	onChange := func() scene.Handler { return props.onChange }
+	tone := func() string { return props.tone }
+	width := func() string { return props.width }
+	tabWidth := func() string { return props.tabWidth }
 
 	// panels: []func() any 或 func() []func() any
-	panels := panelsFrom(props.Panels)
+	panels := panelsFrom(props.panels)
 
 	activeIndex := func() int {
 		v := value()
@@ -190,25 +190,25 @@ func clampInt(v, lo, hi int) int {
 // Segmented 分段控件（偏设置切换的紧凑标签栏，语义与 Tabs 相同但无 panels）。
 // props: value, options(alias: segments), onChange(BindValue), tone, width。
 pub type SegmentedProps struct {
-	pub Options any
-	pub Segments any
-	pub sig Value string = ""
-	pub OnChange scene.Handler
-	pub sig Tone string = ""
-	pub sig Width string = ""
+	pub options any
+	pub segments any
+	pub sig value string = ""
+	pub onChange scene.Handler
+	pub sig tone string = ""
+	pub sig width string = ""
 }
 
 pub func Segmented(props SegmentedProps) *scene.Instance {
 	// 支持 Options 与 Segments 两种键。
-	rawOpts := props.Options
+	rawOpts := props.options
 	if rawOpts == nil {
-		rawOpts = props.Segments
+		rawOpts = props.segments
 	}
-	value := func() string { return props.Value }
+	value := func() string { return props.value }
 	options := optionsFrom(rawOpts)
-	onChange := func() scene.Handler { return props.OnChange }
-	tone := func() string { return props.Tone }
-	width := func() string { return props.Width }
+	onChange := func() scene.Handler { return props.onChange }
+	tone := func() string { return props.tone }
+	width := func() string { return props.width }
 
 	items := func() []TabItemInput {
 		os := options()

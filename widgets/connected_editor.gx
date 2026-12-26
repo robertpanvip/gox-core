@@ -19,12 +19,12 @@ package widgets
 // GutterWidth 是行号槽宽度（含间距）：命中盒左侧这段点击等价列 0；
 // 由布局/后端注入，core 不硬编码主题布局细节。<=0 时视为无行号槽。
 pub type LineBox struct {
-	pub Line        int     // 文档行号（data-line）
+	pub line        int     // 文档行号（data-line）
 	pub X           float64 // 行盒左上角屏幕坐标
 	pub Y           float64
-	pub W           float64
-	pub H           float64
-	pub GutterWidth float64 // 行号槽宽度（左侧多少 px 映射为列 0）
+	pub w           float64
+	pub h           float64
+	pub gutterWidth float64 // 行号槽宽度（左侧多少 px 映射为列 0）
 
 	// NodeID 是该行盒节点 id（gx-editor-row 的 nid，十进制串），与字级命中
 	// 带回的 EditorCommand.HitOwnerID 比对，验证字级列确实来自这一行——
@@ -42,16 +42,16 @@ pub type EditorChange func(text string)
 // EditorCommand 是交给控制器处理的编辑器交互命令（后端事件转来的中立命令）。
 // 文本编辑命令复用 TextCommand；这里额外收 pointer / 移动 / run 这些编辑器特有动作。
 pub type EditorCommand struct {
-	pub Kind string // 见 EditorCmd* 常量
+	pub kind string // 见 EditorCmd* 常量
 
 	// 文本命令字段（Kind=TextCommand 时有效，直接透传给 ApplyTextCommand）
-	pub TextCommand TextCommand
+	pub textCommand TextCommand
 
 	// pointer_down / pointer_move / pointer_up
 	pub X, Y      float64
-	pub Detail    int  // 连击计数：1=单击定位 2=选词 3=选行
-	pub Shift     bool // Shift+点击 / 拖拽时扩展选区
-	pub CharIndex int  // 字级命中：渲染层 cluster 表二分出的行内 rune 列；-1=未提供，回退几何命中
+	pub detail    int  // 连击计数：1=单击定位 2=选词 3=选行
+	pub shift     bool // Shift+点击 / 拖拽时扩展选区
+	pub charIndex int  // 字级命中：渲染层 cluster 表二分出的行内 rune 列；-1=未提供，回退几何命中
 
 	// 字级命中归属（与 CharIndex 成对，来自渲染层）——Editor 的 NodeID+CharIndex 绑定校验。
 	// HitNodeID：命中的文本节点 id（gx-code-line span 的后代）。
@@ -60,12 +60,12 @@ pub type EditorCommand struct {
 	// 新后端下，HitOwnerID 必须与几何命中行盒的 NodeID 一致，字级列才被采信；
 	// 否则（命中普通 Text / 别的编辑器）忽略字级列，退回几何命中，绝不误改光标。
 	pub HitNodeID  string
-	pub HitOwnerID string
-	pub HitProbed  bool
+	pub hitOwnerID string
+	pub hitProbed  bool
 
 	// 移动命令（方向键 / 按词移动）
 	pub DLine, DCol int
-	pub WordDir     int
+	pub wordDir     int
 }
 
 const (
@@ -139,17 +139,17 @@ func newConnectedEditor(st *EditorState, boxes LineBoxProvider, env TextCommandE
 }
 
 // State 返回底层编辑器状态，供 widgets.Editor(st) 渲染。
-pub func (e *ConnectedEditor) State() *EditorState { return e.state }
+pub func (e *ConnectedEditor) state() *EditorState { return e.state }
 
-pub func (e *ConnectedEditor) SetOnChange(fn EditorChange) { e.onChange = fn }
-pub func (e *ConnectedEditor) SetOnRun(fn func())          { e.onRun = fn }
+pub func (e *ConnectedEditor) setOnChange(fn EditorChange) { e.onChange = fn }
+pub func (e *ConnectedEditor) setOnRun(fn func())          { e.onRun = fn }
 
 // OnEvent 处理一条编辑器动作命令，返回是否消费。所有输入都走这一个入口。
-pub func (e *ConnectedEditor) OnEvent(cmd EditorCommand) bool {
+pub func (e *ConnectedEditor) onEvent(cmd EditorCommand) bool {
 	consumed := false
 	switch cmd.Kind {
 	case EditorCmdText:
-		consumed = ApplyTextCommand(e.state, cmd.TextCommand, e.env)
+		consumed = applyTextCommand(e.state, cmd.TextCommand, e.env)
 	case EditorCmdPointer:
 		// pointer_down：定位/选词/选行 + 起锚；Shift 时扩展；开始拖拽。
 		consumed = e.onPointerDown(cmd)
@@ -257,7 +257,7 @@ func (e *ConnectedEditor) hitTest(cmd EditorCommand) (line, col int, ok bool) {
 // （对应 Web 事件委托"真实目标是最内层元素"），用 PickColumn 换算列。
 // 严格矩形命中：x/y 都必须落在盒内 [X,X+W)×[Y,Y+H)，盒外空白不命中。
 // 行号槽宽度由 LineBox.GutterWidth 注入；点行号槽等价列 0。
-pub func HitTestLineBox(boxes []LineBox, x, y float64, st *EditorState) (line, col int, ok bool) {
+pub func hitTestLineBox(boxes []LineBox, x, y float64, st *EditorState) (line, col int, ok bool) {
 	line, col, _, ok = hitTestLineBoxWithNode(boxes, x, y, st)
 	return line, col, ok
 }

@@ -29,29 +29,29 @@ import (
 //	├── trigger: 按钮（显示选中 label + 下拉箭头）
 //	└── content: 菜单（OpFor 选项，每项点击 → onChange + 关闭浮层）
 pub type SelectProps struct {
-	pub sig Value string = ""
-	pub Options any
-	pub OnChange scene.Handler
-	pub sig Placeholder string = ""
-	pub sig Width string = ""
-	pub sig MenuWidth string = ""
-	pub sig Tone string = ""
-	pub sig Placement string = ""
-	pub sig Disabled bool = false
-	pub State *PopoverState
+	pub sig value string = ""
+	pub options any
+	pub onChange scene.Handler
+	pub sig placeholder string = ""
+	pub sig width string = ""
+	pub sig menuWidth string = ""
+	pub sig tone string = ""
+	pub sig placement string = ""
+	pub sig disabled bool = false
+	pub state *PopoverState
 }
 
 pub func Select(props SelectProps) *scene.Instance {
-	value := func() string { return props.Value }
-	options := optionsFrom(props.Options)
-	onChange := func() scene.Handler { return props.OnChange }
-	placeholder := func() string { return props.Placeholder }
-	width := func() string { return props.Width }
-	menuWidth := func() string { return props.MenuWidth }
-	tone := func() string { return props.Tone }
-	placement := func() string { return props.Placement }
-	disabled := func() bool { return props.Disabled }
-	stateGet := func() *PopoverState { return props.State }
+	value := func() string { return props.value }
+	options := optionsFrom(props.options)
+	onChange := func() scene.Handler { return props.onChange }
+	placeholder := func() string { return props.placeholder }
+	width := func() string { return props.width }
+	menuWidth := func() string { return props.menuWidth }
+	tone := func() string { return props.tone }
+	placement := func() string { return props.placement }
+	disabled := func() bool { return props.disabled }
+	stateGet := func() *PopoverState { return props.state }
 
 	ph := placeholder()
 	if ph == "" {

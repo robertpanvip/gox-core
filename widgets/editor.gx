@@ -505,7 +505,7 @@ pub func (s *EditorState) setPreedit(text string) {
 
 // SetPreeditRange 更新组字串及其内部候选选中区间（rune offset，-1 无）。
 // 实现 TextEditTarget 的可选扩展接口，让 ApplyTextCommand 透传 winit 候选光标。
-pub func (s *EditorState) SetPreeditRange(text string, selStart, selEnd int) {
+pub func (s *EditorState) setPreeditRange(text string, selStart, selEnd int) {
     s.preedit = text
     s.preeditSelStart = selStart
     s.preeditSelEnd = selEnd
@@ -525,7 +525,7 @@ pub func (s *EditorState) hasPreedit() bool { return s.preedit != "" }
 pub func (s *EditorState) preeditText() string { return s.preedit }
 
 // PreeditSel 返回 preedit 内部候选选中区间（rune，开区间）；-1 表示无。
-pub func (s *EditorState) PreeditSel() (int, int) { return s.preeditSelStart, s.preeditSelEnd }
+pub func (s *EditorState) preeditSel() (int, int) { return s.preeditSelStart, s.preeditSelEnd }
 
 // preeditSelRange 把候选选中区间映射成 selection-range 协议的 "start:end"
 // （rune、相对组字串、半开区间），供 preedit overlay 高亮正被选中的候选字。
@@ -880,7 +880,7 @@ pub func (s *EditorState) col() int  { return s.cursorCol }
 
 // Text 返回整篇文本。sourceCode 是 doc 的惰性字符串投影：编辑只写 doc（O(log N)），
 // TextRevision 返回文档内容版本号；connected_editor 等装配层用它做 onChange 零成本去重。
-pub func (s *EditorState) TextRevision() uint64 { return s.textRevision }
+pub func (s *EditorState) textRevision() uint64 { return s.textRevision }
 
 // 标 textDirty；只有真正有人读全文时（导出/诊断/测试）才 O(N) 序列化一次，
 // 并在连续读取间复用。视图渲染从不走这里——它按行读 lineTextCache。

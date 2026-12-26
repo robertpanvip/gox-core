@@ -31,31 +31,31 @@ var tooltipSeq atomic.Uint64
 
 // Tooltip 构造一个悬浮提示组件实例。
 pub type TooltipProps struct {
-	pub State *PopoverState
+	pub state *PopoverState
 	pub sig Open bool = false
-	pub sig Placement string = ""
-	pub sig Offset string = ""
-	pub sig Width string = ""
-	pub Trigger func() any
-	pub Content func() any
-	pub OnOpenChange func(bool)
+	pub sig placement string = ""
+	pub sig offset string = ""
+	pub sig width string = ""
+	pub trigger func() any
+	pub content func() any
+	pub onOpenChange func(bool)
 }
 
 pub func Tooltip(props TooltipProps) *scene.Instance {
 	uid := "tooltip-" + strconv.formatUint(tooltipSeq.Add(1), 10)
 
-	stateGet := func() *PopoverState { return props.State }
+	stateGet := func() *PopoverState { return props.state }
 	openGet := func() bool { return props.Open }
-	placement := func() string { return props.Placement }
-	offset := func() string { return props.Offset }
-	width := func() string { return props.Width }
+	placement := func() string { return props.placement }
+	offset := func() string { return props.offset }
+	width := func() string { return props.width }
 	triggerGet := func() any {
-		if props.Trigger == nil { return nil }
-		return props.Trigger()
+		if props.trigger == nil { return nil }
+		return props.trigger()
 	}
 	contentGet := func() any {
-		if props.Content == nil { return nil }
-		return props.Content()
+		if props.content == nil { return nil }
+		return props.content()
 	}
 
 	// 变更回调与开关查询：优先内部 state，否则走受控 open/onOpenChange。
@@ -63,8 +63,8 @@ pub func Tooltip(props TooltipProps) *scene.Instance {
 		if st := stateGet(); st != nil {
 			st.Set(v)
 		}
-		if props.OnOpenChange != nil {
-			props.OnOpenChange(v)
+		if props.onOpenChange != nil {
+			props.onOpenChange(v)
 		}
 	}
 	isOpen := func() bool {

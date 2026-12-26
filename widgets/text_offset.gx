@@ -17,7 +17,7 @@ import (
 
 // UTF8ByteToRune 把 UTF-8 byte offset 转成 rune offset（以 s 为基准）。
 // 用于 wire→Core 入口：把平台字节位置转成内部 rune 位置。
-pub func UTF8ByteToRune(s string, off int) int {
+pub func uTF8ByteToRune(s string, off int) int {
 	if off < 0 {
 		return -1
 	}
@@ -43,7 +43,7 @@ pub func UTF8ByteToRune(s string, off int) int {
 
 // RuneToUTF8Byte 把 rune offset 转成 UTF-8 byte offset（以 s 为基准）。
 // 用于 Core→wire 出口：回写选区/光标给平台。
-pub func RuneToUTF8Byte(s string, off int) int {
+pub func runeToUTF8Byte(s string, off int) int {
 	if off < 0 {
 		return -1
 	}
@@ -56,7 +56,7 @@ pub func RuneToUTF8Byte(s string, off int) int {
 
 // RuneToUTF16 把 rune offset 转成 UTF-16 code unit offset（以 s 为基准）。
 // emoji 等 BMP 外字符占 2 个 UTF-16 code unit，对齐 Web/TSF 的选区口径。
-pub func RuneToUTF16(s string, off int) int {
+pub func runeToUTF16(s string, off int) int {
 	if off < 0 {
 		return -1
 	}
@@ -69,7 +69,7 @@ pub func RuneToUTF16(s string, off int) int {
 
 // UTF16ToRune 把 UTF-16 code unit offset 转成 rune offset（以 s 为基准）。
 // 落在代理对中间的 offset 向下取到该字符起点（Web 平台同样按整字符处理）。
-pub func UTF16ToRune(s string, off int) int {
+pub func uTF16ToRune(s string, off int) int {
 	if off < 0 {
 		return -1
 	}
@@ -91,6 +91,6 @@ pub func UTF16ToRune(s string, off int) int {
 
 // UTF8ByteToUTF16 把 UTF-8 byte offset 直接转成 UTF-16 code unit offset（以 s 为基准）。
 // 等价于 UTF8ByteToRune → RuneToUTF16，但只解码一次。
-pub func UTF8ByteToUTF16(s string, off int) int {
-	return RuneToUTF16(s, UTF8ByteToRune(s, off))
+pub func uTF8ByteToUTF16(s string, off int) int {
+	return runeToUTF16(s, uTF8ByteToRune(s, off))
 }

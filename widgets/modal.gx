@@ -104,44 +104,44 @@ pub func modalHandleKey(s *ModalState, key string) bool {
 //	scrim          string（遮罩色，默认 ThemeScrim）
 //	type           string（"modal" 窗内遮罩 / "window" 独立新窗口内容根，默认 "modal"）
 pub type ModalProps struct {
-	pub State *ModalState
+	pub state *ModalState
 	pub Open any
-	pub sig Title string = ""
-	pub Content func() any
-	pub Actions func() any
-	pub sig Width string = ""
-	pub sig Scrim string = ""
+	pub sig title string = ""
+	pub content func() any
+	pub actions func() any
+	pub sig width string = ""
+	pub sig scrim string = ""
 	pub Type any
-	pub OnOpenChange func(bool)
-	pub Closable any
-	pub MaskClosable any
+	pub onOpenChange func(bool)
+	pub closable any
+	pub maskClosable any
 }
 
 pub func Modal(props ModalProps) *scene.Instance {
 	// 唯一 id 写入根 attr：既便于外部引用，也让模板编译缓存按实例区分骨架，
 	// 避免同结构模板（如 Portal）共用 slot 骨架导致的动态插槽绑定错位。
 	uid := modalSeqName("modal")
-	stateGet := func() *ModalState { return props.State }
+	stateGet := func() *ModalState { return props.state }
 	openGet := boolFrom(props.Open, false)
-	title := func() string { return props.Title }
+	title := func() string { return props.title }
 	contentGet := func() any {
-		if props.Content == nil { return nil }
-		return props.Content()
+		if props.content == nil { return nil }
+		return props.content()
 	}
 	actionsGet := func() any {
-		if props.Actions == nil { return nil }
-		return props.Actions()
+		if props.actions == nil { return nil }
+		return props.actions()
 	}
-	width := func() string { return props.Width }
-	scrimColor := func() string { return props.Scrim }
+	width := func() string { return props.width }
+	scrimColor := func() string { return props.scrim }
 	typeGet := stringFrom(props.Type)
 
 	setOpen := func(v bool) {
 		if st := stateGet(); st != nil {
 			st.set(v)
 		}
-		if props.OnOpenChange != nil {
-			props.OnOpenChange(v)
+		if props.onOpenChange != nil {
+			props.onOpenChange(v)
 		}
 	}
 	isOpen := func() bool {
@@ -159,8 +159,8 @@ pub func Modal(props ModalProps) *scene.Instance {
 	if scrim == "" {
 		scrim = ThemeScrim
 	}
-	closableGet := boolFrom(props.Closable, true)
-	maskCloseGet := boolFrom(props.MaskClosable, false)
+	closableGet := boolFrom(props.closable, true)
+	maskCloseGet := boolFrom(props.maskClosable, false)
 	hasTitle := title() != ""
 
 	// 两种形态的面板样式完全一致（标题/位置/边框/圆角/阴影/内边距同一套 token），
@@ -287,15 +287,15 @@ pub func Modal(props ModalProps) *scene.Instance {
 // 给子树节点设置 position:absolute + top/right/bottom/left=0。
 pub type PortalProps struct {
 	pub Open any
-	pub Children func() any
+	pub children func() any
 }
 
 pub func Portal(props PortalProps) *scene.Instance {
 	uid := modalSeqName("portal")
 	openGet := boolFrom(props.Open, false)
 	children := func() any {
-		if props.Children == nil { return nil }
-		return props.Children()
+		if props.children == nil { return nil }
+		return props.children()
 	}
 	hasOpen := props.Open != nil
 	isOpen := func() bool {

@@ -24,12 +24,12 @@ import (
 // IconProps 是 Icon 与 iconSet 全部具名图标共用的静态 props 契约。
 // size / stroke-width 允许数字或字符串（历史调用两种形态并存），故用 any 普通字段。
 pub type IconProps struct {
-	pub sig Name string = ""
-	pub sig Src string = ""
-	pub Size any
-	pub sig Color string = ""
-	pub sig Tone string = ""
-	pub StrokeWidth any
+	pub sig name string = ""
+	pub sig src string = ""
+	pub size any
+	pub sig color string = ""
+	pub sig tone string = ""
+	pub strokeWidth any
 }
 
 // IconOptions 是图标尺寸/颜色/描边的解析结果，供通用组件与具名组件共用。
@@ -44,14 +44,14 @@ pub type IconOptions struct {
 // parseIconProps 统一从 props 解析 size/color/tone/stroke-width。
 func parseIconProps(props IconProps) IconOptions {
 	o := IconOptions{Size: 20, StrokeW: 1.8}
-	if v := gxicon.numString(props.Size); v != "" {
+	if v := gxicon.numString(props.size); v != "" {
 		if f, err := strconv.parseFloat(v, 32); err == nil && f > 0 {
 			o.Size = f
 		}
 	}
-	o.Color = props.Color
+	o.Color = props.color
 	if o.Color == "" {
-		tone := props.Tone
+		tone := props.tone
 		// tone="original"：不注入覆盖色，保留 SVG 自带的品牌色 + 白色符号
 		// （彩色文件类型图标专用；普通单色图标仍走语义色解析）。
 		if tone != "original" {
@@ -64,7 +64,7 @@ func parseIconProps(props IconProps) IconOptions {
 			}
 		}
 	}
-	if v := gxicon.numString(props.StrokeWidth); v != "" {
+	if v := gxicon.numString(props.strokeWidth); v != "" {
 		if f, err := strconv.parseFloat(v, 32); err == nil && f > 0 {
 			o.StrokeW = f
 		}
@@ -103,7 +103,7 @@ func iconSVGNode(name, src string, o IconOptions) *scene.Instance {
 //
 // 想用强类型具名组件（如 <IconHouse/>）见 iconSet.gx。
 pub func Icon(props IconProps) *scene.Instance {
-	return iconSVGNode(props.Name, props.Src, parseIconProps(props))
+	return iconSVGNode(props.name, props.src, parseIconProps(props))
 }
 
 // iconFromSVG 供 iconSet.gx 的具名组件调用：固定 SVG + 调用方 props。

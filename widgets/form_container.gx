@@ -72,35 +72,35 @@ pub func bindSubmit(fn func()) scene.Handler {
 //	width     string     宽度
 //	gap       string     字段间距（默认 "12"）
 pub type FormProps struct {
-	pub Children func() any
-	pub Errors any
-	pub sig Title string = ""
-	pub sig Width string = ""
-	pub sig Gap string = ""
-	pub sig SubmitLabel string = ""
-	pub OnSubmit scene.Handler
+	pub children func() any
+	pub errors any
+	pub sig title string = ""
+	pub sig width string = ""
+	pub sig gap string = ""
+	pub sig submitLabel string = ""
+	pub onSubmit scene.Handler
 }
 
 pub func Form(props FormProps) *scene.Instance {
 	uid := "form-" + strconv.formatUint(formSeq.Add(1), 10)
 
 	childrenGet := func() any {
-		if props.Children == nil { return nil }
-		return props.Children()
+		if props.children == nil { return nil }
+		return props.children()
 	}
-	errorsGet := errorMapFrom(props.Errors)
-	title := func() string { return props.Title }
-	width := func() string { return props.Width }
-	gap := func() string { return props.Gap }
-	submitLabel := func() string { return props.SubmitLabel }
-	onSubmit := func() scene.Handler { return props.OnSubmit }
+	errorsGet := errorMapFrom(props.errors)
+	title := func() string { return props.title }
+	width := func() string { return props.width }
+	gap := func() string { return props.gap }
+	submitLabel := func() string { return props.submitLabel }
+	onSubmit := func() scene.Handler { return props.onSubmit }
 
 	g := gap()
 	if g == "" {
 		g = "12"
 	}
 	sl := submitLabel()
-	if sl == "" && props.OnSubmit != nil {
+	if sl == "" && props.onSubmit != nil {
 		sl = "提交" // 未显式传 submit-label 但传了 onSubmit → 默认按钮
 	}
 
@@ -171,7 +171,7 @@ pub func Form(props FormProps) *scene.Instance {
 
 // submitLabelRaw 报告业务是否显式传了 "submit-label" 键（用于决定是否给默认按钮）。
 func submitLabelRaw(props FormProps) bool {
-	return props.OnSubmit != nil
+	return props.onSubmit != nil
 }
 
 // errorSummaryText 把错误集合拼成一段文本（标量，走 dynChild 文本节点，可被
@@ -207,25 +207,25 @@ func errorSummaryText(errs map[string]string) string {
 //	width    string
 //	hint     string     辅助说明（可选）
 pub type FormItemProps struct {
-	pub sig Label string = ""
-	pub sig Name string = ""
-	pub Required any
-	pub Error any
-	pub sig Hint string = ""
-	pub sig Width string = ""
-	pub Children func() any
+	pub sig label string = ""
+	pub sig name string = ""
+	pub required any
+	pub error any
+	pub sig hint string = ""
+	pub sig width string = ""
+	pub children func() any
 }
 
 pub func FormItem(props FormItemProps) *scene.Instance {
-	label := func() string { return props.Label }
-	name := func() string { return props.Name }
-	required := boolFrom(props.Required, false)
-	errorGet := stringFrom(props.Error)
-	hint := func() string { return props.Hint }
-	width := func() string { return props.Width }
+	label := func() string { return props.label }
+	name := func() string { return props.name }
+	required := boolFrom(props.required, false)
+	errorGet := stringFrom(props.error)
+	hint := func() string { return props.hint }
+	width := func() string { return props.width }
 	childrenGet := func() any {
-		if props.Children == nil { return nil }
-		return props.Children()
+		if props.children == nil { return nil }
+		return props.children()
 	}
 
 	// 错误文本节点始终存在、dynChild 返回标量，effect 可刷新；无错误时为空。

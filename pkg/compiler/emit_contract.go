@@ -153,6 +153,17 @@ func structTypeName(t TypeInfo) string {
 
 // mergeContractSnapshot 把外部注入的契约快照并入本文件表（本文件优先，对齐
 // syntax.mergeContracts / mergeSignalFields 的「本文件已有项优先」语义）。
+// contractFieldName 返回跨文件契约字段在 Go 产物中的字面量名：pub 字段按
+// pubonly 规则 upperFirst 到导出名（本文件 nameCase 不含兄弟文件 pub 映射），
+// 私有字段保留源码书写名（产物不导出）。PubFields 为空时（如外部包已由
+// QualifyImportedSnapshot 统一 upperFirst 的快照）保持原名。
+func contractFieldName(snap *syntaxapi.ContractSnapshot, propsType, name string) string {
+	if snap.PubFields != nil && snap.PubFields[propsType][name] {
+		return upperFirst(name)
+	}
+	return name
+}
+
 func mergeContractSnapshot(dst map[string]*CompContract, snap *syntaxapi.ContractSnapshot) {
 	if snap == nil {
 		return
@@ -163,29 +174,32 @@ func mergeContractSnapshot(dst map[string]*CompContract, snap *syntaxapi.Contrac
 		}
 		cc := &CompContract{PropsType: propsType, Fields: map[string]CompField{}, Defaults: map[string]string{}}
 		if st := snap.Structs[propsType]; st != nil {
-			cc.Order = append(cc.Order, st.Order...)
+			for _, f := range st.Order {
+				cc.Order = append(cc.Order, contractFieldName(snap, propsType, f))
+			}
 			for f, t := range st.Fields {
-				cc.Fields[f] = CompField{Type: fieldTypeText(t), Sig: false}
+				cc.Fields[contractFieldName(snap, propsType, f)] = CompField{Type: fieldTypeText(t), Sig: false}
 			}
 		}
 		for f, t := range snap.SigFields[propsType] {
-			cc.Fields[f] = CompField{Type: fieldTypeText(t), Sig: true}
+			cc.Fields[contractFieldName(snap, propsType, f)] = CompField{Type: fieldTypeText(t), Sig: true}
 		}
 		// 跨文件字段默认值（含 sig 字段的 Signal.New 补全与 genD mask）。
 		for f, d := range snap.Defaults[propsType] {
-			cc.Defaults[f] = d.Expr
-			cf := cc.Fields[f]
+			uf := contractFieldName(snap, propsType, f)
+			cc.Defaults[uf] = d.Expr
+			cf := cc.Fields[uf]
 			cf.Sig = cf.Sig || d.IsSig
-			cc.Fields[f] = cf
+			cc.Fields[uf] = cf
 			found := false
 			for _, nm := range cc.Order {
-				if nm == f {
+				if nm == uf {
 					found = true
 					break
 				}
 			}
 			if !found {
-				cc.Order = append(cc.Order, f)
+				cc.Order = append(cc.Order, uf)
 			}
 		}
 		dst[name] = cc

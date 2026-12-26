@@ -557,7 +557,7 @@ func fpSearchBox(st *AppleFilePickerState) *scene.Instance {
         gx-role="fp-search"
         gx-input-id="fp-search"
         value={st.Query()}
-        onInput={BindInput(func(s string) { st.SetQuery(s) })}
+        onInput={bindInput(func(s string) { st.SetQuery(s) })}
         width="200"
         height={ControlHeight}
         borderRadius={pillOf()}
@@ -902,24 +902,24 @@ func fpFooter(st *AppleFilePickerState, confirm, cancel func(scene.EventContext)
 
 // AppleFilePicker 构造苹果 Finder 风格文件选择器。
 pub type AppleFilePickerProps struct {
-	pub State *AppleFilePickerState
-	pub sig Title string = ""
-	pub sig Width string = ""
-	pub sig Height string = ""
-	pub OnPick scene.Handler
-	pub OnCancel scene.Handler
-	pub MaskClosable any
+	pub state *AppleFilePickerState
+	pub sig title string = ""
+	pub sig width string = ""
+	pub sig height string = ""
+	pub onPick scene.Handler
+	pub onCancel scene.Handler
+	pub maskClosable any
 	pub sig Type string = ""
 }
 
 pub func AppleFilePicker(props AppleFilePickerProps) *scene.Instance {
-	stateGet := func() *AppleFilePickerState { return props.State }
-	title := func() string { return props.Title }
-	width := func() string { return props.Width }
-	height := func() string { return props.Height }
-	onPick := func() scene.Handler { return props.OnPick }
-	onCancel := func() scene.Handler { return props.OnCancel }
-	maskClose := boolFrom(props.MaskClosable, false)
+	stateGet := func() *AppleFilePickerState { return props.state }
+	title := func() string { return props.title }
+	width := func() string { return props.width }
+	height := func() string { return props.height }
+	onPick := func() scene.Handler { return props.onPick }
+	onCancel := func() scene.Handler { return props.onCancel }
+	maskClose := boolFrom(props.maskClosable, false)
 	typeGet := func() string { return props.Type }
 	isWindow := func() bool { return typeGet() == "window" }
 

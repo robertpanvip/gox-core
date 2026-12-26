@@ -43,20 +43,20 @@ import (
 //
 //	<widgets.Video src="sample.mp4" width="640" height="360" object-fit="contain" autoplay={true} loop={true} playback-id={1}/>
 pub type VideoProps struct {
-	pub Src any
-	pub Poster any
-	pub ObjectFit any
-	pub Width any
-	pub Height any
-	pub BorderRadius any
-	pub Bg any
-	pub Opacity any
-	pub Autoplay any
-	pub Loop any
-	pub Muted any
-	pub PlaybackID any
-	pub SeekTo any
-	pub Playing any
+	pub src any
+	pub poster any
+	pub objectFit any
+	pub width any
+	pub height any
+	pub borderRadius any
+	pub bg any
+	pub opacity any
+	pub autoplay any
+	pub loop any
+	pub muted any
+	pub playbackID any
+	pub seekTo any
+	pub playing any
 }
 
 pub func Video(props VideoProps) *scene.Instance {
@@ -65,14 +65,14 @@ pub func Video(props VideoProps) *scene.Instance {
 	}
 	// 字符串属性透传（含视觉样式与 src/poster/object-fit）。
 	for _, kv := range []struct{ k string; v any }{
-		{gxvideo.PropSrc, props.Src},
-		{gxvideo.PropPoster, props.Poster},
-		{gxvideo.PropObjectFit, props.ObjectFit},
-		{"width", props.Width},
-		{"height", props.Height},
-		{"border-radius", props.BorderRadius},
-		{"bg", props.Bg},
-		{"opacity", props.Opacity},
+		{gxvideo.PropSrc, props.src},
+		{gxvideo.PropPoster, props.poster},
+		{gxvideo.PropObjectFit, props.objectFit},
+		{"width", props.width},
+		{"height", props.height},
+		{"border-radius", props.borderRadius},
+		{"bg", props.bg},
+		{"opacity", props.opacity},
 	} {
 		if v := stringFrom(kv.v)(); v != "" {
 			ops = append(ops, attr(kv.k, v))
@@ -80,9 +80,9 @@ pub func Video(props VideoProps) *scene.Instance {
 	}
 	// 布尔属性：只有为真才写入（后端缺省视为 false）。
 	for _, kv := range []struct{ k string; v any }{
-		{gxvideo.PropAutoplay, props.Autoplay},
-		{gxvideo.PropLoop, props.Loop},
-		{gxvideo.PropMuted, props.Muted},
+		{gxvideo.PropAutoplay, props.autoplay},
+		{gxvideo.PropLoop, props.loop},
+		{gxvideo.PropMuted, props.muted},
 	} {
 		if boolFrom(kv.v, false)() {
 			ops = append(ops, attr(kv.k, "true"))
@@ -90,16 +90,16 @@ pub func Video(props VideoProps) *scene.Instance {
 	}
 	// 数值控制属性：playback-id / seek-to。
 	for _, kv := range []struct{ k string; v any }{
-		{gxvideo.PropPlaybackID, props.PlaybackID},
-		{gxvideo.PropSeekTo, props.SeekTo},
+		{gxvideo.PropPlaybackID, props.playbackID},
+		{gxvideo.PropSeekTo, props.seekTo},
 	} {
 		if kv.v != nil {
 			ops = append(ops, attr(kv.k, gxvideo.NumString(kv.v)))
 		}
 	}
 	// playing 意图（bool 或 getter）：驱动后端暂停/恢复解码。
-	if props.Playing != nil {
-		ops = append(ops, attr(gxvideo.PropPlaying, gxvideo.BoolProp(boolFrom(props.Playing, false)())))
+	if props.playing != nil {
+		ops = append(ops, attr(gxvideo.PropPlaying, gxvideo.BoolProp(boolFrom(props.playing, false)())))
 	}
 	ops = append(ops, closeEl())
 	return scene.render(scene.Template{Ops: ops, N: 0})

@@ -154,661 +154,661 @@ const (
 // ---- 导航 ----
 
 // IconHouse house 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconHouse(props IconProps) *scene.Instance {
+pub func IconHouse(props IconProps) *scene.Instance {
 	return iconFromSVG(svgHouse, props)
 }
 
 // IconChevronLeft chevron-left 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconChevronLeft(props IconProps) *scene.Instance {
+pub func IconChevronLeft(props IconProps) *scene.Instance {
 	return iconFromSVG(svgChevronLeft, props)
 }
 
 // IconChevronRight chevron-right 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconChevronRight(props IconProps) *scene.Instance {
+pub func IconChevronRight(props IconProps) *scene.Instance {
 	return iconFromSVG(svgChevronRight, props)
 }
 
 // IconChevronUp chevron-up 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconChevronUp(props IconProps) *scene.Instance {
+pub func IconChevronUp(props IconProps) *scene.Instance {
 	return iconFromSVG(svgChevronUp, props)
 }
 
 // IconChevronDown chevron-down 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconChevronDown(props IconProps) *scene.Instance {
+pub func IconChevronDown(props IconProps) *scene.Instance {
 	return iconFromSVG(svgChevronDown, props)
 }
 
 // IconExpandAll expand-all 图标（全部展开：两个 chevron 向外张开）。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconExpandAll(props IconProps) *scene.Instance {
+pub func IconExpandAll(props IconProps) *scene.Instance {
 	return iconFromSVG(svgExpandAll, props)
 }
 
 // IconCollapseAll collapse-all 图标（全部折叠：两个 chevron 向中间合拢）。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCollapseAll(props IconProps) *scene.Instance {
+pub func IconCollapseAll(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCollapseAll, props)
 }
 
 // IconLocate locate 图标（十字准星定位）。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconLocate(props IconProps) *scene.Instance {
+pub func IconLocate(props IconProps) *scene.Instance {
 	return iconFromSVG(svgLocate, props)
 }
 
 // IconArrowLeft arrow-left 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconArrowLeft(props IconProps) *scene.Instance {
+pub func IconArrowLeft(props IconProps) *scene.Instance {
 	return iconFromSVG(svgArrowLeft, props)
 }
 
 // IconArrowRight arrow-right 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconArrowRight(props IconProps) *scene.Instance {
+pub func IconArrowRight(props IconProps) *scene.Instance {
 	return iconFromSVG(svgArrowRight, props)
 }
 
 // IconArrowUp arrow-up 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconArrowUp(props IconProps) *scene.Instance {
+pub func IconArrowUp(props IconProps) *scene.Instance {
 	return iconFromSVG(svgArrowUp, props)
 }
 
 // IconArrowDown arrow-down 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconArrowDown(props IconProps) *scene.Instance {
+pub func IconArrowDown(props IconProps) *scene.Instance {
 	return iconFromSVG(svgArrowDown, props)
 }
 // ---- 操作 ----
 
 // IconPlus plus 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconPlus(props IconProps) *scene.Instance {
+pub func IconPlus(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPlus, props)
 }
 
 // IconMinus minus 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconMinus(props IconProps) *scene.Instance {
+pub func IconMinus(props IconProps) *scene.Instance {
 	return iconFromSVG(svgMinus, props)
 }
 
 // IconClose close 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconClose(props IconProps) *scene.Instance {
+pub func IconClose(props IconProps) *scene.Instance {
 	return iconFromSVG(svgClose, props)
 }
 
 // IconCheck check 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCheck(props IconProps) *scene.Instance {
+pub func IconCheck(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCheck, props)
 }
 
 // IconEdit edit 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconEdit(props IconProps) *scene.Instance {
+pub func IconEdit(props IconProps) *scene.Instance {
 	return iconFromSVG(svgEdit, props)
 }
 
 // IconTrash trash 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconTrash(props IconProps) *scene.Instance {
+pub func IconTrash(props IconProps) *scene.Instance {
 	return iconFromSVG(svgTrash, props)
 }
 
 // IconSearch search 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconSearch(props IconProps) *scene.Instance {
+pub func IconSearch(props IconProps) *scene.Instance {
 	return iconFromSVG(svgSearch, props)
 }
 
 // IconShare share 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconShare(props IconProps) *scene.Instance {
+pub func IconShare(props IconProps) *scene.Instance {
 	return iconFromSVG(svgShare, props)
 }
 
 // IconDownload download 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconDownload(props IconProps) *scene.Instance {
+pub func IconDownload(props IconProps) *scene.Instance {
 	return iconFromSVG(svgDownload, props)
 }
 
 // IconUpload upload 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconUpload(props IconProps) *scene.Instance {
+pub func IconUpload(props IconProps) *scene.Instance {
 	return iconFromSVG(svgUpload, props)
 }
 
 // IconLink link 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconLink(props IconProps) *scene.Instance {
+pub func IconLink(props IconProps) *scene.Instance {
 	return iconFromSVG(svgLink, props)
 }
 // ---- 媒体 ----
 
 // IconPlay play 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconPlay(props IconProps) *scene.Instance {
+pub func IconPlay(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPlay, props)
 }
 
 // IconPause pause 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconPause(props IconProps) *scene.Instance {
+pub func IconPause(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPause, props)
 }
 
 // IconCamera camera 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCamera(props IconProps) *scene.Instance {
+pub func IconCamera(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCamera, props)
 }
 
 // IconPhoto photo 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconPhoto(props IconProps) *scene.Instance {
+pub func IconPhoto(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPhoto, props)
 }
 // ---- 对象 ----
 
 // IconPerson person 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconPerson(props IconProps) *scene.Instance {
+pub func IconPerson(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPerson, props)
 }
 
 // IconHeart heart 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconHeart(props IconProps) *scene.Instance {
+pub func IconHeart(props IconProps) *scene.Instance {
 	return iconFromSVG(svgHeart, props)
 }
 
 // IconStar star 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconStar(props IconProps) *scene.Instance {
+pub func IconStar(props IconProps) *scene.Instance {
 	return iconFromSVG(svgStar, props)
 }
 
 // IconBell bell 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconBell(props IconProps) *scene.Instance {
+pub func IconBell(props IconProps) *scene.Instance {
 	return iconFromSVG(svgBell, props)
 }
 
 // IconGear gear 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconGear(props IconProps) *scene.Instance {
+pub func IconGear(props IconProps) *scene.Instance {
 	return iconFromSVG(svgGear, props)
 }
 
 // IconFolder folder 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconFolder(props IconProps) *scene.Instance {
+pub func IconFolder(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFolder, props)
 }
 
 // IconBookmark bookmark 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconBookmark(props IconProps) *scene.Instance {
+pub func IconBookmark(props IconProps) *scene.Instance {
 	return iconFromSVG(svgBookmark, props)
 }
 
 // IconMail mail 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconMail(props IconProps) *scene.Instance {
+pub func IconMail(props IconProps) *scene.Instance {
 	return iconFromSVG(svgMail, props)
 }
 
 // IconLock lock 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconLock(props IconProps) *scene.Instance {
+pub func IconLock(props IconProps) *scene.Instance {
 	return iconFromSVG(svgLock, props)
 }
 
 // IconCalendar calendar 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCalendar(props IconProps) *scene.Instance {
+pub func IconCalendar(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCalendar, props)
 }
 
 // IconClock clock 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconClock(props IconProps) *scene.Instance {
+pub func IconClock(props IconProps) *scene.Instance {
 	return iconFromSVG(svgClock, props)
 }
 
 // IconLocation location 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconLocation(props IconProps) *scene.Instance {
+pub func IconLocation(props IconProps) *scene.Instance {
 	return iconFromSVG(svgLocation, props)
 }
 // ---- 状态 ----
 
 // IconInfo info 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconInfo(props IconProps) *scene.Instance {
+pub func IconInfo(props IconProps) *scene.Instance {
 	return iconFromSVG(svgInfo, props)
 }
 
 // IconWarning warning 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconWarning(props IconProps) *scene.Instance {
+pub func IconWarning(props IconProps) *scene.Instance {
 	return iconFromSVG(svgWarning, props)
 }
 
 // IconCloud cloud 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCloud(props IconProps) *scene.Instance {
+pub func IconCloud(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCloud, props)
 }
 
 // IconSun sun 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconSun(props IconProps) *scene.Instance {
+pub func IconSun(props IconProps) *scene.Instance {
 	return iconFromSVG(svgSun, props)
 }
 
 // IconMoon moon 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconMoon(props IconProps) *scene.Instance {
+pub func IconMoon(props IconProps) *scene.Instance {
 	return iconFromSVG(svgMoon, props)
 }
 // ---- 视图 ----
 
 // IconGrid grid 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconGrid(props IconProps) *scene.Instance {
+pub func IconGrid(props IconProps) *scene.Instance {
 	return iconFromSVG(svgGrid, props)
 }
 
 // IconList list 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconList(props IconProps) *scene.Instance {
+pub func IconList(props IconProps) *scene.Instance {
 	return iconFromSVG(svgList, props)
 }
 
 // IconMenu menu 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconMenu(props IconProps) *scene.Instance {
+pub func IconMenu(props IconProps) *scene.Instance {
 	return iconFromSVG(svgMenu, props)
 }
 
 // IconMore more 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconMore(props IconProps) *scene.Instance {
+pub func IconMore(props IconProps) *scene.Instance {
 	return iconFromSVG(svgMore, props)
 }
 // ---- 可见性 ----
 
 // IconEye eye 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconEye(props IconProps) *scene.Instance {
+pub func IconEye(props IconProps) *scene.Instance {
 	return iconFromSVG(svgEye, props)
 }
 
 // IconEyeOff eye-off 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconEyeOff(props IconProps) *scene.Instance {
+pub func IconEyeOff(props IconProps) *scene.Instance {
 	return iconFromSVG(svgEyeOff, props)
 }
 // ---- 更多操作 ----
 
 // IconRefresh refresh 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconRefresh(props IconProps) *scene.Instance {
+pub func IconRefresh(props IconProps) *scene.Instance {
 	return iconFromSVG(svgRefresh, props)
 }
 
 // IconFilter filter 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconFilter(props IconProps) *scene.Instance {
+pub func IconFilter(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFilter, props)
 }
 
 // IconSliders sliders 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconSliders(props IconProps) *scene.Instance {
+pub func IconSliders(props IconProps) *scene.Instance {
 	return iconFromSVG(svgSliders, props)
 }
 // ---- 通信 ----
 
 // IconPaperclip paperclip 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconPaperclip(props IconProps) *scene.Instance {
+pub func IconPaperclip(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPaperclip, props)
 }
 
 // IconSend send 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconSend(props IconProps) *scene.Instance {
+pub func IconSend(props IconProps) *scene.Instance {
 	return iconFromSVG(svgSend, props)
 }
 
 // IconReply reply 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconReply(props IconProps) *scene.Instance {
+pub func IconReply(props IconProps) *scene.Instance {
 	return iconFromSVG(svgReply, props)
 }
 
 // IconVolume volume 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconVolume(props IconProps) *scene.Instance {
+pub func IconVolume(props IconProps) *scene.Instance {
 	return iconFromSVG(svgVolume, props)
 }
 
 // IconMic mic 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconMic(props IconProps) *scene.Instance {
+pub func IconMic(props IconProps) *scene.Instance {
 	return iconFromSVG(svgMic, props)
 }
 // ---- 设备与状态 ----
 
 // IconWifi wifi 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconWifi(props IconProps) *scene.Instance {
+pub func IconWifi(props IconProps) *scene.Instance {
 	return iconFromSVG(svgWifi, props)
 }
 
 // IconBattery battery 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconBattery(props IconProps) *scene.Instance {
+pub func IconBattery(props IconProps) *scene.Instance {
 	return iconFromSVG(svgBattery, props)
 }
 
 // IconBolt bolt 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconBolt(props IconProps) *scene.Instance {
+pub func IconBolt(props IconProps) *scene.Instance {
 	return iconFromSVG(svgBolt, props)
 }
 
 // IconPower power 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconPower(props IconProps) *scene.Instance {
+pub func IconPower(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPower, props)
 }
 
 // IconLogout logout 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconLogout(props IconProps) *scene.Instance {
+pub func IconLogout(props IconProps) *scene.Instance {
 	return iconFromSVG(svgLogout, props)
 }
 
 // IconLogin login 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconLogin(props IconProps) *scene.Instance {
+pub func IconLogin(props IconProps) *scene.Instance {
 	return iconFromSVG(svgLogin, props)
 }
 // ---- 对象与数据 ----
 
 // IconTag tag 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconTag(props IconProps) *scene.Instance {
+pub func IconTag(props IconProps) *scene.Instance {
 	return iconFromSVG(svgTag, props)
 }
 
 // IconFlag flag 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconFlag(props IconProps) *scene.Instance {
+pub func IconFlag(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFlag, props)
 }
 
 // IconDoc doc 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconDoc(props IconProps) *scene.Instance {
+pub func IconDoc(props IconProps) *scene.Instance {
 	return iconFromSVG(svgDoc, props)
 }
 
 // IconCart cart 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCart(props IconProps) *scene.Instance {
+pub func IconCart(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCart, props)
 }
 
 // IconCard card 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCard(props IconProps) *scene.Instance {
+pub func IconCard(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCard, props)
 }
 
 // IconChart chart 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconChart(props IconProps) *scene.Instance {
+pub func IconChart(props IconProps) *scene.Instance {
 	return iconFromSVG(svgChart, props)
 }
 
 // IconZoomIn zoom-in 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconZoomIn(props IconProps) *scene.Instance {
+pub func IconZoomIn(props IconProps) *scene.Instance {
 	return iconFromSVG(svgZoomIn, props)
 }
 
 // IconZoomOut zoom-out 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconZoomOut(props IconProps) *scene.Instance {
+pub func IconZoomOut(props IconProps) *scene.Instance {
 	return iconFromSVG(svgZoomOut, props)
 }
 // ---- 表单与编辑 ----
 
 // IconTextField text-field 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconTextField(props IconProps) *scene.Instance {
+pub func IconTextField(props IconProps) *scene.Instance {
 	return iconFromSVG(svgTextField, props)
 }
 
 // IconTextarea textarea 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconTextarea(props IconProps) *scene.Instance {
+pub func IconTextarea(props IconProps) *scene.Instance {
 	return iconFromSVG(svgTextarea, props)
 }
 
 // IconCheckbox checkbox 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCheckbox(props IconProps) *scene.Instance {
+pub func IconCheckbox(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCheckbox, props)
 }
 
 // IconCheckSquare check-square 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCheckSquare(props IconProps) *scene.Instance {
+pub func IconCheckSquare(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCheckSquare, props)
 }
 
 // IconRadio radio 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconRadio(props IconProps) *scene.Instance {
+pub func IconRadio(props IconProps) *scene.Instance {
 	return iconFromSVG(svgRadio, props)
 }
 
 // IconSelect select 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconSelect(props IconProps) *scene.Instance {
+pub func IconSelect(props IconProps) *scene.Instance {
 	return iconFromSVG(svgSelect, props)
 }
 
 // IconStepper stepper 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconStepper(props IconProps) *scene.Instance {
+pub func IconStepper(props IconProps) *scene.Instance {
 	return iconFromSVG(svgStepper, props)
 }
 
 // IconToggle toggle 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconToggle(props IconProps) *scene.Instance {
+pub func IconToggle(props IconProps) *scene.Instance {
 	return iconFromSVG(svgToggle, props)
 }
 
 // IconSlider slider 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconSlider(props IconProps) *scene.Instance {
+pub func IconSlider(props IconProps) *scene.Instance {
 	return iconFromSVG(svgSlider, props)
 }
 
 // IconSidebar sidebar 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconSidebar(props IconProps) *scene.Instance {
+pub func IconSidebar(props IconProps) *scene.Instance {
 	return iconFromSVG(svgSidebar, props)
 }
 
 // IconTab tab 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconTab(props IconProps) *scene.Instance {
+pub func IconTab(props IconProps) *scene.Instance {
 	return iconFromSVG(svgTab, props)
 }
 
 // IconToolbar toolbar 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconToolbar(props IconProps) *scene.Instance {
+pub func IconToolbar(props IconProps) *scene.Instance {
 	return iconFromSVG(svgToolbar, props)
 }
 
 // IconPencil pencil 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconPencil(props IconProps) *scene.Instance {
+pub func IconPencil(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPencil, props)
 }
 
 // IconEraser eraser 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconEraser(props IconProps) *scene.Instance {
+pub func IconEraser(props IconProps) *scene.Instance {
 	return iconFromSVG(svgEraser, props)
 }
 
 // IconCursor cursor 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCursor(props IconProps) *scene.Instance {
+pub func IconCursor(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCursor, props)
 }
 
 // IconCommand command 图标。size 默认 20；color/tone 决定颜色；stroke-width 默认 1.8。
-pub func iconCommand(props IconProps) *scene.Instance {
+pub func IconCommand(props IconProps) *scene.Instance {
 	return iconFromSVG(svgCommand, props)
 }
 
 // ---- 常用别名组件（复用规范图标 SVG）----
 
 // IconHome 等价于内置图标 house 的具名组件。
-pub func iconHome(props IconProps) *scene.Instance {
+pub func IconHome(props IconProps) *scene.Instance {
 	return iconFromSVG(svgHouse, props)
 }
 
 // IconUser 等价于内置图标 person 的具名组件。
-pub func iconUser(props IconProps) *scene.Instance {
+pub func IconUser(props IconProps) *scene.Instance {
 	return iconFromSVG(svgPerson, props)
 }
 
 // IconSettings 等价于内置图标 gear 的具名组件。
-pub func iconSettings(props IconProps) *scene.Instance {
+pub func IconSettings(props IconProps) *scene.Instance {
 	return iconFromSVG(svgGear, props)
 }
 
 // ---- 文件类型具名组件 ----
 
 // IconFileJava file-java 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileJava(props IconProps) *scene.Instance {
+pub func IconFileJava(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileJava, props)
 }
 
 // IconFileMd file-md 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileMd(props IconProps) *scene.Instance {
+pub func IconFileMd(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileMd, props)
 }
 
 // IconFileGo file-go 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileGo(props IconProps) *scene.Instance {
+pub func IconFileGo(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileGo, props)
 }
 
 // IconFileGx file-gx 文件类型图标（gx 源文件，彩色卡片，size 默认 20）。
-pub func iconFileGx(props IconProps) *scene.Instance {
+pub func IconFileGx(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileGx, props)
 }
 
 // IconFilePy file-py 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFilePy(props IconProps) *scene.Instance {
+pub func IconFilePy(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFilePy, props)
 }
 
 // IconFileJs file-js 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileJs(props IconProps) *scene.Instance {
+pub func IconFileJs(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileJs, props)
 }
 
 // IconFileTs file-ts 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileTs(props IconProps) *scene.Instance {
+pub func IconFileTs(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileTs, props)
 }
 
 // IconFileJson file-json 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileJson(props IconProps) *scene.Instance {
+pub func IconFileJson(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileJson, props)
 }
 
 // IconFileHtml file-html 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileHtml(props IconProps) *scene.Instance {
+pub func IconFileHtml(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileHtml, props)
 }
 
 // IconFileCss file-css 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileCss(props IconProps) *scene.Instance {
+pub func IconFileCss(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileCss, props)
 }
 
 // IconFileRust file-rust 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileRust(props IconProps) *scene.Instance {
+pub func IconFileRust(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileRust, props)
 }
 
 // IconFileC file-c 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileC(props IconProps) *scene.Instance {
+pub func IconFileC(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileC, props)
 }
 
 // IconFileShell file-shell 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileShell(props IconProps) *scene.Instance {
+pub func IconFileShell(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileShell, props)
 }
 
 // IconFileSh file-sh 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileSh(props IconProps) *scene.Instance {
+pub func IconFileSh(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileSh, props)
 }
 
 // IconFileImg file-img 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileImg(props IconProps) *scene.Instance {
+pub func IconFileImg(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileImg, props)
 }
 
 // IconFileZip file-zip 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileZip(props IconProps) *scene.Instance {
+pub func IconFileZip(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileZip, props)
 }
 
 // IconFilePdf file-pdf 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFilePdf(props IconProps) *scene.Instance {
+pub func IconFilePdf(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFilePdf, props)
 }
 
 // IconFileTxt file-txt 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileTxt(props IconProps) *scene.Instance {
+pub func IconFileTxt(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileTxt, props)
 }
 
 // IconFileXml file-xml 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileXml(props IconProps) *scene.Instance {
+pub func IconFileXml(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileXml, props)
 }
 
 // IconFileCsv file-csv 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileCsv(props IconProps) *scene.Instance {
+pub func IconFileCsv(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileCsv, props)
 }
 
 // IconFileDb file-db 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileDb(props IconProps) *scene.Instance {
+pub func IconFileDb(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileDb, props)
 }
 
 // IconFileFolder file-folder 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileFolder(props IconProps) *scene.Instance {
+pub func IconFileFolder(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileFolder, props)
 }
 
 // IconFileVue file-vue 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileVue(props IconProps) *scene.Instance {
+pub func IconFileVue(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileVue, props)
 }
 
 // IconFilePhp file-php 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFilePhp(props IconProps) *scene.Instance {
+pub func IconFilePhp(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFilePhp, props)
 }
 
 // IconFileRuby file-ruby 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileRuby(props IconProps) *scene.Instance {
+pub func IconFileRuby(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileRuby, props)
 }
 
 // IconFileSwift file-swift 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileSwift(props IconProps) *scene.Instance {
+pub func IconFileSwift(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileSwift, props)
 }
 
 // IconFileKt file-kt 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileKt(props IconProps) *scene.Instance {
+pub func IconFileKt(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileKt, props)
 }
 
 // IconFileDoc file-doc 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileDoc(props IconProps) *scene.Instance {
+pub func IconFileDoc(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileDoc, props)
 }
 
 // IconFileXls file-xls 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileXls(props IconProps) *scene.Instance {
+pub func IconFileXls(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileXls, props)
 }
 
 // IconFilePpt file-ppt 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFilePpt(props IconProps) *scene.Instance {
+pub func IconFilePpt(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFilePpt, props)
 }
 
 // IconFileAudio file-audio 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileAudio(props IconProps) *scene.Instance {
+pub func IconFileAudio(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileAudio, props)
 }
 
 // IconFileVideo file-video 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileVideo(props IconProps) *scene.Instance {
+pub func IconFileVideo(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileVideo, props)
 }
 
 // IconFileFont file-font 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileFont(props IconProps) *scene.Instance {
+pub func IconFileFont(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileFont, props)
 }
 
 // IconFileBinary file-binary 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileBinary(props IconProps) *scene.Instance {
+pub func IconFileBinary(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileBinary, props)
 }
 
 // IconFileYml file-yml 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileYml(props IconProps) *scene.Instance {
+pub func IconFileYml(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileYml, props)
 }
 
 // IconFileGit file-git 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileGit(props IconProps) *scene.Instance {
+pub func IconFileGit(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileGit, props)
 }
 
 // IconFileBook file-book 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileBook(props IconProps) *scene.Instance {
+pub func IconFileBook(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileBook, props)
 }
 
 // IconFileDesign file-design 文件类型图标（彩色卡片，size 默认 20）。
-pub func iconFileDesign(props IconProps) *scene.Instance {
+pub func IconFileDesign(props IconProps) *scene.Instance {
 	return iconFromSVG(svgFileDesign, props)
 }

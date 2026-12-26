@@ -158,6 +158,10 @@ type ContractSnapshot struct {
 	// 会把无返回值函数调用误推成有返回值（如把参数字面量 4 推成 int），生成非法的
 	// `func() int {return setThreads(4)}`。据此清单把这类 lambda 校正为 void。
 	PackageVoidFuncs map[string]bool
+	// PubFields 是同包兄弟文件 struct 的 pub 字段名集合（struct 名 → 字段名 → true）。
+	// 跨文件 JSX 组件契约输出字面量字段名时，只有 pub 字段需 upperFirst 到 Go 导出名，
+	// 私有字段保持源码书写名（产物不导出）。
+	PubFields map[string]map[string]bool
 }
 
 // ContractStruct 是一个具名 struct 的字段结构与声明顺序。

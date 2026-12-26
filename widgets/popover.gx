@@ -59,15 +59,15 @@ pub func (s *PopoverState) getter() func() bool { return func() bool { return s.
 
 // PopoverProps 是 Popover 的静态 props 契约。
 pub type PopoverProps struct {
-	pub State *PopoverState // 非受控；与 open/onOpenChange 二选一
+	pub state *PopoverState // 非受控；与 open/onOpenChange 二选一
 	pub sig Open bool = false // 受控开关
-	pub OnOpenChange func(bool)
-	pub Trigger func() any // 返回 *scene.Instance（触发按钮子树）
-	pub Content func() any // 返回 *scene.Instance（浮层内容子树）
-	pub sig Placement string = ""
-	pub sig Offset string = ""
-	pub sig Width string = ""
-	pub sig NoScrim bool = false
+	pub onOpenChange func(bool)
+	pub trigger func() any // 返回 *scene.Instance（触发按钮子树）
+	pub content func() any // 返回 *scene.Instance（浮层内容子树）
+	pub sig placement string = ""
+	pub sig offset string = ""
+	pub sig width string = ""
+	pub sig noScrim bool = false
 }
 
 // Popover 构造一个浮层组件实例。
@@ -83,23 +83,23 @@ pub type PopoverProps struct {
 pub func Popover(props PopoverProps) *scene.Instance {
 	uid := "popover-" + strconv.formatUint(popoverSeq.Add(1), 10)
 
-	stateGet := func() *PopoverState { return props.State }
+	stateGet := func() *PopoverState { return props.state }
 	openGet := func() bool { return props.Open }
-	placement := func() string { return props.Placement }
-	noScrim := func() bool { return props.NoScrim }
-	offset := func() string { return props.Offset }
-	width := func() string { return props.Width }
+	placement := func() string { return props.placement }
+	noScrim := func() bool { return props.noScrim }
+	offset := func() string { return props.offset }
+	width := func() string { return props.width }
 	triggerGet := func() any {
-		if props.Trigger == nil {
+		if props.trigger == nil {
 			return nil
 		}
-		return props.Trigger()
+		return props.trigger()
 	}
 	contentGet := func() any {
-		if props.Content == nil {
+		if props.content == nil {
 			return nil
 		}
-		return props.Content()
+		return props.content()
 	}
 
 	// 变更回调：受控模式调业务 onOpenChange；非受控模式写内部 state。
@@ -107,8 +107,8 @@ pub func Popover(props PopoverProps) *scene.Instance {
 		if st := stateGet(); st != nil {
 			st.set(v)
 		}
-		if props.OnOpenChange != nil {
-			props.OnOpenChange(v)
+		if props.onOpenChange != nil {
+			props.onOpenChange(v)
 		}
 	}
 	isOpen := func() bool {

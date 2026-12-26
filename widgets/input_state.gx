@@ -128,29 +128,29 @@ func focusState() *InputState {
 
 // ---- 焦点态字段访问（GX 侧经此读写，保持响应式）----
 
-pub func (s *InputState) CaretCol() int             { return s.caretCol }
-pub func (s *InputState) SetCaretCol(v int)         { s.caretCol = v }
-pub func (s *InputState) CaretPinned() bool         { return s.caretPinned }
-pub func (s *InputState) SetCaretPinned(v bool)     { s.caretPinned = v }
-pub func (s *InputState) PreeditText() string       { return s.preeditText }
-pub func (s *InputState) SetPreeditText(v string)   { s.preeditText = v }
-pub func (s *InputState) SetPreedit(v string) {
+pub func (s *InputState) caretCol() int             { return s.caretCol }
+pub func (s *InputState) setCaretCol(v int)         { s.caretCol = v }
+pub func (s *InputState) caretPinned() bool         { return s.caretPinned }
+pub func (s *InputState) setCaretPinned(v bool)     { s.caretPinned = v }
+pub func (s *InputState) preeditText() string       { return s.preeditText }
+pub func (s *InputState) setPreeditText(v string)   { s.preeditText = v }
+pub func (s *InputState) setPreedit(v string) {
 	s.preeditText = v
 	s.preeditSelStart = -1
 	s.preeditSelEnd = -1
 }
 // SetPreeditRange 更新组字串及其内部候选选中区间（rune，开区间；-1 无）。
-pub func (s *InputState) SetPreeditRange(v string, selStart, selEnd int) {
+pub func (s *InputState) setPreeditRange(v string, selStart, selEnd int) {
 	s.preeditText = v
 	s.preeditSelStart = selStart
 	s.preeditSelEnd = selEnd
 }
 // PreeditSel 返回 preedit 内部候选选中区间（rune），-1 表示无。
-pub func (s *InputState) PreeditSel() (int, int) { return s.preeditSelStart, s.preeditSelEnd }
-pub func (s *InputState) SelAnchor() int            { return s.selAnchor }
-pub func (s *InputState) SetSelAnchor(v int)        { s.selAnchor = v }
-pub func (s *InputState) WindowStart() int          { return s.windowStart }
-pub func (s *InputState) SetWindowStart(v int)      { s.windowStart = v }
+pub func (s *InputState) preeditSel() (int, int) { return s.preeditSelStart, s.preeditSelEnd }
+pub func (s *InputState) selAnchor() int            { return s.selAnchor }
+pub func (s *InputState) setSelAnchor(v int)        { s.selAnchor = v }
+pub func (s *InputState) windowStart() int          { return s.windowStart }
+pub func (s *InputState) setWindowStart(v int)      { s.windowStart = v }
 
 // resetOnFocus 在切换到不同输入框时重置「新选中实例」的瞬时焦点态。
 // 注意：旧实例的状态不在这里清零——它保留在自己的 state 里，切回时自然恢复。
@@ -163,12 +163,12 @@ func (s *InputState) resetOnFocus() {
 	s.windowStart = -1
 }
 
-pub func (s *InputState) ClearPreedit() {
+pub func (s *InputState) clearPreedit() {
 	s.preeditText = ""
 	s.preeditSelStart = -1
 	s.preeditSelEnd = -1
 }
-pub func (s *InputState) ClearSelection() { s.selAnchor = -1 }
+pub func (s *InputState) clearSelection() { s.selAnchor = -1 }
 
 // ---- 焦点态派生的纯计算（从 widgets.gx 搬来，参数显式带 state）----
 
@@ -191,10 +191,10 @@ pub func (s *InputState) EffectiveCaret(text string) int {
 	return clampCaretState(text, s.caretCol)
 }
 
-pub func (s *InputState) HasSelection() bool { return s.selAnchor >= 0 }
+pub func (s *InputState) hasSelection() bool { return s.selAnchor >= 0 }
 
 // SelectionRange 返回选区 [start,end) rune 区间（左小右大）。
-pub func (s *InputState) SelectionRange(text string) (start, end int) {
+pub func (s *InputState) selectionRange(text string) (start, end int) {
 	head := s.EffectiveCaret(text)
 	a := s.selAnchor
 	if a < 0 {
@@ -207,7 +207,7 @@ pub func (s *InputState) SelectionRange(text string) (start, end int) {
 	return head, a
 }
 
-pub func (s *InputState) SelectionRangeProp(text string) string {
+pub func (s *InputState) selectionRangeProp(text string) string {
 	st, en := s.SelectionRange(text)
 	if en <= st {
 		return ""
@@ -215,7 +215,7 @@ pub func (s *InputState) SelectionRangeProp(text string) string {
 	return fmt.Sprintf("%d:%d", st, en)
 }
 
-pub func (s *InputState) SelectedText(text string) string {
+pub func (s *InputState) selectedText(text string) string {
 	st, en := s.SelectionRange(text)
 	if en <= st {
 		return ""
@@ -225,13 +225,13 @@ pub func (s *InputState) SelectedText(text string) string {
 }
 
 // SetSelection 设置选区锚点与光标列（clamp 到文本范围）。
-pub func (s *InputState) SetSelection(text string, anchor, head int) {
+pub func (s *InputState) setSelection(text string, anchor, head int) {
 	s.caretCol = clampCaretState(text, head)
 	s.selAnchor = clampCaretState(text, anchor)
 	s.caretPinned = true
 }
 
-pub func (s *InputState) SelectAll(text string) {
+pub func (s *InputState) selectAll(text string) {
 	Signal.batch(func() {
 		s.selAnchor = 0
 		s.caretCol = len([]rune(text))
@@ -239,13 +239,13 @@ pub func (s *InputState) SelectAll(text string) {
 	})
 }
 
-pub func (s *InputState) SetCaretColumn(text string, col int) {
+pub func (s *InputState) setCaretColumn(text string, col int) {
 	s.caretCol = clampCaretState(text, col)
 	s.selAnchor = -1
 	s.caretPinned = true
 }
 
-pub func (s *InputState) UnpinCaret() { s.caretPinned = false }
+pub func (s *InputState) unpinCaret() { s.caretPinned = false }
 
 // ---- 窗口相关计算依赖装配层注入的配置（保留包级全局，见审计 §1.2）----
 // 这些函数从 widgets.gx 搬来，逻辑不变，只是把 effectiveCaret / windowStart 改为
@@ -282,7 +282,7 @@ func caretLeftPxState(s *InputState, value string) float64 {
 pub func (s *InputState) CaretLeftPx(value string) float64 { return caretLeftPxState(s, value) }
 
 // WindowBounds 计算当前 rune 窗口 [start,end)（逻辑搬自 widgets.gx inputWindowBounds）。
-pub func (s *InputState) WindowBounds(value string) (start, end int) {
+pub func (s *InputState) windowBounds(value string) (start, end int) {
 	rs := []rune(value)
 	n := len(rs)
 	if ov := s.windowStart; ov >= 0 {
@@ -426,7 +426,7 @@ pub func (s *InputState) WindowedSelRange(value string) string {
 }
 
 // ScrollSelectionWindow 在拖选过程中按 dir 平移窗口，选区 head 延伸到新暴露的一端。
-pub func (s *InputState) ScrollSelectionWindow(text string, dir, step int) bool {
+pub func (s *InputState) scrollSelectionWindow(text string, dir, step int) bool {
 	rs := []rune(text)
 	n := len(rs)
 	if n == 0 || step <= 0 {
@@ -466,7 +466,7 @@ pub func (s *InputState) ScrollSelectionWindow(text string, dir, step int) bool 
 }
 
 // WindowBoundsStartOnly 返回窗口起始列（等价 InputWindowStart）。
-pub func (s *InputState) WindowBoundsStartOnly(value string) int {
+pub func (s *InputState) windowBoundsStartOnly(value string) int {
 	st, _ := s.WindowBounds(value)
 	return st
 }
@@ -498,7 +498,7 @@ pub func (s *InputState) CaretPickGlobal(text string, localX float64) int {
 // CaretFromCharIndex 把渲染层字级命中的行内 rune 列换算为全文 rune 列。
 // charIndex 是渲染层 cluster 表对「当前可见子串」二分出的 rune 列，故需加窗口起点。
 // charIndex < 0 表示未提供，返回 -1 让调用方回退几何命中（caretPickGlobal）。
-pub func (s *InputState) CaretFromCharIndex(value string, charIndex int) int {
+pub func (s *InputState) caretFromCharIndex(value string, charIndex int) int {
 	if charIndex < 0 {
 		return -1
 	}
@@ -527,8 +527,8 @@ pub func (s *InputState) pushUndo(beforeText string) {
 }
 
 // canUndo / canRedo 供装配层查询按钮可用态。
-pub func (s *InputState) CanUndo() bool { return len(s.undoStack) > 0 }
-pub func (s *InputState) CanRedo() bool { return len(s.redoStack) > 0 }
+pub func (s *InputState) canUndo() bool { return len(s.undoStack) > 0 }
+pub func (s *InputState) canRedo() bool { return len(s.redoStack) > 0 }
 
 // peekUndo / peekRedo 窥视栈顶快照但不改栈。
 // 分两段（peek → 回写文本 → commit）是为了保证「文本回写成功后才推进历史」：

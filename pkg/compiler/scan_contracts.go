@@ -25,6 +25,7 @@ func ScanPackageContracts(sources map[string]string) *syntaxapi.ContractSnapshot
 		PackageSigs:      map[string]bool{},
 		NameCase:         map[string]string{},
 		PackageVoidFuncs: map[string]bool{},
+		PubFields:        map[string]map[string]bool{},
 	}
 	// 两遍扫描：第一遍解析全部文件并汇总包级 struct 字段表，第二遍用完整字段表
 	// 判定组件契约。这样同包跨文件共享 Props 类型（如 iconSet.gx 的 iconXxx 复用
@@ -127,6 +128,9 @@ func scanContractsTree(root *Node, r *Resolver, snap *syntaxapi.ContractSnapshot
 		if snap.SigFields[typeName] == nil {
 			snap.SigFields[typeName] = map[string]string{}
 		}
+		if snap.PubFields[typeName] == nil {
+			snap.PubFields[typeName] = map[string]bool{}
+		}
 		for _, f := range tv.Fields {
 			fv, _ := f.View.(*FieldView)
 			if fv == nil || len(fv.Names) == 0 {
@@ -142,6 +146,9 @@ func scanContractsTree(root *Node, r *Resolver, snap *syntaxapi.ContractSnapshot
 				cs.Order = append(cs.Order, name)
 				cs.Fields[name] = typeText
 				snap.AllFields[typeName][name] = typeText
+				if f.IsPub {
+					snap.PubFields[typeName][name] = true
+				}
 				isSig := f.IsSig || isSignalTypeText(typeText)
 				if isSig {
 					// sig 字段快照存剥掉 Signal[T] 的元素类型（对齐 syntax fieldType）。

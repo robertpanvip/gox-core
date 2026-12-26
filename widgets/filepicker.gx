@@ -91,23 +91,23 @@ pub func bindPick(fn func([]string)) scene.Handler {
 // 交互：点击 → 调 FileDialog.OpenFile → 有结果 emit paths 给 onPick，否则 onCancel。
 // 组件本身无状态；对话框实现由装配层注册。
 pub type FilePickerProps struct {
-	pub sig Label string = ""
-	pub sig Width string = ""
-	pub sig Tone string = ""
-	pub Disabled any
-	pub OnPick scene.Handler
-	pub OnCancel scene.Handler
-	pub Options any
+	pub sig label string = ""
+	pub sig width string = ""
+	pub sig tone string = ""
+	pub disabled any
+	pub onPick scene.Handler
+	pub onCancel scene.Handler
+	pub options any
 }
 
 pub func FilePicker(props FilePickerProps) *scene.Instance {
-	label := func() string { return props.Label }
-	width := func() string { return props.Width }
-	accent := toneColor(props.Tone)
-	disabled := boolFrom(props.Disabled, false)
-	onPick := func() scene.Handler { return props.OnPick }
-	onCancel := func() scene.Handler { return props.OnCancel }
-	optsGet := fileOptionsFrom(props.Options)
+	label := func() string { return props.label }
+	width := func() string { return props.width }
+	accent := toneColor(props.tone)
+	disabled := boolFrom(props.disabled, false)
+	onPick := func() scene.Handler { return props.onPick }
+	onCancel := func() scene.Handler { return props.onCancel }
+	optsGet := fileOptionsFrom(props.options)
 
 	l := label()
 	if l == "" {

@@ -35,15 +35,15 @@ import (
 //
 //	<widgets.Audio src="song.mp3" autoplay={true} loop={true} volume={0.8}/>
 pub type AudioProps struct {
-	pub Src any
-	pub Autoplay any
-	pub Loop any
-	pub Muted any
-	pub PlaybackID any
-	pub SeekTo any
-	pub Volume any
-	pub PlaybackRate any
-	pub Playing any
+	pub src any
+	pub autoplay any
+	pub loop any
+	pub muted any
+	pub playbackID any
+	pub seekTo any
+	pub volume any
+	pub playbackRate any
+	pub playing any
 }
 
 pub func Audio(props AudioProps) *scene.Instance {
@@ -51,14 +51,14 @@ pub func Audio(props AudioProps) *scene.Instance {
 		el(gxaudio.Kind),
 	}
 	// 字符串属性透传（src）。
-	if v := stringFrom(props.Src)(); v != "" {
+	if v := stringFrom(props.src)(); v != "" {
 		ops = append(ops, attr(gxaudio.PropSrc, v))
 	}
 	// 布尔属性：只有为真才写入（后端缺省视为 false）。
 	for _, kv := range []struct{ k string; v any }{
-		{gxaudio.PropAutoplay, props.Autoplay},
-		{gxaudio.PropLoop, props.Loop},
-		{gxaudio.PropMuted, props.Muted},
+		{gxaudio.PropAutoplay, props.autoplay},
+		{gxaudio.PropLoop, props.loop},
+		{gxaudio.PropMuted, props.muted},
 	} {
 		if boolFrom(kv.v, false)() {
 			ops = append(ops, attr(kv.k, "true"))
@@ -66,18 +66,18 @@ pub func Audio(props AudioProps) *scene.Instance {
 	}
 	// 数值属性：playback-id / seek-to / volume / playback-rate。
 	for _, kv := range []struct{ k string; v any }{
-		{gxaudio.PropPlaybackID, props.PlaybackID},
-		{gxaudio.PropSeekTo, props.SeekTo},
-		{gxaudio.PropVolume, props.Volume},
-		{gxaudio.PropRate, props.PlaybackRate},
+		{gxaudio.PropPlaybackID, props.playbackID},
+		{gxaudio.PropSeekTo, props.seekTo},
+		{gxaudio.PropVolume, props.volume},
+		{gxaudio.PropRate, props.playbackRate},
 	} {
 		if kv.v != nil {
 			ops = append(ops, attr(kv.k, gxaudio.NumString(kv.v)))
 		}
 	}
 	// playing 意图（bool 或 getter）。
-	if props.Playing != nil {
-		ops = append(ops, attr(gxaudio.PropPlaying, gxaudio.BoolProp(boolFrom(props.Playing, false)())))
+	if props.playing != nil {
+		ops = append(ops, attr(gxaudio.PropPlaying, gxaudio.BoolProp(boolFrom(props.playing, false)())))
 	}
 	ops = append(ops, closeEl())
 	return scene.render(scene.Template{Ops: ops, N: 0})

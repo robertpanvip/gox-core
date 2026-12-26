@@ -297,8 +297,8 @@ func syncLegacyThemeTokens(t Theme) {
 // Value 传 Theme 或 func() Theme / func() any getter（getter 形式随上游 signal
 // 响应式切换）；Children 为子树实例或 func() any getter。
 pub type ThemeProviderProps struct {
-	pub Value any
-	pub Children any
+	pub value any
+	pub children any
 }
 
 // ThemeProvider 以声明式组件形式确立子树主题。
@@ -307,15 +307,15 @@ pub type ThemeProviderProps struct {
 // 内部把静态 Props 桥接为 Context.Provider 所需的 scene.Props（runtime 桥接层）。
 pub func ThemeProvider(props ThemeProviderProps) *scene.Instance {
 	p := scene.Props{}
-	if props.Value != nil {
-		p["value"] = props.Value
+	if props.value != nil {
+		p["value"] = props.value
 	}
-	if props.Children != nil {
+	if props.children != nil {
 		p["children"] = func() any {
-			if fn, ok := props.Children.(func() any); ok {
+			if fn, ok := props.children.(func() any); ok {
 				return fn()
 			}
-			return props.Children
+			return props.children
 		}
 	}
 	return themeCtx.Provider(p)

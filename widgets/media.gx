@@ -23,13 +23,13 @@ import (
 //   - object-fit: "fill"(默认) / "contain" / "cover"
 //   - border-radius: 圆角裁剪
 pub type ImgProps struct {
-	pub Src any
-	pub Width any
-	pub Height any
-	pub ObjectFit any
-	pub BorderRadius any
-	pub Bg any
-	pub Opacity any
+	pub src any
+	pub width any
+	pub height any
+	pub objectFit any
+	pub borderRadius any
+	pub bg any
+	pub opacity any
 }
 
 pub func Img(props ImgProps) *scene.Instance {
@@ -38,9 +38,9 @@ pub func Img(props ImgProps) *scene.Instance {
 	}
 	// 透传所有字符串属性（src/width/height/object-fit/border-radius/bg/opacity）。
 	for _, kv := range []struct{ k string; v any }{
-		{"src", props.Src}, {"width", props.Width}, {"height", props.Height},
-		{"object-fit", props.ObjectFit}, {"border-radius", props.BorderRadius},
-		{"bg", props.Bg}, {"opacity", props.Opacity},
+		{"src", props.src}, {"width", props.width}, {"height", props.height},
+		{"object-fit", props.objectFit}, {"border-radius", props.borderRadius},
+		{"bg", props.bg}, {"opacity", props.opacity},
 	} {
 		if v := stringFrom(kv.v)(); v != "" {
 			ops = append(ops, attr(kv.k, v))
@@ -59,26 +59,26 @@ pub func Img(props ImgProps) *scene.Instance {
 //	}}/>
 //	/>
 pub type CanvasProps struct {
-	pub Width any
-	pub Height any
-	pub Bg any
-	pub BorderRadius any
-	pub Opacity any
-	pub Ops any
+	pub width any
+	pub height any
+	pub bg any
+	pub borderRadius any
+	pub opacity any
+	pub ops any
 }
 
 pub func Canvas(props CanvasProps) *scene.Instance {
 	ops := []scene.Op{el("canvas")}
 	for _, kv := range []struct{ k string; v any }{
-		{"width", props.Width}, {"height", props.Height}, {"bg", props.Bg},
-		{"border-radius", props.BorderRadius}, {"opacity", props.Opacity},
+		{"width", props.width}, {"height", props.height}, {"bg", props.bg},
+		{"border-radius", props.borderRadius}, {"opacity", props.opacity},
 	} {
 		if v := stringFrom(kv.v)(); v != "" {
 			ops = append(ops, attr(kv.k, v))
 		}
 	}
 	var drawOps []canvas.Op
-	switch o := evalProp(props.Ops).(type) {
+	switch o := evalProp(props.ops).(type) {
 	case []canvas.Op:
 		drawOps = o
 	}
