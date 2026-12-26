@@ -227,7 +227,10 @@ func collectRawSignalAPI(root *Node, r *Resolver, out *[]Diag) {
 		if base.Kind != NIdent {
 			return true
 		}
-		if base.Name != pkgAlias && base.Name != "Signal" {
+		// 前缀占位包名：大写 Signal / 小写 signal 均按语法糖占位符识别（大小写
+		// 无关，与 emit_external.isSignalSugarPrefix 同口径），防止底层大写 API
+		// 换小写前缀书写绕过检查。
+		if base.Name != pkgAlias && base.Name != "Signal" && base.Name != "signal" {
 			return true
 		}
 		// 右侧成员名（最后一个 Ident 子节点）。

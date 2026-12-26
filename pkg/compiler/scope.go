@@ -522,11 +522,12 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 		r.lambdaScope[n] = childScope
 		r.collectLambdaParams(n, childScope)
 	case NAssign:
-		// for/if/switch 头部 init 的 NAssign（同时挂在 header 的 Children 里）
-		// 已由 collectForInit / collectStmtInit 登记过 LHS；这里若再走一遍，
-		// LHS 在头部作用域已存在，会被误判为 no-new-variables（`for i := range xs`
-		// 全军覆没的根因）。头部内的 NAssign 一律跳过，只处理语句块里的短声明。
-		if n.Parent == nil || (n.Parent.Kind != NForHeader && n.Parent.Kind != NIf && n.Parent.Kind != NSwitch) {
+		// for 头部的 init/range NAssign（`for i := 0; ...` / `for k, v := range xs`）
+		// 已由 NFor 分支的 collectForInit 按结构化 AssignView 登记进循环作用域；
+		// 遍历继续下探到该子节点时若再走 collectShortVarDecl，会因「本层已有同名」
+		// 误判为 no-new-variables（range 循环变量全部命中）。凡父节点是 NForHeader
+		// 的 NAssign 一律跳过，交给 collectForInit 独立负责。
+		if n.Parent == nil || n.Parent.Kind != NForHeader {
 			// 普通语句块里的短声明 `x := v`：登记左侧标识符为遮蔽变量（非 sig），
 			// 覆盖外层同名 sig，使后续引用不再读调用化（对齐 compiler 遮蔽语义）。
 			r.collectShortVarDecl(n, childScope)
@@ -545,8 +546,10 @@ func (r *Resolver) collect(n *Node, scope *Scope, adopted bool) {
 }
 
 // isComputedBinding 判定 var/let 声明是否为派生信号 `x = Signal.computed(...)` /
-// `x = Signal.Computed(...)`。对齐 compiler.computedAssignTarget：右侧首个值的调用
-// 接收者必须是 Signal、方法名 computed/Computed。只读 View/Children，不改树。
+// `x = Signal.Computed(...)`。前缀大小写无关：`signal.computed(...)` 同样成立
+// （官方语法糖已放开小写前缀，与 emit_external 的 isSignalSugarPrefix 同口径）。
+// 对齐 compiler.computedAssignTarget：右侧首个值的调用接收者必须是 Signal/signal
+// 占位前缀、方法名 computed/Computed。只读 View/Children，不改树。
 func isComputedBinding(n *Node, v *VarView) bool {
 	if n == nil || v == nil || len(v.Values) == 0 {
 		return false
@@ -560,7 +563,11 @@ func isComputedBinding(n *Node, v *VarView) bool {
 		return false
 	}
 	sel, ok := cv.Callee.View.(*SelectorView)
-	if !ok || sel.Base == nil || sel.Base.Kind != NIdent || sel.Base.Name != "Signal" {
+	if !ok || sel.Base == nil || sel.Base.Kind != NIdent {
+		return false
+	}
+	// 前缀占位包名：大写 Signal / 小写 signal 均为语法糖（大小写无关）。
+	if sel.Base.Name != "Signal" && sel.Base.Name != "signal" {
 		return false
 	}
 	name := sel.Field.Name
