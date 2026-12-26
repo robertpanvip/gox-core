@@ -806,13 +806,13 @@ func (e *Emitter) leafEmitted(n *Node) string {
 		// 散叶 selector 右侧（箭头 block lambda body 等平铺 token 流）：
 		// 先按 external 口径还原大小写，与真正的 NSelector 分支等价。
 		if ext, ok := e.flatSelectorField(n); ok {
-			if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) {
+			if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) && !calledCallee(n) {
 				ext += "()"
 			}
 			return ext
 		}
 		base := e.identName(n)
-		if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) && !followedByDot(n) {
+		if e.ctx.isSigRef(n) && !n.CallConverted && !e.ctx.resolver.IsDeclName(n) && !followedByDot(n) && !calledCallee(n) {
 			base += "()"
 		}
 		return base
@@ -854,7 +854,21 @@ func (e *Emitter) identName(n *Node) string {
 // 仅对「存在同名 pub 提升冲突」的名字生效，避免改变正常 pub 降级/提升行为。
 func (e *Emitter) boundPrivateName(n *Node) bool {
 	b := n.Bind
-	if b == nil || b.Decl == nil || b.Decl.IsPub {
+	if b == nil {
+		return false
+	}
+	// 函数作用域标识符（参数/命名结果）永远保持书写名。它们的
+	// Binding.Decl 指向所在函数声明：pub 函数会让下面的 IsPub 检查误判，
+	// 把与包级 pub 同名（如 pub 方法 text 与参数 text）的参数错误大写，
+	// 且函数体内引用与声明处不一致会直接产出非法 Go。
+	// 注意接收者（BRecv）不在此列：接收者名绑定的是类型符号，私有类型
+	// 大写无 pub 时必须随类型一起降级为 p_ 名（如 NoopFileDialog →
+	// p_NoopFileDialog），保持书写名会产出未定义的裸类型名。
+	switch b.Kind {
+	case BParam, BResult:
+		return true
+	}
+	if b.Decl == nil || b.Decl.IsPub {
 		return false
 	}
 	// 只有该书写名确实被全局映射【提升为大写导出名】时才保护私有绑定。
@@ -865,8 +879,25 @@ func (e *Emitter) boundPrivateName(n *Node) bool {
 		return false
 	}
 	// 字段 / 局部变量 / 参数 / sig 等私有绑定保持书写名；import 别名豁免。
+	// BFunc 也纳入：私有方法/函数（如 EditorState.pushUndo）与兄弟文件 pub
+	// 同名方法（InputState.pushUndo）经 snap.NameCase 合并后共享映射，私有
+	// 侧必须保持小写书写名（Go 允许不同类型/包级同名大小写共存）；大写源
+	// 名的 p_ 降级已由上方 isUpperStartName 门禁排除，不受影响。
 	switch b.Kind {
-	case BField, BVar, BSig, BParam, BRecv, BResult, BConst:
+	case BField, BVar, BSig, BParam, BRecv, BResult, BConst, BFunc:
+		return true
+	}
+	return false
+}
+
+// calledCallee 报告 n 是否作为某 NCall 的 callee（源码显式写了 n(...)）。
+// sig 读调用化只补一次：callee 已带实参括号时不再补 ()，否则产出 n()()。
+// 与 JSX 路径的 jsxCalledCallee（emit_jsx.go）同一口径。
+func calledCallee(n *Node) bool {
+	if n == nil || n.Parent == nil {
+		return false
+	}
+	if cv, ok := n.Parent.View.(*CallView); ok && cv.Callee == n {
 		return true
 	}
 	return false

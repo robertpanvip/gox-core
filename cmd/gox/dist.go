@@ -384,10 +384,12 @@ func writeDistTree(rootAbs, dir, finalOut string, files []*module.CompiledFile, 
 		return err
 	}
 	// 2) 写入编译产物，覆盖源码树里可能残留的同名旧 .go。
+	//    产物带禁改声明头（DO NOT EDIT），与 build 模式同口径；镜像的手写 .go 不加。
 	for _, cf := range files {
 		rel, _ := filepath.Rel(rootAbs, cf.SourcePath)
 		goRel := strings.TrimSuffix(rel, ".gx") + ".go"
-		if err := atomicWrite(filepath.Join(dir, goRel), []byte(cf.GoSource)); err != nil {
+		goSrc := prependGeneratedHeader(cf.GoSource, cf.SourcePath, cf.SourceMap)
+		if err := atomicWrite(filepath.Join(dir, goRel), []byte(goSrc)); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "已生成 %s\n", filepath.ToSlash(goRel))

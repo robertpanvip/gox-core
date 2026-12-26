@@ -133,3 +133,22 @@ func TestBeforeFirstMapping(t *testing.T) {
 		t.Errorf("早于首映射应回退到首条: %+v ok=%v", pos, ok)
 	}
 }
+
+// TestShiftGeneratedLines 验证生成文件头部声明（DO NOT EDIT 头）插入后的
+// 生成侧行号平移：Generated 整体 +n，Original 不变，双向查询仍自洽。
+func TestShiftGeneratedLines(t *testing.T) {
+	m := Build("a.go", []RawMapping{
+		{OutLine: 1, OutCol: 1, InLine: 10, InCol: 1},
+		{OutLine: 5, OutCol: 3, InLine: 12, InCol: 7},
+	})
+	m.ShiftGeneratedLines(3)
+	if p, ok := m.GoToGx(4, 1); !ok || p.Line != 10 {
+		t.Errorf("Go 4:1 应映射 GX 10:1, got %v ok=%v", p, ok)
+	}
+	if p, ok := m.GoToGx(8, 3); !ok || p.Line != 12 || p.Column != 7 {
+		t.Errorf("Go 8:3 应映射 GX 12:7, got %v ok=%v", p, ok)
+	}
+	if p, ok := m.GxToGo(12, 7); !ok || p.Line != 8 {
+		t.Errorf("GX 12:7 应映射 Go 8:x, got %v ok=%v", p, ok)
+	}
+}

@@ -768,6 +768,16 @@ func (r *Resolver) collectMethods(root *Node) {
 				}
 				b := &Binding{Name: m.Name, Kind: BFunc, Decl: m, Scope: r.File}
 				r.methodPut(tv.Name.Name, m.Name, b)
+				// 接口方法名叶补绑定（仅挂叶，不入包级作用域——接口方法名
+				// 跨接口可重复，非包级符号）。emit 期 identName→boundPrivateName
+				// 据此保护私有方法名不被同名 pub 符号的全局映射污染
+				// （如 TextEditing.text 与 EditorState.text 并存时 text 被错误大写）。
+				for _, c := range m.Children {
+					if c != nil && c.Kind == NIdent && c.Name == m.Name {
+						r.attach(c, b)
+						break
+					}
+				}
 			}
 		}
 		return true

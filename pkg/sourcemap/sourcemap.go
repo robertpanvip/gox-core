@@ -63,6 +63,18 @@ func leq(p Position, line, col int) bool {
 	return p.Line < line || (p.Line == line && p.Column <= col)
 }
 
+// ShiftGeneratedLines 把全部映射的生成侧行号整体平移 n（n>0 下移）。
+// 供生成文件头部插入版权/禁改声明（DO NOT EDIT 头）后校正映射：
+// 头部占 K 行，生成的代码整体下移 K 行，生成侧行号同步 +K，GX 侧不变。
+func (m *SourceMap) ShiftGeneratedLines(n int) {
+	for i := range m.gen {
+		m.gen[i].Generated.Line += n
+	}
+	for i := range m.orig {
+		m.orig[i].Generated.Line += n
+	}
+}
+
 func findLast(m []Mapping, byGenerated bool, line, col int) int {
 	lo, hi := 0, len(m)
 	for lo < hi {

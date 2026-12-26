@@ -320,9 +320,9 @@ func editInsertRope(r *Rope.Rope, n int, selStart int, selEnd int, text string) 
 // 只取当前行文本（cluster 不跨 \n），避免对整篇 Rope 做 O(N) 展平。
 // caret 落在行首（col==0）时返回 caret 本身——planBackspace 据此回退到 c-1 删换行合并上一行。
 func lineLocalClusterStart(r *Rope.Rope, caret int) int {
-	line, col := r.OffsetToLineCol(caret)
-	lineStart := r.LineStart(line)
-	lineText := r.Line(line)
+	ln, col := r.OffsetToLineCol(caret)
+	lineStart := r.LineStart(ln)
+	lineText := r.Line(ln)
 	local := graphemeStartBefore(lineText, col)
 	return lineStart + local
 }
@@ -330,9 +330,9 @@ func lineLocalClusterStart(r *Rope.Rope, caret int) int {
 // lineLocalClusterEnd 在 Rope 的 caret 所在行内算「右侧簇终点」的绝对 rune offset（开区间）。
 // caret 落在行尾（col==len(line)）时返回 caret 本身——planDeleteForward 据此回退到 c+1 删换行合并下一行。
 func lineLocalClusterEnd(r *Rope.Rope, caret int) int {
-	line, col := r.OffsetToLineCol(caret)
-	lineStart := r.LineStart(line)
-	lineText := r.Line(line)
+	ln, col := r.OffsetToLineCol(caret)
+	lineStart := r.LineStart(ln)
+	lineText := r.Line(ln)
 	local := graphemeEndAfter(lineText, col)
 	return lineStart + local
 }
