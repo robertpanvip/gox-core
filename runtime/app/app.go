@@ -56,6 +56,12 @@ type WindowConfig struct {
 	// 后端负责解码；解码失败静默忽略，不影响窗口创建。
 	IconPath string
 
+	// Hidden 请求以隐藏状态创建窗口：不映射到屏幕，但 surface/事件循环就绪。
+	// 用于预热常驻待命窗口（截图贴图类工具的子进程），触发时由业务调用
+	// Window 的 SetVisible 立即显示，消除每次冷启动的建窗与初始化延迟。
+	// 不支持隐藏创建的后端静默忽略（窗口照常显示）。
+	Hidden bool
+
 	// MousePassthrough 请求"透明区不拦截鼠标"：窗口仅在没有场景内容的区域
 	// 让鼠标事件穿透到后面的窗口（点击后面应用），有内容的节点仍正常接收点击。
 	// 典型用途：无背景悬浮面板 / 桌面挂件——配合 Decorated=false + Transparent=true。
