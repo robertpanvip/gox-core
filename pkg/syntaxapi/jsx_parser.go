@@ -287,16 +287,17 @@ func (p *jsxParser) parseChildren(mode jsxChildrenMode) []JSXChild {
 			p.advance()
 			return kids
 		}
-		// 注释处理：element 模式跳过行/块注释；cond 模式不处理（原 parseCondBlock 口径）。
-		if mode == jsxChildrenElement {
-			if p.atLineComment() {
-				p.skipLineComment()
-				continue
-			}
-			if p.atBlockComment() {
-				p.skipBlockComment()
-				continue
-			}
+		// 注释处理：两种模式同口径跳过行/块注释。此前 cond 模式不处理，导致
+		// if 块内的注释行被并入文本子节点——文本非空白使主循环的 if 关键字断点
+		// （文本全空白才 break）失效，连同行文后的下一条 if 语句头一并吞进文本，
+		// 语句体 `{...}` 沦为 JSXChildExpr、裸 JSX 直灌 getter，生成代码语法非法。
+		if p.atLineComment() {
+			p.skipLineComment()
+			continue
+		}
+		if p.atBlockComment() {
+			p.skipBlockComment()
+			continue
 		}
 		if p.cur() == '<' && p.next() == '/' {
 			if mode == jsxChildrenElement {
@@ -375,8 +376,14 @@ func (p *jsxParser) parseChildren(mode jsxChildrenMode) []JSXChild {
 		boundaryBreak := false // 是否因 if / 行注释边界提前 break（这类纯空白是排版残留）
 		// 文本边界：cond 模式额外遇 '}' 停。
 		for !p.eof() && p.cur() != '<' && p.cur() != '{' && !(mode == jsxChildrenCond && p.cur() == '}') {
-			// element 模式：文本里的行注释（x // 尾注）停下交给主循环跳过（A7）。
-			if mode == jsxChildrenElement && p.atLineComment() {
+			// 文本里的行注释（x // 尾注）停下交给主循环跳过（A7，cond 模式同口径）。
+			if p.atLineComment() {
+				boundaryBreak = true
+				break
+			}
+			// 已累积文本全空白且遇块注释：同样停下交给主循环跳过（与 if 断点同构）。
+			// 行文中的 /* 仍按字面文本保留（与 element 模式既有口径一致）。
+			if strings.TrimSpace(b.String()) == "" && p.atBlockComment() {
 				boundaryBreak = true
 				break
 			}
@@ -566,15 +573,14 @@ func (p *jsxParser) skipChildren(mode jsxChildrenMode) {
 			p.advance()
 			return
 		}
-		if mode == jsxChildrenElement {
-			if p.atLineComment() {
-				p.skipLineComment()
-				continue
-			}
-			if p.atBlockComment() {
-				p.skipBlockComment()
-				continue
-			}
+		// 注释处理：与 parseChildren 同口径（两种模式都跳过），保证游标对拍一致。
+		if p.atLineComment() {
+			p.skipLineComment()
+			continue
+		}
+		if p.atBlockComment() {
+			p.skipBlockComment()
+			continue
 		}
 		if p.cur() == '<' && p.next() == '/' {
 			if mode == jsxChildrenElement {
@@ -630,7 +636,11 @@ func (p *jsxParser) skipChildren(mode jsxChildrenMode) {
 		}
 		segStart := p.i
 		for !p.eof() && p.cur() != '<' && p.cur() != '{' && !(mode == jsxChildrenCond && p.cur() == '}') {
-			if mode == jsxChildrenElement && p.atLineComment() {
+			if p.atLineComment() {
+				break
+			}
+			// 与 parseChildren 同口径：纯空白后遇块注释断界（游标对拍契约）。
+			if strings.TrimSpace(p.src[segStart:p.i]) == "" && p.atBlockComment() {
 				break
 			}
 			if strings.TrimSpace(p.src[segStart:p.i]) == "" && p.atIfKeyword() {
